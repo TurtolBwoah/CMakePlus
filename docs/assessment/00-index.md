@@ -31,7 +31,7 @@ This folder is a critical technical assessment and implementation plan for the b
 | Field | Assumed value | Where it changes the plan |
 |---|---|---|
 | Team | **1 developer, part-time (~15 h/week ≈ 650 h/year)** | Roadmap effort (Doc 12) and scope cut (Doc 1 §6). A 3-FTE alternative is costed alongside the base case. |
-| v1.0 date | **About 24 months after start under the base case**, about 9–12 months with 3 FTE | Doc 12 |
+| v1.0 date | **About 26–30 months after start under the base case** (1,700 h including 30% contingency), about 10–12 months with 3 FTE and extended scope | Doc 12 |
 | Primary users | **The owner's own projects first, then small Windows/MSVC game and app teams** | Determines which compatibility work is worth doing (Doc 9, Doc 10 migration) |
 | Project size | **50–500 TUs, 5–30 vcpkg dependencies** | Doc 1 time breakdown; this size is why daemon and native-engine work does not pay off |
 | Hard constraints | **Coexists with Visual Studio; no admin rights; vcpkg stays; Windows x64 first** | Doc 8 (no admin rules out Defender exclusions and Dev Drive creation by the tool) |

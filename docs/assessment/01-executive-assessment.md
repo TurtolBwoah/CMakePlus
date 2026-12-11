@@ -115,7 +115,7 @@ If Plan Zero removes the pain, the remaining justification for CMake+ is simplic
 | | 1 dev part-time (base case) | 3 devs full-time |
 |---|---|---|
 | v1.0 scope | MSVC + clang-cl on Windows; Clang/GCC on Linux; Ninja executor; local action cache; REAPI cache *client* (read-only by default); vcpkg; `compile_commands.json`; VS Code/CLion via compile DB; VS "Open Folder" | Base case + native executor (if gate G1 passes), macOS, C++ modules (MSVC + Clang), Visual Studio `.sln` generation, Conan |
-| v1.0 date | ~24 months | ~10–12 months |
+| v1.0 date | ~26–30 months (1,700 h incl. contingency) | ~10–12 months (extended scope) |
 | Biggest risk | Owner time; vcpkg resolution maintenance | Scope creep into the executor or daemon |
 
 ## 1.9 Recommendation
