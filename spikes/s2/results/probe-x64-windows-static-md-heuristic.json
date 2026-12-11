@@ -1,0 +1,1948 @@
+{
+ "mode": "heuristic",
+ "triplet": "x64-windows-static-md",
+ "attempts": [
+  {
+   "rc": 0,
+   "seconds": 8.940378500003135,
+   "excluded_so_far": 0
+  }
+ ],
+ "methods": {
+  "fmt": "usage",
+  "spdlog": "usage",
+  "glm": "usage",
+  "nlohmann-json": "usage",
+  "zlib": "usage",
+  "libpng": "usage",
+  "bzip2": "usage",
+  "sqlite3": "usage",
+  "yaml-cpp": "config-scan",
+  "tinyxml2": "config-scan",
+  "pugixml": "config-scan",
+  "expat": "config-scan",
+  "catch2": "config-scan",
+  "gtest": "usage",
+  "benchmark": "config-scan",
+  "glfw3": "config-scan",
+  "lz4": "usage",
+  "zstd": "usage",
+  "eigen3": "config-scan",
+  "cxxopts": "config-scan",
+  "magic-enum": "usage",
+  "cli11": "config-scan",
+  "doctest": "config-scan",
+  "entt": "config-scan",
+  "xxhash": "config-scan",
+  "imgui": "config-scan",
+  "freetype": "usage",
+  "stb": "usage",
+  "lua": "usage",
+  "boost-container": "usage",
+  "openssl": "usage",
+  "curl": "usage",
+  "sdl2": "usage"
+ },
+ "excluded": {},
+ "usage": {
+  "fmt": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [
+     "/utf-8"
+    ],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\fmtd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [
+     "/utf-8"
+    ],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\fmt.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "spdlog": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "SPDLOG_COMPILED_LIB",
+     "SPDLOG_FMT_EXTERNAL"
+    ],
+    "compile_tokens": [
+     "/utf-8"
+    ],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\spdlogd.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\fmtd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "SPDLOG_COMPILED_LIB",
+     "SPDLOG_FMT_EXTERNAL"
+    ],
+    "compile_tokens": [
+     "/utf-8"
+    ],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\spdlog.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\fmt.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "glm": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\glm.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\glm.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "nlohmann-json": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "zlib": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libzsd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libzs.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "libpng": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libpng16d.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libzsd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libpng16.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libzs.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "bzip2": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\bz2d.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\bz2.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "sqlite3": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\sqlite3.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\sqlite3.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "yaml-cpp": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "YAML_CPP_STATIC_DEFINE"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\yaml-cppd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "YAML_CPP_STATIC_DEFINE"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\yaml-cpp.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "tinyxml2": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "TINYXML2_DEBUG",
+     "_FILE_OFFSET_BITS=64"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\tinyxml2.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "_FILE_OFFSET_BITS=64"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\tinyxml2.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "pugixml": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\pugixml.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\pugixml.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\pugixml.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\pugixml.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "expat": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "XML_STATIC"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libexpatdMD.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "XML_STATIC"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libexpatMD.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "catch2": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\Catch2d.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\Catch2.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "gtest": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\gtest.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\manual-link\\gtest_main.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\gmock.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\manual-link\\gmock_main.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\gtest.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\gtest.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\manual-link\\gtest_main.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\gmock.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\manual-link\\gmock_main.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\gtest.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "benchmark": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "BENCHMARK_STATIC_DEFINE"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\benchmark.lib",
+     "shlwapi.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "BENCHMARK_STATIC_DEFINE"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\benchmark.lib",
+     "shlwapi.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "glfw3": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\glfw3.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\glfw3.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "lz4": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\lz4d.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\lz4.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "zstd": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\zstd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\zstd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "eigen3": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include/eigen3",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include/eigen3",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "cxxopts": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "magic-enum": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "cli11": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "CLI11_COMPILE"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\CLI11.lib",
+     "shell32.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "CLI11_COMPILE"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\CLI11.lib",
+     "shell32.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "doctest": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "entt": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "xxhash": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\xxhash.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\xxhash.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "imgui": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\imguid.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\imgui.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "freetype": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\freetyped.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\bz2d.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libpng16d.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libzsd.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\brotlidec.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\brotlicommon.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\freetype.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\bz2.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libpng16.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libzs.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\brotlidec.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\brotlicommon.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "stb": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      false
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      false
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "lua": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\lua.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\lua.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "boost-container": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "BOOST_CONTAINER_NO_LIB",
+     "BOOST_CONTAINER_STATIC_LINK"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\boost_container-vc145-mt-gd-x64-1_92.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "BOOST_CONTAINER_NO_LIB",
+     "BOOST_CONTAINER_STATIC_LINK"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\boost_container-vc145-mt-x64-1_92.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "openssl": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libssl.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libcrypto.lib",
+     "crypt32.lib",
+     "ws2_32.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libssl.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libcrypto.lib",
+     "crypt32.lib",
+     "ws2_32.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "curl": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "CURL_STATICLIB"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libcurl-d.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\libzsd.lib",
+     "bcrypt.lib",
+     "advapi32.lib",
+     "crypt32.lib",
+     "secur32.lib",
+     "ws2_32.lib",
+     "iphlpapi.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ]
+    ],
+    "defines": [
+     "CURL_STATICLIB"
+    ],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libcurl.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\libzs.lib",
+     "bcrypt.lib",
+     "advapi32.lib",
+     "crypt32.lib",
+     "secur32.lib",
+     "ws2_32.lib",
+     "iphlpapi.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  },
+  "sdl2": {
+   "Debug": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ],
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include/SDL2",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\manual-link\\SDL2maind.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\debug\\lib\\SDL2-staticd.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winmm.lib",
+     "imm32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "version.lib",
+     "uuid.lib",
+     "advapi32.lib",
+     "setupapi.lib",
+     "shell32.lib",
+     "dinput8.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   },
+   "Release": {
+    "includes": [
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include",
+      true
+     ],
+     [
+      "D:/Coding/CMake+/spikes/s2/work/x64-windows-static-md/installed/x64-windows-static-md/include/SDL2",
+      true
+     ]
+    ],
+    "defines": [],
+    "compile_tokens": [],
+    "link_flags": [],
+    "libraries": [
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\manual-link\\SDL2main.lib",
+     "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\installed\\x64-windows-static-md\\lib\\SDL2-static.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winmm.lib",
+     "imm32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "version.lib",
+     "uuid.lib",
+     "advapi32.lib",
+     "setupapi.lib",
+     "shell32.lib",
+     "dinput8.lib",
+     "kernel32.lib",
+     "user32.lib",
+     "gdi32.lib",
+     "winspool.lib",
+     "shell32.lib",
+     "ole32.lib",
+     "oleaut32.lib",
+     "uuid.lib",
+     "comdlg32.lib",
+     "advapi32.lib"
+    ],
+    "library_paths": [],
+    "runtime_dlls": []
+   }
+  }
+ },
+ "probe_dir": "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\probe-heuristic",
+ "build_dir": "D:\\Coding\\CMake+\\spikes\\s2\\work\\x64-windows-static-md\\probe-heuristic-build"
+}

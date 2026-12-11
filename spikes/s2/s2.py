@@ -43,6 +43,10 @@ def load_ports() -> dict:
 
 
 def run(cmd, *, env=None, cwd=None, log: Path | None = None, timeout=None) -> tuple[int, str, float]:
+    if env is not None and isinstance(cmd, list):
+        exe = shutil.which(cmd[0], path=env.get("PATH"))
+        if exe:
+            cmd = [exe, *cmd[1:]]
     t0 = time.perf_counter()
     p = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=timeout)
@@ -77,6 +81,14 @@ def msvc_env() -> dict:
     return env
 
 
+def build_env() -> dict:
+    """os.environ overlaid with the captured MSVC env; Windows env keys are case-insensitive,
+    so normalize to upper case to avoid duplicate PATH/Path entries."""
+    env = {k.upper(): v for k, v in os.environ.items()}
+    env.update({k.upper(): v for k, v in msvc_env().items()})
+    return env
+
+
 # ---------------------------------------------------------------- install
 def baseline_sha() -> str:
     return subprocess.check_output(["git", "-C", str(VCPKG_ROOT), "rev-parse", "HEAD"], text=True).strip()
@@ -100,26 +112,57 @@ def cmd_install(triplet: str) -> None:
 
 
 # ---------------------------------------------------------------- probe
+def usage_blocks(text: str) -> list[list[str]]:
+    """Split a usage file into alternative blocks of CMake commands. Commands are found with
+    balanced parentheses (they can span lines); any prose or comment between two commands
+    starts a new block (e.g. "# Or use the header-only version", "or the generated configs")."""
+    cmds = []
+    for m in re.finditer(r"\b(find_package|find_path|target_link_libraries|"
+                         r"target_include_directories|target_compile_definitions)\s*\(", text):
+        depth, i = 0, m.end() - 1
+        while i < len(text):
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        cmds.append((m.start(), i + 1, text[m.start():i + 1]))
+    blocks, cur, last_end = [], [], None
+    for a, b, c in cmds:
+        gap = text[last_end:a] if last_end is not None else ""
+        if cur and re.search(r"\S", gap):
+            blocks.append(cur)
+            cur = []
+        cur.append(c)
+        last_end = b
+    if cur:
+        blocks.append(cur)
+    return [b for b in blocks if any(c.startswith("target_") for c in b)]
+
+
 def heuristic_snippet(installed: Path, port: str) -> tuple[str, str]:
     """Derive CMake consumption lines from the port's usage file, else its config files.
-    Returns (method, cmake lines using @T@ as the target name)."""
+    Returns (method, cmake lines using @T@ as the target name). Usage alternatives are tried
+    in order at configure time; the first block whose plain targets all exist wins."""
     usage = installed / "share" / port / "usage"
     if usage.exists():
-        text = usage.read_text(encoding="utf-8", errors="replace")
-        lines = []
-        for m in re.finditer(r"find_package\s*\([^)]*\)", text):
-            lines.append(m.group(0))
-        for m in re.finditer(r"find_path\s*\([^)]*\)", text):
-            lines.append(m.group(0))
-        for kw in ("target_link_libraries", "target_include_directories", "target_compile_definitions"):
-            for m in re.finditer(kw + r"\s*\(\s*main\s+(.*?)\)\s*$", text, re.S | re.M):
-                lines.append(f"{kw}(@T@ {m.group(1)})")
-        if any(l.startswith(("target_", )) for l in lines):
-            return "usage", "\n".join(dict.fromkeys(lines))
+        blocks = usage_blocks(usage.read_text(encoding="utf-8", errors="replace"))
+        if blocks:
+            out = ["set(_s2_done FALSE)"]
+            for n, block in enumerate(blocks):
+                finds = [re.sub(r"\bREQUIRED\b", "", c) for c in block if c.startswith("find_")]
+                uses = [re.sub(r"\(\s*main\b", "(@T@", c, count=1) for c in block if c.startswith("target_")]
+                plain = sorted({t for c in uses if c.startswith("target_link_libraries")
+                                for t in re.findall(r"(?<![<:,$\w])([A-Za-z0-9_.+-]+::[A-Za-z0-9_.+:-]+)", c)})
+                out += ["if(NOT _s2_done)", *finds, "  set(_ok TRUE)",
+                        f"  foreach(_x IN ITEMS {' '.join(plain)})",
+                        "    if(NOT TARGET ${_x})", "      set(_ok FALSE)", "    endif()", "  endforeach()",
+                        "  if(_ok)", *uses, f'    message(STATUS "S2-BLOCK @T@ {n}")',
+                        "    set(_s2_done TRUE)", "  endif()", "endif()"]
+            out += ["if(NOT _s2_done)", '  message(STATUS "S2-NO-BLOCK @T@")', "endif()"]
+            return "usage", "\n".join(out)
     # Fallback: find_package every exported config, link every imported library target it creates.
     out = []
-    share = installed / "share"
-    cfgs = sorted(set(share.glob(f"{port}/*Config.cmake")) | set(share.glob(f"{port}/*-config.cmake")))
+    cfgs = port_config_files(installed, port)
     for c in cfgs:
         name = re.sub(r"(Config|-config)\.cmake$", "", c.name)
         out.append(f"""get_directory_property(_before IMPORTED_TARGETS)
@@ -128,7 +171,8 @@ get_directory_property(_after IMPORTED_TARGETS)
 foreach(_t IN LISTS _after)
   if(NOT _t IN_LIST _before)
     get_target_property(_ty ${{_t}} TYPE)
-    if(_ty MATCHES "LIBRARY")
+    get_target_property(_dep ${{_t}} DEPRECATION)
+    if(_ty MATCHES "LIBRARY" AND NOT _dep AND NOT _t MATCHES "([Mm]ain|WithMain)$")
       target_link_libraries(@T@ PRIVATE ${{_t}})
     endif()
   endif()
@@ -136,6 +180,47 @@ endforeach()""")
     if out:
         return "config-scan", "\n".join(out)
     return "none", ""
+
+
+S2_LINK_FN = r"""
+function(s2_link tgt)
+  set(_args ${ARGN})
+  list(LENGTH _args _n)
+  set(_i 0)
+  while(_i LESS _n)
+    list(GET _args ${_i} _x)
+    math(EXPR _i "${_i} + 1")
+    if(_x MATCHES "^(PRIVATE|PUBLIC|INTERFACE)$")
+      continue()
+    endif()
+    if(_x MATCHES "^(debug|optimized|general)$")
+      list(GET _args ${_i} _y)
+      math(EXPR _i "${_i} + 1")
+      target_link_libraries(${tgt} PRIVATE ${_x} ${_y})
+      continue()
+    endif()
+    if(_x MATCHES "::" AND NOT _x MATCHES "^\\$<" AND NOT TARGET ${_x})
+      message(STATUS "S2-MISSING-TARGET ${tgt} ${_x}")
+      continue()
+    endif()
+    target_link_libraries(${tgt} PRIVATE ${_x})
+  endwhile()
+endfunction()
+"""
+
+
+def port_config_files(installed: Path, port: str) -> list[Path]:
+    """Config files a port installed, from vcpkg's per-port file list (config dirs often
+    differ from the port name: magic_enum, unofficial-sqlite3, boost_container, ...)."""
+    info = installed.parent / "vcpkg" / "info"
+    triplet = installed.name
+    lists = list(info.glob(f"{port}_*_{triplet}.list"))
+    files = []
+    for lst in lists:
+        for rel in lst.read_text().splitlines():
+            if re.search(r"/share/[^/]+/[^/]*(Config|-config)\.cmake$", rel):
+                files.append(installed.parent / rel)
+    return sorted(set(files))
 
 
 def consumer_source(spec: dict) -> str:
@@ -155,7 +240,7 @@ def safe(port: str) -> str:
 
 def cmd_probe(triplet: str, mode: str) -> None:
     ports = load_ports()
-    env = {**os.environ, **msvc_env()}
+    env = build_env()
     tdir = WORK / triplet
     installed = tdir / "installed" / triplet
     src = tdir / f"probe-{mode}"
@@ -183,7 +268,7 @@ def cmd_probe(triplet: str, mode: str) -> None:
     attempts = []
     while True:
         root = ["cmake_minimum_required(VERSION 3.25)", "project(s2_probe LANGUAGES C CXX)",
-                "set(CMAKE_CXX_STANDARD 20)", "add_executable(probe_baseline baseline.cpp)"]
+                "set(CMAKE_CXX_STANDARD 20)", "add_executable(probe_baseline baseline.cpp)", S2_LINK_FN]
         for port in active:
             if port in excluded:
                 continue
@@ -212,8 +297,6 @@ def cmd_probe(triplet: str, mode: str) -> None:
         if rc == 0:
             break
         bad = {m.group(1) for m in re.finditer(r"CMake Error at p_([A-Za-z0-9_]+)[/\\]", out)}
-        bad |= {m.group(1) for m in re.finditer(r"p_([A-Za-z0-9_]+)[/\\]CMakeLists\.txt", out)
-                if "Error" in out}
         newly = [p for p in active if safe(p) in bad and p not in excluded]
         if not newly:
             sys.exit(f"probe configure failed and no port could be blamed; see logs in {bld.parent}")
@@ -273,7 +356,8 @@ def parse_codemodel(bld: Path, ports: list[str]) -> dict:
             u["defines"] = [x for x in u["defines"] if x not in b["defines"]]
             u["link_flags"] = [x for r, f in u["link"] if r == "flags" for x in split_fragment(f)
                                if x not in {y for r2, f2 in b["link"] if r2 == "flags" for y in split_fragment(f2)}]
-            u["libraries"] = [f.strip().strip('"') for r, f in u["link"] if r == "libraries"]
+            u["libraries"] = [x.strip('"') for r, f in u["link"] if r == "libraries"
+                              for x in split_fragment(f)]
             u["library_paths"] = [f.strip() for r, f in u["link"] if r == "libraryPath"]
             dll_list = bld / "dlls" / f"{safe(port)}-{cfg}.txt"
             u["runtime_dlls"] = [l for l in dll_list.read_text().splitlines() if l] if dll_list.exists() else []
@@ -328,10 +412,14 @@ def raw_build(port: str, cfg: str, u: dict, src_cpp: Path, outdir: Path, env: di
     return res
 
 
+CMAKE_LOCK = __import__("threading").Lock()
+
+
 def cmake_build(bld: Path, port: str, cfg: str, env: dict) -> dict:
     t = f"probe_{safe(port)}"
-    rc, out, _ = run(["cmake", "--build", str(bld), "--config", cfg, "--target", t],
-                     env=env, log=bld / "parity" / f"{safe(port)}-{cfg}.log")
+    with CMAKE_LOCK:  # concurrent builds in one build tree race on Ninja's state
+        rc, out, _ = run(["cmake", "--build", str(bld), "--config", cfg, "--target", t],
+                         env=env, log=bld / "parity" / f"{safe(port)}-{cfg}.log")
     if rc != 0:
         return {"build": False, "run": None, "error": tail(out)}
     exe = next((bld / f"p_{safe(port)}" / cfg).glob(f"{t}.exe"), None)
@@ -350,7 +438,7 @@ def tail(s: str, n: int = 12) -> str:
 
 def cmd_consume(triplet: str, mode: str, jobs: int) -> None:
     probe = json.loads((RESULTS / f"probe-{triplet}-{mode}.json").read_text())
-    env = {**os.environ, **msvc_env()}
+    env = build_env()
     src = Path(probe["probe_dir"])
     bld = Path(probe["build_dir"])
     tasks = [(p, cfg) for p, per in probe["usage"].items() for cfg in per]
