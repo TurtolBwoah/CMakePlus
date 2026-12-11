@@ -16,7 +16,7 @@
 
 ## 12.2 Effort assumptions
 
-- **Base case:** 1 developer, about 15 h/week ≈ 650 h/year. Estimates below are focused engineering hours **plus 30% contingency** (already included). Total to v1.0 ≈ **1,700 h ≈ 26–30 months**.
+- **Base case:** 1 developer, about 15 h/week ≈ 650 h/year. Estimates below are focused engineering hours **plus 30% contingency** (already included). Total to v1.0 ≈ **1,900 h ≈ 29–33 months**, including the speed work from Doc 18.
 - **3-FTE case:** about 105 h/week across the team. The same scope takes about 4–5 months. With the extended scope (native executor if G1 passes, macOS, modules, `.sln` generation, Conan), it takes about 10–12 months.
 - Difficulty scale: S < 40 h, M 40–120 h, L 120–300 h, XL > 300 h.
 
@@ -24,7 +24,7 @@
 
 ### M0: Plan Zero and de-risking spikes (pre-code)
 
-- **Tasks:** Plan Zero tuned CMake baseline on the owner's project (Doc 1 §1.7). Spikes S1 (Windows/Ninja overhead), S2 (package probe on the top-50 ports), S4 (vcpkg triplet/ABI stability), S6 (MSVC determinism and path mapping) — Doc 15. Choose the name (Doc 17, Q1).
+- **Tasks:** Plan Zero tuned CMake baseline on the owner's project (Doc 1 §1.7). Spikes S1 (Windows/Ninja overhead), S2 (package probe on the top-50 ports), S4 (vcpkg triplet/ABI stability), S6 (MSVC determinism and path mapping) — Doc 15. Send the trademark question to Kitware (Doc 2, assumption 8).
 - **Prerequisites:** none.
 - **Deliverables:** spike reports with numbers (in `docs/design/`); the baseline benchmark result; a name.
 - **Acceptance:** S2 ≥ 45/50 ports resolve and link and run in Debug and Release (go condition 1, Doc 1 §1.6). S1 numbers recorded for Ninja no-op, stat cost, spawn cost, `/sourceDependencies` parse cost.
@@ -36,9 +36,9 @@
 
 A vertical slice. The detailed checklist is Doc 16.
 
-- **Tasks:** `manifest` subset (`project`, `target` with `type`, `sources`, `includes`, `defines`, `deps`, `configs.debug/release`). MSVC discovery (vswhere + cached vcvars capture). `model` with public/private propagation. `graph` (Compile, Archive, Link, Stamp). `NinjaExecutor` emitting `build.ninja` with `/showIncludes` deps and response files. `compile_commands.json`. `forge build`, `forge clean`. B0 CMake build of forge. CI on Windows.
+- **Tasks:** `manifest` subset (`project`, `target` with `type`, `sources`, `includes`, `defines`, `deps`, `configs.debug/release`). MSVC discovery (vswhere + cached vcvars capture). `model` with public/private propagation. `graph` (Compile, Archive, Link, Stamp). `NinjaExecutor` emitting `build.ninja` with `/showIncludes` deps and response files. `compile_commands.json`. `cmakeplus build`, `cmakeplus clean`. B0 CMake build of CMake+. CI on Windows.
 - **Prerequisites:** M0 passed.
-- **Deliverables:** `forge build` builds a 3-target project (static lib + DLL + exe) in Debug and Release, and the owner's smallest real project.
+- **Deliverables:** `cmakeplus build` builds a 3-target project (static lib + DLL + exe) in Debug and Release, and the owner's smallest real project.
 - **Acceptance:** (1) clean and incremental builds succeed and the executables run; (2) no-op ≤ 1.25× hand-written CMake + Ninja (S1 method); (3) `compile_commands.json` works with clangd in VS Code; (4) CI is green.
 - **Tests:** unit (manifest, model, graph), golden `build.ninja`, integration on `examples/`.
 - **Risks:** vcvars capture fragility (R5); scope creep into the config format.
@@ -46,38 +46,38 @@ A vertical slice. The detailed checklist is Doc 16.
 
 ### M2: v0.1 MVP: correct incremental builds and vcpkg
 
-**v0.1 MVP definition.** A user with an MSVC project that uses vcpkg can write a `forge.toml` with targets, configs, usage requirements, conditionals, generated headers and vcpkg dependencies. They get correct incremental Debug and Release builds, tests run with `forge test`, and IDE support comes through `compile_commands.json`. No cache, no Linux, no modules.
+**v0.1 MVP definition.** A user with an MSVC project that uses vcpkg can write a `cmakeplus.toml` with targets, configs, usage requirements, conditionals, generated headers and vcpkg dependencies. They get correct incremental Debug and Release builds, tests run with `cmakeplus test`, and IDE support comes through `compile_commands.json`. No cache, no Linux, no modules.
 
-- **Tasks:** the full format-1 manifest (`when`, `generate`, workspace, tests). Generated headers with order-only edges (Doc 5 §5.4). `/sourceDependencies` → depfile wrapper (if S1 favors it). The Doc 6 §6.4 pre-pass for older-mtime replacement. Shadowing-header detection (Doc 6 §6.5.1). Stale-output cleanup. vcpkg provider: triplet derivation, install phase, CPS reader, CMake probe, compat checks (Doc 9). Runtime DLL copy actions. `forge test`. `forge doctor`. The rebuild oracle (PR + nightly). Fuzzing for manifest and depfile parsers. The resolve-phase `sched` with Job Objects.
+- **Tasks:** the full format-1 manifest (`when`, `generate`, workspace, tests). Generated headers with order-only edges (Doc 5 §5.4). `/sourceDependencies` → depfile wrapper (if S1 favors it). The Doc 6 §6.4 pre-pass for older-mtime replacement. Shadowing-header detection (Doc 6 §6.5.1). Stale-output cleanup. vcpkg provider: triplet derivation, install phase, CPS reader, CMake probe, compat checks (Doc 9). Runtime DLL copy actions. `cmakeplus test`. `cmakeplus doctor`. The rebuild oracle (PR + nightly). Fuzzing for manifest and depfile parsers. The resolve-phase `sched` with Job Objects.
 - **Prerequisites:** M1.
 - **Deliverables:** v0.1 release (zip + winget/scoop manifest later); user docs for the manifest.
-- **Acceptance:** (1) the oracle shows zero divergences over 1,000 nightly random sequences; (2) the top-50 ports corpus is green; (3) the owner's main project builds daily on forge; (4) warm-cache configure (scenario H) ≤ 2 s for the reference project [target, Hypothesis]; (5) every validation error in Doc 10 §10.5 has a conformance test.
+- **Acceptance:** (1) the oracle shows zero divergences over 1,000 nightly random sequences; (2) the top-50 ports corpus is green; (3) the owner's main project builds daily on CMake+; (4) warm-cache configure (scenario H) ≤ 2 s for the reference project [target, Hypothesis]; (5) every validation error in Doc 10 §10.5 has a conformance test.
 - **Risks:** R1 (package resolution), R2 (stale builds), R7 (owner time).
 - **Difficulty / effort:** XL / **430 h** (3 FTE: 5–6 weeks).
 
 ### M3: v0.2: self-hosting, cache v0, diagnostics
 
-- **Tasks:** self-hosting (B2). Cache via an **sccache launcher** (`[cache] backend = "sccache"`, `/Z7` enforced). `forge explain <path>` (why rebuilt / why up to date). Profiler (Chrome trace, critical path report). `forge report`. Unity builds + PCH (Doc 8 §8.6–8.7). Link strategy defaults + the lld-link option.
+- **Tasks:** self-hosting (B2). Cache via an **sccache launcher** (`[cache] backend = "sccache"`, `/Z7` enforced). `cmakeplus explain <path>` (why rebuilt / why up to date). Profiler (Chrome trace, critical path report). `cmakeplus report`. Unity builds + PCH (Doc 8 §8.6–8.7). **Speed work (Doc 18 §18.7):** lld-link probe and Debug default, import-library and early-cutoff wrapper, adaptive unity + `check --unity`, PCH suggestions (`report --pch`, `pch --apply`), sccache shared-backend auto-config. **Gate G1 is decided here** (moved from M4), on the all-hit benchmark.
 - **Prerequisites:** M2.
 - **Deliverables:** v0.2; self-hosting CI job.
 - **Acceptance:** stage-2/stage-3 identical; the all-hit clean build with sccache is within 1.1× of CMake + Ninja + sccache; the profiler trace opens in Perfetto; PCH/unity pass the oracle.
-- **Difficulty / effort:** L / **250 h**.
+- **Difficulty / effort:** L / **420 h** (250 h + 170 h speed work).
 
-### M4: v0.3: Linux and clang, gate G1
+### M4: v0.3: Linux and clang (or the native executor, if G1 passed)
 
-- **Tasks:** clang-cl backend on Windows. GCC and Clang backends on Linux (POSIX `platform`). Linux vcpkg triplets (`x64-linux`). Linux CI. Benchmarks on both OSes. **Gate G1 decision:** keep Ninja or build `NativeExecutor` (criteria below).
+- **Tasks:** clang-cl backend on Windows. GCC and Clang backends on Linux (POSIX `platform`). Linux vcpkg triplets (`x64-linux`). Linux CI. Benchmarks on both OSes. If gate G1 passed in M3: build `NativeExecutor` (+~300 h, which pushes Linux to M5).
 - **Prerequisites:** M3.
 - **Acceptance:** examples + the oracle pass on Linux (GCC, Clang) and with clang-cl on Windows; G1 decision written as an ADR.
 - **Difficulty / effort:** L / **250 h**.
 
-**Gate G1 (native executor), decided with data:** build `NativeExecutor` only if at least one holds on the benchmark corpus: (a) wrapper/spawn overhead > 10% of all-hit clean-build time *after* forge's own cache is designed; (b) mtime-semantics bugs found in the field that the pre-pass cannot fix cheaply; (c) memory-related slowdowns > 15% in LTCG builds that static pools cannot fix. Otherwise, defer past 1.0.
+**Gate G1 (native executor), decided with data:** build `NativeExecutor` only if at least one holds on the benchmark corpus: (a) wrapper/spawn overhead > 10% of all-hit clean-build time *after* CMake+'s own cache is designed; (b) mtime-semantics bugs found in the field that the pre-pass cannot fix cheaply; (c) memory-related slowdowns > 15% in LTCG builds that static pools cannot fix. Otherwise, defer past 1.0.
 
 ### M5: v0.5: own action cache, remote read, IDE integration
 
-- **Tasks:** `cache` (local CAS + AC, two-level keys, verification, GC: Doc 7). Link and archive caching. A REAPI HTTP client (read-only default, CI write). Portable mode with path mapping (if S6 says it is reliable). Visual Studio Open-Folder files (`launch.vs.json`, `tasks.vs.json`) so F5 debugging works. `forge import cmake` (Doc 10 §10.12).
+- **Tasks:** `cache` (local CAS + AC, two-level keys, verification, GC: Doc 7). Link and archive caching. A REAPI HTTP client (read-only default, CI write). Portable mode with path mapping (if S6 says it is reliable). Visual Studio Open-Folder files (`launch.vs.json`, `tasks.vs.json`) so F5 debugging works. `cmakeplus import cmake` (Doc 10 §10.12).
 - **Prerequisites:** M3 (M4 in parallel in the 3-FTE case).
 - **Acceptance:** the oracle with the cache on passes; the poisoning suite passes; the sampling verifier runs at 1% without mismatches over 30 days of the owner's use; F5 in VS launches and debugs the selected target.
-- **Difficulty / effort:** XL / **330 h**.
+- **Difficulty / effort:** XL / **370 h** (includes 40 h for the opt-in stdlib PCH, Doc 18 L6).
 
 ### M6: v0.9 beta → v1.0
 
@@ -85,7 +85,7 @@ A vertical slice. The detailed checklist is Doc 16.
 - **Acceptance (v1.0):** 3 external projects (not the owner's) build daily for 1 month with no stale-build reports; zero open P1 correctness bugs; benchmark goals (Doc 13 §13.7) met or explained; the format-1 schema frozen.
 - **Difficulty / effort:** L / **150 h**.
 
-**Total (base case):** 80 + 210 + 430 + 250 + 250 + 330 + 150 = **1,700 h**.
+**Total (base case):** 80 + 210 + 430 + 420 + 250 + 370 + 150 = **1,910 h ≈ 1,900 h** (plus 80 h for `import std` if it makes 1.0).
 
 ## 12.4 Timeline (base case, ~15 h/week)
 
@@ -98,13 +98,13 @@ gantt
   section Product
   M1 Walking skeleton        :m1, after m0, 4M
   M2 v0.1 MVP                :m2, after m1, 7M
-  M3 v0.2 self-host + cache0 :m3, after m2, 4M
+  M3 v0.2 self-host + cache0 + speed :m3, after m2, 7M
   M4 v0.3 Linux + clang + G1 :m4, after m3, 4M
   M5 v0.5 cache + remote + IDE :m5, after m4, 5M
   M6 v0.9 → v1.0             :m6, after m5, 3M
 ```
 
-(Start date illustrative.) About 29 months under the base case.
+(Start date illustrative.) About 32 months under the base case.
 
 ## 12.5 Cut list: deliberately deferred until after 1.0
 

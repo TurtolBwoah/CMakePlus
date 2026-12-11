@@ -27,7 +27,7 @@
 | Response-file contents | content, in identity | A different `.rsp` content behind the same path must rebuild |
 | PCH | the `.pch` content hash as an implicit input | |
 | Working directory | identity | Relative paths in argv resolve against it |
-| `forge` version and key-schema version | key prefix | A rule-mapping change in forge must invalidate |
+| `cmakeplus` version and key-schema version | key prefix | A rule-mapping change in CMake+ must invalidate |
 
 ## 6.3 Environment variables
 
@@ -78,7 +78,7 @@ RACY_WINDOW = 2 s on local NTFS/ReFS; 2 s on network and FAT volumes (2-second m
 - **`changeTime`** (NTFS `FILE_BASIC_INFO.ChangeTime`) changes on any metadata or data write and **cannot be set by ordinary user-mode APIs**, unlike `LastWriteTime`, which `SetFileTime` can rewind. Including it defeats "preserve mtime" tools. Where it is unavailable (some SMB servers, FAT), the hybrid falls back to `mtime + size + fileId`, and files on such volumes are marked racy for one extra build.
 - **`fileId`** detects replace-by-rename. Editors that save through a temp file plus rename produce a new file ID, even when the mtime was preserved.
 - **Cost estimate [Estimated]:** reference project no-op: 3,300 stats (300 sources + ~3,000 unique headers including STL and SDK) at 5–20 µs ≈ 16–66 ms single-threaded, about 5–20 ms across 4 I/O threads. With batched directory enumeration (headers cluster in a few hundred directories), about 200–400 directory reads at 20–100 µs ≈ 4–40 ms total. A branch switch touching 2,000 headers adds 2,000 hashes × ~100 µs ≈ 0.2 s, about 1% of the recompile it triggers anyway.
-- **Ninja executor (v1) caveat:** under Ninja the decision is Ninja's mtime-newer-than. forge adds a **pre-pass** before invoking Ninja: for discovered dependencies listed in `.ninja_deps` (read through `ninja -t deps`, or by parsing the format directly), it checks `changeTime` and `fileId` against forge's own record. If a file changed while its mtime went backward, forge deletes the outputs of the affected edges, and Ninja rebuilds missing outputs unconditionally. This keeps v1 correct in the "older copy restored" case at a cost of one extra stat pass [Hypothesis: < 30 ms; measured in S1]. If S1 shows the pre-pass is too slow, accept Ninja's semantics and document the limitation (`forge build --paranoid` = always run the pre-pass).
+- **Ninja executor (v1) caveat:** under Ninja the decision is Ninja's mtime-newer-than. CMake+ adds a **pre-pass** before invoking Ninja: for discovered dependencies listed in `.ninja_deps` (read through `ninja -t deps`, or by parsing the format directly), it checks `changeTime` and `fileId` against CMake+'s own record. If a file changed while its mtime went backward, CMake+ deletes the outputs of the affected edges, and Ninja rebuilds missing outputs unconditionally. This keeps v1 correct in the "older copy restored" case at a cost of one extra stat pass [Hypothesis: < 30 ms; measured in S1]. If S1 shows the pre-pass is too slow, accept Ninja's semantics and document the limitation (`cmakeplus build --paranoid` = always run the pre-pass).
 
 ## 6.5 Hard cases
 
@@ -93,7 +93,7 @@ RACY_WINDOW = 2 s on local NTFS/ReFS; 2 s on network and FAT volumes (2-second m
 4. At check time, stat the watched directories (deduplicated across the whole build: typically a few hundred). If one changed, check precisely whether `D_i/r` now exists for each affected `(action, r)`. If it does → `Dirty(reason = ShadowingHeader, culprit = D_i/r)`.
 5. **Cost [Estimated]:** a few hundred directory stats, plus precise checks only after a directory change. ≤ 10 ms per no-op for the reference project.
 6. Directories that do not exist yet: watch the nearest existing ancestor. Creating `include/util/` changes `include/`'s mtime.
-7. Limitation: on network volumes where directory mtimes are not maintained, the precise check runs every build for actions whose search chain crosses such a volume (`forge doctor` reports this).
+7. Limitation: on network volumes where directory mtimes are not maintained, the precise check runs every build for actions whose search chain crosses such a volume (`cmakeplus doctor` reports this).
 
 ### 6.5.2 Deleted headers
 
@@ -114,12 +114,12 @@ RACY_WINDOW = 2 s on local NTFS/ReFS; 2 s on network and FAT volumes (2-second m
 - Because signatures are compared only against themselves (principle 2), skew between the client and the file server cannot cause false up-to-date decisions.
 - Future timestamps (mtime > now + 5 s) produce a warning naming the file. The file is treated as racy, so its content is always hashed until the clock catches up.
 - SMB may report `fileId = 0` or unstable IDs. Detect that per volume at start-up (`GetVolumeInformationByHandleW` flags plus a stability probe) and drop `fileId` from signatures on those volumes.
-- Source trees on network drives are supported but not optimized. `forge doctor` recommends a local or Dev Drive checkout.
+- Source trees on network drives are supported but not optimized. `cmakeplus doctor` recommends a local or Dev Drive checkout.
 
 ## 6.6 PCH and unity builds
 
 - **PCH:** a `Pch` action produces `.pch` and its `/Yc` object. Every consumer has the `.pch` as an implicit input (by content hash) plus `/Yu` and `/Fp` in its argv. A header change inside the PCH rebuilds the PCH. If the PCH's *content* is unchanged, consumers are not rebuilt. MSVC PCHs are not byte-deterministic across runs (they embed absolute paths and memory-layout details [Hypothesis; verify in spike S6]), so in practice a PCH rebuild cascades. Accept this. PCH actions are cacheable only under identical source roots (the path mapping cannot remap paths inside a `.pch`).
-- **Unity builds:** forge generates `unity_<n>.cpp` files (a generated-source action, write-if-changed) that `#include` member sources in a **stable order**: sorted by path, chunked by a target-configured size. Adding a file re-chunks only from the insertion point onward. Chunk boundaries use **content-defined chunking over the sorted path list** (a boundary is declared where `hash(path) mod K == 0`), so one added file disturbs one chunk on average instead of all later chunks [Hypothesis; validate with the oracle and the scenario 4 benchmarks].
+- **Unity builds:** CMake+ generates `unity_<n>.cpp` files (a generated-source action, write-if-changed) that `#include` member sources in a **stable order**: sorted by path, chunked by a target-configured size. Adding a file re-chunks only from the insertion point onward. Chunk boundaries use **content-defined chunking over the sorted path list** (a boundary is declared where `hash(path) mod K == 0`), so one added file disturbs one chunk on average instead of all later chunks [Hypothesis; validate with the oracle and the scenario 4 benchmarks].
 
 ## 6.7 Link-level incrementality
 
@@ -160,8 +160,8 @@ RACY_WINDOW = 2 s on local NTFS/ReFS; 2 s on network and FAT volumes (2-second m
 | clear the cache / poison a cache entry (Doc 7 §7.5) | cache correctness |
 
 **Procedure per step:**
-1. Apply the mutation in workspace **W**. Run an incremental `forge build`.
-2. Copy the source tree state to a fresh workspace **W′** *at the same absolute path* (W is moved aside, then moved back afterward), so that paths match. Run a clean `forge build --no-cache`.
+1. Apply the mutation in workspace **W**. Run an incremental `cmakeplus build`.
+2. Copy the source tree state to a fresh workspace **W′** *at the same absolute path* (W is moved aside, then moved back afterward), so that paths match. Run a clean `cmakeplus build --no-cache`.
 3. **Compare:**
    - the set of output files (names), which must be equal;
    - for every object, library and executable: **byte equality** under deterministic flags (Doc 8 §8.5). Where MSVC is not fully deterministic (PDB GUIDs and age, COFF timestamps without `/Brepro`), compare after **normalization** with a PE/COFF normalizer (zero the timestamp fields and the PDB GUID; an approach like msvcpp-normalize-pe's ([docs](https://msvcpp-normalize-pe.readthedocs.io/en/latest/technical-details.html)));

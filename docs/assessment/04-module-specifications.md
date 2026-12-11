@@ -392,7 +392,7 @@ public:
 **Responsibilities.** Locates VS instances (vswhere). Captures the `vcvarsall.bat` environment once per (instance, host arch, target arch, SDK version) and caches it. Maps `CompileOptions` to `cl.exe`, `LinkOptions` to `link.exe` and `lib.exe`. Handles `/sourceDependencies` (preferred) with `/showIncludes` as fallback. Applies deterministic flags. Manages PDBs. Detailed design: Doc 8.
 
 **Key decisions:**
-- **Environment capture:** run `cmd /d /s /c ""<vcvarsall.bat>" x64 <sdk> -vcvars_ver=<ver> && set"` once, parse it, and diff it against the parent environment. Store the result in `.forge/toolchains/<fp>.bin`. Never run vcvars per build [Estimated: vcvarsall takes about 1–3 s, which is why caching matters].
+- **Environment capture:** run `cmd /d /s /c ""<vcvarsall.bat>" x64 <sdk> -vcvars_ver=<ver> && set"` once, parse it, and diff it against the parent environment. Store the result in `.cmakeplus/toolchains/<fp>.bin`. Never run vcvars per build [Estimated: vcvarsall takes about 1–3 s, which is why caching matters].
 - **Dependency output:** `/sourceDependencies <file>.json` (VS 2019 16.7+, [docs](https://learn.microsoft.com/cpp/build/reference/sourcedependencies)). It writes structured JSON to a file, so parsing is robust and it does not depend on the localized `/showIncludes` prefix. Fallback: `/showIncludes` with the locale prefix detected at discovery (compile a probe with a known include and learn the prefix, as CMake does).
 - **Debug info default:** `/Z7` (D5). `/Zi` is allowed with `/Fd<obj>.pdb` per object; `/ZI` (Edit and Continue) is allowed but marks the action non-cacheable.
 - **`/FS`** is required only when several `cl` processes share one PDB, which never happens under our defaults. If the user forces a shared PDB, `/FS` is added and caching is disabled for those actions.
@@ -490,7 +490,7 @@ public:
 
 ### 4.B.6 `profile`: profiler
 
-**Responsibilities.** Records per-action timings, the critical path, queue wait, and cache hit or miss (with the reason). Exports Chrome trace JSON (`chrome://tracing` / Perfetto). Optional per-TU header cost via MSVC `/d1reportTime` or Clang `-ftime-trace` (opt-in, not cached). `forge report` summarizes the top-N slowest TUs, the most expensive headers and the critical-path chain.
+**Responsibilities.** Records per-action timings, the critical path, queue wait, and cache hit or miss (with the reason). Exports Chrome trace JSON (`chrome://tracing` / Perfetto). Optional per-TU header cost via MSVC `/d1reportTime` or Clang `-ftime-trace` (opt-in, not cached). `cmakeplus report` summarizes the top-N slowest TUs, the most expensive headers and the critical-path chain.
 **Complexity:** **M.** **Reuse:** ninjatracing as a format reference; ClangBuildAnalyzer ideas.
 
 ---

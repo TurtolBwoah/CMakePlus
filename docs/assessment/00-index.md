@@ -2,7 +2,7 @@
 
 This folder is a critical technical assessment and implementation plan for the build system that was proposed as "CMake+". It contains no implementation code: only configuration examples, data-structure sketches and interface declarations.
 
-> **Working name.** Document 2 (assumption 8) recommends dropping both "CMake+" and the `.cpm` extension. Until the owner picks a name, these documents use the placeholder **`forge`**, the manifest file name **`forge.toml`**, and the CLI `forge`. Every occurrence is a placeholder and can be replaced mechanically.
+> **Name.** The owner has decided the product name is **CMake+**. The CLI is `cmakeplus` (a `+` in an executable name is awkward in shells and scripts), and the manifest is a fixed file name, **`cmakeplus.toml`**. There is no `.cpm` extension, to avoid colliding with CPM.cmake. The trademark risk of using "CMake" is recorded as an accepted risk (Doc 2, assumption 8; Doc 14, R4).
 
 ## Table of contents
 
@@ -25,13 +25,14 @@ This folder is a critical technical assessment and implementation plan for the b
 | 15 | [Hardest problems and de-risking spikes](15-hardest-problems.md) | Deep |
 | 16 | [First-milestone implementation checklist](16-first-milestone-checklist.md) | Standard |
 | 17 | [Open questions for the project owner](17-open-questions.md) | Standard |
+| 18 | [Speed strategy: how CMake+ gets a lot faster than CMake](18-speed-strategy.md) | Deep (addendum, added after the owner set the speed goal) |
 
 ## Assumptions (the Context fields were left blank)
 
 | Field | Assumed value | Where it changes the plan |
 |---|---|---|
 | Team | **1 developer, part-time (~15 h/week ≈ 650 h/year)** | Roadmap effort (Doc 12) and scope cut (Doc 1 §6). A 3-FTE alternative is costed alongside the base case. |
-| v1.0 date | **About 26–30 months after start under the base case** (1,700 h including 30% contingency), about 10–12 months with 3 FTE and extended scope | Doc 12 |
+| v1.0 date | **About 29–33 months after start under the base case** (about 1,900 h including 30% contingency and the Doc 18 speed work), about 10–12 months with 3 FTE and extended scope | Doc 12 |
 | Primary users | **The owner's own projects first, then small Windows/MSVC game and app teams** | Determines which compatibility work is worth doing (Doc 9, Doc 10 migration) |
 | Project size | **50–500 TUs, 5–30 vcpkg dependencies** | Doc 1 time breakdown; this size is why daemon and native-engine work does not pay off |
 | Hard constraints | **Coexists with Visual Studio; no admin rights; vcpkg stays; Windows x64 first** | Doc 8 (no admin rules out Defender exclusions and Dev Drive creation by the tool) |

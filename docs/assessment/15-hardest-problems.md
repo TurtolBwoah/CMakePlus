@@ -21,7 +21,7 @@ The ranking is by **(probability that it sinks or seriously delays the project) 
 4. **Also** build the same consumer with CMake (`find_package` + `target_link_libraries`) and diff the compile and link command lines (normalized).
 
 **Pass:** ≥ 45/50 link and run in both configs and both triplets. Every failure is categorized (probe bug, port bug, needs hints). Probe time for 50 packages ≤ 60 s total (one configure).
-**If it fails:** evaluate (a) a hybrid where forge generates a CMake *sub-build* for dependency-heavy targets (giving up on CMake-free linking), or (b) stop (Doc 1 §1.6).
+**If it fails:** evaluate (a) a hybrid where CMake+ generates a CMake *sub-build* for dependency-heavy targets (giving up on CMake-free linking), or (b) stop (Doc 1 §1.6).
 
 ---
 
@@ -37,14 +37,14 @@ The ranking is by **(probability that it sinks or seriously delays the project) 
 - network filesystems and clock skew.
 Every one of these has burned real build systems.
 
-**What failure looks like.** A binary that does not match its sources, discovered hours later, "fixed" by `forge clean`, with trust in the tool lost permanently. In a game studio, a QA build with stale code.
+**What failure looks like.** A binary that does not match its sources, discovered hours later, "fixed" by `cmakeplus clean`, with trust in the tool lost permanently. In a game studio, a QA build with stale code.
 
 **Spike S3: oracle prototype on Ninja** (time box: 30 h).
-1. Build the mutation driver (Doc 6 §6.8) against **plain CMake + Ninja first**, before forge exists.
+1. Build the mutation driver (Doc 6 §6.8) against **plain CMake + Ninja first**, before CMake+ exists.
 2. Run the operators: shadowing header, older-copy replacement, `CL` env var, toolset switch, glob add/remove, crash injection.
 3. Record which ones CMake + Ninja gets wrong. Expected: shadowing and older-copy replacement are missed, and `CL` may be missed [Hypothesis].
 
-**Pass:** the harness reliably detects the divergences it was designed to find (meaning the oracle works), and the list of Ninja-missed cases is documented. This defines the exact scope of forge's pre-pass and shadow detection, and gives a reusable test asset from day one.
+**Pass:** the harness reliably detects the divergences it was designed to find (meaning the oracle works), and the list of Ninja-missed cases is documented. This defines the exact scope of CMake+'s pre-pass and shadow detection, and gives a reusable test asset from day one.
 
 ---
 
@@ -68,7 +68,7 @@ Every one of these has burned real build systems.
 
 **Why it is hard.** Multiple VS instances (Community + Build Tools + Preview), multiple toolsets per instance, multiple Windows SDKs, ARM64 hosts, VS language packs (which localize `/showIncludes`), corporate machines with odd `PATH`s, `vcvarsall.bat` quirks (it fails when `PATH` is too long, and is sensitive to existing environment variables), and new VS major versions that change paths.
 
-**What failure looks like.** "forge can't find my compiler" as the first experience. Or worse, it silently picks a different toolset than vcpkg did, and the build fails with LNK2038/LNK1257, or vcpkg dependencies have to be rebuilt.
+**What failure looks like.** "CMake+ can't find my compiler" as the first experience. Or worse, it silently picks a different toolset than vcpkg did, and the build fails with LNK2038/LNK1257, or vcpkg dependencies have to be rebuilt.
 
 **Spike S5: discovery matrix** (time box: 20 h).
 Script a discovery run (vswhere + captured vcvars) on: a clean VM with only Build Tools; a VM with VS Community + Build Tools + Preview; a German VS language pack; a `PATH` > 4,000 chars; an ARM64 Windows machine (or the Azure ARM64 runner) targeting arm64 and x64. Verify that the captured environment compiles a probe, that the `/showIncludes` prefix is detected, and that the toolset matches the one vcpkg selects when given the generated triplet.
@@ -79,7 +79,7 @@ Script a discovery run (vswhere + captured vcvars) on: a clean VM with only Buil
 
 ## 5. Debug/Release ABI consistency across the project and its dependencies
 
-**Why it is hard.** On MSVC, CRT selection (`/MD` vs `/MDd`), `_ITERATOR_DEBUG_LEVEL`, `/GL`, and toolset versions must agree across every object in a link, *including prebuilt dependencies* whose flags forge did not choose. Release-dependency-in-Debug is a frequent request, and is safe only under narrow conditions (Doc 7 §7.8). The linker catches some mismatches (LNK2038 via `/FAILIFMISMATCH`), but not ABI differences from user-defined macros.
+**Why it is hard.** On MSVC, CRT selection (`/MD` vs `/MDd`), `_ITERATOR_DEBUG_LEVEL`, `/GL`, and toolset versions must agree across every object in a link, *including prebuilt dependencies* whose flags CMake+ did not choose. Release-dependency-in-Debug is a frequent request, and is safe only under narrow conditions (Doc 7 §7.8). The linker catches some mismatches (LNK2038 via `/FAILIFMISMATCH`), but not ABI differences from user-defined macros.
 
 **What failure looks like.** LNK2038 walls of text that users cannot interpret. Heap corruption at runtime when a Debug-CRT pointer is freed by a Release-CRT DLL. Users disabling checks to make things link.
 
@@ -118,9 +118,9 @@ A project with 5 generators and 200 TUs, where each generator sleeps randomly. R
 
 ## 8. Windows process and filesystem overhead on the hot paths
 
-**Why it is hard.** The no-op and all-cache-hit paths are where forge's own overhead is visible (Doc 1, B and C). On Windows, `CreateProcess`, Defender scans, NTFS metadata costs and path limits are a tax that Linux-centric designs underestimate. Every wrapper process (cache launcher, depfile converter) costs real time.
+**Why it is hard.** The no-op and all-cache-hit paths are where CMake+'s own overhead is visible (Doc 1, B and C). On Windows, `CreateProcess`, Defender scans, NTFS metadata costs and path limits are a tax that Linux-centric designs underestimate. Every wrapper process (cache launcher, depfile converter) costs real time.
 
-**What failure looks like.** forge is measurably slower than CMake + Ninja for no-ops and cache hits, which undermines credibility even when the configure step is faster.
+**What failure looks like.** CMake+ is measurably slower than CMake + Ninja for no-ops and cache hits, which undermines credibility even when the configure step is faster.
 
 **Spike S1: Windows overhead measurements** (time box: 20 h).
 On the reference machine, with Defender on and on a Dev Drive:
@@ -138,10 +138,10 @@ On the reference machine, with Defender on and on a Dev Drive:
 
 **Why it is hard.** Windows C++ developers live in Visual Studio. MSBuild projects get debugging, IntelliSense, Test Explorer and Hot Reload for free. CMake earned VS integration through years of Microsoft work. A new tool without F5 is a non-starter for many. Generating `.vcxproj` files means re-implementing a large surface area.
 
-**What failure looks like.** Users try forge, cannot debug from VS, and leave. Or forge spends a year on `.sln` generation instead of its core.
+**What failure looks like.** Users try CMake+, cannot debug from VS, and leave. Or CMake+ spends a year on `.sln` generation instead of its core.
 
 **Spike S10: VS Open Folder** (time box: 15 h).
-For a forge-built project, generate `.vs/launch.vs.json` and `.vs/tasks.vs.json` (or `CppProperties.json`) plus `compile_commands.json`. Verify in VS 2022: build through tasks, F5 launches the chosen target with the debugger, breakpoints bind (PDB found), and IntelliSense resolves includes. Compare with a "makefile project" `.vcxproj` wrapper (NMake-style `BuildCommandLine = forge build`).
+For a CMake+-built project, generate `.vs/launch.vs.json` and `.vs/tasks.vs.json` (or `CppProperties.json`) plus `compile_commands.json`. Verify in VS 2022: build through tasks, F5 launches the chosen target with the debugger, breakpoints bind (PDB found), and IntelliSense resolves includes. Compare with a "makefile project" `.vcxproj` wrapper (NMake-style `BuildCommandLine = cmakeplus build`).
 
 **Pass:** F5 + breakpoints + IntelliSense work through one of the two paths with ≤ 300 lines of generator code. Pick that path for M5.
 
@@ -149,14 +149,14 @@ For a forge-built project, generate `.vs/launch.vs.json` and `.vs/tasks.vs.json`
 
 ## 10. Crash-consistent persistence and cancellation
 
-**Why it is hard.** Build state must never claim an output is valid when it is not: after Ctrl+C, a power loss, a crashed tool, or forge being killed. On Windows, child processes and grandchildren (e.g. `mspdbsrv`) outlive their parents unless they are placed in Job Objects. Partially written outputs look like valid files.
+**Why it is hard.** Build state must never claim an output is valid when it is not: after Ctrl+C, a power loss, a crashed tool, or CMake+ being killed. On Windows, child processes and grandchildren (e.g. `mspdbsrv`) outlive their parents unless they are placed in Job Objects. Partially written outputs look like valid files.
 
 **What failure looks like.** After an interrupted build, the next build skips a truncated object or a half-written PDB, and the link fails in odd ways or produces a broken binary. Or orphaned `cl.exe` processes keep files locked ("cannot open file for writing") until reboot.
 
 **Spike S11: crash-injection harness** (time box: 15 h).
-Run the oracle's crash-injection operator: `TerminateProcess` on forge at random points (1,000 iterations), and a simulated power loss (a VM snapshot reverted mid-build, 20 iterations), on both executors (Ninja + forge state; the native prototype if any).
+Run the oracle's crash-injection operator: `TerminateProcess` on CMake+ at random points (1,000 iterations), and a simulated power loss (a VM snapshot reverted mid-build, 20 iterations), on both executors (Ninja + CMake+ state; the native prototype if any).
 
-**Pass:** zero stale outputs accepted after recovery, and zero orphaned processes after a forge kill. Log recovery truncates corrupt tails in 100% of the bit-flip/truncation fuzz cases.
+**Pass:** zero stale outputs accepted after recovery, and zero orphaned processes after a CMake+ kill. Log recovery truncates corrupt tails in 100% of the bit-flip/truncation fuzz cases.
 
 ---
 

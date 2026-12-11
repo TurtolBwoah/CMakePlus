@@ -92,11 +92,11 @@ Rules:
 
 ```
 error[E2001]: dependency cycle between targets
-  --> forge.toml:14:16
+  --> cmakeplus.toml:14:16
    |
 14 | dependencies = ["render"]
    |                 ^^^^^^^^ `core` depends on `render` (public)
-  --> render/forge.toml:9:16
+  --> render/cmakeplus.toml:9:16
    |
  9 | dependencies = ["core"]
    |                 ^^^^^^ `render` depends on `core` (public)
@@ -190,7 +190,7 @@ Comparison: Ninja has static pools only ([manual](https://ninja-build.org/manual
 
 ## 5.9 Cancellation and process trees (Windows)
 
-- **Every spawned process is assigned to one build-wide Job Object** before it runs (created suspended, then assigned, then resumed). The job has `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so if forge itself crashes or is killed, the OS kills every child, grandchild (`mspdbsrv.exe` if any, `vctip.exe`, compiler sub-processes) and custom-command tree.
+- **Every spawned process is assigned to one build-wide Job Object** before it runs (created suspended, then assigned, then resumed). The job has `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so if CMake+ itself crashes or is killed, the OS kills every child, grandchild (`mspdbsrv.exe` if any, `vctip.exe`, compiler sub-processes) and custom-command tree.
 - Nested jobs (Windows 8+) let each action also get its **own child job**, used for per-action kill, peak-memory accounting (`JobObjectExtendedLimitInformation`) and CPU-time accounting.
 - **Ctrl+C:** first press → graceful. Stop admissions, send `CTRL_BREAK_EVENT` to process groups that were created with `CREATE_NEW_PROCESS_GROUP`, and wait up to 2 s. Second press, or timeout → `TerminateJobObject` on every action job. Partial outputs are deleted (§5.11). The build log stays consistent because no record was appended for the killed actions.
 - **`mspdbsrv.exe`:** only used with shared-PDB `/Zi`, which is off by default. If it is used, it is spawned by `cl` and may outlive the action. It is inside the build-wide job, so it dies with the build. This is intended: a lingering `mspdbsrv` holding PDB locks is a known source of "file in use" failures.
@@ -201,10 +201,10 @@ Comparison: Ninja has static pools only ([manual](https://ninja-build.org/manual
 **Sources of nested parallelism:** vcpkg (each port build runs CMake + Ninja with up to `VCPKG_MAX_CONCURRENCY` jobs, default logical cores + 1 ([docs](https://learn.microsoft.com/vcpkg/users/config-environment))). Custom commands that invoke sub-builds. `cl /MP`. lld-link `/threads`.
 
 **Policy (decided):**
-1. **The vcpkg install is a separate phase that does not overlap with compilation.** forge runs `vcpkg install` with `VCPKG_MAX_CONCURRENCY = jobs` and nothing else concurrently. This is simple and guarantees no oversubscription. Cost: no overlap between dependency builds and project compiles. That cost only appears when dependencies change, and with binary caching it is restores, not builds. Overlapping (compiling targets that do not depend on pending ports) is a post-1.0 optimization.
-2. **forge acts as a jobserver server** for custom commands and sub-builds. It creates `jobs − 1` tokens. On Windows the GNU make protocol uses a named semaphore (`--jobserver-auth=<name>` in `MAKEFLAGS`); on POSIX a FIFO (make ≥ 4.4) or a pipe. The jobserver environment is passed to `Custom` actions that declare `jobserver = true`. Such an action holds 1 CPU slot plus whatever tokens it acquires. Ninja has gained jobserver *client* support in recent versions [needs verification], which means a nested Ninja would then cooperate.
-3. **forge as a jobserver client:** if `MAKEFLAGS` carries jobserver auth when forge starts (forge invoked from make, or from another forge), forge acquires a token before each action beyond its implicit first slot.
-4. `/MP` is never emitted by forge. Parallelism is across actions only, which keeps per-TU caching and accounting.
+1. **The vcpkg install is a separate phase that does not overlap with compilation.** CMake+ runs `vcpkg install` with `VCPKG_MAX_CONCURRENCY = jobs` and nothing else concurrently. This is simple and guarantees no oversubscription. Cost: no overlap between dependency builds and project compiles. That cost only appears when dependencies change, and with binary caching it is restores, not builds. Overlapping (compiling targets that do not depend on pending ports) is a post-1.0 optimization.
+2. **CMake+ acts as a jobserver server** for custom commands and sub-builds. It creates `jobs − 1` tokens. On Windows the GNU make protocol uses a named semaphore (`--jobserver-auth=<name>` in `MAKEFLAGS`); on POSIX a FIFO (make ≥ 4.4) or a pipe. The jobserver environment is passed to `Custom` actions that declare `jobserver = true`. Such an action holds 1 CPU slot plus whatever tokens it acquires. Ninja has gained jobserver *client* support in recent versions [needs verification], which means a nested Ninja would then cooperate.
+3. **CMake+ as a jobserver client:** if `MAKEFLAGS` carries jobserver auth when CMake+ starts (CMake+ invoked from make, or from another CMake+), CMake+ acquires a token before each action beyond its implicit first slot.
+4. `/MP` is never emitted by CMake+. Parallelism is across actions only, which keeps per-TU caching and accounting.
 5. Total threads per link (lld-link `/threads:N`) count against CPU slots as `N` when declared in the toolchain policy.
 
 ## 5.11 Restat pruning, atomic outputs, persistence and recovery
@@ -219,17 +219,17 @@ After an action succeeds:
 ### Atomic outputs
 
 - Tools write directly to their final paths (we cannot redirect `cl`). Atomicity therefore comes from the **record, not the file:** an output is valid only if a log record for the producing action exists *and* its signature matches the file on disk.
-- Before running an action, forge **deletes** its declared outputs, or moves them to `out/.trash` when restat needs the old hash; the hash is kept in the record anyway. A crash mid-action therefore leaves either no file or a file whose signature matches no record. Both are dirty.
-- Files forge writes itself (cache restores, generated `build.ninja`, `graph.bin`, `compile_commands.json`, copies) use temp-in-same-directory + `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+- Before running an action, CMake+ **deletes** its declared outputs, or moves them to `out/.trash` when restat needs the old hash; the hash is kept in the record anyway. A crash mid-action therefore leaves either no file or a file whose signature matches no record. Both are dirty.
+- Files CMake+ writes itself (cache restores, generated `build.ninja`, `graph.bin`, `compile_commands.json`, copies) use temp-in-same-directory + `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
 
 ### Build log format (crash-consistent)
 
-- **Append-only file** `.forge/state/log`. Each record is framed as `[u32 length][u32 crc32c][payload]`, and the payload is a versioned binary `ActionRecord`.
+- **Append-only file** `.cmakeplus/state/log`. Each record is framed as `[u32 length][u32 crc32c][payload]`, and the payload is a versioned binary `ActionRecord`.
 - **Write order per action:** (1) the process exits; (2) stat and hash the outputs; (3) append the record (buffered); (4) flush the buffer every 100 records or every 500 ms. No `fsync` per record. `FlushFileBuffers` runs once at build end and before compaction.
 - **Recovery on open:** replay records until the first frame with a bad length or CRC. **Truncate there.** A lost tail only means some actions rebuild, never that a stale output is accepted, because a record is the *only* thing that makes an output valid.
-- **Clean-shutdown marker:** `.forge/state/clean` is written at the end of the build and deleted at the start. If it is absent at open, the previous build crashed. Every record written in the last session is then **verified**: output signatures are re-statted, and outputs up to 64 MiB are content-hashed. This covers the "NTFS metadata committed, data not yet flushed" power-loss case [Estimated cost: < 1 s for the reference project].
+- **Clean-shutdown marker:** `.cmakeplus/state/clean` is written at the end of the build and deleted at the start. If it is absent at open, the previous build crashed. Every record written in the last session is then **verified**: output signatures are re-statted, and outputs up to 64 MiB are content-hashed. This covers the "NTFS metadata committed, data not yet flushed" power-loss case [Estimated cost: < 1 s for the reference project].
 - **Compaction:** when the log exceeds 2× the live record size, write a fresh log containing only the latest record per action, via temp + rename.
-- **Format versioning:** a header contains the magic, the format version, the forge version and the hash algorithm id. A mismatch means a full rebuild of state (outputs are re-validated by hashing, not rebuilt blindly).
+- **Format versioning:** a header contains the magic, the format version, the CMake+ version and the hash algorithm id. A mismatch means a full rebuild of state (outputs are re-validated by hashing, not rebuilt blindly).
 
 ### Interrupted builds
 
@@ -261,9 +261,9 @@ On the next run, no special path is needed. Actions without valid records are di
 | Restat / early cutoff | Content-hash based | `restat = 1` on generators + write-if-changed wrapper; `restat = 1` on links with an import-lib preserve-mtime-if-same wrapper | Kept for declared cases |
 | Pools | CPU + memory + named | Named pools only (`link` pool) | Memory-awareness lost |
 | Critical path | History-based | Ninja's own (version-dependent) | Approximately kept |
-| Cache | In-process | `forge cache-exec` launcher wrapper per action | Kept, at about +1 process per action |
-| Cancellation | Job Objects | Ninja on Windows uses its own process handling. forge runs `ninja.exe` inside a Job Object with `KILL_ON_JOB_CLOSE` | Kept (coarse) |
+| Cache | In-process | `cmakeplus cache-exec` launcher wrapper per action | Kept, at about +1 process per action |
+| Cancellation | Job Objects | Ninja on Windows uses its own process handling. CMake+ runs `ninja.exe` inside a Job Object with `KILL_ON_JOB_CLOSE` | Kept (coarse) |
 | Crash consistency | Our log | `.ninja_log`, `.ninja_deps` | Ninja's model (well tested) |
-| Undeclared input check | In-process after each compile | The `forge cache-exec` wrapper performs the classification on the dependency JSON | Kept, wrapper cost |
+| Undeclared input check | In-process after each compile | The `cmakeplus cache-exec` wrapper performs the classification on the dependency JSON | Kept, wrapper cost |
 
 **Gate G1 (Doc 12) considers replacing Ninja only if** the lost guarantees above (mtime-only header checks, no memory-aware scheduling) or the wrapper cost (scenario B) show up as measured problems on real projects.

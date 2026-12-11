@@ -3,21 +3,22 @@
 ## 13.1 Principles
 
 - Benchmarks exist to **test the hypotheses in Doc 1 §1.2–1.3**, not to produce marketing numbers. Every goal (§13.6) names the hypothesis it tests.
-- Compare like with like: **identical compiler build, flags, dependency versions, hardware and configuration.** Any flag forge adds by default (`/Z7`, `/Brepro`, `/Gy`) is also set in the baselines. Otherwise the benchmark measures defaults, not tools. There is a separate "default vs default" table, clearly labeled, because defaults matter to users too.
+- Compare like with like: **identical compiler build, flags, dependency versions, hardware and configuration.** Any flag CMake+ adds by default (`/Z7`, `/Brepro`, `/Gy`) is also set in the baselines. Otherwise the benchmark measures defaults, not tools. There is a separate "default vs default" table, clearly labeled, because defaults matter to users too.
 - Correctness is measured in the same run: binary hashes under deterministic flags, plus the project's test suite.
 
 ## 13.2 Baselines
 
 | ID | Toolchain | Notes |
 |---|---|---|
-| B-CN | CMake (latest) + Ninja (same version forge vendors), Ninja Multi-Config | Flags matched to forge (CMP0141 `Embedded` for `/Z7`) |
+| B-CD | **Default CMake:** the VS generator (and separately Ninja) with CMake's default flags (`/Zi` shared PDB), no cache, no PCH, no unity, link.exe defaults | What most projects use; the baseline for the "a lot faster than CMake" goals (Doc 18 §18.5) |
+| B-CN | CMake (latest) + Ninja (same version CMake+ vendors), Ninja Multi-Config | Flags matched to CMake+ (CMP0141 `Embedded` for `/Z7`) |
 | B-CNS | B-CN + sccache as `CMAKE_CXX_COMPILER_LAUNCHER` | For cache scenarios |
 | B-CNC | B-CN + ccache (MSVC support) | For cache scenarios |
 | B-MSB | MSBuild via the CMake VS generator (`-G "Visual Studio 17 2022"`) **and**, where the project has one, its native `.sln` | `/m` + `/MP` as the project ships them; also a matched-flags run |
-| F-N | forge with NinjaExecutor | |
-| F-NC | forge + its own cache (from M5) | |
-| F-S | forge + sccache backend (M3) | |
-| F-X | forge NativeExecutor (only if gate G1 passes) | |
+| F-N | CMake+ with NinjaExecutor | |
+| F-NC | CMake+ + its own cache (from M5) | |
+| F-S | CMake+ + sccache backend (M3) | |
+| F-X | CMake+ NativeExecutor (only if gate G1 passes) | |
 
 ## 13.3 Scenarios
 
@@ -41,15 +42,15 @@
 
 | Metric | How measured |
 |---|---|
-| Wall-clock time | `QueryPerformanceCounter` around the full command, including forge's own resolve phase. Ninja-only timing is reported separately. |
-| Configure time | Time to a ready-to-build state (CMake: configure + generate; forge: resolve + plan) |
+| Wall-clock time | `QueryPerformanceCounter` around the full command, including CMake+'s own resolve phase. Ninja-only timing is reported separately. |
+| Configure time | Time to a ready-to-build state (CMake: configure + generate; CMake+: resolve + plan) |
 | CPU utilization | ETW (`wpr` profile with the CPU usage provider) or the job's accumulated CPU time / (wall × cores); the build runs inside a Job Object for accounting |
-| Peak memory | Job Object `PeakJobMemoryUsed` (whole tree), plus forge's own peak working set |
+| Peak memory | Job Object `PeakJobMemoryUsed` (whole tree), plus CMake+'s own peak working set |
 | Disk I/O | Job Object I/O counters (`IO_COUNTERS`): read/write bytes and operations |
 | Compiler and linker invocations | Count of process launches by image name (Job Object / ETW process events) |
 | Cache hit rate | Tool-reported, cross-checked against invocation counts |
 | Output correctness | (1) BLAKE3 of every final binary under deterministic flags, compared across tools and runs; (2) the project's test suite passes; (3) for incremental scenarios, compared with a clean build (oracle method, Doc 6 §6.8) |
-| forge overhead breakdown | Built-in profiler: resolve, plan, pre-pass, Ninja load, stat, spawn and cache time |
+| CMake+ overhead breakdown | Built-in profiler: resolve, plan, pre-pass, Ninja load, stat, spawn and cache time |
 
 ## 13.5 Protocol
 
@@ -73,11 +74,13 @@ Selection criteria: builds on Windows with MSVC; uses vcpkg dependencies (or can
 | Medium (~500+ TUs) | **Cataclysm: DDA** | Windows build documented with vcpkg + MSBuild, so it provides a native MSBuild baseline; heavy templates | Header-heavy, long compiles |
 | Large (~1,000+ TUs) | **The Battle for Wesnoth** | Windows build with vcpkg (Boost, SDL2, …); Boost-heavy | Header-heavy, large dependency set |
 | Large, scale only (3,000+ TUs) | **LLVM** (a subset of targets: `clang`, `lld`) | A pure scale test of graph and no-op overhead; no vcpkg dependencies needed | Source-heavy, very large graph |
-| Synthetic | **Generated project** (forge's own generator): N targets × M TUs × K headers with controllable fan-out | Isolates tool overhead without compiler cost (empty TUs); scales to 50k edges | Synthetic |
+| Synthetic | **Generated project** (CMake+'s own generator): N targets × M TUs × K headers with controllable fan-out | Isolates tool overhead without compiler cost (empty TUs); scales to 50k edges | Synthetic |
 
-**Porting cost:** each project needs a `forge.toml`. Use `forge import cmake` (Doc 10 §10.12), then review it by hand. Porting is also a test of the migration path. Record the hours spent per project.
+**Porting cost:** each project needs a `cmakeplus.toml`. Use `cmakeplus import cmake` (Doc 10 §10.12), then review it by hand. Porting is also a test of the migration path. Record the hours spent per project.
 
 ## 13.7 Initial performance goals (targets to validate, not promises)
+
+The goals against default CMake (B-CD) are in Doc 18 §18.5. The table below covers parity and overhead against the tuned baselines.
 
 | Goal | Target | Tied to | Tag |
 |---|---|---|---|
@@ -88,7 +91,7 @@ Selection criteria: builds on Windows with MSVC; uses vcpkg dependencies (or can
 | G-cfg-re | Re-configure after adding a source (10c) ≤ 0.5 s on the medium tier | Doc 1 I | [Hypothesis] |
 | G-allhit | All-hit clean build (9b) ≤ 1.0× B-CNS with F-S; ≤ 0.7× B-CNS with F-NC (link caching) | Doc 1 B | [Hypothesis] |
 | G-msb-noop | No-op ≤ 0.3× B-MSB | Doc 1 C vs MSBuild | [Hypothesis] |
-| G-mem | forge's own peak memory ≤ 150 MB for the large tier | Graph SoA design | [Estimated: ~200 B/action, ~100 B/artifact, plus interned strings] |
+| G-mem | CMake+'s own peak memory ≤ 150 MB for the large tier | Graph SoA design | [Estimated: ~200 B/action, ~100 B/artifact, plus interned strings] |
 | G-correct | Zero output differences against clean builds in every incremental scenario; all test suites pass | Ground Rule 5 | Gate (not a performance goal) |
 
 A goal that is missed is reported with its profiler breakdown and either fixed or explained. A missed goal is a finding, not something to tune away.

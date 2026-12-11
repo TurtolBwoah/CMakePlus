@@ -4,10 +4,10 @@
 
 | Proposed | Problem | Change |
 |---|---|---|
-| `.cpm` extension | Collides with CPM.cmake (Doc 2, assumption 8) | A fixed file name, `forge.toml` (placeholder) |
+| `.cpm` extension | Collides with CPM.cmake (Doc 2, assumption 8) | A fixed file name, `cmakeplus.toml` |
 | No format version | No migration path | Required `format = 1` |
 | `language = "CXX"` | CMake vocabulary; redundant | `languages = ["c++"]`, default inferred from sources |
-| `[build] default = "release"` | Mixes the CLI default with project data | `[configs]` table; default config = first declared, overridable by `forge.user.toml` |
+| `[build] default = "release"` | Mixes the CLI default with project data | `[configs]` table; default config = first declared, overridable by `cmakeplus.user.toml` |
 | `[compiler] preferred = "auto"` | Not enough to express constraints or cross builds | `[toolchain]` with family preference, version constraints and toolchain files |
 | `dependencies = ["glfw", "glm"]` mixing targets and packages | Ambiguous: a local target or a vcpkg port? | `deps` (local targets) vs `[dependencies]` (packages), with `pkg:` qualification on collision |
 | No usage requirements | Every consumer re-specifies includes | `public` / `private` / `interface` sub-tables |
@@ -16,7 +16,7 @@
 
 ## 10.2 Comparison with existing formats
 
-| Aspect | Cargo.toml | Meson | build2 manifest/buildfile | xmake.lua | Bazel BUILD | **forge.toml** |
+| Aspect | Cargo.toml | Meson | build2 manifest/buildfile | xmake.lua | Bazel BUILD | **CMake+.toml** |
 |---|---|---|---|---|---|---|
 | Base syntax | TOML | Custom DSL | Custom | Lua | Starlark | TOML |
 | Turing-complete | No (`build.rs` is the escape hatch) | No (no user functions, no recursion) | Partly | **Yes** | Restricted (no recursion, but functions and macros) | **No** |
@@ -30,7 +30,7 @@
 
 ## 10.3 Schema
 
-Notation: `?` = optional; `[]` = array; `{}` = table; `|` = alternatives. Unknown keys are errors (E0101). The full machine-readable schema ships as JSON Schema (`schemas/forge-1.schema.json`) for editor completion with Taplo / Even Better TOML.
+Notation: `?` = optional; `[]` = array; `{}` = table; `|` = alternatives. Unknown keys are errors (E0101). The full machine-readable schema ships as JSON Schema (`schemas/cmakeplus-1.schema.json`) for editor completion with Taplo / Even Better TOML.
 
 ```
 # ---------- root ----------
@@ -43,7 +43,7 @@ format            : integer = 1                      # REQUIRED, first key by co
   c_std           : "c11" | "c17" | "c23" ?
 
 [workspace] ?                                        # root manifest only
-  members         : [path-glob]                      # directories containing forge.toml
+  members         : [path-glob]                      # directories containing cmakeplus.toml
   default_members : [path] ?
 
 [configs.<name>] *                                   # default: debug, release
@@ -131,8 +131,8 @@ key    := "os" | "arch" | "config" | "toolchain" | "compiler_version"? | "env" |
 ## 10.4 Precedence and merge rules
 
 **Precedence** (highest first):
-1. CLI overrides: `forge build --set target.game.defines+=FOO`, `--config`
-2. `forge.user.toml` (gitignored; local toolchain paths, `env_passthrough`, cache settings)
+1. CLI overrides: `cmakeplus build --set target.game.defines+=FOO`, `--config`
+2. `cmakeplus.user.toml` (gitignored; local toolchain paths, `env_passthrough`, cache settings)
 3. Matching `[[target.X.when]]` blocks, in file order
 4. `[target.X]` keys
 5. `[configs.<active>]` (with `inherits` chains resolved, child over parent)
@@ -162,20 +162,20 @@ All diagnostics carry a code, a source location with a snippet, and help text wh
 
 | Code | Condition | Example |
 |---|---|---|
-| E0001 | Missing or unsupported `format` | `error[E0001]: forge.toml: unsupported format = 3 (this forge supports 1..=2)` `help: upgrade forge, or set format = 1` |
-| E0002 | Key requires a newer format | `error[E0002]: 'modules' requires format >= 2 --> forge.toml:22:1` |
-| E0101 | Unknown key | `error[E0101]: unknown key 'include' in [target.game] --> forge.toml:12:1` `help: did you mean 'includes'?` |
+| E0001 | Missing or unsupported `format` | `error[E0001]: cmakeplus.toml: unsupported format = 3 (this cmakeplus supports 1..=2)` `help: upgrade cmakeplus, or set format = 1` |
+| E0002 | Key requires a newer format | `error[E0002]: 'modules' requires format >= 2 --> cmakeplus.toml:22:1` |
+| E0101 | Unknown key | `error[E0101]: unknown key 'include' in [target.game] --> cmakeplus.toml:12:1` `help: did you mean 'includes'?` |
 | E0102 | Wrong type | `error[E0102]: [target.game].sources must be an array of strings, found string` `help: sources = ["src/**/*.cpp"]` |
 | E0103 | Invalid enum value | `error[E0103]: [configs.debug].runtime = "debug"; expected one of: dynamic, dynamic-debug, static, static-debug` |
-| E0201 | Unknown local target in `deps` | `error[E0201]: target 'game' depends on unknown target 'renderr'` `help: did you mean 'render' (render/forge.toml)?` |
-| E0202 | Name is both a local target and a package | `error[E0202]: 'glm' is both a target (forge.toml:30) and a package` `help: write 'pkg:glm' or rename the target` |
+| E0201 | Unknown local target in `deps` | `error[E0201]: target 'game' depends on unknown target 'renderr'` `help: did you mean 'render' (render/cmakeplus.toml)?` |
+| E0202 | Name is both a local target and a package | `error[E0202]: 'glm' is both a target (cmakeplus.toml:30) and a package` `help: write 'pkg:glm' or rename the target` |
 | E0203 | Executable used as a link dependency | `error[E0203]: 'game' depends on executable 'tool'; only libraries can be linked` `help: use it in a [[generate]] step as tool = "tool"` |
 | W0301 | A glob matched nothing | `warning[W0301]: sources glob 'src/**/*.cc' in [target.core] matched no files` |
 | E0310 | Glob reaches into the build dir or a generated dir | `error[E0310]: glob 'out/**/*.cpp' matches build outputs; declare generated files in [[generate]] instead` |
-| E0401 | `cfg` parse error | `error[E0401]: invalid cfg expression: 'al(os = "windows")' --> forge.toml:40:7` `help: expected all(...), any(...), not(...), or a key` |
+| E0401 | `cfg` parse error | `error[E0401]: invalid cfg expression: 'al(os = "windows")' --> cmakeplus.toml:40:7` `help: expected all(...), any(...), not(...), or a key` |
 | E0402 | Unknown `cfg` key | `error[E0402]: unknown cfg key 'platform'; known keys: os, arch, config, toolchain, ...` |
-| E0420 | Conflicting scalar from two `when` blocks | `error[E0420]: [target.game] 'subsystem' set to "windows" (forge.toml:51) and "console" (forge.toml:57) for config=release, os=windows` `help: make the cfg expressions mutually exclusive` |
-| E0501 | Duplicate target name in a workspace | `error[E0501]: target 'core' defined in core/forge.toml:3 and libs/core/forge.toml:3` |
+| E0420 | Conflicting scalar from two `when` blocks | `error[E0420]: [target.game] 'subsystem' set to "windows" (cmakeplus.toml:51) and "console" (cmakeplus.toml:57) for config=release, os=windows` `help: make the cfg expressions mutually exclusive` |
+| E0501 | Duplicate target name in a workspace | `error[E0501]: target 'core' defined in core/cmakeplus.toml:3 and libs/core/cmakeplus.toml:3` |
 | E0601 | A `[[generate]]` output outside the target's gen dir, or an undeclared placeholder | `error[E0601]: generate step 'version' writes '../include/version.h'; outputs must be relative to the generated directory` |
 | E0602 | `[[generate]]` tool not declared | `error[E0602]: tool 'python' is not a host_tool target and not in [tools]` |
 | E0701 | Contradictory ABI settings | `error[E0701]: config 'debug' sets runtime = "dynamic-debug" but vcpkg.release_in_debug = true requires "dynamic"` |
@@ -213,7 +213,7 @@ family = "msvc"
 target_arch = "arm64"
 host_arch = "x64"
 msvc = ">=19.40"
-vcpkg_triplet_base = "arm64-windows"   # forge derives the overlay triplet from it
+vcpkg_triplet_base = "arm64-windows"   # cmakeplus derives the overlay triplet from it
 run_tests = false                      # cannot execute targets on host
 ```
 
@@ -406,12 +406,12 @@ sources = ["app/win/voxel.rc"]           # resource compile, MSVC rc.exe
 
 ## 10.11 Format versioning
 
-- `format = N` is required. forge N.x reads formats 1..N. `forge migrate` rewrites an older format to the newest, with a diff preview.
+- `format = N` is required. CMake+ N.x reads formats 1..N. `cmakeplus migrate` rewrites an older format to the newest, with a diff preview.
 - Unknown keys are errors in every format. Forward-compatible extension uses `x-` prefixed keys (ignored with a note). Experimental features go under `[unstable]`, which requires `--unstable` on the CLI.
 - Each format version is a frozen JSON Schema file plus the conformance test corpus in `tests/manifest/format-N/`.
 
 ## 10.12 Migration from `CMakeLists.txt`
 
-- `forge import cmake <build-dir>` reads the **CMake File API codemodel** from an *existing configured* CMake build tree (the user runs CMake once) and emits a draft `forge.toml`: targets, sources (as explicit lists, collapsed to globs where an exact glob reproduces the list), includes, defines, deps, and `find_package` packages mapped to vcpkg ports through the port-hints table.
+- `cmakeplus import cmake <build-dir>` reads the **CMake File API codemodel** from an *existing configured* CMake build tree (the user runs CMake once) and emits a draft `cmakeplus.toml`: targets, sources (as explicit lists, collapsed to globs where an exact glob reproduces the list), includes, defines, deps, and `find_package` packages mapped to vcpkg ports through the port-hints table.
 - What cannot be migrated is listed as TODO comments in the output: custom commands with shell syntax, generator expressions that do not map to configs or platforms, `configure_file`, and `ExternalProject`.
 - This reuses the File API reader from the vcpkg probe (Doc 9 §9.6). The two features share code.

@@ -3,23 +3,23 @@
 ## 11.1 Layout
 
 ```
-forge/
+cmakeplus/
 ├── CMakeLists.txt              # bootstrap build (M0–M2); kept as a fallback after self-hosting
-├── forge.toml                  # self-hosting build (from M3)
+├── cmakeplus.toml                  # self-hosting build (from M3)
 ├── bootstrap/
-│   └── bootstrap.ps1, bootstrap.py   # single-invocation unity compile of forge (no CMake, no Ninja)
+│   └── bootstrap.ps1, bootstrap.py   # single-invocation unity compile of cmakeplus (no CMake, no Ninja)
 ├── src/
 │   ├── diag/                   # L0
-│   │   ├── include/forge/diag/*.hpp   # module interface (the only includable headers)
+│   │   ├── include/cmakeplus/diag/*.hpp   # module interface (the only includable headers)
 │   │   └── *.cpp, detail/*.hpp        # implementation (private)
 │   ├── platform/               # L1
-│   │   ├── include/forge/platform/*.hpp
+│   │   ├── include/cmakeplus/platform/*.hpp
 │   │   ├── win32/*.cpp         # compiled only on Windows
 │   │   └── posix/*.cpp         # compiled only on Linux/macOS
 │   ├── fp/                     # L2  hashing, paths, stat cache
 │   ├── manifest/               # L3
 │   ├── toolchain/              # L3  abstraction + discovery
-│   │   ├── include/forge/toolchain/*.hpp
+│   │   ├── include/cmakeplus/toolchain/*.hpp
 │   │   ├── msvc/  clang/  gcc/ # backends
 │   ├── pkg/                    # L4  provider interface, CPS/probe/pkg-config readers
 │   │   └── vcpkg/              # L7  (depends on sched)
@@ -34,11 +34,11 @@ forge/
 │   └── cli/                    # L9  main.cpp
 ├── third_party/                # vendored, pinned, each with LICENSE + VERSION + update script
 │   ├── tomlplusplus/  blake3/  xxhash/  zstd/  (fmt/)  catch2/
-│   └── ninja/                  # source, built as a separate exe and shipped alongside forge
+│   └── ninja/                  # source, built as a separate exe and shipped alongside cmakeplus
 ├── data/
 │   └── port-hints.toml         # vcpkg port → CMake package/targets (Doc 9 §9.6)
 ├── schemas/
-│   └── forge-1.schema.json
+│   └── cmakeplus-1.schema.json
 ├── tests/
 │   ├── unit/<module>/          # Catch2, one test exe per module
 │   ├── integration/            # end-to-end projects + golden outputs
@@ -48,7 +48,7 @@ forge/
 │   └── manifest/format-1/      # conformance: valid/invalid manifests + expected diagnostics
 ├── bench/
 │   ├── harness/                # scenario runner (Doc 13)
-│   ├── projects/               # pinned submodules / fetch scripts + their forge.toml ports
+│   ├── projects/               # pinned submodules / fetch scripts + their cmakeplus.toml ports
 │   └── results/                # committed JSON results per release (hardware-tagged)
 ├── docs/
 │   ├── assessment/             # this document set
@@ -61,24 +61,24 @@ forge/
 └── .github/workflows/          # CI (Windows first)
 ```
 
-**Why "public headers" live per module:** forge is an application, not a library, so there is no external public API in v1. The module interface headers (`src/<m>/include/forge/<m>/`) are the "public headers" *between modules*, and only they may be included across module boundaries. `detail/` headers are private. A stable library API (for IDE plugins) is a post-1.0 question.
+**Why "public headers" live per module:** CMake+ is an application, not a library, so there is no external public API in v1. The module interface headers (`src/<m>/include/cmakeplus/<m>/`) are the "public headers" *between modules*, and only they may be included across module boundaries. `detail/` headers are private. A stable library API (for IDE plugins) is a post-1.0 question.
 
-## 11.2 Build of forge itself and bootstrapping
+## 11.2 Build of CMake+ itself and bootstrapping
 
-| Stage | How forge is built | Milestone |
+| Stage | How CMake+ is built | Milestone |
 |---|---|---|
 | B0 | CMake + Ninja (`CMakeLists.txt`) with vcpkg-free vendored deps | M0–M2 |
-| B1 | `bootstrap.ps1`: one `cl.exe` invocation per module over unity `.cpp` files, producing `forge.exe` without CMake or Ninja (as Ninja's own `configure.py --bootstrap` does). Needs only a VS developer prompt. | From M1, maintained |
-| B2 | **Self-hosting:** the B1 or B0 binary builds forge from `forge.toml`. CI builds both ways and requires the resulting test suites to pass. Under deterministic flags, the outputs of a forge-built forge (stage 2) and a stage-2-built forge (stage 3) must be bitwise identical. | **M3 (v0.2) milestone** |
+| B1 | `bootstrap.ps1`: one `cl.exe` invocation per module over unity `.cpp` files, producing `cmakeplus.exe` without CMake or Ninja (as Ninja's own `configure.py --bootstrap` does). Needs only a VS developer prompt. | From M1, maintained |
+| B2 | **Self-hosting:** the B1 or B0 binary builds CMake+ from `cmakeplus.toml`. CI builds both ways and requires the resulting test suites to pass. Under deterministic flags, the outputs of a CMake+-built CMake+ (stage 2) and a stage-2-built CMake+ (stage 3) must be bitwise identical. | **M3 (v0.2) milestone** |
 
-Third-party dependencies are **vendored, not pulled through vcpkg**, so forge can bootstrap on a machine with nothing but MSVC. vcpkg is used only by forge *as a tool*, never to build forge.
+Third-party dependencies are **vendored, not pulled through vcpkg**, so CMake+ can bootstrap on a machine with nothing but MSVC. vcpkg is used only by CMake+ *as a tool*, never to build CMake+.
 
 ## 11.3 Module dependency rules and enforcement
 
 The rules are the layer table in Doc 3 §3.3. They are enforced in two independent ways:
 
-1. **Build-level enforcement.** Each module is its own static library target. Its include path contains only its own `include/` and those of its allowed dependencies, so an illegal `#include <forge/exec/...>` from `graph` fails to compile. This works identically in CMake (B0) and `forge.toml` (B2): `public_deps` match the allowed edges.
-2. **CI check `tools/check_layering.py`.** It parses every `#include <forge/<m>/...>`, compares it against `tools/layers.toml` (the single source of truth), and fails with the offending file and line. It also rejects:
+1. **Build-level enforcement.** Each module is its own static library target. Its include path contains only its own `include/` and those of its allowed dependencies, so an illegal `#include <cmakeplus/exec/...>` from `graph` fails to compile. This works identically in CMake (B0) and `cmakeplus.toml` (B2): `public_deps` match the allowed edges.
+2. **CI check `tools/check_layering.py`.** It parses every `#include <cmakeplus/<m>/...>`, compares it against `tools/layers.toml` (the single source of truth), and fails with the offending file and line. It also rejects:
    - any include of another module's `detail/` header,
    - any `win32/` or `posix/` header outside `platform` (and outside the toolchain backend that legitimately needs Windows APIs: `toolchain/msvc` may include `<windows.h>` through `platform` wrappers only),
    - global mutable state: a clang-tidy check plus a grep for namespace-scope non-const variables outside an allowlist (`diag` logger sink, `platform` console).
@@ -113,7 +113,7 @@ Targets: **MSVC 19.40+ (VS 2022 17.10+), GCC 14+, Clang 19+ (libc++ 19+ or libst
 | `std::flat_map` / `flat_set` | Recent MSVC STL only [verify] | GCC 15 | libc++ 20 | **Do not use.** Use a sorted vector + small helpers. |
 | `std::generator` | Yes [verify version] | GCC 14 | **No** in libc++ 19 | **Do not use** |
 | `std::mdspan` | Yes | No (GCC 14) | libc++ 17+ | Not needed |
-| `import std;` / named modules in forge's own code | Works with MSVC; experimental elsewhere | Experimental | Experimental | **Do not use for forge itself** until our own modules support ships. clangd/IntelliSense friction, and bootstrap simplicity. |
+| `import std;` / named modules in CMake+'s own code | Works with MSVC; experimental elsewhere | Experimental | Experimental | **Do not use for CMake+ itself** until our own modules support ships. clangd/IntelliSense friction, and bootstrap simplicity. |
 | `std::stacktrace` | Yes | Requires `-lstdc++exp` | No | Optional, behind a wrapper, for crash reports |
 | `std::jthread` / `stop_token` | Yes | Yes | Yes (libc++ 18+) | **Use** for cancellation |
 | `std::move_only_function` | Yes | Yes | No in libc++ 19 [verify] | Use a local implementation or `std::function` |
@@ -123,7 +123,7 @@ Targets: **MSVC 19.40+ (VS 2022 17.10+), GCC 14+, Clang 19+ (libc++ 19+ or libst
 ### Error handling (decided)
 
 - **`std::expected<T, diag::Error>` for every failure that can be expected:** bad manifest, missing file, failed process, cache miss/corruption, vcpkg failure. These form the vast majority, and they flow into diagnostics.
-- **Exceptions only for programming errors and resource exhaustion:** `std::bad_alloc`, contract violations in debug builds (via an `FORGE_ASSERT` that throws `InternalError` in tests and calls `std::abort` with a crash report in release). One top-level `catch` in `main` turns them into a crash report (`%LOCALAPPDATA%\forge\crash\*.txt` with version, command line and stack trace if available).
+- **Exceptions only for programming errors and resource exhaustion:** `std::bad_alloc`, contract violations in debug builds (via an `CMAKEPLUS_ASSERT` that throws `InternalError` in tests and calls `std::abort` with a crash report in release). One top-level `catch` in `main` turns them into a crash report (`%LOCALAPPDATA%\cmakeplus\crash\*.txt` with version, command line and stack trace if available).
 - Rationale: build-tool failures are data, not exceptional control flow. The expected path must be cheap on Windows, where table-based unwinding costs are significant on throw. Third-party code that throws (toml++ in its default mode) is wrapped at the boundary. toml++ is built with `TOML_EXCEPTIONS=0`, which returns `parse_result`.
 - `[[nodiscard]]` on every `Result`-returning function; `-Werror=unused-result` equivalent (`/we4834` on MSVC).
 
@@ -174,5 +174,5 @@ Doc 6 §6.8. It is a merge gate from M2 on.
 ### Logging and documentation
 
 - `diag` levels: error, warning, note, info (default prints only progress), verbose (`-v`: commands), debug (`--log=debug:graph,state`), trace (`--log=trace:*`, JSON lines to a file).
-- Every rebuild decision is loggable with its reason (`forge build --explain`, the same engine as `forge explain`).
+- Every rebuild decision is loggable with its reason (`cmakeplus build --explain`, the same engine as `cmakeplus explain`).
 - ADRs (`docs/design/adr-*.md`) for every decision tagged D# in Doc 1 and every rejected alternative. The user documentation's manifest reference is generated from the JSON Schema plus the conformance examples.

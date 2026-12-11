@@ -26,7 +26,7 @@ Lookup is **two-level**, as in ccache's direct mode. Before a compile has run on
 
 | Key component | Level | Included as | Why |
 |---|---|---|---|
-| Key-schema version + forge rule-mapping version | K1 | constant prefix | A mapping bug fix must invalidate old entries |
+| Key-schema version + CMake+ rule-mapping version | K1 | constant prefix | A mapping bug fix must invalidate old entries |
 | Action kind | K1 | enum | |
 | Compiler identity | K1 | `binaryHash` of driver + backend DLLs + version + target | Codegen depends on the exact compiler build. The binary *path* is excluded, which allows sharing across install locations. |
 | Final argv | K1 | portable form (paths mapped, §7.6) | Every flag |
@@ -44,7 +44,7 @@ Lookup is **two-level**, as in ccache's direct mode. Before a compile has run on
 
 ## 7.3 Storage layout
 
-Root: `%LOCALAPPDATA%\forge\cache\v1\` (configurable; per-user; no admin rights needed).
+Root: `%LOCALAPPDATA%\cmakeplus\cache\v1\` (configurable; per-user; no admin rights needed).
 
 ```
 v1/
@@ -86,7 +86,7 @@ v1/
 
 ## 7.6 Portability: path-relative keys
 
-- A `PathMapper` (Doc 4 §4.A.5) rewrites absolute paths in argv, response files, the environment and dependency lists into **named roots**: `$SRC` (workspace root), `$OUT` (build root), `$VCPKG` (vcpkg installed tree), `$MSVC` (`VCToolsInstallDir`), `$SDK` (`WindowsSdkDir`), and user-declared roots. Paths outside every named root stay absolute and make the key machine-specific (reported by `forge explain --cache`).
+- A `PathMapper` (Doc 4 §4.A.5) rewrites absolute paths in argv, response files, the environment and dependency lists into **named roots**: `$SRC` (workspace root), `$OUT` (build root), `$VCPKG` (vcpkg installed tree), `$MSVC` (`VCToolsInstallDir`), `$SDK` (`WindowsSdkDir`), and user-declared roots. Paths outside every named root stay absolute and make the key machine-specific (reported by `cmakeplus explain --cache`).
 - **The key is portable only if the outputs are too.** Objects embed paths in debug info and `__FILE__`. Two modes, therefore:
 
 | Mode | Key contains | Compiler flags | Cross-checkout sharing | Debugging experience |
@@ -101,11 +101,11 @@ v1/
 
 - The compiler identity in K1 means objects from different toolsets never mix.
 - ABI-affecting flags (`/MD[d]`, `_ITERATOR_DEBUG_LEVEL`, `/GL`, `/std`, `/EH`, `/GR`, `/Zc:*`, calling convention, `/arch`) are in argv and therefore in the key. Cache correctness does not depend on classifying them.
-- **Link-time consistency** is enforced separately by `model` (Doc 4 §4.B.2). All objects and libraries in a link must agree on runtime library, IDL and `/GL`. Dependencies are checked through their recorded `CompatInfo` (Doc 9 §9.8) *before* the link runs, which turns LNK2038 into a precise forge diagnostic.
+- **Link-time consistency** is enforced separately by `model` (Doc 4 §4.B.2). All objects and libraries in a link must agree on runtime library, IDL and `/GL`. Dependencies are checked through their recorded `CompatInfo` (Doc 9 §9.8) *before* the link runs, which turns LNK2038 into a precise CMake+ diagnostic.
 
 ## 7.8 Debug/Release shareability matrix (MSVC)
 
-"Share" means "the same cached artifact may satisfy both configurations' actions". The key decides this automatically: if the effective inputs are identical, the key is identical. The matrix documents which cases *can* coincide, and which forge must refuse even when a user asks.
+"Share" means "the same cached artifact may satisfy both configurations' actions". The key decides this automatically: if the effective inputs are identical, the key is identical. The matrix documents which cases *can* coincide, and which CMake+ must refuse even when a user asks.
 
 | Artifact | Debug (`/Od /MDd /Z7 _DEBUG IDL=2`) ↔ Release (`/O2 /MD NDEBUG IDL=0`) | Conditions / reason |
 |---|---|---|
@@ -118,8 +118,8 @@ v1/
 | PCH | **Never** across configs | Flags must match exactly. PCHs are also path-bound. |
 | BMIs (modules) | **Never** across configs | Flag-specific and compiler-build-specific |
 | `/GL` (LTCG) objects | **Never** into non-LTCG links | They contain intermediate code that only `/LTCG` with the same toolset can consume |
-| Static libs and DLLs of *dependencies* (vcpkg), Release → Debug project | **Explicit opt-in only** (`deps.release_in_debug = true`) | **Every** condition must hold: (1) the project's Debug config uses `/MD`, not `/MDd`; (2) `_ITERATOR_DEBUG_LEVEL=0` project-wide; (3) no `_DEBUG` in the project's defines (use a custom `MYPROJ_DEBUG` instead); (4) dependencies built with the matching triplet (`VCPKG_BUILD_TYPE=release`, `/MD`); (5) no dependency header changes layout under the project's own debug macros (unverifiable by forge, so it is a documented user responsibility, with a warning listing the C++ dependencies that expose STL types in their API). forge checks 1–4 and refuses the build if any fails. The resulting "Debug" config is really "Release-runtime with `/Od`", and forge names it in its output (`debug (release-runtime)`). |
-| Static libs and DLLs of dependencies with **C-only ABI** (zlib, libpng, sqlite3, freetype) in Debug projects using `/MDd` | **Opt-in, per package** (`[deps.zlib] release_in_debug = true`) | Safe when no CRT objects (FILE*, malloc'd memory freed across the boundary, `errno`) and no C++ types cross the boundary, and the DLL owns its own CRT state. forge cannot prove this. It requires an explicit per-package flag, and a list of known C-ABI ports suggests the flag. Static libs with `/MD` objects linked into `/MDd` images are **refused**: the `RuntimeLibrary` `FAILIFMISMATCH` makes LNK2038 certain. |
+| Static libs and DLLs of *dependencies* (vcpkg), Release → Debug project | **Explicit opt-in only** (`deps.release_in_debug = true`) | **Every** condition must hold: (1) the project's Debug config uses `/MD`, not `/MDd`; (2) `_ITERATOR_DEBUG_LEVEL=0` project-wide; (3) no `_DEBUG` in the project's defines (use a custom `MYPROJ_DEBUG` instead); (4) dependencies built with the matching triplet (`VCPKG_BUILD_TYPE=release`, `/MD`); (5) no dependency header changes layout under the project's own debug macros (unverifiable by CMake+, so it is a documented user responsibility, with a warning listing the C++ dependencies that expose STL types in their API). CMake+ checks 1–4 and refuses the build if any fails. The resulting "Debug" config is really "Release-runtime with `/Od`", and CMake+ names it in its output (`debug (release-runtime)`). |
+| Static libs and DLLs of dependencies with **C-only ABI** (zlib, libpng, sqlite3, freetype) in Debug projects using `/MDd` | **Opt-in, per package** (`[deps.zlib] release_in_debug = true`) | Safe when no CRT objects (FILE*, malloc'd memory freed across the boundary, `errno`) and no C++ types cross the boundary, and the DLL owns its own CRT state. CMake+ cannot prove this. It requires an explicit per-package flag, and a list of known C-ABI ports suggests the flag. Static libs with `/MD` objects linked into `/MDd` images are **refused**: the `RuntimeLibrary` `FAILIFMISMATCH` makes LNK2038 certain. |
 | PDBs | **Never** | Tied to specific binaries by GUID and age |
 | Test results | **Never** | |
 
@@ -163,7 +163,7 @@ Mapping: our `K2` → REAPI `Action` digest (we construct a synthetic `Command` 
 | Remote | HTTP, Redis | S3, GCS, Azure, Redis, GHA, … | Network share | REAPI | REAPI over HTTP → gRPC |
 | Process cost | One wrapper per compile | Wrapper + server | In-process | In-process | In-process (native), wrapper (Ninja v1) |
 
-**Positioning:** for compile-only caching, sccache plus `/Z7` is already good, and forge v0.x can simply **use it** as a launcher (`[cache] backend = "sccache"`) before our own cache lands. Our own cache adds value for link and archive caching, early cutoff integrated with the build log, include-resolution-safe direct mode, and diagnostics (`forge explain --cache`).
+**Positioning:** for compile-only caching, sccache plus `/Z7` is already good, and CMake+ v0.x can simply **use it** as a launcher (`[cache] backend = "sccache"`) before our own cache lands. Our own cache adds value for link and archive caching, early cutoff integrated with the build log, include-resolution-safe direct mode, and diagnostics (`cmakeplus explain --cache`).
 
 ## 7.12 Cache lookup and store flow
 

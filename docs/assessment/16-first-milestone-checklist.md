@@ -1,6 +1,6 @@
 # 16. First-Milestone Implementation Checklist (M1 Walking Skeleton)
 
-**Goal:** `forge build` builds a real, small, multi-target MSVC project end to end (a static library, a DLL and an executable), in Debug and Release, through the vendored Ninja, with correct incremental rebuilds for source and header edits and a usable `compile_commands.json`.
+**Goal:** `cmakeplus build` builds a real, small, multi-target MSVC project end to end (a static library, a DLL and an executable), in Debug and Release, through the vendored Ninja, with correct incremental rebuilds for source and header edits and a usable `compile_commands.json`.
 
 **Explicitly out of M1:** vcpkg, caching, generated sources, `when` blocks, Linux, clang, PCH and unity, the native executor, the profiler.
 
@@ -8,7 +8,7 @@
 
 - [ ] Spike S2 passed (Doc 15), go decision recorded as an ADR
 - [ ] Spike S1 numbers recorded; dependency format chosen (`deps = msvc` with `/showIncludes` vs a `/sourceDependencies` → depfile wrapper)
-- [ ] Name chosen; repository created under that name; `forge.toml` file name fixed
+- [ ] Name CMake+ confirmed (CLI `cmakeplus`, manifest `cmakeplus.toml`); non-affiliation notice in README
 - [ ] Plan Zero baseline measured on the owner's project (Doc 1 §1.7)
 
 ## 16.1 Repository and CI
@@ -18,7 +18,7 @@
 - [ ] `tools/layers.toml` + `tools/check_layering.py`, run in CI
 - [ ] Vendored: toml++, BLAKE3, xxHash, Catch2, Ninja source (built as `ninja.exe` by B0)
 - [ ] GitHub Actions: `windows-2022` build + unit tests + layering check
-- [ ] `.clang-format`, a `.clang-tidy` subset, `/W4 /WX /permissive-` for forge itself
+- [ ] `.clang-format`, a `.clang-tidy` subset, `/W4 /WX /permissive-` for CMake+ itself
 - [ ] ADR template + ADR-001 (Ninja executor, D1), ADR-002 (`std::expected` error handling, D8), ADR-003 (`/Z7` default, D5)
 
 ## 16.2 `diag` and `platform`
@@ -46,13 +46,13 @@
 ## 16.5 `toolchain` + `msvc`
 
 - [ ] vswhere invocation (`-products * -requires ...VC.Tools.x86.x64 -format json -utf8`), instance selection (newest stable, or a constraint)
-- [ ] vcvarsall capture (x64 host, x64 target), diffed against a minimal environment, cached in `%LOCALAPPDATA%\forge\toolchains\<fp>.bin` and `.forge/`
+- [ ] vcvarsall capture (x64 host, x64 target), diffed against a minimal environment, cached in `%LOCALAPPDATA%\cmakeplus\toolchains\<fp>.bin` and `.cmakeplus/`
 - [ ] `ToolFingerprint` (binary hashes of `cl`, `c1xx.dll`, `c2.dll`, `link`, `lib`; version; SDK version; env hash) + cheap mtime re-validation
 - [ ] `/showIncludes` prefix probe (needed if `deps = msvc` was chosen)
 - [ ] Option mapping for: std, optimize, debug_info (`/Z7` only in M1), runtime, defines, includes (project vs external `/external:I`), warnings, conformance defaults (Doc 8 §8.3)
 - [ ] Link mapping: exe/dll/lib, `/DEBUG:FULL`, `/INCREMENTAL` (Debug), `/OPT:REF,ICF` (Release), `/IMPLIB`, `/PDB`, response files (UTF-16LE + BOM), `/SUBSYSTEM`
 - [ ] Golden argv tests per option permutation
-- [ ] `forge doctor` v0: prints the selected VS, toolset, SDK, Defender real-time status (read-only query) and Dev Drive presence
+- [ ] `cmakeplus doctor` v0: prints the selected VS, toolset, SDK, Defender real-time status (read-only query) and Dev Drive presence
 
 ## 16.6 `model`
 
@@ -82,7 +82,7 @@
 ## 16.9 `export` and `cli`
 
 - [ ] `compile_commands.json` per config (`out/<cfg>/compile_commands.json`) + a copy or symlink at the workspace root for the active config, written atomically
-- [ ] `forge build [-c debug|release] [-j N] [--keep-going] [target...]`, `forge clean`, `forge doctor`, `forge graph --dot`
+- [ ] `cmakeplus build [-c debug|release] [-j N] [--keep-going] [target...]`, `cmakeplus clean`, `cmakeplus doctor`, `cmakeplus graph --dot`
 - [ ] The no-op fast path: hash manifests + stat globbed dirs + toolchain revalidation → if `graph.bin` matches, go straight to Ninja
 
 ## 16.10 Example and acceptance
@@ -91,9 +91,9 @@
 - [ ] **A1:** clean Debug and Release builds succeed; `app.exe` runs and prints the expected output (an integration test)
 - [ ] **A2:** a second build is a no-op (Ninja reports "no work to do"; 0 processes spawned besides ninja)
 - [ ] **A3:** editing `mathlib/include/vec.h` rebuilds exactly the TUs that include it, relinks `render.dll`, and does **not** relink `app.exe` if `render.lib` (the import lib) is unchanged (restat). If restat on import libraries is not yet implemented in M1, record the over-build as a known item for M2.
-- [ ] **A4:** changing a define in `forge.toml` rebuilds exactly the affected target's objects
+- [ ] **A4:** changing a define in `cmakeplus.toml` rebuilds exactly the affected target's objects
 - [ ] **A5:** no-op time ≤ 1.25× a hand-written equivalent CMake + Ninja project (S1 method, median of 10)
 - [ ] **A6:** clangd in VS Code resolves includes and go-to-definition across all three targets using `compile_commands.json`
-- [ ] **A7:** the owner's smallest real (vcpkg-free) project builds with forge
+- [ ] **A7:** the owner's smallest real (vcpkg-free) project builds with CMake+
 - [ ] **A8:** CI green, layering check green, no TODOs without an issue link in `src/`
 - [ ] Tag `v0.0.1`; write the M1 retrospective (actual hours vs the 210 h estimate) and re-plan M2 if the deviation is > 30%

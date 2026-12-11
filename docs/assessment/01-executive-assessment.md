@@ -9,6 +9,8 @@ The proposal bundles two products:
 
 **Recommendation: NARROW SCOPE, then GO,** subject to the conditions in §1.6. Build product 2. For v0.x–v1.0, use Ninja as the execution backend, generated from our own build graph, and do not build product 1. Keep the graph model ours, so that a native executor can replace Ninja later if benchmarks show a measurable, specific reason. Treat "CMake removal" as "CMake confined to dependency land": consuming vcpkg packages without ever running CMake is not achievable at acceptable correctness today (see §1.4 and Doc 9).
 
+**On "a lot faster than CMake" (owner goal):** this is achievable, but not through a faster executor. It comes from (1) near-instant configure, (2) fast-by-default settings that most CMake projects never enable (`/Z7` + cache, lld-link, adaptive unity, PCH suggestions), and (3) things CMake cannot express well: early cutoff, import-library cutoff, link caching and a team cache on by default. Against a typical CMake project the expected gains are large. Against an expert-tuned CMake + Ninja + sccache setup they are modest outside configure. Doc 18 is the speed strategy, with targets tagged as hypotheses.
+
 ## 1.2 Where build time actually goes
 
 The analysis assumes a **reference project**: 300 C++ TUs, game or app style, MSVC 19.4x, 16 logical cores, NVMe SSD, Windows 11 with Defender real-time protection on, and 15 vcpkg dependencies (for example fmt, spdlog, glm, glfw, imgui, sdl2, nlohmann-json, zlib, libpng, freetype, boost-container, catch2, openal-soft, yaml-cpp, tracy).
@@ -60,7 +62,7 @@ The reasoning behind scenario G: vcpkg builds each port's Debug and Release conf
 | "Faster no-op than Ninja" | **Reject.** Parity is the goal, not a win | Ninja was designed specifically for no-op speed ([AOSA](https://aosabook.org/en/posa/ninja.html)) |
 | "Faster no-op than MSBuild" | **Plausible** | MSBuild re-evaluates project files and walks targets for each project [Hypothesis] |
 | "Faster configure than CMake (with vcpkg)" | **Plausible, and the largest win** | No CMake-language interpretation; content-keyed probe cache; resolution reused across configs [Hypothesis] |
-| "Faster inner loop through better defaults" | **Plausible against default CMake, zero against expert CMake** | Link strategy, `/Z7` + cache, PCH defaults [Hypothesis] |
+| "Faster inner loop through better defaults" | **Plausible against default CMake; modest against expert CMake** (import-lib and early cutoff are things CMake + Ninja cannot do) | Link strategy, `/Z7` + cache, cutoff, adaptive unity (Doc 18) [Hypothesis] |
 | "Faster clean builds through caching" | **Same as CMake + sccache.** Better only if the cache covers links and custom steps | sccache caches compiles only |
 | "More correct incremental builds than Ninja" | **Marginal but real** | Ninja's "input newer than output" rule misses inputs that are replaced by older-mtime files (Doc 6 §6.4). The environment is not part of Ninja's command hash. |
 | "Simpler project files" | **Yes, the main value** | Declarative TOML vs a Turing-complete language |
@@ -80,7 +82,7 @@ Every vcpkg port is built by a `portfile.cmake`. Almost every port exports a CMa
 | D3 | **CMake confined to dependency resolution (probe), with the result cached.** | Parsing `*Targets.cmake` natively as the primary path | The CMake language is Turing-complete, and generator expressions are pervasive in exports. |
 | D4 | **Action cache = local CAS + action cache keyed per Doc 7, protocol-compatible with Bazel REAPI.** Shipped after the skeleton. | Inventing a remote protocol; or sccache only | REAPI servers already exist (bazel-remote, BuildBuddy, buildbarn). Doc 7 §7.10. |
 | D5 | **`/Z7` is the default debug-info format for cacheable objects.** `/Zi` is supported only with a per-object `/Fd`. | `/Zi` shared PDB (MSVC default) | A shared PDB is not cacheable ([sccache README](https://docs.rs/crate/sccache/0.14.0/source/README.md); [Mozilla bug 1318370](https://bugzilla.mozilla.org/show_bug.cgi?id=1318370)). |
-| D6 | **Rename. Do not use `.cpm`.** | Keep "CMake+" | Trademark and CPM.cmake collision. Doc 2, assumption 8. |
+| D6 | **Name: CMake+ (owner decision). CLI `cmakeplus`, manifest `cmakeplus.toml`, no `.cpm` extension.** | A different name | The owner accepts the trademark risk, which is mitigated in Doc 2, assumption 8. `.cpm` is dropped because it collides with CPM.cmake. |
 | D7 | **Design the graph for modules (dyndep) from day 1. Ship module support after v1.0.** | Retrofitting later | Doc 2, assumption 6; Doc 5 §5.3. |
 | D8 | **Error handling: `std::expected` for expected failures, exceptions only for programming errors and out-of-memory.** | Exceptions everywhere | Doc 11 standards. |
 
@@ -92,7 +94,7 @@ Proceed past the walking skeleton (Doc 12, M1) only if all of the following hold
 2. **Ninja-backend parity (S1).** No-op time for the reference project is within 1.25× of hand-tuned CMake + Ninja, including our own regeneration check. Single-file-edit time is within 1.05×.
 3. **The rebuild oracle (Doc 6 §6.8) runs in CI from M2 onward** and has zero known stale-output bugs at every milestone exit.
 4. **The owner's own projects are the first users,** and at least one of them builds daily on the tool before v0.3.
-5. **A rename is chosen before any public release.**
+5. **Before any public release, the trademark mitigations for the name CMake+ are in place** (Doc 2, assumption 8).
 
 **No-go or stop triggers:**
 - S2 fails, meaning packages need per-port hand-written metadata for most ports. The product then degenerates into maintaining a parallel port registry, which a 1-person team cannot sustain.
@@ -115,9 +117,9 @@ If Plan Zero removes the pain, the remaining justification for CMake+ is simplic
 | | 1 dev part-time (base case) | 3 devs full-time |
 |---|---|---|
 | v1.0 scope | MSVC + clang-cl on Windows; Clang/GCC on Linux; Ninja executor; local action cache; REAPI cache *client* (read-only by default); vcpkg; `compile_commands.json`; VS Code/CLion via compile DB; VS "Open Folder" | Base case + native executor (if gate G1 passes), macOS, C++ modules (MSVC + Clang), Visual Studio `.sln` generation, Conan |
-| v1.0 date | ~26–30 months (1,700 h incl. contingency) | ~10–12 months (extended scope) |
+| v1.0 date | ~29–33 months (1,900 h incl. contingency and the Doc 18 speed work) | ~10–12 months (extended scope) |
 | Biggest risk | Owner time; vcpkg resolution maintenance | Scope creep into the executor or daemon |
 
 ## 1.9 Recommendation
 
-**Narrow scope, then go.** Build a declarative, MSVC- and vcpkg-first C++ build front end. It owns the project model, build graph, toolchain detection, package resolution, cache and diagnostics. It executes through Ninja and confines CMake to a cached dependency probe. Market it on correctness and simplicity, not raw speed. Revisit a native executor and a daemon only after v1.0, and only if benchmarks show a specific overhead Ninja cannot remove. Decide by the conditions in §1.6. If spike S2 fails, stop, and contribute presets and templates to the CMake ecosystem instead.
+**Narrow scope, then go.** Build a declarative, MSVC- and vcpkg-first C++ build front end. It owns the project model, build graph, toolchain detection, package resolution, cache and diagnostics. It executes through Ninja and confines CMake to a cached dependency probe. Market it on simplicity, correctness and **measured** speed against CMake: near-instant configure, fast-by-default builds, and team caching (Doc 18). Do not claim a faster executor than Ninja. Revisit a native executor and a daemon only after v1.0, and only if benchmarks show a specific overhead Ninja cannot remove. Decide by the conditions in §1.6. If spike S2 fails, stop, and contribute presets and templates to the CMake ecosystem instead.

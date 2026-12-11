@@ -108,7 +108,7 @@ Layers, from lowest to highest:
 
 ```mermaid
 flowchart TD
-  start([forge build -c debug]) --> h0{manifest-set hash +<br/>toolchain fp + pkg lock<br/>== graph.bin header?}
+  start([cmakeplus build -c debug]) --> h0{manifest-set hash +<br/>toolchain fp + pkg lock<br/>== graph.bin header?}
   h0 -- yes --> ex
   h0 -- no --> r1[Parse + validate manifests]
   r1 --> r2[Resolve toolchain<br/>vswhere / env capture<br/>cached by fp]
@@ -137,12 +137,12 @@ flowchart TD
 
 | Path | Owner | Content | Consistency |
 |---|---|---|---|
-| `forge.toml` (and members) | User | Manifest | — |
-| `forge.lock` | Tool, committed | Resolved toolchain constraints and vcpkg baseline; package ABI hashes for information | Rewritten atomically |
-| `vcpkg.json` | Generated from `forge.toml`, or user-owned (Doc 9 §9.3) | vcpkg manifest | — |
-| `.forge/graph.bin` | Tool | Serialized graph + header hashes | Write-temp-then-rename |
-| `.forge/state/log` | Tool | Append-only build log (Doc 5 §5.11) | Append + periodic compaction |
-| `.forge/toolchains/<fp>.bin` | Tool | Captured environment, versions, capabilities | Immutable once written |
-| `.forge/pkgs/<abi>.json` | Tool | Resolved package usage per config | Immutable |
+| `cmakeplus.toml` (and members) | User | Manifest | — |
+| `cmakeplus.lock` | Tool, committed | Resolved toolchain constraints and vcpkg baseline; package ABI hashes for information | Rewritten atomically |
+| `vcpkg.json` | Generated from `cmakeplus.toml`, or user-owned (Doc 9 §9.3) | vcpkg manifest | — |
+| `.cmakeplus/graph.bin` | Tool | Serialized graph + header hashes | Write-temp-then-rename |
+| `.cmakeplus/state/log` | Tool | Append-only build log (Doc 5 §5.11) | Append + periodic compaction |
+| `.cmakeplus/toolchains/<fp>.bin` | Tool | Captured environment, versions, capabilities | Immutable once written |
+| `.cmakeplus/pkgs/<abi>.json` | Tool | Resolved package usage per config | Immutable |
 | `out/<cfg>/build.ninja` | Tool | Ninja file (v1 executor) | Rewritten only if bytes differ |
-| `%LOCALAPPDATA%\forge\cache` | Tool, shared across projects | CAS + action cache (Doc 7) | Content-addressed |
+| `%LOCALAPPDATA%\cmakeplus\cache` | Tool, shared across projects | CAS + action cache (Doc 7) | Content-addressed |

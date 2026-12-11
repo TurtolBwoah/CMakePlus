@@ -25,7 +25,7 @@ None of these tools is "slow" at what it was designed for. The question for each
 1. **Configure-step cost and opacity with vcpkg on Windows.** Content-keyed caching of toolchain probes and package resolution, and no CMake-language evaluation for the user's project (Doc 1 §1.2 H and I).
 2. **MSVC correctness defaults.** `/Z7` for cacheability, consistent `/MD` vs `/MDd` and `_ITERATOR_DEBUG_LEVEL` across the whole graph *including dependencies*, deterministic flags, and safe Release-dependency-in-Debug opt-in (Doc 7 §7.8, Doc 9 §9.6).
 3. **A declarative manifest** with usage requirements and conditionals but no Turing-complete language (Doc 10).
-4. **An inspectable, correct action cache** covering compiles, links and custom steps, with `forge explain <output>` answering "why did this rebuild / why was this a miss" (Docs 6 and 7).
+4. **An inspectable, correct action cache** covering compiles, links and custom steps, with `cmakeplus explain <output>` answering "why did this rebuild / why was this a miss" (Docs 6 and 7).
 5. **Diagnostics and profiling built in:** a critical-path report, per-TU header cost, and a Chrome-trace export (Doc 4, profiler).
 
 ## 2.2 Challenged assumptions
@@ -71,7 +71,7 @@ What *could* make Ninja the wrong executor later, which is gate G1 in Doc 12:
 Our tool has no rule-analysis phase that is expensive. The manifest is declarative, and loading a cached graph is cheap. So the daemon's main benefit (amortized analysis) does not exist here.
 
 **What a no-daemon design must do to stay competitive:**
-1. Keep the derived graph in a binary, memory-mappable cache file (`.forge/graph.bin`), validated by a single hash of the manifest set plus the toolchain fingerprint. Never re-derive the graph on no-op.
+1. Keep the derived graph in a binary, memory-mappable cache file (`.cmakeplus/graph.bin`), validated by a single hash of the manifest set plus the toolchain fingerprint. Never re-derive the graph on no-op.
 2. Stat with batched directory enumeration (`FindFirstFileExW` with `FIND_FIRST_EX_LARGE_FETCH`, or `GetFileInformationByHandleEx(FileIdBothDirectoryInfo)`), parallelized per directory. One directory read replaces N `stat` calls [Hypothesis: 3–10× fewer syscalls for header-dense directories; measured in S1].
 3. **Optionally** use the USN journal as a *hint*. Read the journal from the last recorded USN. If it is contiguous and the volume ID matches, restrict stats to the changed file IDs. On any discontinuity, fall back to a full stat. The hint can only add work; it can never skip a file that a full stat would have found changed. Post-1.0.
 4. Glob evaluation with directory-mtime shortcuts (Doc 2, assumption 5).
@@ -108,7 +108,7 @@ On MSVC, the Debug/Release split changes ABI in several independent ways:
 - Globs must be deterministic: sorted, with case-folding rules documented. NTFS is case-insensitive but case-preserving, so a rename that only changes case must not count as add plus remove.
 - Globs over generated directories are forbidden: generated files must be declared outputs (Doc 10 validation `E0310`).
 
-**Decision:** allow globs. Evaluate them on every build with the directory-mtime fast path. Record the expanded list in the build state. `forge explain` shows which glob produced which file.
+**Decision:** allow globs. Evaluate them on every build with the directory-mtime fast path. Record the expanded list in the build state. `cmakeplus explain` shows which glob produced which file.
 
 ### Assumption 6: "C++ modules can wait." — **ACCEPTED for shipping, REJECTED for design**
 
@@ -126,14 +126,19 @@ What the v1 graph must already have (Doc 5 §5.3):
 | Item | Assessment | Mitigation |
 |---|---|---|
 | Process creation | `CreateProcess` plus DLL loading is far costlier than `fork`/`exec`. `cl.exe` loads several large DLLs. With 300 compiles the cost is amortized by parallelism (≈ 1 s in scenario A), but it dominates all-cache-hit and wrapper-heavy builds (scenario B) [Estimated]. | Avoid wrapper processes where possible (in-process cache under a native executor, post-1.0 gate G1). Batch compiles: MSVC accepts multiple sources per invocation, and `/MP` inside a batch is an option for unity-less builds, but it breaks per-TU caching. Prefer PCH and unity. |
-| Defender and antivirus | Real-time scanning on file create and close. Each object, PDB and temporary file is scanned. Dev Drive performance mode defers scans ([Microsoft Learn](https://learn.microsoft.com/defender-endpoint/microsoft-defender-endpoint-antivirus-performance-mode)). Vendor claim: up to 30% on builds [Measured/Cited, vendor]. | `forge doctor` reports Defender state and Dev Drive status. It does not add exclusions: that needs admin and is the user's security decision. Minimize temporary-file churn (no response-file spam; reuse response files keyed by hash). |
+| Defender and antivirus | Real-time scanning on file create and close. Each object, PDB and temporary file is scanned. Dev Drive performance mode defers scans ([Microsoft Learn](https://learn.microsoft.com/defender-endpoint/microsoft-defender-endpoint-antivirus-performance-mode)). Vendor claim: up to 30% on builds [Measured/Cited, vendor]. | `cmakeplus doctor` reports Defender state and Dev Drive status. It does not add exclusions: that needs admin and is the user's security decision. Minimize temporary-file churn (no response-file spam; reuse response files keyed by hash). |
 | NTFS metadata | Per-file `stat` is costlier than ext4. Directory enumeration returns attributes in bulk. Last-access-time updates are disabled by default on modern Windows. | Bulk enumeration (assumption 3). Avoid stat storms; cache the results of one build's stats for its whole duration. |
 | Command-line length | `CreateProcess` limit is 32,767 UTF-16 chars; `cmd.exe` is 8,191. Link lines exceed this easily. | Never go through `cmd.exe`. Use response files (`@file.rsp`) for link and lib always, and for compile when > 8 KiB. **The response-file content is part of the action key** (Doc 6). |
-| Path length | `MAX_PATH` (260) still applies to many tools unless they are long-path-aware *and* the system policy is enabled (needs admin). `cl.exe` and `link.exe` may fail on long object paths. | Keep build-tree paths short: `out/<cfg-hash8>/<target>/<obj-id>.obj` with hashed object names, not mirrored source paths. `forge doctor` warns when the path depth risks 260. Use `\\?\` prefixes in our own file APIs. |
+| Path length | `MAX_PATH` (260) still applies to many tools unless they are long-path-aware *and* the system policy is enabled (needs admin). `cl.exe` and `link.exe` may fail on long object paths. | Keep build-tree paths short: `out/<cfg-hash8>/<target>/<obj-id>.obj` with hashed object names, not mirrored source paths. `cmakeplus doctor` warns when the path depth risks 260. Use `\\?\` prefixes in our own file APIs. |
 
-### Assumption 8: "The name and file extension are fine." — **REJECTED**
+### Assumption 8: "The name and file extension are fine." — **EXTENSION REJECTED; NAME KEPT BY OWNER DECISION, RISK ACCEPTED**
 
 - **"CMake" is a Kitware trademark.** "CMake+" implies affiliation or an official extension, and invites a cease-and-desist or forced rename after users adopt it. Renaming after adoption is expensive (docs, file names, CI scripts).
 - **`.cpm` and "CPM" collide with CPM.cmake**, a widely used CMake package manager (`CPM.cmake`, `CPMAddPackage`). Search results, issue trackers and user mental models would mix up the two projects.
 - **Recommendation:** use no custom extension. Use a **fixed manifest file name** in the style of `Cargo.toml` and `meson.build`, for example `<name>.toml`. Tools recognize TOML by extension, and the fixed name makes discovery trivial.
-- **Candidate names** (all *unverified*: check USPTO/EUIPO, GitHub, crates.io, PyPI, the vcpkg registry and the winget/scoop catalogs before choosing): `keel` (`keel.toml`), `truss` (`truss.toml`), `joist` (`joist.toml`), `lathe` (`lathe.toml`), `tessel` (`tessel.toml`). The placeholder `forge` used in these documents is **not** recommended: it collides with Minecraft Forge, Laravel Forge and Foundry's `forge`.
+- **Owner decision: the name stays CMake+.** The extension risk is removed: there is no `.cpm`, and the manifest is `cmakeplus.toml`. The trademark risk is **accepted**, with these mitigations:
+  1. a prominent "CMake+ is an independent project, not affiliated with or endorsed by Kitware" notice in the README, the docs and `cmakeplus --version`;
+  2. no use of CMake logos or visual identity;
+  3. before the first public release, ask Kitware whether they object. Their trademark policy and their answer decide whether to keep the name;
+  4. keep the name in one place (product strings, a `CMAKEPLUS_` prefix), so a forced rename would be a mechanical change, not an architectural one.
+- The name also sets a user expectation: "a better CMake". The positioning should say clearly that CMake+ is **not** CMake-language compatible, and that it imports existing projects through `cmakeplus import cmake` (Doc 10 §10.12).
