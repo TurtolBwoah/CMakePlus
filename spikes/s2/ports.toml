@@ -1,0 +1,146 @@
+# Spike S2 port corpus, batch 1.
+# Each port has a consumer snippet that must compile, link and return 0.
+#   pre     : lines placed before the includes (e.g. implementation macros)
+#   include : headers to include
+#   body    : body of `int probe()`; must return 0 on success
+#   cmake   : OPTIONAL hint. CMake lines that make target @T@ consume the package.
+#             Used only in "hinted" mode; "heuristic" mode derives them from the
+#             port's vcpkg `usage` file or its exported config files.
+
+[ports.fmt]
+include = ["fmt/format.h"]
+body = 'return fmt::format("{}", 42) == "42" ? 0 : 1;'
+
+[ports.spdlog]
+include = ["spdlog/spdlog.h"]
+body = 'spdlog::info("probe {}", 1); return 0;'
+
+[ports.glm]
+include = ["glm/glm.hpp"]
+body = 'glm::vec3 v(1.0f); return v.x == 1.0f ? 0 : 1;'
+
+[ports.nlohmann-json]
+include = ["nlohmann/json.hpp"]
+body = 'auto j = nlohmann::json::parse(R"({"a":1})"); return j["a"] == 1 ? 0 : 1;'
+
+[ports.zlib]
+include = ["zlib.h"]
+body = 'return zlibVersion()[0] == ZLIB_VERSION[0] ? 0 : 1;'
+
+[ports.libpng]
+include = ["png.h"]
+body = 'return png_access_version_number() > 0 ? 0 : 1;'
+
+[ports.bzip2]
+include = ["bzlib.h"]
+body = 'return BZ2_bzlibVersion() != nullptr ? 0 : 1;'
+
+[ports.sqlite3]
+include = ["sqlite3.h"]
+body = 'return sqlite3_libversion_number() > 0 ? 0 : 1;'
+
+[ports.yaml-cpp]
+include = ["yaml-cpp/yaml.h"]
+body = 'YAML::Node n = YAML::Load("a: 1"); return n["a"].as<int>() == 1 ? 0 : 1;'
+
+[ports.tinyxml2]
+include = ["tinyxml2.h"]
+body = 'tinyxml2::XMLDocument d; return d.Parse("<a/>") == tinyxml2::XML_SUCCESS ? 0 : 1;'
+
+[ports.pugixml]
+include = ["pugixml.hpp"]
+body = 'pugi::xml_document d; return d.load_string("<a/>") ? 0 : 1;'
+
+[ports.expat]
+include = ["expat.h"]
+body = 'return XML_ExpatVersion() != nullptr ? 0 : 1;'
+
+[ports.catch2]
+include = ["catch2/catch_version.hpp"]
+body = 'return Catch::libraryVersion().majorVersion == 3 ? 0 : 1;'
+
+[ports.gtest]
+include = ["gtest/gtest.h"]
+body = 'testing::InitGoogleTest(); return 0;'
+
+[ports.benchmark]
+include = ["benchmark/benchmark.h"]
+body = 'benchmark::RegisterBenchmark("x", [](benchmark::State& s) { for (auto _ : s) {} }); return 0;'
+
+[ports.glfw3]
+include = ["GLFW/glfw3.h"]
+body = 'int a = 0, b = 0, c = 0; glfwGetVersion(&a, &b, &c); return a == 3 ? 0 : 1;'
+
+[ports.lz4]
+include = ["lz4.h"]
+body = 'return LZ4_versionNumber() > 0 ? 0 : 1;'
+
+[ports.zstd]
+include = ["zstd.h"]
+body = 'return ZSTD_versionNumber() > 0 ? 0 : 1;'
+
+[ports.eigen3]
+include = ["Eigen/Dense"]
+body = 'Eigen::Matrix2d m = Eigen::Matrix2d::Identity(); return m(0, 0) == 1.0 ? 0 : 1;'
+
+[ports.cxxopts]
+include = ["cxxopts.hpp"]
+body = 'cxxopts::Options o("probe"); o.add_options()("v,verbose", "v"); return 0;'
+
+[ports.magic-enum]
+include = ["magic_enum/magic_enum.hpp"]
+pre = 'enum class Color { Red };'
+body = 'return magic_enum::enum_name(Color::Red) == "Red" ? 0 : 1;'
+
+[ports.cli11]
+include = ["CLI/CLI.hpp"]
+body = 'CLI::App app{"probe"}; return 0;'
+
+[ports.doctest]
+pre = '#define DOCTEST_CONFIG_IMPLEMENT'
+include = ["doctest/doctest.h"]
+body = 'doctest::Context c; return 0;'
+
+[ports.entt]
+include = ["entt/entt.hpp"]
+body = 'entt::registry r; auto e = r.create(); return r.valid(e) ? 0 : 1;'
+
+[ports.xxhash]
+include = ["xxhash.h"]
+body = 'return XXH32("a", 1, 0) != 0 ? 0 : 1;'
+
+[ports.imgui]
+include = ["imgui.h"]
+body = 'ImGui::CreateContext(); ImGui::DestroyContext(); return 0;'
+
+[ports.freetype]
+include = ["ft2build.h"]
+pre = ''
+body = 'FT_Library l; if (FT_Init_FreeType(&l)) return 1; FT_Done_FreeType(l); return 0;'
+extra_include_lines = ['#include FT_FREETYPE_H']
+
+[ports.stb]
+pre = '#define STB_IMAGE_IMPLEMENTATION'
+include = ["stb_image.h"]
+body = 'int x, y, c; unsigned char px[1] = {0}; return stbi_info_from_memory(px, 1, &x, &y, &c) == 0 ? 0 : 1;'
+
+[ports.lua]
+include = ["lua.hpp"]
+body = 'lua_State* L = luaL_newstate(); if (!L) return 1; lua_close(L); return 0;'
+
+[ports.boost-container]
+include = ["boost/container/pmr/monotonic_buffer_resource.hpp"]
+body = 'boost::container::pmr::monotonic_buffer_resource r; return r.allocate(8) != nullptr ? 0 : 1;'
+
+[ports.openssl]
+include = ["openssl/crypto.h"]
+body = 'return OpenSSL_version_num() > 0 ? 0 : 1;'
+
+[ports.curl]
+include = ["curl/curl.h"]
+body = 'return curl_version() != nullptr ? 0 : 1;'
+
+[ports.sdl2]
+pre = '#define SDL_MAIN_HANDLED'
+include = ["SDL2/SDL.h"]
+body = 'SDL_version v; SDL_GetVersion(&v); return v.major == 2 ? 0 : 1;'
