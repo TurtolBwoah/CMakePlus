@@ -1,0 +1,43 @@
+# CMake+
+
+**A simple, fast C++ build system for Windows/MSVC and vcpkg, with Linux to follow.**
+
+!!! note "Independent project"
+    CMake+ is an independent project. It is not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
+
+CMake+ replaces the `CMakeLists.txt` + configure step with one declarative file, `cmakeplus.toml`:
+
+```toml
+format = 1
+
+[project]
+name = "hello"
+
+[dependencies]
+fmt = "11"
+
+[target.hello]
+type = "executable"
+sources = ["src/*.cpp"]
+packages = ["fmt"]
+```
+
+## Goals
+
+- **Simple.** A declarative TOML manifest. No scripting language, and usage requirements (public/private) like modern CMake.
+- **A lot faster than CMake where it counts.** Near-instant configure, fast-by-default build settings, skipping work whose output did not change, and a team cache ([speed strategy](assessment/18-speed-strategy.md)).
+- **Correct first.** A skipped rebuild or a cache hit that could be wrong is a bug, not an optimization. A rebuild oracle tests this continuously.
+- **vcpkg-first.** It drives vcpkg, derives triplets, and uses packages without you writing `find_package`.
+
+## Status
+
+Design phase. The [assessment](assessment/00-index.md) contains the architecture and plan. The first de-risking spike, [S2: package probe](spikes/s2-package-probe.md), is in progress.
+
+## Where to start reading
+
+| If you want… | Read |
+|---|---|
+| The verdict and the key decisions | [Executive assessment](assessment/01-executive-assessment.md) |
+| How it gets faster than CMake | [Speed strategy](assessment/18-speed-strategy.md) |
+| The manifest format | [Configuration format](assessment/10-configuration-format.md) |
+| The plan | [Roadmap](assessment/12-roadmap.md) |

@@ -1,0 +1,72 @@
+site_name: CMake+
+site_description: A simple, fast, MSVC- and vcpkg-first C++ build system. Independent project, not affiliated with Kitware.
+docs_dir: docs
+site_dir: site
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+markdown_extensions:
+  - tables
+  - toc:
+      permalink: true
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - Home: index.md
+  - Assessment:
+      - Overview: assessment/00-index.md
+      - 1. Executive assessment: assessment/01-executive-assessment.md
+      - 2. Landscape and assumptions: assessment/02-landscape-and-assumptions.md
+      - 3. Architecture: assessment/03-architecture.md
+      - 4. Module specifications: assessment/04-module-specifications.md
+      - 5. Build graph and scheduler: assessment/05-build-graph-and-scheduler.md
+      - 6. Incremental compilation: assessment/06-incremental-compilation.md
+      - 7. Build caching: assessment/07-build-caching.md
+      - 8. Compiler and linker integration: assessment/08-compiler-linker-integration.md
+      - 9. vcpkg integration: assessment/09-vcpkg-integration.md
+      - 10. Configuration format: assessment/10-configuration-format.md
+      - 11. Repository structure: assessment/11-repository-structure.md
+      - 12. Roadmap: assessment/12-roadmap.md
+      - 13. Benchmarking: assessment/13-benchmarking.md
+      - 14. Risk register: assessment/14-risk-register.md
+      - 15. Hardest problems and spikes: assessment/15-hardest-problems.md
+      - 16. First-milestone checklist: assessment/16-first-milestone-checklist.md
+      - 17. Open questions: assessment/17-open-questions.md
+      - 18. Speed strategy: assessment/18-speed-strategy.md
+  - Spikes:
+      - S2 package probe: spikes/s2-package-probe.md
