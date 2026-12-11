@@ -2,7 +2,7 @@
 
 **Question:** can CMake+ turn installed vcpkg packages into correct compile and link flags without the user writing CMake, so that a program builds with raw `cl`/`link` and runs? This is go/no-go condition 1 in [Doc 1 §1.6](../assessment/01-executive-assessment.md). The design under test is [Doc 9 §9.6](../assessment/09-vcpkg-integration.md).
 
-**Status:** batch 1 complete for `x64-windows-static-md`; `x64-windows` (DLLs) is in progress. The corpus is 33 ports, short of the planned 50; the heavy ports come in batch 2.
+**Status:** batch 1 complete for `x64-windows-static-md` and `x64-windows` (DLLs). The corpus is 33 ports, short of the planned 50; the heavy ports come in batch 2.
 
 ## Setup
 
@@ -20,15 +20,17 @@
 2. **One** CMake configure of a generated probe project: one executable per package, consumption lines derived automatically (step 3), File API `codemodel-v2` query. Configure only, never build.
 3. Consumption lines come from the port's `usage` file (alternative blocks tried in order; the first whose targets exist wins), or, when there is no usable usage file, from a scan of the config files the port installed (taken from vcpkg's per-port file list), linking every non-deprecated library target except `*main` targets. **No per-port hints were used.**
 4. Read include dirs (with system flag), defines, compile options, link libraries and runtime DLLs per config from the File API. Subtract a dependency-free baseline target to drop CMake's own defaults.
-5. Compile a small consumer program that calls into the library with **raw `cl.exe`**, link it with **raw `link.exe`** using only those flags, run it, and require exit code 0 and the output `ok`.
-6. Parity check: build the same consumer with CMake itself and run it.
+5. For DLL triplets, deploy runtime DLLs next to the executable: those the File API reports (`$<TARGET_RUNTIME_DLLS>`), plus a transitive scan of the executable's imports (`dumpbin /dependents`) against the triplet's `bin` (Release) or `debug/bin` (Debug) folder.
+6. Compile a small consumer program that calls into the library with **raw `cl.exe`**, link it with **raw `link.exe`** using only those flags, run it, and require exit code 0 and the output `ok`.
+7. Parity check: build the same consumer with CMake itself and run it.
 
 ## Results
 
 | Triplet | Ports | Raw build + run passes (Debug **and** Release) | CMake parity | Probe configure (all ports, one run) | Hints needed |
 |---|---|---|---|---|---|
 | x64-windows-static-md | 33 | **33/33** | 33/33 | 8.9 s, 1 attempt | 0 |
-| x64-windows | 33 | in progress | | | |
+| x64-windows, File API DLL list only | 33 | 28/33 | 33/33 | 8.8 s, 1 attempt | 0 |
+| x64-windows, plus import scan | 33 | **33/33** | 33/33 | 8.8 s, 1 attempt | 0 |
 
 **Resolution sources (static-md):** 19 ports through their `usage` file, 14 through the config-file scan.
 
@@ -52,12 +54,13 @@ The probe correctly carried through what usually breaks hand-written integration
 3. **The config scan must not link "main" targets.** Linking every exported library pulled in `benchmark_main`, which only worked by accident because the consumer's own `main` came first. Skip `*main` / `*WithMain` targets and record the choice.
 4. **Config directories do not match port names** (`magic_enum`, `unofficial-sqlite3`, `boost_container`, `unofficial-lua`). Use vcpkg's installed-file list (`installed/vcpkg/info/<port>_<version>_<triplet>.list`) to find a port's config files.
 5. **The default Windows library set** (`kernel32 user32 gdi32 …`) arrives from CMake as one fragment and must be part of CMake+'s own default link line, as Visual Studio and CMake both do. Some packages rely on it implicitly.
-6. **The vcvars environment capture took 2.54 s,** which confirms that it must be cached ([Doc 8 §8.1](../assessment/08-compiler-linker-integration.md) estimated 1–3 s).
-7. Cold `vcpkg install` of the 33 ports (Debug + Release) took 12.6 min. It is the dominant first-configure cost, as Doc 1 scenario G predicted.
+6. **`$<TARGET_RUNTIME_DLLS>` is not enough to deploy DLLs.** Packages found through CMake's find modules (FindZLIB, FindPNG, FindBZip2) create `UNKNOWN IMPORTED` targets with no DLL location, so 5 ports failed with "DLL not found" (0xc0000135). freetype and curl failed too, because they depend on those DLLs. CMake's own build passed only because vcpkg's `applocal` post-build step scans imports. CMake+ must deploy DLLs by scanning imports transitively against the triplet's `bin` directory, keyed per configuration. With that scan, 33/33 pass.
+7. **PATH leakage gives wrong-binary runs, and some of them still pass.** Without the scan, the Release zlib test loaded a 32-bit `zlib1.dll` from another program's folder on PATH (0xc000007b). Worse, openssl **passed** while loading Git's `libcrypto-3-x64.dll` from PATH instead of the vcpkg build. A green test is no proof that the right binary ran. Doc 5's hermeticity rules should cover run steps too: test and run commands should get a PATH that leaves out unrelated folders, or at least record which DLLs were loaded.
+8. **The vcvars environment capture took 2.54 s,** which confirms that it must be cached ([Doc 8 §8.1](../assessment/08-compiler-linker-integration.md) estimated 1–3 s).
+9. Cold `vcpkg install` of the 33 ports (Debug + Release) took 12.6 min for `x64-windows-static-md` and 21.2 min for `x64-windows`, because the binary cache does not share artifacts across triplets. It is the dominant first-configure cost, as Doc 1 scenario G predicted.
 
 ## Not yet covered
 
-- The `x64-windows` (DLL) triplet, which exercises runtime-DLL discovery and copying.
 - Heavy and tricky ports for batch 2: protobuf, abseil, grpc, opencv4, qtbase, assimp, bullet3, onetbb, harfbuzz, libjpeg-turbo, sfml, directxtk.
 - Release-dependencies-in-Debug (Doc 9 §9.7) and the `.drectve` compatibility reader (spike S7).
 - Consumers call one function each. A package whose less-used components need extra link items would not be caught.

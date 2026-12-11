@@ -1,0 +1,992 @@
+{
+ "fmt": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "spdlog": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 2,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 2,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "glm": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "nlohmann-json": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "zlib": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "libpng": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 2
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 2
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "bzip2": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "sqlite3": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "yaml-cpp": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "tinyxml2": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "pugixml": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "expat": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "catch2": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "gtest": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 4,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 4,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "benchmark": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "glfw3": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "lz4": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "zstd": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "eigen3": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "cxxopts": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "magic-enum": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "cli11": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "doctest": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "entt": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "xxhash": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "imgui": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "freetype": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 5
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 5
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "stb": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "lua": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "boost-container": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "openssl": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 0,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "curl": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 1
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ },
+ "sdl2": {
+  "Debug": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  },
+  "Release": {
+   "raw": {
+    "compile": true,
+    "link": true,
+    "run": true,
+    "dlls_from_probe": 1,
+    "dlls_from_import_scan": 0
+   },
+   "cmake": {
+    "build": true,
+    "run": true,
+    "error": null
+   }
+  }
+ }
+}

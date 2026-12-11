@@ -371,7 +371,35 @@ CFG_FLAGS = {"Debug": ["/Od", "/MDd", "/D_DEBUG", "/RTC1", "/Z7"],
              "Release": ["/O2", "/MD", "/DNDEBUG"]}
 
 
-def raw_build(port: str, cfg: str, u: dict, src_cpp: Path, outdir: Path, env: dict) -> dict:
+IMPORT_SCAN = True
+
+
+def deploy_imports(exe: Path, bindir: Path, outdir: Path, env: dict) -> int:
+    """Copy every DLL the binary imports (transitively) that exists in the triplet's bin dir,
+    as vcpkg's applocal step does. Needed because find-module packages (FindZLIB, ...) create
+    UNKNOWN IMPORTED targets that $<TARGET_RUNTIME_DLLS> cannot see."""
+    seen, todo, copied = set(), [exe], 0
+    while todo:
+        f = todo.pop()
+        rc, out, _ = run(["dumpbin", "/nologo", "/dependents", str(f)], env=env)
+        for name in re.findall(r"^\s+(\S+\.dll)\s*$", out, re.M | re.I):
+            key = name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            cand = bindir / name
+            if cand.exists():
+                dst = outdir / name
+                if not dst.exists():
+                    shutil.copy2(cand, dst)
+                    copied += 1
+                todo.append(dst)
+    return copied
+
+
+def raw_build(port: str, cfg: str, u: dict, src_cpp: Path, outdir: Path, env: dict,
+              bindir: Path) -> dict:
+    shutil.rmtree(outdir, ignore_errors=True)
     outdir.mkdir(parents=True, exist_ok=True)
     res = {"compile": None, "link": None, "run": None}
     cl = ["cl", "/nologo", "/c", "/EHsc", "/std:c++20", "/permissive-", "/utf-8", "/W0",
@@ -401,6 +429,8 @@ def raw_build(port: str, cfg: str, u: dict, src_cpp: Path, outdir: Path, env: di
         return res
     for dll in u["runtime_dlls"]:
         shutil.copy2(dll, outdir)
+    res["dlls_from_probe"] = len(u["runtime_dlls"])
+    res["dlls_from_import_scan"] = deploy_imports(exe, bindir, outdir, env) if IMPORT_SCAN else 0
     try:
         rc, out, _ = run([str(exe)], cwd=outdir, timeout=30)
         res["run"] = rc == 0 and "ok" in out
@@ -447,7 +477,8 @@ def cmd_consume(triplet: str, mode: str, jobs: int) -> None:
     def one(p, cfg):
         u = probe["usage"][p][cfg]
         raw = raw_build(p, cfg, u, src / "consumers" / f"{safe(p)}.cpp",
-                        WORK / triplet / f"raw-{mode}" / safe(p) / cfg, env)
+                        WORK / triplet / f"raw-{mode}" / safe(p) / cfg, env,
+                        WORK / triplet / "installed" / triplet / ("debug/bin" if cfg == "Debug" else "bin"))
         return p, cfg, raw, cmake_build(bld, p, cfg, env)
 
     with cf.ThreadPoolExecutor(jobs) as ex:
@@ -455,7 +486,8 @@ def cmd_consume(triplet: str, mode: str, jobs: int) -> None:
             out.setdefault(p, {})[cfg] = {"raw": raw, "cmake": par}
             status = "OK " if raw["run"] else "FAIL"
             print(f"{status} {p:18s} {cfg:7s} raw={raw} cmake={par.get('run')}"[:160])
-    (RESULTS / f"consume-{triplet}-{mode}.json").write_text(json.dumps(out, indent=1))
+    suffix = "" if IMPORT_SCAN else "-noscan"
+    (RESULTS / f"consume-{triplet}-{mode}{suffix}.json").write_text(json.dumps(out, indent=1))
 
 
 # ---------------------------------------------------------------- report
@@ -509,7 +541,10 @@ def main() -> None:
     ap.add_argument("--triplet", default="x64-windows-static-md")
     ap.add_argument("--mode", default="heuristic", choices=["heuristic", "hinted"])
     ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--no-import-scan", action="store_true")
     a = ap.parse_args()
+    global IMPORT_SCAN
+    IMPORT_SCAN = not a.no_import_scan
     if a.stage == "env":
         msvc_env()
     elif a.stage == "install":
