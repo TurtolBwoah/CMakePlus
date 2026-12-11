@@ -14,7 +14,7 @@
 - Diff against the minimal parent environment, and keep `PATH`, `INCLUDE`, `LIB`, `LIBPATH`, `VCToolsInstallDir`, `VCToolsVersion`, `WindowsSdkDir`, `WindowsSDKVersion`, `UCRTVersion`, `UniversalCRTSdkDir`, `VSINSTALLDIR`, `VCINSTALLDIR`.
 - Store the result in `.cmakeplus/toolchains/<fp>.bin`, plus a machine-global copy in `%LOCALAPPDATA%\cmakeplus\toolchains` that is shared across projects.
 - Re-validate cheaply on each build. Compare the mtimes of `cl.exe`, `link.exe`, `c1xx.dll`, `c2.dll` and the SDK's `um\windows.h` against the stored signature. Any change → re-fingerprint (hash the binaries again) [Estimated cost: 5 stats ≈ 0.1 ms].
-- **Why not call vcvars per build:** it takes about 1–3 s per run [Estimated: it is a batch script that spawns several `reg query` and `where` processes]. That would dominate the no-op path.
+- **Why not call vcvars per build:** it takes about 1–3 s per run [Estimated: it is a batch script that spawns several `reg query` and `where` processes; Measured in S2: 2.54 s for `vcvarsall x64` with VS 2026]. That would dominate the no-op path.
 
 **Windows SDK:** chosen by constraint, else the newest installed under `Windows Kits\10\Include\*` that has `um\windows.h`. The SDK version is part of the fingerprint. `cmakeplus doctor` lists the installed SDKs and the one selected.
 
@@ -81,7 +81,8 @@ Every row is tested in a "flag class" table test (Doc 4 §4.A.7).
 
 - **Response files** are always used for link and lib (`@out/rsp/<hash>.rsp`). They are written as **UTF-16LE with BOM**, which link.exe and cl.exe accept, so that non-ASCII paths survive. The alternative is the ANSI code page, which corrupts such paths [needs verification per tool; probed at discovery].
 - **Import libraries:** a DLL link produces `<name>.lib` + `<name>.exp`. The import lib is the artifact consumers depend on, which enables early cutoff (Doc 5 §5.11).
-- **Runtime DLL deployment:** for executables and tests, `Copy` actions place dependent DLLs (from vcpkg `bin/` per config, and from project DLL targets) next to the executable. This is the equivalent of vcpkg's applocal deployment, but as declared graph actions. The list of DLLs comes from the resolved package usage (Doc 9 §9.5), cross-checked with `dumpbin /dependents` in `cmakeplus doctor`.
+- **Runtime DLL deployment:** for executables and tests, a `DeployDlls` action places dependent DLLs (from vcpkg `bin/` or `debug/bin/` per config, and from project DLL targets) next to the executable. The list comes from a **transitive scan of the output's PE import table**, the same approach as vcpkg's applocal step, but as a declared graph action. The probe's DLL list alone misses find-module packages such as zlib; S2 measured 28/33 with it and 33/33 with the scan (Doc 9 §9.6.1).
+- **Default system libraries:** every executable and DLL link includes `kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib`, as Visual Studio and CMake do. Some packages rely on this set implicitly (S2). `link.default_libs = false` removes it.
 - **Link order:** dependency link items are emitted in **topological order of the target graph, with each library after its dependents**, and deduplicated keeping the last occurrence. The order is deterministic. MSVC is order-insensitive for symbol resolution across libs in most cases, but GNU ld is not.
 
 ## 8.5 Deterministic output

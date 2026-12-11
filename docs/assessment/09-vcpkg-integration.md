@@ -100,6 +100,9 @@ CMake+ generates an overlay triplet, named for its content, e.g. `x64-cmakeplus-
 
 ## 9.6 Mapping installed packages to compile and link flags (top risk)
 
+!!! success "Spike S2, batch 1 [Measured]"
+    With the rules below and **no per-port hints**, 33/33 common ports built with raw `cl`/`link` and ran in Debug and Release on both `x64-windows-static-md` and `x64-windows`. One probe configure for all 33 packages took 6.5–8.9 s. Details, corpus and the remaining gaps (heavy ports, 50-port target): [S2 report](../spikes/s2-package-probe.md). The rules in Steps 1 and 3 below were revised by that spike.
+
 **Pipeline per package, per configuration:**
 
 ```mermaid
@@ -111,20 +114,21 @@ flowchart TD
   pc -- yes --> use
   pc -- no --> probe[Run CMake probe project<br/>for ALL pending packages at once]
   probe --> fa[Read CMake File API codemodel-v2<br/>+ generated runtime-DLL lists]
-  fa --> sub[Subtract the baseline probe<br/>to drop CMake's default libs/flags]
+  fa --> sub[Subtract the baseline probe's<br/>compile and link *flags* only]
   sub --> norm[Normalize paths into $VCPKG,<br/>classify includes as external]
   rc --> norm
   norm --> val[Validate: every file exists,<br/>libs match triplet linkage,<br/>compat info read from .lib]
   val --> use([ResolvedUsage per config, cached by ABI hash])
+  use -. after each link .-> dll[Deploy runtime DLLs by<br/>transitive import scan, §9.6.1]
 ```
 
 ### Step 1: which targets
 
 In order of preference:
 1. The manifest override (`targets = ["Boost::container"]`).
-2. The **CMake+ port-hints table**: a small curated, versioned TOML file in the CMake+ repository mapping port → CMake package name and targets, for the top ~200 ports. It is generated semi-automatically by the CI corpus job, and contributions are expected.
-3. A heuristic parse of `share/<port>/usage`: `find_package\((\S+)\s+CONFIG` and `target_link_libraries\([^)]*PRIVATE\s+([^)]+)\)`. It is a heuristic over text written for humans, so it is used only to *propose* targets. The probe validates that they exist.
-4. Fallback: `find_package` every `share/<port>/*Config.cmake` / `*-config.cmake` package, then enumerate the imported targets created (the `IMPORTED_TARGETS` directory property, CMake ≥ 3.21) and take the non-`*-private`, non-`unofficial::...::internal` ones. If several remain, it is an error listing the candidates and asking for a `targets =` override.
+2. The **CMake+ port-hints table**: a small curated, versioned TOML file in the CMake+ repository mapping port → CMake package name and targets. S2 needed **no** entries for 33 common ports, so the table holds only ports where rules 3 and 4 are known to fail. Entries are added by the nightly corpus job when a port regresses; growth is tracked as an R1 trigger (Doc 14).
+3. **The port's `usage` file, read as alternative blocks.** Extract the CMake commands with balanced parentheses (they span lines). Any prose or comment between two commands starts a new block, because usage files list *alternatives*: fmt lists the compiled and the header-only variant, lua lists a block for an optional feature, boost lists `FindBoost` and its config package. Taking every block is wrong: S2's first run linked `fmtd.lib` *and* defined `FMT_HEADER_ONLY`. The probe emits each block guarded: `find_package` without `REQUIRED`, then use the block only if all its `ns::name` targets exist. **The first block that resolves wins**, and the chosen block is recorded for `cmakeplus deps show`. Variable-based blocks (`${LUA_LIBRARIES}`, `find_path` for stb) are kept as written.
+4. **Fallback: the config packages the port installed.** Find them in vcpkg's installed-file list `installed/vcpkg/info/<port>_<version>_<triplet>.list`, **not** by the port name: config directories often differ (`magic_enum`, `unofficial-sqlite3`, `boost_container`, `unofficial-lua`). `find_package` each one and enumerate the imported targets it created (the `IMPORTED_TARGETS` directory property, CMake ≥ 3.21). Link every library-type target except deprecated ones (the `DEPRECATION` property, as yaml-cpp's legacy `yaml-cpp` target), entry-point targets (`*main`, `*WithMain`: linking `benchmark_main` or `Catch2WithMain` would supply a second `main`), `*-private` and `unofficial::…::internal`. When more than one target is linked, the choice is printed at `-v` and recorded; a `targets =` override narrows it.
 
 ### Step 2: CPS (preferred when present)
 
@@ -149,10 +153,22 @@ add_executable(probe_baseline probe.cpp)          # no deps: used for subtractio
 
 - Configured once with `-G "Ninja Multi-Config" -DCMAKE_CONFIGURATION_TYPES=Debug;Release`, the vcpkg toolchain file, `-DVCPKG_TARGET_TRIPLET=<derived>`, `-DVCPKG_MANIFEST_INSTALL=OFF` (CMake+ already ran install), the **same compiler** (`-DCMAKE_CXX_COMPILER=<cmakeplus's cl.exe>`), and a File API query for `codemodel-v2` and `toolchains-v1`. **Configure only, never build.**
 - From the codemodel, per probe target and per config, read the compile groups (`includes` with the `isSystem` flag, `defines`, `compileCommandFragments`) and `link.commandFragments` (libraries in order, with their roles). From the generated files, read the runtime DLLs per config.
-- **Baseline subtraction:** remove everything that also appears in `probe_baseline` (the default `kernel32.lib user32.lib ...` set, `/machine:x64`, CMake's default flags). What remains is attributable to the package.
+- **Baseline subtraction applies to flags only:** remove compile tokens, defines and link *flags* that also appear in `probe_baseline` (`/machine:x64`, CMake's default flags). **Libraries are never subtracted.** CMake emits the Windows default set (`kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib`) as one fragment, some packages rely on it implicitly, and Visual Studio and CMake both link it by default. CMake+ puts that set on its own default link line (Doc 8 §8.4) and de-duplicates the package libraries against it, keeping first-occurrence order.
+- **Split every fragment into tokens.** A single `libraries` fragment can hold several libraries; treating it as one path fails with `LNK1181` (S2 found this on every port).
 - **Custom configurations** (e.g. `profile`) are mapped to `Debug` or `Release` through `CMAKE_MAP_IMPORTED_CONFIG_PROFILE`, mirrored from the manifest's `map_imported_config` (default: anything not `debug` maps to `release`).
-- **Cost [Estimated]:** one CMake configure with MSVC, about 5–20 s, dominated by compiler identification. It runs only when the set of package ABI hashes changes (a new port, a baseline bump, a triplet change), *not* per build and not per config. It is skipped entirely if the result for this ABI set is already in `%LOCALAPPDATA%\cmakeplus\pkgs\<setHash>` (shared across projects and worktrees).
+- **Cost [Measured, S2]:** one CMake configure with MSVC for 33 packages, 6.5–8.9 s on a 24-thread machine, dominated by compiler identification. It runs only when the set of package ABI hashes changes (a new port, a baseline bump, a triplet change), *not* per build and not per config. It is skipped entirely if the result for this ABI set is already in `%LOCALAPPDATA%\cmakeplus\pkgs\<setHash>` (shared across projects and worktrees).
 - **CMake comes from vcpkg's own download** (`vcpkg fetch cmake`), so the user installs nothing extra.
+
+### 9.6.1 Runtime DLL deployment (DLL triplets)
+
+`$<TARGET_RUNTIME_DLLS>` from the probe is **not sufficient**. Packages found through CMake's find modules (FindZLIB, FindPNG, FindBZip2) create `UNKNOWN IMPORTED` targets with no DLL location, so their DLLs are invisible to it. In S2 on `x64-windows`, 5 of 33 test programs failed to start with that list alone (`0xc0000135`, DLL not found): zlib, libpng and bzip2, plus freetype and curl, which load zlib or bz2. CMake's own build passes only because the vcpkg toolchain runs its `applocal` step after each link, which scans imports.
+
+**Rule:** after linking an executable or DLL, CMake+ deploys runtime DLLs by a **transitive import scan**. Read the PE import table of the output (natively, not by spawning `dumpbin`), resolve each imported DLL name against the triplet's `bin` (Release-mapped configs) or `debug/bin` (Debug) folder, copy or hard-link it next to the output, and repeat on each deployed DLL. The probe's DLL list is kept as a cross-check: a DLL the probe lists but the scan never reaches is a warning. With the scan, S2 passed 33/33.
+
+- Deployment is a graph action per output (`DeployDlls(T)`). Its inputs are the output's import table and the deployed DLLs' content hashes, so it is incremental and cacheable like any other action. It is ordered before any `Run`/`Test` action of `T`.
+- Imports not found in the triplet are left to the system loader: `api-ms-*`, `KERNEL32.dll`, the VC runtime (`VCRUNTIME140*.dll`, `MSVCP140*.dll`) and DLLs under `%SystemRoot%`.
+
+**Run and test steps need a hermetic PATH (Doc 5 §5.12).** With deployment left to the OS search order, the S2 Release zlib test loaded a **32-bit** `zlib1.dll` from an unrelated program on `PATH` (`0xc000007b`). Worse, the openssl test **passed** while loading Git's `libcrypto-3-x64.dll` from `PATH` instead of the vcpkg build: a green result from the wrong binary. So `cmakeplus run` and `cmakeplus test` start programs with `PATH` reduced to the output directory, the triplet's `bin` for that config, and `%SystemRoot%\System32`, plus manifest-declared `run.path` entries. In `--strict` mode, a test run also checks, after exit, that every DLL loaded from outside `%SystemRoot%` came from the output directory or the triplet, and fails with `E3130` otherwise.
 
 ### Step 4: pkg-config and native readers as validators
 
@@ -218,7 +234,9 @@ vcpkg runs as its own phase with `VCPKG_MAX_CONCURRENCY = cmakeplus -j` and noth
 |---|---|
 | A port fails to build | `error[E3101]: vcpkg failed to build 'openal-soft:x64-cmakeplus-md-static-v14.44-a1b2c3d4'` + log path + last lines + `help: run 'cmakeplus deps why openal-soft' / check the port's issue tracker` |
 | Target not found in the probe | `error[E3110]: package 'foo' does not export CMake target 'foo::foo'; available: foo::core, foo::extra` + `help: set targets = [...] in [dependencies.foo]` |
-| Probe configure fails | The CMake error output is shown verbatim with the generated probe file path, plus `help: add a manual = {...} entry`. Other packages still resolve (each package has its own probe target, and a `find_package` failure is isolated by running a retry probe without the failing package). |
+| Probe configure fails | The CMake error output is shown verbatim with the generated probe file path, plus `help: add a manual = {...} entry`. Other packages still resolve: `find_package` is emitted without `REQUIRED` and targets are checked before use, so a missing package cannot fail the whole configure; any remaining `CMake Error at p_<pkg>/…` isolates that package and the probe is retried without it. |
+| No usage block resolves | `error[E3111]: package 'foo': none of the 2 alternatives in share/foo/usage resolved (missing targets: foo::cpp)` + `help: install feature 'foo[cpp]' or set targets = [...]` |
+| DLL loaded from outside the triplet (`--strict`) | `error[E3130]: test 'net_tests' loaded libcrypto-3-x64.dll from C:\Program Files\Git\ucrt64\bin, not from the triplet` + `help: deploy failed for this DLL; check 'cmakeplus deps show openssl'` |
 | Runtime/IDL mismatch | §9.8 messages |
 | No vcpkg found | `error[E3001]: vcpkg not found` + `help: set VCPKG_ROOT, install VS with the vcpkg component, or run 'cmakeplus deps bootstrap'` |
 

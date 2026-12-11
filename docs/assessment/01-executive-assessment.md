@@ -90,7 +90,7 @@ Every vcpkg port is built by a `portfile.cmake`. Almost every port exports a CMa
 
 Proceed past the walking skeleton (Doc 12, M1) only if all of the following hold:
 
-1. **Package resolution spike (S2) passes.** The CMake-probe approach produces correct include, define and link sets for at least 45 of the 50 most-used vcpkg ports, on x64-windows and x64-windows-static-md, in Debug and Release. "Correct" means each test program links and runs. The remaining ones have a documented manual override path.
+1. **Package resolution spike (S2) passes.** The CMake-probe approach produces correct include, define and link sets for at least 45 of the 50 most-used vcpkg ports, on x64-windows and x64-windows-static-md, in Debug and Release. "Correct" means each test program links and runs. The remaining ones have a documented manual override path. **Status:** batch 1 passed 33/33 ports with no hints on both triplets ([S2 report](../spikes/s2-package-probe.md)); the 50-port target and the heavy ports are still to run.
 2. **Ninja-backend parity (S1).** No-op time for the reference project is within 1.25× of hand-tuned CMake + Ninja, including our own regeneration check. Single-file-edit time is within 1.05×.
 3. **The rebuild oracle (Doc 6 §6.8) runs in CI from M2 onward** and has zero known stale-output bugs at every milestone exit.
 4. **The owner's own projects are the first users,** and at least one of them builds daily on the tool before v0.3.

@@ -247,6 +247,7 @@ On the next run, no special path is needed. Actions without valid records are di
 | Compiler and linker binaries | Part of `ToolFingerprint` |
 | Environment | Sanitized: the child sees *only* the captured toolchain environment plus an allowlist (`SystemRoot`, `TEMP`/`TMP` pointing into `out/.tmp`, `PATH` reduced to the toolchain directories). `CL`, `_CL_`, `LINK`, `_LINK_`, `INCLUDE`, `LIB`, `LIBPATH` from the *user's* shell are **removed** unless the manifest opts them in, in which case they enter the key (Doc 6 §6.3). |
 | Custom-command inputs | Declared only. A tool that reads undeclared files is a correctness hole we **cannot** detect without tracing. Mitigation: `cacheable = false` by default for custom commands, plus documentation. Post-1.0 option: file-access tracing via Detours-style interception, as MSBuild's FileTracker and BuildXL do. |
+| Run and test steps | `PATH` reduced to the output directory, the triplet `bin` for the config and `%SystemRoot%\System32`; runtime DLLs deployed by import scan (Doc 9 §9.6.1). S2 showed that an inherited `PATH` can make a test pass against the wrong DLL. |
 | Time, randomness | `__DATE__` and `__TIME__` are flagged by `/experimental:deterministic` where available (Doc 8 §8.5); `SOURCE_DATE_EPOCH` is set for custom commands |
 
 ## 5.13 Mapping to the Ninja executor (v1)
