@@ -85,7 +85,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | A3 header edit rebuilds exactly the including TUs; DLL implementation edit does not relink `app.exe` | Integration test (the no-relink part on Windows only) |
 | A4 define change rebuilds only the affected target | Integration test |
 | A5 no-op ≤ 1.25× hand-written CMake + Ninja | Open: needs the S1 method on Windows |
-| A6 clangd in VS Code | Open: manual check |
+| A6 clangd in VS Code | Linux: ctest `integration.clangd` runs `clangd --check` (parse, hover, go-to-definition at each token) on every file of the skeleton and of a PCH + std_pch + unity project: 0 errors with clangd 18. The VS Code UI itself and the MSVC flavour (clangd reading `/Yu` and `/FI`) are not checked yet. |
 | A7 the owner's smallest real project | Open: needs the project (Doc 17 Q17) |
 | A8 CI green, layering green, no TODOs without issue links | CI (`tools/check_layering.py` also rejects bare TODOs) |
 

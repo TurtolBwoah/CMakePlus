@@ -56,6 +56,13 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-import)
   set_tests_properties(integration.import PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # Acceptance A6: clangd resolves every file from compile_commands.json; skipped (77) without clangd.
+  add_test(NAME integration.clangd
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/clangd_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --source ${PROJECT_SOURCE_DIR}
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-clangd)
+  set_tests_properties(integration.clangd PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
   # The JSON Schema of the manifest matches the parser; skipped (77) without jsonschema.
   add_test(NAME manifest.schema
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/manifest/schema_test.py)
