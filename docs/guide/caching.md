@@ -1,0 +1,103 @@
+# Build caching
+
+A compile cache stores the results of compiles (and, with CMake+'s own cache, archives and
+links) by the exact inputs that produced them. A clean build, a branch switch or a second
+checkout then restores results instead of compiling again.
+
+Pick one backend in `[cache]`:
+
+| Backend | What it caches | Shared cache | Notes |
+|---|---|---|---|
+| `"cmakeplus"` | Compiles, PCHs (GCC/Clang), archives, links, `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
+| `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
+| `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
+| `"none"` | Nothing | | The default |
+
+## CMake+'s own cache
+
+```toml
+[cache]
+backend = "cmakeplus"
+```
+
+That is all. Results are stored in a local folder (the user cache folder, or
+`CMAKEPLUS_CACHE_DIR`), trimmed to 10 GB by default (`CMAKEPLUS_CACHE_MAX_SIZE=20G` to
+change it). After each build cmakeplus prints `cache: N hits, M stored`.
+
+```console
+> cmakeplus clean && cmakeplus build
+[212/212] LINK out/debug/bin/game
+cache: 212 hits, 0 stored
+```
+
+How it stays correct:
+
+- Every compile's key covers the compiler, the full command line, the environment, the
+  source and every header the compile read. A header that would now be found earlier on the
+  include path (a new file that shadows an old one) is noticed.
+- Every stored file is checked against its hash when it is restored.
+- A small share of hits (1%, 5% for a shared cache) is compiled again and compared. If the
+  results differ, that kind of step (for example `cl.exe -> .obj`) is quarantined: it runs
+  without the cache until `cmakeplus cache clear`. Both copies are kept for a bug report.
+- Failed steps are never stored.
+
+What is not cached: MSVC precompiled headers, compiles with `/Zi` (CMake+ uses `/Z7`, so
+this only matters for your own `compile_options`), and incremental MSVC links.
+`cmakeplus explain --cache` lists every step's policy.
+
+Manage it with `cmakeplus cache` (size and quarantined step kinds), `cmakeplus cache gc` and
+`cmakeplus cache clear`.
+
+### A shared team cache
+
+Run an HTTP cache server such as [bazel-remote](https://github.com/buchgr/bazel-remote) and
+point the project at it:
+
+```toml
+[cache]
+backend = "cmakeplus"
+remote = "https://cache.example.com/game"
+```
+
+- By default (`mode = "auto"`) only CI machines write to it; developers only read. A machine
+  counts as CI when `CI`, `TF_BUILD` or `JENKINS_URL` is set. Set `mode = "read-write"` or
+  `"read-only"` to change it for everyone, or `CMAKEPLUS_CACHE_MODE` for one machine.
+- A bearer token goes in `CMAKEPLUS_CACHE_TOKEN`. Credentials in the URL are refused.
+- If the server cannot be reached, the build goes on without it and says so in the summary.
+
+With GCC and Clang, keys do not depend on where the project is checked out (`portable`, on
+by default with a `remote`), so results built by CI fit every developer's checkout. Paths
+outside the project (the compiler, system headers, vcpkg packages) must still match, which
+they do when CI and developers use the same setup. With MSVC, keys contain the project
+folder, so results are shared only between checkouts at the same path; `portable = true` is
+refused there (E3006).
+
+## sccache or ccache
+
+```toml
+[cache]
+backend = "sccache"                    # or "ccache"
+program = "tools/sccache.exe"          # optional; otherwise found on PATH
+remote = "s3://acme-build-cache/game"  # optional shared cache
+```
+
+CMake+ runs every compile through the program. `compile_commands.json` still shows the plain
+compiler.
+
+`remote` accepts what the program supports:
+
+| Backend | `remote` schemes |
+|---|---|
+| sccache | `s3://bucket/prefix`, `gs://bucket/prefix`, `azblob://container/prefix`, `redis://` or `rediss://`, `http(s)://` (WebDAV) |
+| ccache | `http(s)://`, `redis(s)://`, `file://` |
+
+Credentials stay out of the manifest: sccache reads `AWS_*`, `SCCACHE_REGION`,
+`SCCACHE_AZURE_CONNECTION_STRING` and its other variables from your environment as usual.
+`mode` works as for the own cache.
+
+Use `sccache --show-stats` or `ccache -s` for hit rates.
+
+## Caching generate steps
+
+With `backend = "cmakeplus"`, a generate step marked `cacheable = true` is cached by its
+tool, arguments and declared inputs. Only mark steps whose output depends on nothing else.

@@ -635,6 +635,10 @@
         "cfg": {
           "type": "string",
           "description": "cfg expression, e.g. 'all(windows, config = \"release\")'"
+        },
+        "std_pch": {
+          "type": "boolean",
+          "description": "Precompile the standard library headers the sources include"
         }
       },
       "additionalProperties": false,

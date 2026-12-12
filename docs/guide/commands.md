@@ -1,0 +1,209 @@
+# Commands
+
+```text
+cmakeplus [-C <dir>] [-v] <command> [options]
+```
+
+cmakeplus looks for `cmakeplus.toml` in the current folder and its parents, so commands work
+from any folder inside the project. `cmakeplus --help` prints the same list as this page.
+
+## Global options
+
+| Option | Meaning |
+|---|---|
+| `-C <dir>` | Run as if started in `<dir>` |
+| `-v`, `--verbose` | Print full command lines and more detail |
+| `--log=debug` | Debug logging, including the time of each planning phase |
+| `--refresh-toolchain` | Run toolchain discovery again instead of using the cached result |
+| `-h`, `--help` | Show the help |
+
+## `build`
+
+```text
+cmakeplus build [-c <config>] [-j N] [-k] [--explain] [--flamegraph[=<file>]] [--time-trace[=off]] [targets...]
+```
+
+Builds the named targets, or every target. It is the default command, so `cmakeplus` alone
+builds.
+
+| Option | Meaning |
+|---|---|
+| `-c`, `--config <name>` | Configuration (default: the first declared, else `debug`) |
+| `-j`, `--jobs <n>` | Parallel jobs (default: Ninja's choice) |
+| `-k`, `--keep-going` | Keep building after a failure |
+| `--explain` | Print why each step runs |
+| `--flamegraph[=<file>]` | After the build, write a flame graph SVG of step times (default `out/<config>/flamegraph.svg`) |
+| `--time-trace[=off]` | Clang and clang-cl: trace every compile so `report` and the flame graph show the time per header. Stays on for this configuration until `--time-trace=off`. |
+
+A build with nothing to do checks one hash and stops; it neither reads the sources nor plans
+again. Every build that runs steps writes a Chrome trace to `out/<config>/trace.json`, which
+`report` reads and [Perfetto](https://ui.perfetto.dev) opens.
+
+## `test`
+
+```text
+cmakeplus test [-c <config>] [-j N] [-l <label>] [--exclude-label <label>] [--junit <file>] [--no-build] [--list] [tests...] [-- args...]
+```
+
+Builds the selected test targets (`type = "test"`) and their dependencies, runs them in
+parallel and prints a summary. Each test runs with the timeout of its `[target.X.test]`
+table; when it expires, the test and every process it started are stopped.
+
+| Option | Meaning |
+|---|---|
+| `-c`, `--config <name>` | Configuration |
+| `-j`, `--jobs <n>` | Parallel jobs, for building and for running tests |
+| `-l`, `--label <label>` | Run only tests with this label (repeatable) |
+| `--exclude-label <label>` | Skip tests with this label (repeatable) |
+| `--junit <file>` | Write a JUnit XML report |
+| `--no-build` | Run without building first |
+| `--list` | List the selected tests and exit |
+| `-- <args...>` | Pass the remaining arguments to every test |
+
+Output of failed tests is printed; with `-v`, the output of every test.
+
+## `clean`
+
+```text
+cmakeplus clean [-c <config>] [--all]
+```
+
+Removes the build outputs of one configuration, or with `--all` the `out/` and `.cmakeplus/`
+folders.
+
+## `explain`
+
+```text
+cmakeplus explain [-c <config>] <file or target>
+cmakeplus explain <code>
+cmakeplus explain --cache [-c <config>]
+```
+
+- With a file or target: what the file is in the build and whether building it would do
+  work, with the reasons. A source shows its target and the `sources` pattern that listed it;
+  a header shows the compiles that read it; an output shows the step that makes it. Nothing
+  is built.
+- With an error code such as `E0101` or `W0302`: what it means and how to fix it. Every error
+  message ends with a pointer to this.
+- With `--cache`: what CMake+'s own cache stores, why the other steps are not cached, and
+  which machine-specific paths its keys contain.
+
+## `report`
+
+```text
+cmakeplus report [-c <config>] [--top N] [--pch] [--flamegraph[=<file>]]
+```
+
+Where the last build's time went: wall time and parallelism, the slowest compiles and links,
+time per target and the critical path of a full build. After a `--time-trace` build it also
+lists the most expensive headers.
+
+| Option | Meaning |
+|---|---|
+| `--top <n>` | Rows per table (default 10) |
+| `--pch` | Suggest a precompiled header per target |
+| `--flamegraph[=<file>]` | Also write the flame graph SVG |
+
+## `pch`
+
+```text
+cmakeplus pch <target> [--apply]
+```
+
+Shows the precompiled header suggested for a target. `--apply` writes it next to the
+target's sources and sets `pch = ...` in the manifest.
+
+## `check`
+
+```text
+cmakeplus check --unity [-c <config>]
+cmakeplus check --std-pch [-c <config>]
+```
+
+- `--unity` compiles every unity chunk, and every chunk member on its own, in throwaway folders
+  and reports code that is not unity-safe (name collisions, missing includes), with a
+  `unity_exclude` suggestion.
+- `--std-pch` lists `#define`, `#undef` and `#pragma pack` lines that come before a standard
+  include; with `std_pch = true` they would no longer affect the standard headers.
+
+Both exit with 1 when they find a problem.
+
+## `deps`
+
+```text
+cmakeplus deps [show|install]
+```
+
+`show` (the default) lists what each vcpkg package contributes: include folders, defines and
+libraries. `install` runs `vcpkg install` even when nothing changed.
+
+## `cache`
+
+```text
+cmakeplus cache [stats|gc|clear]
+```
+
+For `[cache] backend = "cmakeplus"`. `stats` (the default) shows the cache's size and any
+quarantined step kinds, `gc` trims it to its quota, and `clear` empties it.
+
+## `import cmake`
+
+```text
+cmakeplus import cmake <build-dir> [-o <file>] [--force]
+```
+
+Drafts a `cmakeplus.toml` from a configured CMake build folder. See
+[Migrating from CMake](migrating-from-cmake.md).
+
+| Option | Meaning |
+|---|---|
+| `-o`, `--output <file>` | Where to write it (`-` for standard output; default: `cmakeplus.toml` in the CMake source folder) |
+| `--force` | Overwrite an existing file |
+
+## `ide vs`
+
+Writes Visual Studio "Open Folder" files (`.vs/tasks.vs.json`, `.vs/launch.vs.json`,
+`CppProperties.json`): Build runs cmakeplus, F5 debugs any program or test, and IntelliSense
+gets the include folders and defines.
+
+## `graph`
+
+```text
+cmakeplus graph [-c <config>] [--dot]
+```
+
+Prints the planned steps, or with `--dot` the target graph in Graphviz format
+(`cmakeplus graph --dot | dot -Tsvg -o graph.svg`).
+
+## `doctor`
+
+Shows the selected toolchain and Ninja and, on Windows, whether Defender real-time scanning
+covers the project and whether it is on a Dev Drive.
+
+## `version`
+
+Prints the version.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | The build failed, or a `check` found a problem |
+| 2 | Wrong usage, or an error in the manifest or project |
+| 3 | Internal error (a bug in cmakeplus; please report it) |
+| 4 | `test`: a test failed or timed out |
+
+## Environment variables
+
+| Variable | Meaning |
+|---|---|
+| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`) |
+| `CMAKEPLUS_NINJA` | The Ninja to use when none sits next to cmakeplus |
+| `CMAKEPLUS_CACHE_MODE` | `read-only` or `read-write` for a `[cache] remote` (default: write on CI only) |
+| `CMAKEPLUS_CACHE_DIR` | Folder of CMake+'s own cache (default: the user cache folder) |
+| `CMAKEPLUS_CACHE_MAX_SIZE` | Its quota, e.g. `20G` (default `10G`) |
+| `CMAKEPLUS_CACHE_VERIFY` | Share of cache hits to rebuild and compare (default `0.01`, remote hits `0.05`; `0` turns it off) |
+| `CMAKEPLUS_CACHE_TOKEN` | Bearer token for an http(s) remote of the `cmakeplus` backend |
+| `VCPKG_ROOT` | vcpkg folder, unless `[vcpkg] root` is set |
+| `CI`, `TF_BUILD`, `JENKINS_URL` | Mark a CI machine, which writes to a shared cache in `mode = "auto"` |

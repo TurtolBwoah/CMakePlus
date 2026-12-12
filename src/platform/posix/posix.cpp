@@ -17,6 +17,9 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#if defined(__linux__)
+#include <sys/personality.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -201,8 +204,20 @@ Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup)
     }
 
     pid_t pid = -1;
+#if defined(__linux__)
+    // The persona is inherited at exec; set it around the spawn only.
+    int oldPersona = -1;
+    if (spec.stableAddresses) {
+        oldPersona = ::personality(0xffffffff);
+        if (oldPersona != -1 && ::personality(static_cast<unsigned long>(oldPersona) | ADDR_NO_RANDOMIZE) == -1)
+            oldPersona = -1;
+    }
+#endif
     const int rc = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(),
                                  spec.env ? envp.data() : environ);
+#if defined(__linux__)
+    if (oldPersona != -1) (void)::personality(static_cast<unsigned long>(oldPersona));
+#endif
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
     if (capture) ::close(pipeFds[1]);

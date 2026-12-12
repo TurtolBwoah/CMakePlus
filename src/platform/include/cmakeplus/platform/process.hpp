@@ -27,6 +27,11 @@ struct ProcessSpec {
     bool captureOutput = false;          // capture stdout+stderr (merged) into ProcessResult
     // runProcess only: kill the whole process tree after this long.
     std::optional<std::chrono::milliseconds> timeout;
+    // Linux: start the child (and so everything it starts) without address
+    // space randomization. GCC writes objects that depend on where its
+    // precompiled header was mapped, so with ASLR two builds differ.
+    // Ignored elsewhere.
+    bool stableAddresses = false;
 };
 
 struct ProcessResult {

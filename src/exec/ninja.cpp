@@ -419,6 +419,11 @@ platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
     // Ninja and therefore every compiler and linker run with the captured
     // toolchain environment (no per-action env wrapper process, see ADR-004).
     spec.env = ninjaEnvironment(g);
+    // GCC objects compiled with a precompiled header depend on the address
+    // the PCH was mapped at (debug location lists differ between runs), which
+    // breaks reproducible builds and trips the cache verifier.
+    if (g.meta().family == toolchain::Family::Gcc)
+        spec.stableAddresses = std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.kind == graph::ActionKind::Pch; });
     return spec;
 }
 

@@ -1,0 +1,360 @@
+# Manifest reference
+
+A project is described by `cmakeplus.toml` at its root. This page lists every key of format 1.
+The same information, in machine-readable form, is the JSON Schema
+`schemas/cmakeplus-1.schema.json`.
+
+General rules:
+
+- Paths are relative to the manifest that contains them and use `/` on every platform.
+- `sources`, `exclude` and `unity_exclude` are globs: `*` and `?` match within one folder,
+  `**` matches any number of folders.
+- An unknown key is an error (E0101) with a "did you mean". Keys that start with `x-` are
+  ignored, so tools can keep their own data in the manifest.
+- A key that is part of the format but not implemented yet gives E0004 instead of being
+  ignored.
+
+## Top level
+
+| Key | Type | Meaning |
+|---|---|---|
+| `format` | integer | Format version. Must be `1`. Required. |
+| `[project]` | table | Name and language settings |
+| `[configs.<name>]` | table | Build configurations |
+| `[defaults]` | table | Compiler settings for every target |
+| `[toolchain]` | table | Which compiler to use |
+| `[target.<name>]` | table | One per target |
+| `[workspace]` | table | Member folders with their own manifests |
+| `[tools.<name>]` | table | Programs used by generate steps |
+| `[dependencies]` | table | vcpkg packages and prebuilt libraries |
+| `[vcpkg]` | table | How vcpkg is used |
+| `[cache]` | table | Compile cache |
+
+## `[project]`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | Project name. Required. |
+| `version` | string | Project version, e.g. `"1.2.0"` |
+| `languages` | list | Languages used: `"c"`, `"c++"` |
+| `cxx_std` | string | `"c++17"`, `"c++20"`, `"c++23"` or `"c++26"` |
+| `c_std` | string | `"c11"`, `"c17"` or `"c23"` |
+
+## `[configs.<name>]`
+
+`debug` and `release` always exist. You only declare a configuration to change it or to add
+a new one. The first declared configuration is the default of `cmakeplus build`; without
+any, it is `debug`.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `inherits` | string | Start from `debug`, `release` or another declared configuration |
+| `optimize` | string | `"none"`, `"size"`, `"speed"` or `"max"` |
+| `debug_info` | string | `"none"` or `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) |
+| `runtime` | string | C runtime: `"dynamic"`, `"dynamic-debug"`, `"static"` or `"static-debug"` |
+| `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
+| `defines` | list | Preprocessor definitions for every compile in this configuration |
+| `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
+
+`unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer, default 16:
+the average number of files per chunk). Write it inline: `unity = { enabled = true }`.
+
+The built-in values:
+
+| | `debug` | `release` |
+|---|---|---|
+| `optimize` | `none` | `speed` |
+| `debug_info` | `embedded` | `embedded` |
+| `runtime` | `dynamic-debug` | `dynamic` |
+| `determinism` | `off` | `strict` |
+
+A new configuration without `inherits` starts from `debug`:
+
+```toml
+[configs.profile]
+inherits = "release"
+defines = ["ENABLE_PROFILER"]
+
+[configs.asan]
+inherits = "debug"
+unity = { enabled = false }
+```
+
+## `[defaults]`
+
+Applies to every target of this manifest.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `warnings` | string | `"default"` | `"off"`, `"default"`, `"high"` (`/W4`, `-Wall -Wextra`) or `"max"` (`/Wall`, adds `-Wpedantic -Wconversion`) |
+| `warnings_as_errors` | bool | `false` | `/WX`, `-Werror` |
+| `exceptions` | bool | `true` | C++ exceptions |
+| `rtti` | bool | `true` | Run-time type information |
+| `conformance` | bool | `true` | Standard conformance mode (`/permissive-` and friends on MSVC) |
+| `utf8` | bool | `true` | Source and execution character set UTF-8 (`/utf-8`) |
+
+## `[toolchain]`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"` |
+
+Without `prefer`, CMake+ uses MSVC on Windows, and GCC, then Clang, on Linux. The environment
+variable `CMAKEPLUS_TOOLCHAIN` overrides it on one machine, e.g.
+`CMAKEPLUS_TOOLCHAIN=clang-cl`.
+
+## `[target.<name>]`
+
+Target names may contain letters, digits, `_` and `-`.
+
+### Kind and sources
+
+| Key | Type | Meaning |
+|---|---|---|
+| `type` | string | `"executable"`, `"static"`, `"shared"` or `"test"`. Required. |
+| `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files are compiled. |
+| `exclude` | list | Globs removed from `sources` |
+| `output_name` | string | File name of the output without prefix and suffix (default: the target name) |
+| `subsystem` | string | Windows programs: `"console"` (default) or `"windows"` |
+
+A target without sources is allowed. It carries settings to its dependents, like an
+interface library in CMake.
+
+### Dependencies
+
+| Key | Type | Meaning |
+|---|---|---|
+| `deps` | list | Targets (or packages) this target uses privately |
+| `public_deps` | list | Like `deps`, and their public settings also reach this target's dependents |
+| `packages` | list | Packages this target uses: `"fmt"`, `"fmt::fmt"` or `"pkg:fmt"` |
+| `public_packages` | list | Packages whose settings also reach this target's dependents |
+
+Executables and tests cannot be dependencies (E0203). Link order is deterministic.
+
+### Compile and link settings
+
+These keys can appear directly on the target, which means private, or in one of three
+subtables:
+
+| Subtable | Who gets the setting |
+|---|---|
+| `private` (or no subtable) | This target only |
+| `public` | This target and every target that depends on it |
+| `interface` | Only the targets that depend on it |
+
+| Key | Type | Meaning |
+|---|---|---|
+| `includes` | list | Include folders |
+| `defines` | list | `NAME` or `NAME=value` |
+| `compile_options` | list | Raw compiler options, passed as written |
+| `link_options` | list | Raw linker options |
+| `link_libraries` | list | Raw link items, e.g. `"user32.lib"` or `"m"` |
+
+```toml
+[target.core]
+type = "static"
+sources = ["src/core/**/*.cpp"]
+defines = ["CORE_BUILDING"]           # private
+public.includes = ["include"]         # this target and its dependents
+interface.defines = ["CORE_STATIC"]   # dependents only
+```
+
+### Speed settings
+
+See [faster builds](faster-builds.md) for when to use them.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `pch` | string | Header to precompile and force-include into every C++ file of the target |
+| `pch_reuse_from` | string | Use another target's precompiled header (the compile settings must match, E0424) |
+| `std_pch` | bool | Precompile the standard library headers the sources include |
+| `import_std` | bool | Sources may `import std;` (needs `cxx_std = "c++23"`; MSVC, or Clang with libc++) |
+| `unity_exclude` | list | Globs of sources that compile on their own in unity builds |
+
+### Tests: `[target.<name>.test]`
+
+For `type = "test"` targets.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `args` | list | none | Arguments passed to the test program |
+| `timeout` | integer | 1500 | Seconds before the test (and every process it started) is stopped |
+| `working_dir` | string | the manifest folder | Folder the test runs in |
+| `labels` | list | none | Labels for `cmakeplus test -l <label>` |
+
+### Generated sources: `[[target.<name>.generate]]`
+
+A step that runs a program to write sources or headers before the target compiles.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | Step name |
+| `tool` | string | A `[tools]` entry, or an executable target of this project with `host_tool = true` |
+| `args` | list | Arguments. `${in:path}` is an input file (relative to the manifest), `${out:path}` an output, `${gen_dir}` the target's generated folder. |
+| `outputs` | list | Files the step writes, relative to the generated folder |
+| `public_headers` | bool | Dependents may include the outputs too |
+| `restat` | bool | Default `true`: outputs whose content did not change keep their time stamp, so nothing after them rebuilds |
+| `cacheable` | bool | The step is deterministic and may be stored in CMake+'s own cache |
+
+Outputs with a C or C++ source extension are compiled with the target; the rest are headers.
+The generated folder `out/<config>/gen/<target>/` is an include folder of the target. Every
+file a compile reads from `out/` must be declared as some step's output; otherwise the
+build stops with E2101, because a clean or parallel build could read it too early.
+
+```toml
+[tools.flatc]
+find = ["flatc"]
+
+[target.proto]
+type = "static"
+sources = ["src/*.cpp"]
+
+[[target.proto.generate]]
+name = "schema"
+tool = "flatc"
+args = ["--cpp", "-o", "${gen_dir}", "${in:schema/monster.fbs}"]
+outputs = ["monster_generated.h"]
+public_headers = true
+```
+
+A program built by the project can be the tool:
+
+```toml
+[target.embed]
+type = "executable"
+sources = ["tools/embed.cpp"]
+host_tool = true
+
+[[target.game.generate]]
+name = "shaders"
+tool = "embed"
+args = ["${in:shaders/main.hlsl}", "${out:shaders.inc}"]
+outputs = ["shaders.inc"]
+```
+
+| Target key | Type | Meaning |
+|---|---|---|
+| `host_tool` | bool | This executable may be used as a generate tool |
+
+### When blocks
+
+`[[target.<name>.when]]` adds settings when a condition holds. Each block has a `cfg`
+condition and any of the target keys `sources`, `exclude`, `deps`, `public_deps`,
+`packages`, `public_packages`, `output_name`, `subsystem`, `includes`, `defines`,
+`compile_options`, `link_options`, `link_libraries`, `std_pch` and the `public`, `private`
+and `interface` subtables.
+
+```toml
+[[target.app.when]]
+cfg = "windows"
+sources = ["src/win32/*.cpp"]
+link_libraries = ["user32.lib"]
+
+[[target.app.when]]
+cfg = 'all(linux, config = "release")'
+compile_options = ["-march=x86-64-v3"]
+```
+
+Lists are appended in file order. To replace a list instead, quote the key with a leading
+`=`: `"=defines" = ["ONLY_THIS"]`. A scalar such as `output_name` is overridden; two matching
+blocks that set it to different values are an error (E0420).
+
+The condition language:
+
+| Form | True when |
+|---|---|
+| `windows`, `linux`, `macos`, `unix` | The target platform is that system (`unix` is Linux or macOS) |
+| `debug_assertions` | The configuration uses a debug runtime |
+| `os = "windows"` | The same as `windows` |
+| `arch = "x86_64"` | The architecture is `x86_64` or `aarch64` |
+| `config = "release"` | The configuration has this name |
+| `toolchain = "msvc"` | The compiler family is `msvc`, `clang-cl`, `gcc` or `clang` |
+| `all(a, b, ...)`, `any(a, b, ...)`, `not(a)` | Combinations |
+
+`pch`, `pch_reuse_from`, `import_std`, `unity_exclude`, `generate`, `host_tool` and `test`
+are not allowed in when blocks yet (E0004).
+
+## `[workspace]`
+
+A workspace is a root manifest that lists member folders, each with its own
+`cmakeplus.toml`.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `members` | list | Member folders; `*` and `?` work within one folder name |
+| `default_members` | list | Members built when `cmakeplus build` runs at the root without targets (default: all) |
+
+```toml
+# cmakeplus.toml at the root
+format = 1
+
+[project]
+name = "engine"
+cxx_std = "c++20"
+
+[workspace]
+members = ["libs/*", "apps/editor"]
+```
+
+- Target names are unique across the workspace, so `deps` name targets of any member directly.
+- `[configs]`, `[toolchain]`, `[tools]`, `[cache]` and `[vcpkg]` belong in the root manifest only (E0502).
+- A member's `[defaults]` override the root's key by key.
+- All outputs go to the root's `out/` folder.
+- Running cmakeplus inside a member folder builds and tests only that member's targets,
+  with their dependencies.
+
+## `[tools.<name>]`
+
+Programs used by generate steps.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `find` | list | Program names to look for on `PATH` |
+| `extra_inputs` | list | Files whose change re-runs every step that uses this tool (for example the tool's own templates) |
+
+## `[dependencies]`
+
+Packages from vcpkg, or prebuilt libraries described by hand. See
+[Dependencies with vcpkg](dependencies.md).
+
+```toml
+[dependencies]
+fmt = "*"
+spdlog = ">=1.12.0"
+curl = { version = "*", features = ["ssl"], default_features = false }
+```
+
+A dependency is a version string, or a table:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `version` | string | Version requirement: `"*"` or `">=x.y.z"` |
+| `features` | list | vcpkg features to enable |
+| `default_features` | bool | Enable the port's default features (default `true`) |
+| `targets` | list | The package's CMake targets to use (default: all that its config defines) |
+| `release_in_debug` | bool | Use the release build of this package in debug configurations |
+| `platform` | string | A cfg condition: where the dependency applies |
+| `manual` | table | A prebuilt library: `includes`, `defines` and `libs` (a list, or `{ debug = [...], release = [...] }`) |
+
+## `[vcpkg]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `manifest` | string | `"generated"` | `"generated"`: CMake+ writes `vcpkg.json` from `[dependencies]`. `"user"`: you maintain `vcpkg.json` yourself. |
+| `baseline` | string | none | Registry baseline commit (`builtin-baseline` in the generated `vcpkg.json`) |
+| `root` | string | `VCPKG_ROOT` | vcpkg folder |
+| `binary_sources` | list | vcpkg's default | vcpkg binary cache sources, each passed as `--binarysource=...` |
+| `linkage` | string | `"static"` | `"static"` or `"dynamic"` library linkage of the ports |
+| `release_in_debug` | bool | `false` | Use release builds of every port in debug configurations |
+
+## `[cache]`
+
+See [Build caching](caching.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `backend` | string | `"none"` | `"none"`, `"sccache"`, `"ccache"` or `"cmakeplus"` |
+| `program` | string | found on `PATH` | Path of sccache or ccache |
+| `remote` | string | none | Shared cache URL |
+| `mode` | string | `"auto"` | Who writes to the remote: `"auto"` (CI only), `"read-only"` or `"read-write"` |
+| `portable` | bool | on with `remote` | `cmakeplus` backend: keys do not depend on the checkout folder (GCC and Clang) |

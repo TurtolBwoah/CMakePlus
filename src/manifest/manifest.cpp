@@ -994,7 +994,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface", "packages", "public_packages"};
+        "public", "private", "interface", "packages", "public_packages", "std_pch"};
     bool haveType = false;
     for (auto [kp, np] : ordered(t)) {
         const toml::key& k = *kp;
@@ -1044,13 +1044,13 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             target.pch = getString(k, n, where);
         } else if (s == "pch_reuse_from" && !when) {
             target.pchReuseFrom = getString(k, n, where);
-        } else if (s == "std_pch" && !when) {
+        } else if (s == "std_pch") {
             target.stdPch = getBool(k, n, where);
         } else if (s == "import_std" && !when) {
             target.importStd = getBool(k, n, where);
         } else if (s == "unity_exclude" && !when) {
             getStringList(k, n, where, target.unityExclude);
-        } else if ((s == "generate" || s == "host_tool" || s == "pch" || s == "pch_reuse_from" || s == "std_pch" ||
+        } else if ((s == "generate" || s == "host_tool" || s == "pch" || s == "pch_reuse_from" ||
                     s == "import_std" || s == "unity_exclude") && when) {
             error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
                                        "version of cmakeplus", s, where),
@@ -1266,9 +1266,13 @@ void Parser::validateTargets(const Manifest& m) {
         if (t.pch && t.pchReuseFrom)
             error("E0422", std::format("[target.{}] sets both 'pch' and 'pch_reuse_from'", t.name.value),
                   t.pchReuseFrom->loc, "keep one: its own header, or another target's precompiled header");
-        if (t.stdPch && t.stdPch->value && (t.pch || t.pchReuseFrom))
-            error("E0425", std::format("[target.{}] sets both 'std_pch' and '{}'", t.name.value, t.pch ? "pch" : "pch_reuse_from"),
-                  t.stdPch->loc, "a target has one precompiled header: put the standard headers in your own pch header instead");
+        auto checkStdPch = [&](const std::optional<Located<bool>>& sp) {
+            if (sp && sp->value && (t.pch || t.pchReuseFrom))
+                error("E0425", std::format("[target.{}] sets both 'std_pch' and '{}'", t.name.value, t.pch ? "pch" : "pch_reuse_from"),
+                      sp->loc, "a target has one precompiled header: put the standard headers in your own pch header instead");
+        };
+        checkStdPch(t.stdPch);
+        for (const auto& w : t.whens) checkStdPch(w.overlay.stdPch);
         if (t.pchReuseFrom && !(t.pch)) {
             const auto& r = *t.pchReuseFrom;
             auto it = byName.find(r.value);
@@ -1426,7 +1430,7 @@ std::optional<diag::Error> mergeScalar(std::optional<Located<T>>& dst, std::opti
 diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx) {
     Target out = t;
     out.whens.clear();
-    std::optional<SourceLoc> outputNameBy, subsystemBy;
+    std::optional<SourceLoc> outputNameBy, subsystemBy, stdPchBy;
     for (const When& w : t.whens) {
         if (!evalCfg(w.cfg, ctx)) continue;
         const Target& o = w.overlay;
@@ -1443,6 +1447,9 @@ diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx) {
         mergeUsage(out.interfaceUsage, o.interfaceUsage, w, "interface.");
         if (auto e = mergeScalar(out.outputName, outputNameBy, o.outputName, "output_name", t.name.value,
                                  [](const std::string& v) { return v; }))
+            return diag::fail(std::move(*e));
+        if (auto e = mergeScalar(out.stdPch, stdPchBy, o.stdPch, "std_pch", t.name.value,
+                                 [](bool v) { return std::string(v ? "true" : "false"); }))
             return diag::fail(std::move(*e));
         if (auto e = mergeScalar(out.subsystem, subsystemBy, o.subsystem, "subsystem", t.name.value,
                                  [](Subsystem v) { return std::string(toString(v)); }))

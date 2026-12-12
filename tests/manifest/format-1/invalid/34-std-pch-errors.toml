@@ -17,6 +17,7 @@ std_pch = "yes"
 [target.cond]
 type = "static"
 sources = ["cond/*.cpp"]
+pch_reuse_from = "both"
 
 [[target.cond.when]]
 cfg = "windows"
