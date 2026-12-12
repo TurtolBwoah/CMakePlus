@@ -74,7 +74,11 @@ std::string cachePolicyText(const graph::Graph& g, const graph::Action& a) {
         return std::ranges::any_of(a.argv, [&](const std::string& y) { return fp::asciiLower(y) == x; });
     };
     switch (a.kind) {
-        case ActionKind::Pch: return "not cached: precompiled headers and modules are tied to their paths";
+        case ActionKind::Pch:
+            return g.meta().cachePortable ? "not cached: precompiled headers and modules are tied to their paths "
+                                            "([cache] portable)"
+                                          : "not cached: MSVC precompiled headers and modules depend on the compiler's "
+                                            "memory layout";
         case ActionKind::Compile:
             return has("/zi") || has("-zi") ? "not cached: /Zi writes a shared PDB (use debug_info = \"embedded\")"
                                             : "not cached";

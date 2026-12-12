@@ -1090,6 +1090,43 @@ def test_own_cache_portable(cmakeplus, work):
     check("cache: 0 hits" in out, f"absolute keys were shared across checkouts:\n{out}")
 
 
+def test_own_cache_pch(cmakeplus, work):
+    """GCC/Clang precompiled headers go into the own cache (Doc 6 §6.6): a
+    clean rebuild restores the PCH, so the compiles that use it hit too."""
+    root = os.path.join(work, "pch_cache")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "pch_cache_store"))
+    def go(*args):
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "pchc"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            pch = "src/pch.h"
+            [cache]
+            backend = "cmakeplus"
+        """,
+        "src/pch.h": "#pragma once\n#include <vector>\n#include <string>\n",
+        "src/a.cpp": '#include "pch.h"\nint a() { return (int)std::vector<std::string>{"x"}.size(); }\n',
+        "src/main.cpp": '#include "pch.h"\nint a();\nint main() { return a() - 1; }\n',
+    })
+    time.sleep(0.2)  # sources older than the cache's 100 ms racy guard
+    out = go("build")
+    check("cache: 0 hits" in out, f"first build:\n{out}")
+    go("clean")
+    out = go("build")
+    with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
+        status = f.read()
+    check(any(l.startswith("H ") and l.endswith(".gch") for l in status.splitlines()), f"PCH not restored:\n{status}\n{out}")
+    check(" 0 stored" in out, f"clean rebuild should be all hits:\n{out}")
+    print("ok: own cache with a PCH")
+
+
 def test_cacheable_generate(cmakeplus, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""
@@ -1252,6 +1289,7 @@ def main():
     test_std_pch(a.cmakeplus, a.work)
     test_import_std(a.cmakeplus, a.work)
     test_own_cache_portable(a.cmakeplus, a.work)
+    test_own_cache_pch(a.cmakeplus, a.work)
     test_cacheable_generate(a.cmakeplus, a.work)
     test_undeclared_generated_input(a.cmakeplus, a.work)
     print("all feature checks passed")

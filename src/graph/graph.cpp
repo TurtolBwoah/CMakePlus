@@ -155,15 +155,24 @@ ArtifactId GraphBuilder::artifact(std::string_view path, ArtifactKind kind) {
 namespace {
 
 // Doc 7 §7.1: what CMake+'s own cache may store. Never trade correctness for
-// hit rate: shared-PDB compiles (/Zi, /ZI), PCH (path-bound) and incremental
-// links (history-dependent .ilk) are not cached.
-ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts) {
+// hit rate: shared-PDB compiles (/Zi, /ZI), MSVC PCHs (tied to the compiler's
+// memory layout), path-bound PCHs and modules under portable keys, and
+// incremental links (history-dependent .ilk) are not cached.
+ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts, bool portable) {
     auto hasArg = [&](std::string_view x) { return std::ranges::find(a.argv, x) != a.argv.end(); };
     switch (a.kind) {
         case ActionKind::Compile:
             if (hasArg("/Zi") || hasArg("/ZI") || hasArg("-Zi") || hasArg("-ZI")) return ActionCache::None;
             return ActionCache::Direct;
         case ActionKind::Archive: return ActionCache::Declared;
+        // GCC/Clang precompiled headers and std module BMIs embed absolute
+        // paths (Doc 6 §6.6): cacheable when keys keep the paths (not portable).
+        case ActionKind::Pch:
+            if (portable || hasArg("/interface") || std::ranges::any_of(a.argv, [](const std::string& x) {
+                    return x.starts_with("/Yc") || x.starts_with("-Yc");
+                }))
+                return ActionCache::None;
+            return ActionCache::Direct;
         // A generator the user declared deterministic (Doc 10 §10.6): keyed by its
         // tool, arguments and declared inputs.
         case ActionKind::Generate: return a.cacheable ? ActionCache::Declared : ActionCache::None;
@@ -183,7 +192,7 @@ ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts)
 
 ActionId GraphBuilder::addAction(Action a) {
     const ActionId id{static_cast<std::uint32_t>(actions_.size())};
-    if (meta_.ownCache) a.cache = cachePolicy(a, artifacts_);
+    if (meta_.ownCache) a.cache = cachePolicy(a, artifacts_, meta_.cachePortable);
     auto claim = [&](ArtifactId out) {
         auto& art = artifacts_[out.v];
         if (art.producer.valid()) {
