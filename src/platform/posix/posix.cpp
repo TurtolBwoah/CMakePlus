@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -51,6 +52,23 @@ diag::Result<void> replaceFile(const std::filesystem::path& from, const std::fil
 }  // namespace detail
 
 fs::path longPathSafe(const fs::path& p) { return p; }
+
+FileSig fileSignature(const fs::path& p) noexcept {
+    FileSig s;
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) return s;
+    s.exists = true;
+    s.size = static_cast<std::uint64_t>(st.st_size);
+#if defined(__APPLE__)
+    s.mtimeNs = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
+    s.changeNs = static_cast<std::int64_t>(st.st_ctimespec.tv_sec) * 1000000000 + st.st_ctimespec.tv_nsec;
+#else
+    s.mtimeNs = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    s.changeNs = static_cast<std::int64_t>(st.st_ctim.tv_sec) * 1000000000 + st.st_ctim.tv_nsec;
+#endif
+    s.fileId = static_cast<std::uint64_t>(st.st_ino) ^ (static_cast<std::uint64_t>(st.st_dev) << 48);
+    return s;
+}
 
 Result<fs::path> executableDir() {
     std::error_code ec;

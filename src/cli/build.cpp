@@ -3,6 +3,7 @@
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/exec/prepass.hpp>
 #include <cmakeplus/export/export.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/model.hpp>
@@ -272,12 +273,16 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.verbose = o.verbose;
     ro.outputs = std::move(outputs);
     diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
+    // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
+    if (auto pre = exec::invalidateChangedInputs(*p.graph); !pre) s.report(pre.error());
     auto rc = exec::runNinja(*p.graph, tools, ro);
     if (!rc) {
         s.report(rc.error());
         return kInternal;
     }
-    return *rc == 0 ? kOk : kBuildFailed;
+    if (*rc != 0) return kBuildFailed;
+    if (auto rec = exec::recordInputSignatures(*p.graph); !rec) s.report(rec.error());
+    return kOk;
 }
 
 int cmdBuild(Session& s, const BuildOptions& o) {

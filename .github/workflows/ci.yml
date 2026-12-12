@@ -6,6 +6,8 @@ on:
   pull_request:
     paths-ignore: ["docs/**", "mkdocs.yml", "requirements-docs.txt"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"  # nightly randomized rebuild oracle (Doc 6 §6.8)
 permissions:
   contents: read
 concurrency:
@@ -70,3 +72,21 @@ jobs:
         with:
           python-version: "3.12"
       - run: python tools/check_layering.py
+
+  # Doc 6 §6.8: randomized oracle sequences, nightly only.
+  oracle-nightly:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          CC=gcc-14 CXX=g++-14 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target cmakeplus
+      - name: Randomized sequences
+        run: |
+          for seed in $(seq $((RANDOM)) $((RANDOM + 49))); do
+            python3 tests/oracle/oracle.py --cmakeplus build/bin/cmakeplus --corpus tests/oracle/small \
+              --work "$RUNNER_TEMP/oracle" --seed "$seed" --steps 40 || exit 1
+          done

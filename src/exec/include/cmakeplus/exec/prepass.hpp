@@ -1,0 +1,39 @@
+// The input pre-pass that keeps Ninja builds correct when a file changes
+// without its mtime moving past its outputs' (Doc 6 §6.4): a file replaced
+// by an older copy, `cp -p`, archive extraction, some VCS operations.
+//
+// After a successful build, the signature (size, mtime, change time, file id)
+// of every input is recorded, including the header dependencies Ninja
+// discovered. Before the next build, any input whose signature differs gets
+// the outputs of the actions that read it deleted, so Ninja rebuilds them.
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/graph/graph.hpp>
+
+#include <cstddef>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace cmakeplus::exec {
+
+using diag::Result;
+
+// Ninja's .ninja_deps (format version 4): output path -> discovered inputs,
+// both as Ninja wrote them (relative to the build's working directory, or
+// absolute). Returns an empty map for a missing or unreadable log.
+[[nodiscard]] std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file);
+
+struct PrepassStats {
+    std::size_t inputs = 0;       // signatures compared
+    std::size_t changed = 0;      // inputs whose signature changed
+    std::size_t invalidated = 0;  // outputs deleted
+};
+
+// Before running Ninja.
+[[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g);
+// After a successful build.
+[[nodiscard]] Result<void> recordInputSignatures(const graph::Graph& g);
+
+}  // namespace cmakeplus::exec

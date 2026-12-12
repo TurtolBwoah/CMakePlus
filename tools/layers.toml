@@ -32,5 +32,5 @@ pairs = [
 # Only these files may include OS headers directly (everything else goes
 # through `platform`).
 [os_headers]
-headers = ["windows.h", "unistd.h", "spawn.h", "sys/wait.h", "fcntl.h", "poll.h", "sys/types.h"]
+headers = ["windows.h", "unistd.h", "spawn.h", "sys/wait.h", "fcntl.h", "poll.h", "sys/types.h", "sys/stat.h"]
 allowed_dirs = ["src/platform/win32", "src/platform/posix"]

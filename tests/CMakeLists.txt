@@ -18,7 +18,7 @@ cmakeplus_test(manifest SOURCES manifest_test.cpp conformance_test.cpp cfg_test.
 cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
-cmakeplus_test(exec SOURCES ninja_test.cpp DEPS cmakeplus::exec cmakeplus::export)
+cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp DEPS cmakeplus::exec cmakeplus::export)
 cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
 
 # End-to-end: builds examples/skeleton with the cmakeplus binary and checks
@@ -34,4 +34,11 @@ if(Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/features_test.py
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-features)
+  # Rebuild oracle (Doc 6 §6.8): the deterministic sequence is the PR gate;
+  # run tests/oracle/oracle.py with --seed for randomized sequences.
+  add_test(NAME oracle.small
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+            --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small)
 endif()

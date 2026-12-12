@@ -37,6 +37,20 @@ struct FileStat {
 
 [[nodiscard]] FileStat statFile(const fs::path& p) noexcept;
 
+// A file's identity and change signature (Doc 6 §6.4). `changeNs` is the
+// inode/NTFS change time, which ordinary APIs cannot set back (unlike the
+// mtime); `fileId` changes when a file is replaced by rename. Two equal
+// signatures mean "unchanged" for the input pre-pass.
+struct FileSig {
+    bool exists = false;
+    std::uint64_t size = 0;
+    std::int64_t mtimeNs = 0;
+    std::int64_t changeNs = 0;
+    std::uint64_t fileId = 0;
+    friend bool operator==(const FileSig&, const FileSig&) = default;
+};
+[[nodiscard]] FileSig fileSignature(const fs::path& p) noexcept;
+
 // Sets a file's modification time (used to preserve an import library's mtime
 // when its content did not change).
 [[nodiscard]] Result<void> setMtime(const fs::path& p, std::int64_t mtimeNs);

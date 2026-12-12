@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Rebuild oracle (Doc 6 §6.8): after every mutation, an incremental build
+must be indistinguishable from a clean build of the same sources.
+
+For each step:
+  1. apply a mutation to the workspace W and run an incremental build;
+  2. move W aside, copy its sources to the same absolute path and build
+     from scratch;
+  3. compare the set of outputs, their bytes (objects, libraries,
+     executables, generated files) and the program output.
+
+Usage:
+  oracle.py --cmakeplus BIN --corpus DIR --work DIR [--seed N --steps N]
+Without --seed a fixed deterministic sequence runs (the PR gate). With
+--seed, a random sequence of operators runs; a failure prints the seed and
+the mutation history so it can be replayed.
+"""
+import argparse
+import filecmp
+import os
+import random
+import shutil
+import subprocess
+import sys
+import time
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+COMPARED_DIRS = ("bin", "lib", "obj", "gen")
+
+
+class Divergence(Exception):
+    pass
+
+
+class Oracle:
+    def __init__(self, cmakeplus, corpus, work, config="debug"):
+        self.cmakeplus = cmakeplus
+        self.corpus = corpus
+        self.root = os.path.join(work, "w")
+        self.aside = os.path.join(work, "w.incremental")
+        self.config = config
+        self.history = []
+        self.counter = 0
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.copytree(corpus, self.root)
+
+    # ---- helpers
+    def path(self, rel):
+        return os.path.join(self.root, rel)
+
+    def build(self, root, config=None):
+        p = subprocess.run([self.cmakeplus, "build", "--config", config or self.config], cwd=root,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        out = p.stdout + p.stderr
+        steps = [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
+        return p.returncode, out, steps
+
+    def touch_later(self, rel):
+        # Strictly newer than every output, never in the future.
+        time.sleep(0.02)
+        os.utime(self.path(rel), None)
+
+    def write(self, rel, text):
+        os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
+        with open(self.path(rel), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        self.touch_later(rel)
+
+    def append(self, rel, text):
+        with open(self.path(rel), "a", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        self.touch_later(rel)
+
+    def replace_in(self, rel, old, new):
+        with open(self.path(rel), encoding="utf-8") as f:
+            text = f.read()
+        if old not in text:
+            return False
+        self.write(rel, text.replace(old, new, 1))
+        return True
+
+    def uid(self):
+        self.counter += 1
+        return self.counter
+
+    # ---- mutation operators (each returns a description, or None if not applicable)
+    def op_edit_cpp(self, rng):
+        rel = rng.choice(["core/src/math.cpp", "core/src/scale.cpp", "gfx/src/value.cpp", "app/src/main.cpp"])
+        self.append(rel, f"\nstatic int oracle_unused_{self.uid()} = 0;\n")
+        return f"edit {rel}"
+
+    def op_edit_header(self, rng):
+        n = self.uid()
+        rel = rng.choice(["core/include/core/math.hpp", "gfx/include/gfx/api.hpp"])
+        self.append(rel, f"\ninline int oracle_inline_{n}() {{ return {n}; }}\n")
+        return f"edit header {rel}"
+
+    def op_touch(self, rng):
+        rel = rng.choice(["core/src/math.cpp", "core/include/core/math.hpp", "cmakeplus.toml"])
+        self.touch_later(rel)
+        return f"touch {rel}"
+
+    def op_change_behavior(self, rng):
+        n = self.uid()
+        self.write("core/src/math.cpp",
+                   f'#include "core/math.hpp"\nint core_add(int a, int b) {{ return a + b + {n % 5}; }}\n')
+        return f"change core_add (+{n % 5})"
+
+    def op_change_define(self, rng):
+        n = self.uid() % 4 + 1
+        with open(self.path("cmakeplus.toml"), encoding="utf-8") as f:
+            text = f.read()
+        import re
+        text = re.sub(r'"CORE_LEVEL=\d+"', f'"CORE_LEVEL={n}"', text)
+        self.write("cmakeplus.toml", text)
+        return f"set CORE_LEVEL={n}"
+
+    def op_add_source(self, rng):
+        n = self.uid()
+        rel = f"core/src/extra_{n}.cpp"
+        self.write(rel, f"int core_extra_{n}() {{ return {n}; }}\n")
+        return f"add {rel}"
+
+    def op_remove_source(self, rng):
+        extras = sorted(f for f in os.listdir(self.path("core/src")) if f.startswith("extra_"))
+        if not extras:
+            return None
+        rel = "core/src/" + rng.choice(extras)
+        os.remove(self.path(rel))
+        time.sleep(0.02)
+        return f"remove {rel}"
+
+    def op_generator_same_output(self, rng):
+        self.append("scripts/gen_config.py", f"# no-op change {self.uid()}\n")
+        return "generator script edit, same output"
+
+    def op_generator_new_output(self, rng):
+        self.write("core/config.txt", f"{self.uid() * 3}\n")
+        return "generator input change"
+
+    def op_add_header_include(self, rng):
+        n = self.uid()
+        self.write(f"core/include/core/extra_{n}.hpp", f"#pragma once\n#define CORE_EXTRA_{n} {n}\n")
+        self.append("core/src/scale.cpp", f'\n#include "core/extra_{n}.hpp"\nint core_use_{n}() {{ return CORE_EXTRA_{n}; }}\n')
+        return f"add header extra_{n}.hpp and include it"
+
+    def op_switch_config(self, rng):
+        other = "release" if self.config == "debug" else "debug"
+        code, out, _ = self.build(self.root, other)
+        if code != 0:
+            raise Divergence(f"build of {other} failed:\n{out}")
+        return f"build {other} in between"
+
+    def op_restore_older(self, rng):
+        # A file replaced by an older copy (backup restore, some branch
+        # switches): content changes but the mtime goes back (Doc 6 §6.4).
+        rel = "core/src/math.cpp"
+        st = os.stat(self.path(rel))
+        n = self.uid()
+        with open(self.path(rel), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f'#include "core/math.hpp"\nint core_add(int a, int b) {{ return a + b + {n % 7}; }}\n')
+        os.utime(self.path(rel), (st.st_atime - 3600, st.st_mtime - 3600))
+        return f"replace {rel} with an older copy"
+
+    def op_shadow_header(self, rng):
+        # A new header that an existing #include now resolves to instead
+        # (the includer's own directory comes first for quoted includes).
+        n = self.uid()
+        self.write("app/src/gfx/api.hpp", open(self.path("gfx/include/gfx/api.hpp"), encoding="utf-8").read()
+                   + f"\nint oracle_shadow_marker_{n} = {n};\n")
+        return "add a header that shadows gfx/api.hpp for app"
+
+    # Operators for gaps the plan schedules but that are not implemented yet;
+    # run with --known-gaps to see them fail. (Empty right now.)
+    KNOWN_GAPS = []
+
+    OPERATORS = ["op_edit_cpp", "op_edit_header", "op_touch", "op_change_behavior", "op_change_define",
+                 "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
+                 "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header"]
+
+    # ---- comparison
+    def outputs(self, root):
+        base = os.path.join(root, "out", self.config)
+        files = {}
+        for d in COMPARED_DIRS:
+            top = os.path.join(base, d)
+            for dirpath, dirnames, filenames in os.walk(top):
+                dirnames[:] = [x for x in dirnames if x != ".new"]
+                for name in filenames:
+                    if name.endswith((".d", ".rsp", ".ilk", ".exp")):
+                        continue
+                    full = os.path.join(dirpath, name)
+                    files[os.path.relpath(full, base).replace("\\\\", "/")] = full
+        return files
+
+    def run_app(self, root):
+        exe = os.path.join(root, "out", self.config, "bin", "app" + EXE)
+        p = subprocess.run([exe], capture_output=True, text=True)
+        return p.returncode, p.stdout
+
+    def check_step(self, desc):
+        self.history.append(desc)
+        code, out, steps = self.build(self.root)
+        if code != 0:
+            raise Divergence(f"incremental build failed after '{desc}':\n{out}")
+        incremental_steps = steps
+        # Clean build of the same sources at the same absolute path.
+        shutil.rmtree(self.aside, ignore_errors=True)
+        os.rename(self.root, self.aside)
+        try:
+            shutil.copytree(self.aside, self.root, ignore=shutil.ignore_patterns("out", ".cmakeplus"))
+            code, out, _ = self.build(self.root)
+            if code != 0:
+                raise Divergence(f"clean build failed after '{desc}':\n{out}")
+            inc, clean = self.outputs(self.aside), self.outputs(self.root)
+            if set(inc) != set(clean):
+                raise Divergence(f"output sets differ after '{desc}':\n  only incremental: "
+                                 f"{sorted(set(inc) - set(clean))}\n  only clean: {sorted(set(clean) - set(inc))}")
+            differing = [k for k in sorted(inc) if not filecmp.cmp(inc[k], clean[k], shallow=False)]
+            if differing:
+                raise Divergence(f"stale outputs after '{desc}': {differing}\n  incremental steps: {incremental_steps}")
+            if self.run_app(self.aside) != self.run_app(self.root):
+                raise Divergence(f"program output differs after '{desc}': "
+                                 f"{self.run_app(self.aside)} vs {self.run_app(self.root)}")
+        finally:
+            shutil.rmtree(self.root, ignore_errors=True)
+            os.rename(self.aside, self.root)
+        return incremental_steps
+
+    def run(self, ops, rng):
+        code, out, _ = self.build(self.root)
+        if code != 0:
+            raise Divergence(f"initial build failed:\n{out}")
+        for name in ops:
+            desc = getattr(self, name)(rng)
+            if desc is None:
+                continue
+            steps = self.check_step(desc)
+            print(f"ok  {desc:45} ({len(steps)} actions)")
+
+
+DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavior", "op_change_define",
+                 "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
+                 "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
+                 "op_edit_header", "op_change_define"]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cmakeplus", required=True)
+    ap.add_argument("--corpus", required=True)
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--seed", type=int)
+    ap.add_argument("--steps", type=int, default=30)
+    ap.add_argument("--known-gaps", action="store_true", help="also run operators for unimplemented checks")
+    a = ap.parse_args()
+    rng = random.Random(a.seed if a.seed is not None else 0)
+    pool = Oracle.OPERATORS + (Oracle.KNOWN_GAPS if a.known_gaps else [])
+    ops = DETERMINISTIC if a.seed is None else [rng.choice(pool) for _ in range(a.steps)]
+    if a.known_gaps and a.seed is None:
+        ops = ops + Oracle.KNOWN_GAPS
+    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work))
+    try:
+        o.run(ops, rng)
+    except Divergence as e:
+        print(f"DIVERGENCE: {e}", file=sys.stderr)
+        print(f"seed: {a.seed}  history: {o.history}", file=sys.stderr)
+        sys.exit(1)
+    print(f"oracle: {len(o.history)} steps, zero divergences")
+
+
+if __name__ == "__main__":
+    main()

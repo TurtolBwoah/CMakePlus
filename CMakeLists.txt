@@ -94,7 +94,7 @@ cmakeplus_module(graph
   DEPS cmakeplus::model)
 
 cmakeplus_module(exec
-  SOURCES ninja.cpp
+  SOURCES ninja.cpp prepass.cpp
   DEPS cmakeplus::graph)
 
 cmakeplus_module(export

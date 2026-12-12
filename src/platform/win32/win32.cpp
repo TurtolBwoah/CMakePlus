@@ -259,6 +259,27 @@ fs::path longPathSafe(const fs::path& p) {
     return fs::path(L"\\\\?\\" + s);
 }
 
+FileSig fileSignature(const fs::path& p) noexcept {
+    FileSig s;
+    // No access rights needed for attributes; BACKUP_SEMANTICS allows directories.
+    HANDLE h = ::CreateFileW(longPathSafe(p).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return s;
+    UniqueHandle guard(h);
+    FILE_BASIC_INFO basic{};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!::GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic) ||
+        !::GetFileInformationByHandle(h, &info))
+        return s;
+    s.exists = true;
+    s.size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+    s.mtimeNs = basic.LastWriteTime.QuadPart * 100;
+    s.changeNs = basic.ChangeTime.QuadPart * 100;
+    s.fileId = ((static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow) ^
+               (static_cast<std::uint64_t>(info.dwVolumeSerialNumber) << 40);
+    return s;
+}
+
 Result<fs::path> executableDir() {
     std::wstring buf(MAX_PATH, L'\0');
     while (true) {
