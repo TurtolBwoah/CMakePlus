@@ -2,10 +2,13 @@
 #include "catch_amalgamated.hpp"
 
 #include <cmakeplus/cache/cache.hpp>
+#include <cmakeplus/cache/remote.hpp>
+#include <cmakeplus/platform/http.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <format>
 #include <thread>
 
 using namespace cmakeplus;
@@ -143,4 +146,56 @@ TEST_CASE("cache: include search order and resolution constraints") {
     CHECK(d.relName.empty());
     // "inc" must not match "include".
     CHECK(cache::describeDep("include/y.h", {"inc"}).searchIndex == -1);
+}
+
+TEST_CASE("cache: SHA-256 test vectors") {
+    CHECK(fp::sha256("").hex() == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(fp::sha256("abc").hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(fp::sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq").hex() ==
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    CHECK(fp::sha256(std::string(1000000, 'a')).hex() ==
+          "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    // Lengths around the padding boundary.
+    CHECK(fp::sha256(std::string(55, 'x')) != fp::sha256(std::string(56, 'x')));
+}
+
+TEST_CASE("cache: REAPI ActionResult protobuf") {
+    cache::RemoteResult r;
+    r.outputs.push_back({"out/debug/obj/app/main.o", {fp::sha256("obj"), 3}, false});
+    r.outputs.push_back({"out/debug/bin/app", {fp::sha256("exe"), 3}, true});
+    r.stdoutDigest = cache::RemoteDigest{fp::sha256("warning"), 7};
+    const std::string bytes = cache::encodeProto(r);
+    CHECK(cache::decodeProto(bytes) == r);
+    // Field 2 (output_files) comes first, as a length-delimited message.
+    CHECK(static_cast<unsigned char>(bytes.front()) == 0x12);
+    // Unknown fields (execution_metadata = 9) are skipped.
+    std::string extra = bytes + std::string("\x4a\x02\x08\x01", 4);
+    CHECK(cache::decodeProto(extra) == r);
+    CHECK_FALSE(cache::decodeProto(bytes.substr(0, bytes.size() - 3)).has_value());
+    CHECK_FALSE(cache::decodeProto(std::string("\x12\x05\x0a\x01", 4)).has_value());
+    cache::RemoteResult failed;
+    failed.exitCode = -1;
+    CHECK(cache::decodeProto(cache::encodeProto(failed))->exitCode == -1);
+    CHECK(cache::manifestKey(fp::hashBytes("k1")) != fp::hashBytes("k1"));
+}
+
+TEST_CASE("platform: URLs for the remote cache") {
+    auto u = platform::parseUrl("https://cache.example.com:8443/team/a");
+    REQUIRE(u);
+    CHECK(u->scheme == "https");
+    CHECK(u->host == "cache.example.com");
+    CHECK(u->port == 8443);
+    CHECK(u->path == "/team/a");
+    u = platform::parseUrl("http://127.0.0.1");
+    REQUIRE(u);
+    CHECK(u->port == 80);
+    CHECK(u->path == "/");
+    u = platform::parseUrl("http://[::1]:9090/x");
+    REQUIRE(u);
+    CHECK(u->host == "::1");
+    CHECK(u->port == 9090);
+    CHECK_FALSE(platform::parseUrl("s3://bucket").has_value());
+    CHECK_FALSE(platform::parseUrl("http://user:pw@host/").has_value());
+    CHECK_FALSE(platform::parseUrl("http://host:99999/").has_value());
+    CHECK_FALSE(platform::parseUrl("http:///path").has_value());
 }

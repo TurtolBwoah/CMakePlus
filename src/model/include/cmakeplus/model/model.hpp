@@ -107,6 +107,8 @@ struct ProjectModel {
     fp::Hash256 packagesKey;            // PackageSet::key of the packages used (zero if none)
     std::string compilerLauncher;       // [cache] backend program (absolute), or empty
     bool ownCache = false;              // [cache] backend = "cmakeplus" (Doc 7)
+    std::string cacheRemote;            // its [cache] remote (http(s) URL), or empty
+    bool cacheRemoteWritable = false;   // this machine uploads to it ([cache] mode, CI)
     // [cache] remote: environment for the launcher (SCCACHE_* / CCACHE_*), sorted.
     std::vector<std::pair<std::string, std::string>> launcherEnv;
     // Unity builds: sources being worked on, compiled on their own (Doc 18 L5).

@@ -111,6 +111,8 @@ struct GraphMeta {
     // Added to ninja's environment for the launcher ([cache] remote); not part of identities.
     std::vector<std::pair<std::string, std::string>> launcherEnv;
     bool ownCache = false;  // [cache] backend = "cmakeplus": cacheable actions run through `__cache`
+    std::string cacheRemote;          // its remote (http(s) URL), or empty; not part of identities
+    bool cacheRemoteWritable = false; // this machine uploads results
     // Files cmakeplus writes before running Ninja (write-if-changed): PCH
     // wrapper headers and stubs, unity sources (Doc 6 §6.6). Absolute path, content.
     std::vector<std::pair<std::string, std::string>> files;

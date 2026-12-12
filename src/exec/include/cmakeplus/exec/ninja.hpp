@@ -77,7 +77,10 @@ struct CachedRun {
     std::string depfile;
     enum class Deps : std::uint8_t { None, Gcc, Msvc } deps = Deps::None;
     std::string depsPrefix;  // /showIncludes prefix
-    std::string log;         // out/<cfg>/cache.log: one line per action (H hit, S stored, M miss, F failed, V mismatch)
+    std::string log;         // out/<cfg>/cache.log: one line per action (H hit, R remote hit, S stored,
+                             // U stored and uploaded, M not cacheable, F failed, V verification mismatch)
+    std::string remote;      // [cache] remote: http(s) base URL, or empty
+    bool remoteWritable = false;
 };
 // Looks the action up; on a hit restores its outputs and replays its output,
 // otherwise runs it and stores the result. Returns the exit code.
@@ -89,7 +92,8 @@ struct CachedRun {
 
 // Counts of out/<cfg>/cache.log, read (and emptied) after a build.
 struct CacheLogCounts {
-    std::size_t hits = 0, stored = 0, misses = 0, failed = 0, mismatches = 0;
+    std::size_t hits = 0, remoteHits = 0, stored = 0, uploaded = 0, misses = 0, failed = 0, mismatches = 0;
+    std::size_t remoteErrors = 0;  // actions whose remote lookup or upload failed
 };
 [[nodiscard]] CacheLogCounts takeCacheLog(const graph::Graph& g);
 

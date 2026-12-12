@@ -404,9 +404,13 @@ void writeTrace(const graph::Graph& g, const fs::path& ninjaLog, std::uint64_t s
 // at most once an hour when the build stored something (Doc 7 §7.4).
 void reportCache(const graph::Graph& g) {
     const auto c = exec::takeCacheLog(g);
-    const std::size_t total = c.hits + c.stored + c.misses + c.failed + c.mismatches;
+    const std::size_t total = c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors;
     if (total == 0) return;
-    std::string line = std::format("cache: {} hit{}, {} stored", c.hits, c.hits == 1 ? "" : "s", c.stored);
+    std::string line = std::format("cache: {} hit{}", c.hits, c.hits == 1 ? "" : "s");
+    if (c.remoteHits) line += std::format(" ({} remote)", c.remoteHits);
+    line += std::format(", {} stored", c.stored);
+    if (c.uploaded) line += std::format(" ({} uploaded)", c.uploaded);
+    if (c.remoteErrors) line += std::format(", remote unreachable for {} step{}", c.remoteErrors, c.remoteErrors == 1 ? "" : "s");
     if (c.misses) line += std::format(", {} not cacheable", c.misses);
     if (c.mismatches) line += std::format(", {} VERIFICATION MISMATCH{}", c.mismatches, c.mismatches == 1 ? "" : "ES");
     diag::info("{}", line);

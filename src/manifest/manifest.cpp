@@ -573,6 +573,8 @@ bool remoteSchemeOk(CacheBackend b, std::string_view url) {
     const auto has = [&](const auto& list) { return std::ranges::find(list, scheme) != list.end(); };
     if (b == CacheBackend::Sccache) return has(kSccache) && !rest.empty() && rest.front() != '/';
     if (b == CacheBackend::Ccache) return has(kCcache) && !rest.empty();
+    // CMake+'s own cache speaks the HTTP cache protocol (bazel-remote, REAPI front ends).
+    if (b == CacheBackend::Cmakeplus) return (scheme == "http" || scheme == "https") && !rest.empty() && rest.front() != '/';
     return false;
 }
 
@@ -595,12 +597,7 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
     if (own && c.program)
         error("E0110", "[cache] backend \"cmakeplus\" is built in and takes no 'program'", c.program->loc,
               "remove 'program'");
-    if (own && c.remote) {
-        error("E0110", "[cache] backend \"cmakeplus\" has no remote storage yet (Doc 7 §7.10, milestone M5)",
-              c.remote->loc, "use backend = \"sccache\" for a shared cache for now");
-        c.remote.reset();
-        c.mode.reset();
-    }
+
     if (const auto& r = c.remote) {
         if (!c.backend || c.backend->value == CacheBackend::None) {
             error("E0108", "[cache] sets 'remote' but no backend that can use it", r->loc, "backend = \"sccache\"");
@@ -610,7 +607,9 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
                   r->loc,
                   c.backend->value == CacheBackend::Sccache
                       ? "sccache takes s3://bucket/prefix, gs://bucket/prefix, azblob://container/prefix, redis://host, or https://host/path (WebDAV)"
-                      : "ccache takes http(s)://host/path, redis://host, or file:///path");
+                  : c.backend->value == CacheBackend::Ccache
+                      ? "ccache takes http(s)://host/path, redis://host, or file:///path"
+                      : "cmakeplus takes http(s)://host[:port][/prefix] of an HTTP cache (bazel-remote, or a REAPI server's HTTP endpoint)");
         }
     }
     if (c.mode && !c.remote)

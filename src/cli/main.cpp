@@ -87,6 +87,7 @@ environment:
   CMAKEPLUS_CACHE_DIR  folder of the cmakeplus cache (default: the user cache folder)
   CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
   CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare, e.g. 0.01
+  CMAKEPLUS_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the cmakeplus backend
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
@@ -131,8 +132,8 @@ int run(std::vector<std::string> argv) {
         exec::CachedRun run;
         while (a.more() && a.peek() != "--") {
             const std::string opt = a.next();
-            if (opt == "--direct") {
-                run.direct = true;
+            if (opt == "--direct" || opt == "--remote-write") {
+                (opt == "--direct" ? run.direct : run.remoteWritable) = true;
                 continue;
             }
             if (!a.more()) return usageError("__cache: " + opt + " needs a value");
@@ -148,6 +149,7 @@ int run(std::vector<std::string> argv) {
             else if (opt == "--deps") run.deps = v == "msvc" ? exec::CachedRun::Deps::Msvc : exec::CachedRun::Deps::Gcc;
             else if (opt == "--deps-prefix") run.depsPrefix = v;
             else if (opt == "--log") run.log = v;
+            else if (opt == "--remote") run.remote = v;
             else if (opt == "--spec") {
                 auto text = platform::readFile(platform::fromUtf8(v));
                 if (!text) {

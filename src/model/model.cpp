@@ -753,6 +753,10 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     if (pkgs_) pm.packagesKey = pkgs_->key;
     if (m_.cache && m_.cache->backend && m_.cache->backend->value == mf::CacheBackend::Cmakeplus) {
         pm.ownCache = true;
+        if (m_.cache->remote) {
+            pm.cacheRemote = m_.cache->remote->value;
+            pm.cacheRemoteWritable = cacheRemoteWritable(m_.cache->mode ? m_.cache->mode->value : mf::CacheMode::Auto);
+        }
     } else if (m_.cache && m_.cache->backend && m_.cache->backend->value != mf::CacheBackend::None) {
         // Doc 12 M3: a compiler cache as launcher until cmakeplus has its own.
         const auto& c = *m_.cache;

@@ -57,6 +57,9 @@ private:
 // Plain BLAKE3 of a byte string (no framing).
 [[nodiscard]] Hash256 hashBytes(std::string_view data);
 
+// SHA-256 (for remote caches that verify CAS digests; local hashing is BLAKE3).
+[[nodiscard]] Hash256 sha256(std::string_view data);
+
 // BLAKE3 of a file's contents.
 [[nodiscard]] diag::Result<Hash256> hashFile(const std::filesystem::path& p);
 

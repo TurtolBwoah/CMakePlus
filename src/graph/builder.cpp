@@ -45,6 +45,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     meta.compilerLauncher = pm.compilerLauncher;
     meta.launcherEnv = pm.launcherEnv;
     meta.ownCache = pm.ownCache;
+    meta.cacheRemote = pm.cacheRemote;
+    meta.cacheRemoteWritable = pm.cacheRemoteWritable;
 
     const std::string bd = meta.buildDir;
     const auto& nm = tc.naming();

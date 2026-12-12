@@ -59,6 +59,10 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
     } else if (a.cache != graph::ActionCache::None) {
         // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
         argv = {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")};
+        if (!g.meta().cacheRemote.empty()) {
+            argv.insert(argv.end(), {"--remote", g.meta().cacheRemote});
+            if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
+        }
         for (auto id : a.preserveIfEquivalent) {
             argv.push_back("--preserve");
             argv.push_back(rel(g, g.artifact(id).path));
@@ -264,7 +268,10 @@ CacheLogCounts takeCacheLog(const graph::Graph& g) {
     while (pos < text->size()) {
         switch ((*text)[pos]) {
             case 'H': ++c.hits; break;
+            case 'R': ++c.hits, ++c.remoteHits; break;
             case 'S': ++c.stored; break;
+            case 'U': ++c.stored, ++c.uploaded; break;
+            case 'E': ++c.remoteErrors; break;
             case 'M': ++c.misses; break;
             case 'F': ++c.failed; break;
             case 'V': ++c.mismatches; break;

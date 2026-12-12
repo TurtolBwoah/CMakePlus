@@ -6,6 +6,9 @@ name = "own-cache"
 # CMake+'s own cache (Doc 7): local, no launcher program.
 [cache]
 backend = "cmakeplus"
+# A shared HTTP cache (bazel-remote protocol): CI writes, developers read.
+remote = "https://cache.example.com/cmakeplus"
+mode = "auto"
 
 [target.app]
 type = "executable"

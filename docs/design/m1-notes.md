@@ -303,7 +303,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - GC: LRU by AC/manifest mtime (refreshed on every hit), then mark and sweep of unnamed blobs older than an hour. After a build that stored something, at most once an hour (`gc.stamp`). The quota is `CMAKEPLUS_CACHE_MAX_SIZE`, default 10G.
 - `CMAKEPLUS_CACHE_VERIFY=<rate>` is the sampling verifier: a hit is rebuilt and compared (COFF timestamps ignored). A mismatch is reported in the build summary.
 - Each wrapper appends a line to `out/<cfg>/cache.log`. After the build, cmakeplus prints `cache: N hits, M stored` and empties the log. `cmakeplus cache [stats|gc|clear]` manages the store.
-- `[cache] backend = "cmakeplus"` with `program` or `remote` is E0110. The REAPI HTTP client (remote) comes next.
+- `[cache] backend = "cmakeplus"` with `program`, or with a `remote` that is not http(s), is E0110.
 - Tests:
   - unit tests in `tests/unit/cache` (store, corruption, manifests, GC, depfile and /showIncludes parsing, search order) and `ninja_test` (command lines, policy, graph.bin);
   - `features_test.py test_own_cache` (clean rebuild = all hits, shadowing header, poisoned blobs, failed compile, verifier, `cmakeplus cache`);
@@ -311,3 +311,14 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - Linux numbers: generated project, 212 steps, -j4, Release cmakeplus.
   - Cold build with the cache: 19.3 s; without the cache: 19.3–19.7 s.
   - Clean rebuild from the cache: 0.59 s.
+
+### Shared remote for the own cache (Doc 7 §7.6)
+
+- `remote = "http(s)://host[:port][/prefix]"` speaks the bazel-remote HTTP protocol: `GET/PUT <prefix>/cas/<sha256>` and `<prefix>/ac/<key>`, where the AC value is a REAPI `ActionResult` protobuf (output files only). bazel-remote and REAPI servers with an HTTP endpoint work. gRPC REAPI is left for later (it needs a gRPC/HTTP2 stack; Doc 7 lists it as optional).
+- Remote blobs are addressed by SHA-256 (the protocol's digest), local blobs by BLAKE3. A pulled blob is checked against its SHA-256 and size before it enters the local store.
+- Two-level compile keys reach the remote as an extra AC entry: the manifest is stored under `H("cmakeplus-manifest", K1)` as a blob, so the remote needs no new endpoint.
+- Lookup order: local, then remote. A remote hit is copied into the local store. Who writes follows `[cache] mode` and `CMAKEPLUS_CACHE_MODE` as for sccache: `auto` writes on CI only. Developers never upload.
+- `CMAKEPLUS_CACHE_TOKEN` is sent as a bearer token. Credentials in the URL are rejected.
+- A transport error, 5xx, 401 or 403 marks the remote down for 60 s (`<cache>/remote-down`), so a dead server costs one timeout, not one per step. The summary says `remote unreachable for N steps`.
+- HTTP client: `platform/http` with WinHTTP on Windows (https included) and plain sockets on POSIX; https on POSIX goes through the `curl` program.
+- Tests: SHA-256 vectors, protobuf round trip and URL parsing in `tests/unit/cache`; `features_test.py test_own_cache_remote` runs a local test server (`tests/integration/http_cache_server.py`) for CI upload, developer download, read-only developers, a wrong token, corrupt remote blobs and a stopped server.

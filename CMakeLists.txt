@@ -66,13 +66,16 @@ cmakeplus_module(diag
   SOURCES error.cpp render.cpp log.cpp)
 
 cmakeplus_module(platform
-  SOURCES fs_common.cpp quote.cpp
-  WIN32_SOURCES win32/win32.cpp
-  POSIX_SOURCES posix/posix.cpp
+  SOURCES fs_common.cpp quote.cpp http_common.cpp
+  WIN32_SOURCES win32/win32.cpp win32/http.cpp
+  POSIX_SOURCES posix/posix.cpp posix/http.cpp
   DEPS cmakeplus::diag)
+if(WIN32)
+  target_link_libraries(cmakeplus_platform PRIVATE winhttp)
+endif()
 
 cmakeplus_module(fp
-  SOURCES hash.cpp path.cpp
+  SOURCES hash.cpp path.cpp sha256.cpp
   DEPS cmakeplus::platform
   PRIVATE_DEPS cmakeplus_third_party_blake3)
 
@@ -98,7 +101,7 @@ cmakeplus_module(graph
   DEPS cmakeplus::model)
 
 cmakeplus_module(cache
-  SOURCES store.cpp
+  SOURCES store.cpp remote.cpp
   DEPS cmakeplus::fp)
 
 cmakeplus_module(exec

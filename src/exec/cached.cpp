@@ -2,6 +2,7 @@
 #include <cmakeplus/exec/ninja.hpp>
 
 #include <cmakeplus/cache/cache.hpp>
+#include <cmakeplus/cache/remote.hpp>
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -147,6 +148,28 @@ Result<void> restore(const cache::ActionResult& r, const Fetched& f, const Cache
     return {};
 }
 
+// A result may only write this action's own outputs (a remote, or a damaged
+// local entry, must not name other paths).
+bool outputsMatch(const cache::ActionResult& r, const CachedRun& run) {
+    if (r.outputs.size() != run.outputs.size()) return false;
+    for (const auto& o : r.outputs)
+        if (!std::ranges::contains(run.outputs, o.path)) return false;
+    return true;
+}
+
+// After a remote failure, later actions skip the remote for a minute instead
+// of each waiting for its timeout.
+bool remoteRecentlyDown(const fs::path& root) {
+    std::error_code ec;
+    const auto t = fs::last_write_time(root / "remote-down", ec);
+    return !ec && fs::file_time_type::clock::now() - t < std::chrono::seconds(60);
+}
+
+void markRemoteDown(const fs::path& root, const cache::Remote& remote) {
+    diag::debug("cache: remote failed: {}", remote.lastError());
+    (void)platform::atomicWrite(root / "remote-down", remote.lastError() + "\n");
+}
+
 }  // namespace
 
 Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv) {
@@ -189,7 +212,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     std::optional<Fetched> fetched;
     auto tryKey = [&](const fp::Hash256& k) {
         auto r = store.getAction(k);
-        if (!r || r->exitCode != 0) return false;
+        if (!r || r->exitCode != 0 || !outputsMatch(*r, run)) return false;
         auto f = fetch(store, *r);
         if (!f) return false;
         hitKey = k;
@@ -203,6 +226,65 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     } else {
         (void)tryKey(k1);
     }
+
+    // Remote (Doc 7 §7.10): consulted on a local miss; what it returns is
+    // verified (SHA-256 per blob) and kept in the local store.
+    std::optional<cache::Remote> remote;
+    bool remoteError = false;
+    if (!run.remote.empty()) {
+        if (remoteRecentlyDown(*root)) remoteError = true;
+        else remote.emplace(run.remote, platform::getEnv("CMAKEPLUS_CACHE_TOKEN").value_or(""), run.remoteWritable);
+    }
+    bool remoteHit = false;
+    if (!hit && remote) {
+        auto pull = [&](const fp::Hash256& key) {
+            auto rr = remote->getAction(key);
+            if (!rr || rr->exitCode != 0) return false;
+            cache::ActionResult local;
+            Fetched f;
+            for (const auto& o : rr->outputs) {
+                auto c = remote->getBlob(o.digest);
+                if (!c) return false;
+                auto d = store.putBlob(*c);
+                if (!d) return false;
+                local.outputs.push_back({o.path, *d, c->size(), o.executable});
+                f.contents.push_back(std::move(*c));
+            }
+            if (rr->stdoutDigest) {
+                auto c = remote->getBlob(*rr->stdoutDigest);
+                if (!c) return false;
+                auto d = store.putBlob(*c);
+                if (!d) return false;
+                local.stdoutDigest = *d;
+                f.stdoutText = std::move(*c);
+            }
+            if (!outputsMatch(local, run)) return false;
+            (void)store.putAction(key, local);
+            hitKey = key;
+            hit = std::move(local);
+            fetched = std::move(f);
+            return true;
+        };
+        if (run.direct) {
+            auto mr = remote->getAction(cache::manifestKey(k1));
+            if (mr && mr->outputs.size() == 1)
+                if (auto text = remote->getBlob(mr->outputs.front().digest))
+                    if (auto sets = cache::decodeManifest(*text))
+                        for (const auto& set : *sets)
+                            if (auto k2 = secondKey(k1, set, searchDirs); k2 && pull(*k2)) {
+                                (void)store.addToManifest(k1, set);
+                                break;
+                            }
+        } else {
+            (void)pull(k1);
+        }
+        remoteHit = hit.has_value();
+        if (remote->failed()) {
+            markRemoteDown(*root, *remote);
+            remoteError = true;
+        }
+    }
+    if (remoteError) appendLog(run.log, 'E', run);
 
     if (hit) {
         // The sampling verifier (Doc 7 §7.5): now and then, run the action
@@ -227,7 +309,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
         }
         if (auto r = restore(*hit, *fetched, run); !r) return std::unexpected(r.error());
         diag::write(diag::Stream::Out, fetched->stdoutText);
-        appendLog(run.log, 'H', run);
+        appendLog(run.log, remoteHit ? 'R' : 'H', run);
         return 0;
     }
 
@@ -253,12 +335,14 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
         return 0;
     };
     cache::ActionResult result;
+    std::vector<std::string> contents;
     for (const auto& out : run.outputs) {
         auto content = platform::readFile(platform::fromUtf8(out));
         if (!content) return noStore("an output is missing");
         auto digest = store.putBlob(*content);
         if (!digest) return noStore(digest.error().message);
         result.outputs.push_back({out, *digest, content->size(), isExecutable(platform::fromUtf8(out))});
+        contents.push_back(std::move(*content));
     }
     if (!pr->output.empty()) {
         auto d = store.putBlob(pr->output);
@@ -298,6 +382,33 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     if (auto w = store.putAction(key, result); !w) return noStore(w.error().message);
     if (run.direct)
         if (auto w = store.addToManifest(k1, set); !w) return noStore(w.error().message);
+    // Upload (CI, or [cache] mode = "read-write"): blobs, then the result,
+    // then the manifest that leads to it.
+    if (remote && remote->writable() && !remote->failed()) {
+        cache::RemoteResult rr;
+        bool ok = true;
+        for (std::size_t i = 0; i < result.outputs.size() && ok; ++i) {
+            auto d = remote->putBlob(contents[i]);
+            ok = d.has_value();
+            if (ok) rr.outputs.push_back({result.outputs[i].path, *d, result.outputs[i].executable});
+        }
+        if (ok && !pr->output.empty()) {
+            auto d = remote->putBlob(pr->output);
+            ok = d.has_value();
+            if (ok) rr.stdoutDigest = *d;
+        }
+        ok = ok && remote->putAction(key, rr);
+        if (ok && run.direct) {
+            auto d = remote->putBlob(cache::encode(store.getManifest(k1)));
+            ok = d && remote->putAction(cache::manifestKey(k1), cache::RemoteResult{{{"cmakeplus-manifest", *d, false}}, 0, {}});
+        }
+        if (remote->failed()) {
+            markRemoteDown(*root, *remote);
+            appendLog(run.log, 'E', run);
+        }
+        appendLog(run.log, ok ? 'U' : 'S', run);
+        return 0;
+    }
     appendLog(run.log, 'S', run);
     return 0;
 }

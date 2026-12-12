@@ -482,6 +482,100 @@ def test_own_cache(cmakeplus, work):
     print("ok: own cache")
 
 
+def test_own_cache_remote(cmakeplus, work):
+    """[cache] backend = "cmakeplus" with an HTTP remote (Doc 7 §7.10):
+    CI uploads, developers download, verify and never upload; a corrupt or
+    unreachable remote only costs time."""
+    import json
+    import urllib.request
+    server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                            "http_cache_server.py"), "--token", "s3cret"],
+                              stdout=subprocess.PIPE, text=True)
+    port = int(server.stdout.readline())
+    base = f"http://127.0.0.1:{port}"
+
+    def stats():
+        with urllib.request.urlopen(base + "/admin/stats") as r:
+            return json.loads(r.read())
+
+    root = os.path.join(work, "own-cache-remote")
+    shutil.rmtree(root, ignore_errors=True)
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "remotecache"
+            [cache]
+            backend = "cmakeplus"
+            remote = "{base}"
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            public.includes = ["lib/include"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["lib"]
+        """,
+        "lib/include/lib/lib.h": "#pragma once\nint lib_value();\n",
+        "lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 42; }\n',
+        "app/main.cpp": '#include <cstdio>\n#include "lib/lib.h"\nint main() { std::printf("%d\\n", lib_value()); }\n',
+    })
+    base_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "CMAKEPLUS_CACHE_MODE")}
+
+    def build(local, ci=False, token="s3cret", clean=True, expect=0):
+        env = dict(base_env, CMAKEPLUS_CACHE_DIR=os.path.join(work, local), CMAKEPLUS_CACHE_TOKEN=token)
+        if ci:
+            env["CI"] = "true"
+        if clean:
+            subprocess.run([cmakeplus, "clean", "--all"], cwd=root, capture_output=True, env=env)
+        time.sleep(0.15)
+        p = subprocess.run([cmakeplus, "build"], cwd=root, capture_output=True, text=True, env=env)
+        out = p.stdout + p.stderr
+        if p.returncode != expect:
+            raise Failure(f"remote cache build exited {p.returncode}:\n{out}")
+        return out
+
+    try:
+        for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4"):
+            shutil.rmtree(os.path.join(work, d), ignore_errors=True)
+        out = build("rc-ci", ci=True)
+        check("4 stored (4 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
+        puts = stats()["put"]
+        check(puts > 0, "remote cache: nothing was uploaded")
+
+        # A developer with an empty local cache downloads everything.
+        out = build("rc-dev")
+        check("cache: 4 hits (4 remote)" in out, f"remote cache: developer should hit the remote:\n{out}")
+        check(program(root, "debug", "app") == "42", "remote cache: restored program")
+        # ... and then hits locally.
+        out = build("rc-dev")
+        check("cache: 4 hits, 0 stored" in out, f"remote cache: second build should hit locally:\n{out}")
+        # Developers never upload (default mode on a non-CI machine).
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
+        out = build("rc-dev", clean=False)
+        check("uploaded" not in out and stats()["put"] == puts, f"remote cache: developer uploaded:\n{out}")
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 42; }\n'})
+
+        # A wrong token is an unreachable remote: the build still works.
+        out = build("rc-dev2", token="wrong")
+        check("remote unreachable" in out and "0 hits" in out, f"remote cache: bad token:\n{out}")
+        check(program(root, "debug", "app") == "42", "remote cache: program after a bad token")
+
+        # Corrupted downloads are rejected (SHA-256) and the build compiles instead.
+        urllib.request.urlopen(urllib.request.Request(base + "/admin/corrupt", data=b"", method="POST")).read()
+        out = build("rc-dev3")
+        check("(4 remote)" not in out and "0 hits" in out, f"remote cache: corrupt blobs accepted:\n{out}")
+        check(program(root, "debug", "app") == "42", "remote cache: program after corrupt downloads")
+    finally:
+        server.kill()
+        server.wait()
+    # The remote is gone: builds go on without it.
+    out = build("rc-dev4")
+    check("remote unreachable" in out and program(root, "debug", "app") == "42", f"remote cache: server down:\n{out}")
+    print("ok: own cache with a remote")
+
+
 def test_cache_remote(cmakeplus, work):
     if WINDOWS:
         print("skip: [cache] remote (the fake launcher is a shell script)")
@@ -830,6 +924,7 @@ def main():
     test_cache(a.cmakeplus, a.work)
     test_cache_remote(a.cmakeplus, a.work)
     test_own_cache(a.cmakeplus, a.work)
+    test_own_cache_remote(a.cmakeplus, a.work)
     test_explain(a.cmakeplus, a.work)
     test_report(a.cmakeplus, a.work)
     test_ide_vs(a.cmakeplus, a.work)

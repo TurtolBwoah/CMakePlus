@@ -6,7 +6,7 @@ name = "bad-own-cache"
 [cache]
 backend = "cmakeplus"
 program = "tools/cache"
-remote = "https://cache.example.com/v1"
+remote = "s3://bucket/prefix"
 
 [target.app]
 type = "executable"
