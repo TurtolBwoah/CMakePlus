@@ -238,8 +238,9 @@ type = "static"
 sources = ["src/profile/*.cpp"]
 std_pch = true
 public.includes = ["src/profile/include"]
+includes = ["third_party/flamegrapher"]  # flamegrapher.h (.flamegraph writer)
 public_deps = ["flags", "graph"]
-deps = ["pkg"]
+deps = ["pkg", "zstd"]
 
 # ---- the program
 [target.cmakeplus]
