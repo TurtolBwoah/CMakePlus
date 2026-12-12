@@ -389,6 +389,99 @@ def test_cache(cmakeplus, work):
     print("ok: [cache]")
 
 
+def test_own_cache(cmakeplus, work):
+    """CMake+'s own cache (Doc 7): hits after a clean, shadowing headers,
+    corrupted blobs, failed compiles, the verifier and `cmakeplus cache`."""
+    root = os.path.join(work, "own-cache")
+    shutil.rmtree(root, ignore_errors=True)
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "owncache"
+            [cache]
+            backend = "cmakeplus"
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            public.includes = ["lib/include"]
+            [target.app]
+            type = "executable"
+            sources = ["app/src/*.cpp"]
+            deps = ["lib"]
+        """,
+        "lib/include/lib/lib.h": "#pragma once\nint lib_value();\n#define LIB_EXTRA 0\n",
+        "lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + LIB_EXTRA; }\n',
+        "app/src/main.cpp": '#include <cstdio>\n#include "lib/lib.h"\n'
+                            'int main() { std::printf("value %d extra %d\\n", lib_value(), LIB_EXTRA); }\n',
+    })
+    cache_dir = os.path.join(work, "own-cache-store")
+    shutil.rmtree(cache_dir, ignore_errors=True)
+    saved = os.environ.get("CMAKEPLUS_CACHE_DIR")
+    os.environ["CMAKEPLUS_CACHE_DIR"] = cache_dir
+    try:
+        def build(expect=0):
+            time.sleep(0.15)  # results of files written in the last 100 ms are not stored
+            return run(cmakeplus, root, "build", expect=expect)
+
+        def rebuild_clean():
+            run(cmakeplus, root, "clean", "--all")
+            return build()
+
+        out = build()
+        check("cache: 0 hits, 4 stored" in out, f"own cache: first build should store 4 results:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
+        out = rebuild_clean()
+        check("cache: 4 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
+
+        # A header that now shadows lib/lib.h for app (quoted includes search
+        # the includer's folder first): the cached object must not be used.
+        write(root, {"app/src/lib/lib.h": "#pragma once\nint lib_value();\n#define LIB_EXTRA 5\n"})
+        out = rebuild_clean()
+        check(program(root, "debug", "app") == "value 7 extra 5", f"own cache: shadowing header ignored:\n{out}")
+        os.remove(os.path.join(root, "app", "src", "lib", "lib.h"))
+        out = rebuild_clean()
+        check(program(root, "debug", "app") == "value 7 extra 0", f"own cache: after removing the shadow:\n{out}")
+        check("cache: 4 hits" in out, f"own cache: the earlier results should be reused:\n{out}")
+
+        # Corrupted blobs are never restored: the build compiles instead.
+        for dirpath, _, files in os.walk(os.path.join(cache_dir, "cas")):
+            for name in files:
+                with open(os.path.join(dirpath, name), "r+b") as f:
+                    f.write(b"\0poison")
+        out = rebuild_clean()
+        check("cache: 0 hits" in out, f"own cache: corrupted blobs must be misses:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program after corruption")
+
+        # A failing compile stores nothing; fixing it brings back the hit.
+        write(root, {"lib/lib.cpp": "int lib_value() { return }\n"})
+        out = build(expect=1)
+        check("cache:" in out and "stored" in out and "0 stored" in out, f"own cache: failed build:\n{out}")
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + LIB_EXTRA; }\n'})
+        out = build()
+        check("cache: 1 hit" in out, f"own cache: restored source should hit again:\n{out}")
+
+        # The verifier rebuilds every hit and finds no difference.
+        os.environ["CMAKEPLUS_CACHE_VERIFY"] = "1"
+        try:
+            out = rebuild_clean()
+        finally:
+            del os.environ["CMAKEPLUS_CACHE_VERIFY"]
+        check("MISMATCH" not in out and "cache: 4 hits" in out, f"own cache: verifier:\n{out}")
+
+        stats = run(cmakeplus, root, "cache")
+        check("results:" in stats and cache_dir in stats, stats)
+        run(cmakeplus, root, "cache", "clear")
+        check("results:    0" in run(cmakeplus, root, "cache", "stats"), "own cache: clear")
+    finally:
+        if saved is None:
+            os.environ.pop("CMAKEPLUS_CACHE_DIR", None)
+        else:
+            os.environ["CMAKEPLUS_CACHE_DIR"] = saved
+    print("ok: own cache")
+
+
 def test_cache_remote(cmakeplus, work):
     if WINDOWS:
         print("skip: [cache] remote (the fake launcher is a shell script)")
@@ -736,6 +829,7 @@ def main():
     test_generate(a.cmakeplus, a.work)
     test_cache(a.cmakeplus, a.work)
     test_cache_remote(a.cmakeplus, a.work)
+    test_own_cache(a.cmakeplus, a.work)
     test_explain(a.cmakeplus, a.work)
     test_report(a.cmakeplus, a.work)
     test_ide_vs(a.cmakeplus, a.work)

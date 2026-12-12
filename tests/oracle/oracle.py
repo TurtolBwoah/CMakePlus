@@ -10,7 +10,13 @@ For each step:
      executables, generated files) and the program output.
 
 Usage:
-  oracle.py --cmakeplus BIN --corpus DIR --work DIR [--seed N --steps N]
+  oracle.py --cmakeplus BIN --corpus DIR --work DIR [--seed N --steps N] [--cache]
+
+With --cache, incremental builds use CMake+'s own cache ([cache] backend =
+"cmakeplus", Doc 7) in a cache folder kept across steps, so they restore
+earlier results; every clean reference build gets an empty cache folder of
+its own, so it compiles from scratch and a poisoned entry shows up as a
+divergence.
 Without --seed a fixed deterministic sequence runs (the PR gate). With
 --seed, a random sequence of operators runs; a failure prints the seed and
 the mutation history so it can be replayed.
@@ -34,8 +40,10 @@ class Divergence(Exception):
 
 
 class Oracle:
-    def __init__(self, cmakeplus, corpus, work, config="debug"):
+    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False):
         self.cmakeplus = cmakeplus
+        self.cache = os.path.join(work, "cache") if cache else None
+        self.work = work
         self.corpus = corpus
         self.root = os.path.join(work, "w")
         self.aside = os.path.join(work, "w.incremental")
@@ -44,15 +52,26 @@ class Oracle:
         self.counter = 0
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(corpus, self.root)
+        if cache:
+            with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
+                f.write('\n[cache]\nbackend = "cmakeplus"\n')
+        self.hits = 0
 
     # ---- helpers
     def path(self, rel):
         return os.path.join(self.root, rel)
 
-    def build(self, root, config=None):
+    def build(self, root, config=None, cache_dir=None):
+        env = None
+        if self.cache:
+            env = dict(os.environ, CMAKEPLUS_CACHE_DIR=cache_dir or self.cache)
         p = subprocess.run([self.cmakeplus, "build", "--config", config or self.config], cwd=root,
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
         out = p.stdout + p.stderr
+        if self.cache and not cache_dir:
+            import re
+            m = re.search(r"cache: (\d+) hit", out)
+            self.hits += int(m.group(1)) if m else 0
         steps = [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
         return p.returncode, out, steps
 
@@ -235,7 +254,10 @@ class Oracle:
                 if os.path.exists(iso):
                     os.makedirs(os.path.join(self.root, "out", cfg), exist_ok=True)
                     shutil.copy2(iso, os.path.join(self.root, "out", cfg, "unity-isolated.txt"))
-            code, out, _ = self.build(self.root)
+            fresh = os.path.join(self.work, "cache-reference") if self.cache else None
+            if fresh:
+                shutil.rmtree(fresh, ignore_errors=True)
+            code, out, _ = self.build(self.root, cache_dir=fresh)
             if code != 0:
                 raise Divergence(f"clean build failed after '{desc}':\n{out}")
             inc, clean = self.outputs(self.aside), self.outputs(self.root)
@@ -283,20 +305,24 @@ def main():
     ap.add_argument("--seed", type=int)
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--known-gaps", action="store_true", help="also run operators for unimplemented checks")
+    ap.add_argument("--cache", action="store_true", help="incremental builds use the cmakeplus cache")
     a = ap.parse_args()
     rng = random.Random(a.seed if a.seed is not None else 0)
     pool = Oracle.OPERATORS + (Oracle.KNOWN_GAPS if a.known_gaps else [])
     ops = DETERMINISTIC if a.seed is None else [rng.choice(pool) for _ in range(a.steps)]
     if a.known_gaps and a.seed is None:
         ops = ops + Oracle.KNOWN_GAPS
-    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work))
+    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache)
     try:
         o.run(ops, rng)
     except Divergence as e:
         print(f"DIVERGENCE: {e}", file=sys.stderr)
         print(f"seed: {a.seed}  history: {o.history}", file=sys.stderr)
         sys.exit(1)
-    print(f"oracle: {len(o.history)} steps, zero divergences")
+    print(f"oracle: {len(o.history)} steps, zero divergences" + (f", {o.hits} cache hits" if a.cache else ""))
+    if a.cache and o.hits == 0:
+        print("oracle: the cache never hit; the --cache run tested nothing", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

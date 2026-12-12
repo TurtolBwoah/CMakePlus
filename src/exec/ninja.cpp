@@ -56,6 +56,35 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
             argv.push_back(rel(g, g.artifact(a.outputs[i]).path));
         }
         argv.push_back("--");
+    } else if (a.cache != graph::ActionCache::None) {
+        // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
+        argv = {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")};
+        for (auto id : a.preserveIfEquivalent) {
+            argv.push_back("--preserve");
+            argv.push_back(rel(g, g.artifact(id).path));
+        }
+        if (a.cache == graph::ActionCache::Direct) {
+            argv.push_back("--direct");
+            for (const auto* list : {&a.inputs, &a.implicitInputs})
+                for (auto id : *list) {
+                    argv.push_back("--in");
+                    argv.push_back(rel(g, g.artifact(id).path));
+                }
+            for (const auto* list : {&a.outputs, &a.implicitOutputs})
+                for (auto id : *list) {
+                    argv.push_back("--out");
+                    argv.push_back(rel(g, g.artifact(id).path));
+                }
+            if (a.hasDeps && a.depsStyle == toolchain::DepsStyle::MsvcShowIncludes) {
+                argv.insert(argv.end(), {"--deps", "msvc", "--deps-prefix", g.meta().showIncludesPrefix});
+            } else if (a.hasDeps && !a.depfile.empty()) {
+                argv.insert(argv.end(), {"--deps", "gcc", "--depfile", rel(g, a.depfile), "--out", rel(g, a.depfile)});
+            }
+        } else {
+            argv.push_back("--spec");
+            argv.push_back(rel(g, cacheSpecPath(g, a)));
+        }
+        argv.push_back("--");
     } else if (!a.preserveIfEquivalent.empty()) {
         argv.push_back(tools.self);
         argv.push_back("__preserve-mtime");
@@ -186,7 +215,72 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     return o;
 }
 
+std::string cacheSpecPath(const graph::Graph& g, const graph::Action& a) {
+    if (a.cache != graph::ActionCache::Declared) return {};
+    return g.meta().buildDir + "/cache-spec/" + a.identity.hexPrefix(24) + ".txt";
+}
+
+namespace {
+
+std::string cacheSpecText(const graph::Graph& g, const graph::Action& a) {
+    std::string o;
+    for (const auto* list : {&a.inputs, &a.implicitInputs})
+        for (auto id : *list) o += "in " + rel(g, g.artifact(id).path) + "\n";
+    for (const auto* list : {&a.outputs, &a.implicitOutputs})
+        for (auto id : *list) o += "out " + rel(g, g.artifact(id).path) + "\n";
+    return o;
+}
+
+}  // namespace
+
+Result<void> readCacheSpec(std::string_view text, CachedRun& run) {
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        auto nl = text.find('\n', pos);
+        std::string_view line = text.substr(pos, nl == std::string_view::npos ? std::string_view::npos : nl - pos);
+        pos = nl == std::string_view::npos ? text.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) continue;
+        const auto sp = line.find(' ');
+        if (sp == std::string_view::npos) return diag::fail("", "__cache: bad spec line");
+        const std::string_view k = line.substr(0, sp);
+        std::string v(line.substr(sp + 1));
+        if (k == "in") run.inputs.push_back(std::move(v));
+        else if (k == "out") run.outputs.push_back(std::move(v));
+        else if (k == "preserve") run.preserve.push_back(std::move(v));
+        else return diag::fail("", "__cache: bad spec line");
+    }
+    return {};
+}
+
+CacheLogCounts takeCacheLog(const graph::Graph& g) {
+    CacheLogCounts c;
+    const fs::path p = platform::fromUtf8(g.meta().buildDir) / "cache.log";
+    auto text = platform::readFile(p);
+    if (!text) return c;
+    std::error_code ec;
+    fs::remove(p, ec);
+    std::size_t pos = 0;
+    while (pos < text->size()) {
+        switch ((*text)[pos]) {
+            case 'H': ++c.hits; break;
+            case 'S': ++c.stored; break;
+            case 'M': ++c.misses; break;
+            case 'F': ++c.failed; break;
+            case 'V': ++c.mismatches; break;
+            default: break;
+        }
+        const auto nl = text->find('\n', pos);
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return c;
+}
+
 bool responseFilesPresent(const graph::Graph& g) {
+    for (const auto& a : g.actions())
+        if (a.cache == graph::ActionCache::Declared && !platform::statFile(platform::fromUtf8(cacheSpecPath(g, a))).exists)
+            return false;
     for (const auto& a : g.actions())
         if (!a.rspPath.empty() && !platform::statFile(platform::fromUtf8(a.rspPath)).exists) return false;
     for (const auto& [path, content] : g.meta().files)
@@ -201,6 +295,11 @@ Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools) {
         const fs::path p = platform::fromUtf8(a.rspPath);
         if (platform::statFile(p).exists) continue;
         if (auto w = platform::atomicWrite(p, toolchain::encodeRsp(a.rspContent, g.meta().rspEncoding)); !w)
+            return std::unexpected(w.error());
+    }
+    for (const auto& a : g.actions()) {
+        if (a.cache != graph::ActionCache::Declared) continue;
+        if (auto w = platform::writeIfChanged(platform::fromUtf8(cacheSpecPath(g, a)), cacheSpecText(g, a)); !w)
             return std::unexpected(w.error());
     }
     // PCH wrappers and unity sources: write-if-changed, so an unchanged file

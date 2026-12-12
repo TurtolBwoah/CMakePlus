@@ -1,0 +1,13 @@
+format = 1
+
+[project]
+name = "bad-own-cache"
+
+[cache]
+backend = "cmakeplus"
+program = "tools/cache"
+remote = "https://cache.example.com/v1"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

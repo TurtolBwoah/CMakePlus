@@ -177,11 +177,17 @@ sources = ["src/graph/*.cpp"]
 public.includes = ["src/graph/include"]
 public_deps = ["flags", "model"]
 
+[target.cache]
+type = "static"
+sources = ["src/cache/*.cpp"]
+public.includes = ["src/cache/include"]
+public_deps = ["flags", "fp"]
+
 [target.exec]
 type = "static"
 sources = ["src/exec/*.cpp"]
 public.includes = ["src/exec/include"]
-public_deps = ["flags", "graph"]
+public_deps = ["flags", "graph", "cache"]
 
 [target.export]
 type = "static"
@@ -265,6 +271,14 @@ sources = ["tests/unit/model/*.cpp"]
 deps = ["catch2", "model"]
 defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/model")']
 [target.test_model.test]
+labels = ["unit"]
+
+[target.test_cache]
+type = "test"
+sources = ["tests/unit/cache/*.cpp"]
+deps = ["catch2", "cache"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/cache")']
+[target.test_cache.test]
 labels = ["unit"]
 
 [target.test_graph]

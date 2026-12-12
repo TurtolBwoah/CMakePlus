@@ -1,0 +1,12 @@
+format = 1
+
+[project]
+name = "own-cache"
+
+# CMake+'s own cache (Doc 7): local, no launcher program.
+[cache]
+backend = "cmakeplus"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

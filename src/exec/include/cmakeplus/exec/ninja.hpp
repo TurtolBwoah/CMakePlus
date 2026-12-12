@@ -67,6 +67,32 @@ void syncLauncherServer(const graph::Graph& g);
 [[nodiscard]] Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,
                                        const std::vector<std::string>& args = {});
 
+// One action run through CMake+'s own cache: `cmakeplus __cache` (Doc 7 §7.12).
+struct CachedRun {
+    fp::Hash256 identity;  // graph::Action::identity
+    bool direct = false;   // two-level key: K1 over inputs, K2 over discovered headers
+    std::vector<std::string> inputs;    // declared inputs (hashed into K1)
+    std::vector<std::string> outputs;   // stored and restored (the depfile included)
+    std::vector<std::string> preserve;  // keep their mtime when the new content is equivalent
+    std::string depfile;
+    enum class Deps : std::uint8_t { None, Gcc, Msvc } deps = Deps::None;
+    std::string depsPrefix;  // /showIncludes prefix
+    std::string log;         // out/<cfg>/cache.log: one line per action (H hit, S stored, M miss, F failed, V mismatch)
+};
+// Looks the action up; on a hit restores its outputs and replays its output,
+// otherwise runs it and stores the result. Returns the exit code.
+[[nodiscard]] Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv);
+// Reads `<k> <path>` lines (in/out/preserve) of a cache spec file into `run`.
+[[nodiscard]] Result<void> readCacheSpec(std::string_view text, CachedRun& run);
+// The spec file of a Declared action (its inputs and outputs), or "" for others.
+[[nodiscard]] std::string cacheSpecPath(const graph::Graph& g, const graph::Action& a);
+
+// Counts of out/<cfg>/cache.log, read (and emptied) after a build.
+struct CacheLogCounts {
+    std::size_t hits = 0, stored = 0, misses = 0, failed = 0, mismatches = 0;
+};
+[[nodiscard]] CacheLogCounts takeCacheLog(const graph::Graph& g);
+
 // True if two import libraries (COFF archives) are equal after zeroing the
 // timestamps link.exe writes into member headers, import objects and COFF
 // headers (Doc 5 §5.11 early cutoff on import libraries).

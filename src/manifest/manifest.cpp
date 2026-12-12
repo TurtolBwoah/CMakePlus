@@ -556,7 +556,8 @@ void Parser::parseManual(const toml::key& key, const toml::node& node, const std
 
 constexpr std::array kCacheBackends{EnumEntry<CacheBackend>{"none", CacheBackend::None},
                                     EnumEntry<CacheBackend>{"sccache", CacheBackend::Sccache},
-                                    EnumEntry<CacheBackend>{"ccache", CacheBackend::Ccache}};
+                                    EnumEntry<CacheBackend>{"ccache", CacheBackend::Ccache},
+                                    EnumEntry<CacheBackend>{"cmakeplus", CacheBackend::Cmakeplus}};
 constexpr std::array kCacheModes{EnumEntry<CacheMode>{"auto", CacheMode::Auto},
                                  EnumEntry<CacheMode>{"read-only", CacheMode::ReadOnly},
                                  EnumEntry<CacheMode>{"read-write", CacheMode::ReadWrite}};
@@ -590,6 +591,16 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
     }
     if (c.program && !c.backend)
         error("E0108", "[cache] sets 'program' but not 'backend'", c.program->loc, "backend = \"sccache\"");
+    const bool own = c.backend && c.backend->value == CacheBackend::Cmakeplus;
+    if (own && c.program)
+        error("E0110", "[cache] backend \"cmakeplus\" is built in and takes no 'program'", c.program->loc,
+              "remove 'program'");
+    if (own && c.remote) {
+        error("E0110", "[cache] backend \"cmakeplus\" has no remote storage yet (Doc 7 §7.10, milestone M5)",
+              c.remote->loc, "use backend = \"sccache\" for a shared cache for now");
+        c.remote.reset();
+        c.mode.reset();
+    }
     if (const auto& r = c.remote) {
         if (!c.backend || c.backend->value == CacheBackend::None) {
             error("E0108", "[cache] sets 'remote' but no backend that can use it", r->loc, "backend = \"sccache\"");

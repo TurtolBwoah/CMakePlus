@@ -19,6 +19,7 @@ cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
+cmakeplus_test(cache SOURCES cache_test.cpp DEPS cmakeplus::cache)
 cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp DEPS cmakeplus::exec cmakeplus::export)
 cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
 cmakeplus_test(profile SOURCES profile_test.cpp DEPS cmakeplus::profile)
@@ -62,6 +63,13 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small)
+  # The same sequence with CMake+'s own cache on (Doc 7 §7.5: the oracle runs
+  # with the cache on); each clean reference build gets an empty cache.
+  add_test(NAME oracle.small.cache
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+            --cmakeplus $<TARGET_FILE:cmakeplus> --cache
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+            --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-cache)
   add_test(NAME oracle.unity
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
             --cmakeplus $<TARGET_FILE:cmakeplus>

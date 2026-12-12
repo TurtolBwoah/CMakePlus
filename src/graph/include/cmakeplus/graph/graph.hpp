@@ -39,6 +39,11 @@ enum class ArtifactKind : std::uint8_t {
 
 enum class ActionKind : std::uint8_t { Compile, Archive, Link, Copy, Stamp, Generate, Deploy, Pch };
 
+// How CMake+'s own cache ([cache] backend = "cmakeplus", Doc 7) treats an action.
+//   Direct:   two-level key (sources + discovered headers): compiles
+//   Declared: one key over every declared input: archives, links
+enum class ActionCache : std::uint8_t { None, Direct, Declared };
+
 [[nodiscard]] std::string_view toString(ArtifactKind) noexcept;
 [[nodiscard]] std::string_view toString(ActionKind) noexcept;
 
@@ -73,6 +78,7 @@ struct Action {
     bool unity = false;                 // compile of a unity chunk; implicitInputs start with its members
     bool removeOutputFirst = false;     // delete outputs before running (ar)
     std::vector<ArtifactId> preserveIfEquivalent;  // import libs: keep mtime if content-equivalent
+    ActionCache cache = ActionCache::None;         // set by GraphBuilder when GraphMeta::ownCache
     fp::Hash256 identity;               // Doc 5 §5.1
 };
 
@@ -104,6 +110,7 @@ struct GraphMeta {
     std::string compilerLauncher;  // prefixed to compile commands in build.ninja (sccache); not part of identities
     // Added to ninja's environment for the launcher ([cache] remote); not part of identities.
     std::vector<std::pair<std::string, std::string>> launcherEnv;
+    bool ownCache = false;  // [cache] backend = "cmakeplus": cacheable actions run through `__cache`
     // Files cmakeplus writes before running Ninja (write-if-changed): PCH
     // wrapper headers and stubs, unity sources (Doc 6 §6.6). Absolute path, content.
     std::vector<std::pair<std::string, std::string>> files;

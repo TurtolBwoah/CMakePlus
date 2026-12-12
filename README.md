@@ -63,6 +63,10 @@ What works today:
   with lld-link and llvm-lib when installed, against the same MSVC headers and vcpkg packages.
 - `cmakeplus ide vs` writes Visual Studio "Open Folder" files: Build runs cmakeplus, F5
   debugs any program or test, IntelliSense gets the include folders and defines.
+- Its own build cache (`[cache] backend = "cmakeplus"`): compiles, archives and full links
+  are restored from a local content-addressed store. Every blob is verified on restore, and
+  a new header that would shadow a cached dependency is detected. A clean rebuild of a
+  212-step project takes 0.6 s instead of 19 s.
 - `cmakeplus import cmake <build-dir>` drafts a `cmakeplus.toml` from a configured CMake
   build tree (CMake File API): targets, sources (as globs where exact), public/private
   includes and defines, dependencies, tests and vcpkg packages, with TODO comments for what

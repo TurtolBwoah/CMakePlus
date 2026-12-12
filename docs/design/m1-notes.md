@@ -289,3 +289,25 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - TODOs (in the TOML as comments): custom targets, `configure_file` inputs, generated sources and build-tree include folders, per-source flags, OBJECT/MODULE/INTERFACE libraries, PCH, renamed targets, values that hard-code this machine's folders, platform conditions.
 - `tools/check_layering.py` now flags TODO only in code comments; `import` has TODO in string literals as output text.
 - Checked on CMake+'s own CMakeLists.txt (33 targets): the draft builds everything except ninja's browse.cc (its generated header is a TODO), and `cmakeplus test` passes 15 of 15. `tests/integration/import_test.py` covers a multi-config project and a vcpkg-toolchain project with an overlay port; the unit tests cover the inference on File API models built in memory.
+
+### CMake+'s own cache: `[cache] backend = "cmakeplus"` (Doc 7)
+
+- A local store in `src/cache` (layer 6): `cas/` blobs named by BLAKE3 digest and verified on every read, `ac/` action results, `mf/` manifests of the two-level compile keys. It lives in `CMAKEPLUS_CACHE_DIR` or `<user cache dir>/cache/v1`. A blob is written before the result that names it. Writes are atomic renames. A damaged blob is deleted when read, and replaced when stored again.
+- With the Ninja executor, every cacheable action runs through a wrapper, `cmakeplus __cache` (Doc 7 §7.11 "wrapper (Ninja v1)"). The wrapper also does the early-cutoff mtime preservation of `__preserve-mtime`.
+  - Compiles use two-level keys. K1 covers the schema, the action identity (toolchain fingerprint, argv, environment, paths, working folder) and the content of declared inputs. K2 adds the headers from the depfile or `/showIncludes`. A dependency is recorded with the search folder that resolved it. A candidate set is rejected when a file of the same name now exists in an earlier folder. The sources' own folders count as the first folders, because quoted includes look there first; the rebuild oracle caught that case.
+  - Archives and links use one key over every declared input. The inputs are listed in `out/<cfg>/cache-spec/<id>.txt`, written with build.ninja, so command lines stay short.
+- Not cached (Doc 7 §7.1): PCH (path-bound), `/Zi` and `/ZI` compiles (shared PDB), and links that write an `.ilk` or use `/DEBUG:FASTLINK`. MSVC Debug links are therefore not cached; /Z7 compiles are.
+- Failed actions are never stored. A compile is not stored when one of its headers was written within 100 ms of its start (it may have changed while the compiler read it).
+- Absolute mode only, as Doc 7 makes the local default: the identity contains the project root, so two checkouts don't share entries. Portable mode needs spike S6.
+- No zstd compression yet (no vendored zstd); blobs are stored as is.
+- GC: LRU by AC/manifest mtime (refreshed on every hit), then mark and sweep of unnamed blobs older than an hour. After a build that stored something, at most once an hour (`gc.stamp`). The quota is `CMAKEPLUS_CACHE_MAX_SIZE`, default 10G.
+- `CMAKEPLUS_CACHE_VERIFY=<rate>` is the sampling verifier: a hit is rebuilt and compared (COFF timestamps ignored). A mismatch is reported in the build summary.
+- Each wrapper appends a line to `out/<cfg>/cache.log`. After the build, cmakeplus prints `cache: N hits, M stored` and empties the log. `cmakeplus cache [stats|gc|clear]` manages the store.
+- `[cache] backend = "cmakeplus"` with `program` or `remote` is E0110. The REAPI HTTP client (remote) comes next.
+- Tests:
+  - unit tests in `tests/unit/cache` (store, corruption, manifests, GC, depfile and /showIncludes parsing, search order) and `ninja_test` (command lines, policy, graph.bin);
+  - `features_test.py test_own_cache` (clean rebuild = all hits, shadowing header, poisoned blobs, failed compile, verifier, `cmakeplus cache`);
+  - ctest `oracle.small.cache`: the oracle with `--cache`; each clean reference build gets an empty cache. Seeds 41–45 on both corpora: zero divergences.
+- Linux numbers: generated project, 212 steps, -j4, Release cmakeplus.
+  - Cold build with the cache: 19.3 s; without the cache: 19.3–19.7 s.
+  - Clean rebuild from the cache: 0.59 s.

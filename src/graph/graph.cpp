@@ -148,8 +148,35 @@ ArtifactId GraphBuilder::artifact(std::string_view path, ArtifactKind kind) {
     return ArtifactId{it->second};
 }
 
+namespace {
+
+// Doc 7 §7.1: what CMake+'s own cache may store. Never trade correctness for
+// hit rate: shared-PDB compiles (/Zi, /ZI), PCH (path-bound) and incremental
+// links (history-dependent .ilk) are not cached.
+ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts) {
+    auto hasArg = [&](std::string_view x) { return std::ranges::find(a.argv, x) != a.argv.end(); };
+    switch (a.kind) {
+        case ActionKind::Compile:
+            if (hasArg("/Zi") || hasArg("/ZI") || hasArg("-Zi") || hasArg("-ZI")) return ActionCache::None;
+            return ActionCache::Direct;
+        case ActionKind::Archive: return ActionCache::Declared;
+        case ActionKind::Link:
+            for (auto o : a.implicitOutputs)
+                if (artifacts[o.v].path.ends_with(".ilk")) return ActionCache::None;
+            for (const auto& x : a.argv)
+                if (fp::asciiLower(x) == "/incremental" || fp::asciiLower(x) == "/debug:fastlink")
+                    return ActionCache::None;
+            if (fp::asciiLower(a.rspContent).find("/debug:fastlink") != std::string::npos) return ActionCache::None;
+            return ActionCache::Declared;
+        default: return ActionCache::None;
+    }
+}
+
+}  // namespace
+
 ActionId GraphBuilder::addAction(Action a) {
     const ActionId id{static_cast<std::uint32_t>(actions_.size())};
+    if (meta_.ownCache) a.cache = cachePolicy(a, artifacts_);
     auto claim = [&](ArtifactId out) {
         auto& art = artifacts_[out.v];
         if (art.producer.valid()) {

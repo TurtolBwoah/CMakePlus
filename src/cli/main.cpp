@@ -43,6 +43,8 @@ commands:
       --all                  remove out/ and .cmakeplus/ entirely
   ide vs               write Visual Studio Open Folder files (.vs/tasks.vs.json,
                        .vs/launch.vs.json, CppProperties.json)
+  cache [stats|gc|clear]  CMake+'s own build cache ([cache] backend = "cmakeplus"):
+                       show its size, trim it to the quota, or empty it
   import cmake <dir>   draft a cmakeplus.toml from a configured CMake build
                        folder (CMake File API); TODOs mark what needs review
       -o, --output <file>    where to write it (- for stdout; default:
@@ -82,6 +84,9 @@ environment:
   CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer)
   CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)
   CMAKEPLUS_NINJA      ninja to use when none sits next to cmakeplus
+  CMAKEPLUS_CACHE_DIR  folder of the cmakeplus cache (default: the user cache folder)
+  CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
+  CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare, e.g. 0.01
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
@@ -114,6 +119,51 @@ int run(std::vector<std::string> argv) {
         if (a.more()) a.next();
         while (a.more()) cmd.push_back(a.next());
         auto r = exec::runPreservingMtime(files, cmd);
+        if (!r) {
+            s.report(r.error());
+            return kInternal;
+        }
+        return *r;
+    }
+
+    if (a.more() && a.peek() == "__cache") {
+        a.next();
+        exec::CachedRun run;
+        while (a.more() && a.peek() != "--") {
+            const std::string opt = a.next();
+            if (opt == "--direct") {
+                run.direct = true;
+                continue;
+            }
+            if (!a.more()) return usageError("__cache: " + opt + " needs a value");
+            const std::string v = a.next();
+            if (opt == "--key") {
+                auto h = fp::Hash256::fromHex(v);
+                if (!h) return usageError("__cache: bad --key");
+                run.identity = *h;
+            } else if (opt == "--in") run.inputs.push_back(v);
+            else if (opt == "--out") run.outputs.push_back(v);
+            else if (opt == "--preserve") run.preserve.push_back(v);
+            else if (opt == "--depfile") run.depfile = v;
+            else if (opt == "--deps") run.deps = v == "msvc" ? exec::CachedRun::Deps::Msvc : exec::CachedRun::Deps::Gcc;
+            else if (opt == "--deps-prefix") run.depsPrefix = v;
+            else if (opt == "--log") run.log = v;
+            else if (opt == "--spec") {
+                auto text = platform::readFile(platform::fromUtf8(v));
+                if (!text) {
+                    s.report(text.error());
+                    return kInternal;
+                }
+                if (auto r = exec::readCacheSpec(*text, run); !r) {
+                    s.report(r.error());
+                    return kInternal;
+                }
+            } else return usageError("__cache: unknown option " + opt);
+        }
+        if (a.more()) a.next();
+        std::vector<std::string> cmd;
+        while (a.more()) cmd.push_back(a.next());
+        auto r = exec::runCached(run, cmd);
         if (!r) {
             s.report(r.error());
             return kInternal;
@@ -277,10 +327,11 @@ int run(std::vector<std::string> argv) {
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
-        command != "ide" && command != "import")
+        command != "ide" && command != "import" && command != "cache")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
+    if (command == "cache") return cmdCache(s, bo.targets);
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
         if (!findRoot(s)) return kUsage;

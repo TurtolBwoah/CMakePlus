@@ -1,6 +1,8 @@
 // The build pipeline: resolve -> plan -> execute (Doc 3 §3.4).
 #include "cli.hpp"
 
+#include <cmakeplus/cache/cache.hpp>
+
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/exec/prepass.hpp>
@@ -398,6 +400,31 @@ void writeTrace(const graph::Graph& g, const fs::path& ninjaLog, std::uint64_t s
     else diag::verbose("trace: {}", platform::toUtf8(trace));
 }
 
+// One line about CMake+'s own cache after a build, and a garbage collection
+// at most once an hour when the build stored something (Doc 7 §7.4).
+void reportCache(const graph::Graph& g) {
+    const auto c = exec::takeCacheLog(g);
+    const std::size_t total = c.hits + c.stored + c.misses + c.failed + c.mismatches;
+    if (total == 0) return;
+    std::string line = std::format("cache: {} hit{}, {} stored", c.hits, c.hits == 1 ? "" : "s", c.stored);
+    if (c.misses) line += std::format(", {} not cacheable", c.misses);
+    if (c.mismatches) line += std::format(", {} VERIFICATION MISMATCH{}", c.mismatches, c.mismatches == 1 ? "" : "ES");
+    diag::info("{}", line);
+    if (c.stored == 0) return;
+    const auto root = cache::defaultRoot();
+    if (!root) return;
+    const fs::path stamp = *root / "gc.stamp";
+    std::error_code ec;
+    const auto last = fs::last_write_time(stamp, ec);
+    if (!ec && fs::file_time_type::clock::now() - last < std::chrono::hours(1)) return;
+    (void)platform::atomicWrite(stamp, "");
+    cache::Store store(*root);
+    const auto r = store.gc(cache::quotaBytes());
+    if (r.entriesRemoved || r.blobsRemoved)
+        diag::info("cache: trimmed to {} MiB (removed {} entries, {} blobs)", r.bytesAfter >> 20, r.entriesRemoved,
+                   r.blobsRemoved);
+}
+
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
                  std::vector<std::string> outputs) {
     auto ninja = exec::findNinja();
@@ -420,6 +447,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     exec::syncLauncherServer(*p.graph);
     auto rc = exec::runNinja(*p.graph, tools, ro);
     writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
+    if (p.graph->meta().ownCache) reportCache(*p.graph);
     if (!rc) {
         s.report(rc.error());
         return kInternal;

@@ -11,8 +11,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false) {
-    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : ""));
+graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false, bool ownCache = false) {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) /
+                          (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : "") + (ownCache ? "-own" : ""));
     fs::remove_all(root);
     for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "a/main.cpp", "a/with space.cpp", "tools/sccache"}) {
         fs::create_directories((root / f).parent_path());
@@ -34,6 +35,7 @@ type = "executable"
 sources = ["a/*.cpp"]
 deps = ["render"]
 )";
+    if (ownCache) toml += "[cache]\nbackend = \"cmakeplus\"\n";
     if (cache) toml += "[cache]\nbackend = \"sccache\"\nprogram = \"tools/sccache\"\nremote = \"redis://cache.example\"\nmode = \"read-only\"\n";
     auto m = manifest::parse(toml, "cmakeplus.toml", d);
     REQUIRE(m);
@@ -65,6 +67,57 @@ deps = ["render"]
 bool contains(const std::string& hay, std::string_view needle) { return hay.find(needle) != std::string::npos; }
 
 }  // namespace
+
+TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links") {
+    const exec::Tools tools{"/usr/bin/ninja", "/opt/cmakeplus"};
+    {
+        const auto g = skeleton(false, nullptr, false, true);
+        CHECK(g.meta().ownCache);
+        const std::string text = exec::emitNinja(g, tools);
+        INFO(text);
+        // Compiles: two-level keys, the depfile stored with the object.
+        CHECK(contains(text, "/opt/cmakeplus __cache --key "));
+        CHECK(contains(text, "--direct --in m/vec.cpp --out out/debug/obj/mathlib/"));
+        CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
+        CHECK(contains(text, "--log out/debug/cache.log"));
+        CHECK_FALSE(contains(text, "__preserve-mtime"));
+        // Archives and links: declared inputs in a spec file.
+        std::size_t specs = 0;
+        for (const auto& a : g.actions()) {
+            if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
+            if (a.kind == graph::ActionKind::Archive || a.kind == graph::ActionKind::Link) {
+                CHECK(a.cache == graph::ActionCache::Declared);
+                const std::string spec = exec::cacheSpecPath(g, a);
+                CHECK(contains(text, "--spec " + spec.substr(g.meta().root.size() + 1)));
+                ++specs;
+            }
+        }
+        CHECK(specs == 3);
+        // graph.bin keeps the policy.
+        fp::Hash256 key;
+        auto back = graph::Graph::deserialize(g.serialize(key), key);
+        REQUIRE(back);
+        CHECK(back->meta().ownCache);
+        for (std::size_t i = 0; i < g.actions().size(); ++i) CHECK(back->actions()[i].cache == g.actions()[i].cache);
+    }
+    {
+        // MSVC Debug links incrementally (.ilk): never cached; /Z7 compiles are.
+        const auto g = skeleton(true, nullptr, false, true);
+        for (const auto& a : g.actions()) {
+            if (a.kind == graph::ActionKind::Link) CHECK(a.cache == graph::ActionCache::None);
+            if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
+        }
+        const std::string text = exec::emitNinja(g, tools);
+        CHECK(contains(text, "--deps msvc --deps-prefix "));
+        CHECK(contains(text, "Note: including file:"));
+    }
+    {
+        // Without [cache] backend = "cmakeplus" nothing changes.
+        const auto g = skeleton(false);
+        for (const auto& a : g.actions()) CHECK(a.cache == graph::ActionCache::None);
+        CHECK_FALSE(contains(exec::emitNinja(g, tools), "__cache"));
+    }
+}
 
 TEST_CASE("ninja escaping") {
     CHECK(exec::ninjaEscapePath("a b:c$d") == "a$ b$:c$$d");

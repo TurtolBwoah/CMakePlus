@@ -751,7 +751,9 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     }
     pm.globDirs.assign(dirs.begin(), dirs.end());
     if (pkgs_) pm.packagesKey = pkgs_->key;
-    if (m_.cache && m_.cache->backend && m_.cache->backend->value != mf::CacheBackend::None) {
+    if (m_.cache && m_.cache->backend && m_.cache->backend->value == mf::CacheBackend::Cmakeplus) {
+        pm.ownCache = true;
+    } else if (m_.cache && m_.cache->backend && m_.cache->backend->value != mf::CacheBackend::None) {
         // Doc 12 M3: a compiler cache as launcher until cmakeplus has its own.
         const auto& c = *m_.cache;
         const std::string name(mf::toString(c.backend->value));

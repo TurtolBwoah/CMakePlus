@@ -1,0 +1,12 @@
+error[E0110]: [cache] backend "cmakeplus" is built in and takes no 'program'
+ --> 32-cache-own-errors.toml:8:11
+  |
+8 | program = "tools/cache"
+  |           ^^^^^^^^^^^^^
+  = help: remove 'program'
+error[E0110]: [cache] backend "cmakeplus" has no remote storage yet (Doc 7 §7.10, milestone M5)
+ --> 32-cache-own-errors.toml:9:10
+  |
+9 | remote = "https://cache.example.com/v1"
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: use backend = "sccache" for a shared cache for now

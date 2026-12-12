@@ -97,9 +97,13 @@ cmakeplus_module(graph
   SOURCES graph.cpp builder.cpp serialize.cpp
   DEPS cmakeplus::model)
 
+cmakeplus_module(cache
+  SOURCES store.cpp
+  DEPS cmakeplus::fp)
+
 cmakeplus_module(exec
-  SOURCES ninja.cpp prepass.cpp deploy.cpp explain.cpp
-  DEPS cmakeplus::graph)
+  SOURCES ninja.cpp prepass.cpp deploy.cpp explain.cpp cached.cpp
+  DEPS cmakeplus::graph cmakeplus::cache)
 
 cmakeplus_module(export
   SOURCES compile_commands.cpp dot.cpp visual_studio.cpp cmake_import.cpp
@@ -113,7 +117,7 @@ cmakeplus_module(profile
   SOURCES profile.cpp
   DEPS cmakeplus::graph)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp)
+add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp)
 target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun cmakeplus::profile)
 target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
 cmakeplus_warnings(cmakeplus)
