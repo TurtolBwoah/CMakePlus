@@ -2,12 +2,15 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <format>
+#include <optional>
 #include <tuple>
 
 namespace cmakeplus::toolchain {
 
 namespace {
 
+// MSVC and clang-cl share the option mapping; clang-cl differs in the
+// compiler, linker and librarian paths and a few flags (Doc 8 §8.3).
 class MsvcToolchain final : public Toolchain {
 public:
     explicit MsvcToolchain(MsvcInstall i) : install_(std::move(i)) {
@@ -15,9 +18,21 @@ public:
         fp_.version = install_.version;
         fp_.targetTriple = "x86_64-pc-windows-msvc";
         naming_ = Naming{".obj", ".exe", "", ".lib", "", ".dll", true, ".lib", ".pch", true};
+        compiler_ = install_.clPath;
+        linker_ = install_.linkPath;
+        archiver_ = install_.libPath;
+    }
+    explicit MsvcToolchain(ClangClInstall c) : MsvcToolchain(c.msvc) {
+        clang_ = std::move(c);
+        fp_.hash = clang_->fingerprint;
+        fp_.version = clang_->version;
+        compiler_ = clang_->clangClPath;
+        linker_ = clang_->linkerPath;
+        archiver_ = clang_->archiverPath;
+        install_.showIncludesPrefix = "Note: including file:";  // clang-cl's is never localized
     }
 
-    Family family() const noexcept override { return Family::Msvc; }
+    Family family() const noexcept override { return clang_ ? Family::ClangCl : Family::Msvc; }
     const ToolFingerprint& fingerprint() const noexcept override { return fp_; }
     const Naming& naming() const noexcept override { return naming_; }
     RspEncoding rspEncoding() const noexcept override { return RspEncoding::Utf16LeBom; }
@@ -27,6 +42,10 @@ public:
     std::string showIncludesPrefix() const override { return install_.showIncludesPrefix; }
 
     std::string describe() const override {
+        if (clang_)
+            return std::format("clang-cl {} with {} (MSVC toolset {}, Windows SDK {})", clang_->version,
+                               clang_->lldLink ? "lld-link" : "link.exe", install_.vcToolsVersion,
+                               install_.windowsSdkVersion);
         return std::format("MSVC {} (toolset {}, Windows SDK {})", install_.version,
                            install_.vcToolsVersion, install_.windowsSdkVersion);
     }
@@ -44,6 +63,14 @@ public:
     }
 
     std::vector<std::pair<std::string, std::string>> details() const override {
+        if (clang_)
+            return {{"compiler", clang_->clangClPath},
+                    {"version", clang_->version},
+                    {"linker", clang_->linkerPath},
+                    {"librarian", clang_->archiverPath},
+                    {"toolset", install_.vcToolsVersion},
+                    {"windows sdk", install_.windowsSdkVersion},
+                    {"fingerprint", fp_.hash.hexPrefix(16)}};
         return {{"compiler", install_.clPath},
                 {"version", install_.version},
                 {"toolset", install_.vcToolsVersion},
@@ -57,7 +84,7 @@ public:
         CompileInvocation inv;
         inv.depsStyle = DepsStyle::MsvcShowIncludes;
         auto& a = inv.argv;
-        a.push_back(install_.clPath);
+        a.push_back(compiler_);
         a.insert(a.end(), {"/nologo", "/showIncludes", "/FC", "/diagnostics:caret"});
         if (o.language == Language::Cxx) {
             a.push_back("/TP");
@@ -70,7 +97,10 @@ public:
             }
             if (o.exceptions) a.push_back("/EHsc");
             if (!o.rtti) a.push_back("/GR-");
-            if (o.conformance) a.insert(a.end(), {"/permissive-", "/Zc:__cplusplus", "/Zc:preprocessor"});
+            if (o.conformance) {
+                a.insert(a.end(), {"/permissive-", "/Zc:__cplusplus"});
+                if (!clang_) a.push_back("/Zc:preprocessor");  // clang's preprocessor already conforms
+            }
         } else {
             a.push_back("/TC");
             if (o.cStd) {
@@ -80,7 +110,7 @@ public:
                     case CStd::C23: a.push_back("/std:clatest"); break;
                 }
             }
-            if (o.conformance) a.push_back("/Zc:preprocessor");
+            if (o.conformance && !clang_) a.push_back("/Zc:preprocessor");
         }
         if (o.utf8) a.push_back("/utf-8");
 
@@ -88,15 +118,22 @@ public:
             case Warnings::Off: a.push_back("/W0"); break;
             case Warnings::Default: a.push_back("/W3"); break;
             case Warnings::High: a.push_back("/W4"); break;
-            case Warnings::Max: a.push_back("/Wall"); break;
+            // clang-cl's /Wall is -Weverything: far noisier than MSVC's.
+            case Warnings::Max:
+                if (clang_) a.insert(a.end(), {"/W4", "-Wextra"});
+                else a.push_back("/Wall");
+                break;
         }
         if (o.warningsAsErrors) a.push_back("/WX");
 
         switch (o.optimize) {
-            case Optimize::None: a.insert(a.end(), {"/Od", "/RTC1"}); break;
+            case Optimize::None:
+                a.push_back("/Od");
+                if (!clang_) a.push_back("/RTC1");  // clang-cl accepts and ignores it
+                break;
             case Optimize::Size: a.insert(a.end(), {"/O1", "/Gy", "/Gw"}); break;
             case Optimize::Speed: a.insert(a.end(), {"/O2", "/Ob2", "/Gy", "/Gw"}); break;
-            case Optimize::Max: a.insert(a.end(), {"/O2", "/Ob3", "/Gy", "/Gw"}); break;
+            case Optimize::Max: a.insert(a.end(), {"/O2", clang_ ? "/Ob2" : "/Ob3", "/Gy", "/Gw"}); break;
         }
         if (o.debugInfo == DebugInfo::Embedded) a.push_back("/Z7");  // D5: no shared PDB, cacheable
         switch (o.runtime) {
@@ -136,7 +173,7 @@ public:
 
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
-        inv.argv = {install_.linkPath, "/nologo", "@" + rspPath};
+        inv.argv = {linker_, "/nologo", "@" + rspPath};
         std::vector<std::string> args;
         args.push_back("/OUT:" + r.output);
         args.push_back("/MACHINE:X64");
@@ -162,14 +199,17 @@ public:
         }
         if (release) {
             args.insert(args.end(), {"/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF"});
-        } else if (o.debugInfo == DebugInfo::Embedded) {
+        } else if (o.debugInfo == DebugInfo::Embedded && !(clang_ && clang_->lldLink)) {
             args.insert(args.end(), {"/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF"});
             std::string ilk = r.output;
             const auto dot = ilk.find_last_of('.');
             if (dot != std::string::npos && ilk.find_last_of("/\\") < dot) ilk.resize(dot);
             inv.implicitOutputs.push_back(ilk + ".ilk");
         } else {
+            // lld-link does not link incrementally (and writes no .ilk); a full
+            // link without REF/ICF is its fast Debug mode.
             args.push_back("/INCREMENTAL:NO");
+            if (o.debugInfo == DebugInfo::Embedded) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
         }
         if (o.deterministic) args.insert(args.end(), {"/Brepro", "/PDBALTPATH:%_PDB%"});
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
@@ -191,7 +231,7 @@ public:
 
     RspInvocation archive(const ArchiveRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
-        inv.argv = {install_.libPath, "/nologo", "@" + rspPath};
+        inv.argv = {archiver_, "/nologo", "@" + rspPath};
         inv.rspContent = rspQuote("/OUT:" + r.output, Family::Msvc) + "\r\n";
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, Family::Msvc) + "\r\n";
         return inv;
@@ -199,6 +239,8 @@ public:
 
 private:
     MsvcInstall install_;
+    std::optional<ClangClInstall> clang_;
+    std::string compiler_, linker_, archiver_;
     ToolFingerprint fp_;
     Naming naming_;
 };
@@ -206,6 +248,10 @@ private:
 }  // namespace
 
 std::unique_ptr<Toolchain> makeMsvc(MsvcInstall install) {
+    return std::make_unique<MsvcToolchain>(std::move(install));
+}
+
+std::unique_ptr<Toolchain> makeClangCl(ClangClInstall install) {
     return std::make_unique<MsvcToolchain>(std::move(install));
 }
 

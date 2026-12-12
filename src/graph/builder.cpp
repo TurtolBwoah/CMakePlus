@@ -268,7 +268,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         if (shared && nm.hasImportLibs)
             req.importLib = std::format("{}/lib/{}{}", bd, t.outputName, nm.importSuffix);
         if (shared && !nm.hasImportLibs) req.soname = std::format("{}{}{}", nm.sharedPrefix, t.outputName, nm.sharedSuffix);
-        if (tc.family() == toolchain::Family::Msvc && t.link.debugInfo == toolchain::DebugInfo::Embedded)
+        if ((tc.family() == toolchain::Family::Msvc || tc.family() == toolchain::Family::ClangCl) &&
+            t.link.debugInfo == toolchain::DebugInfo::Embedded)
             req.pdb = std::format("{}/bin/{}.pdb", bd, t.outputName);
 
         std::vector<ArtifactId> libInputs;

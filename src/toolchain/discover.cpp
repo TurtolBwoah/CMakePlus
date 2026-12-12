@@ -338,6 +338,19 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
 
 Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
     std::vector<std::string> order = req.prefer;
+    // CMAKEPLUS_TOOLCHAIN=clang-cl (one family, or a comma-separated list)
+    // overrides [toolchain] prefer for one shell or CI job.
+    if (auto env = platform::getEnv("CMAKEPLUS_TOOLCHAIN"); env && !env->empty()) {
+        order.clear();
+        std::string_view rest = *env;
+        while (!rest.empty()) {
+            const auto comma = rest.find(',');
+            std::string name(rest.substr(0, comma));
+            std::erase(name, ' ');
+            if (!name.empty()) order.push_back(name);
+            rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+        }
+    }
     if (order.empty()) {
 #ifdef _WIN32
         order = {"msvc"};
@@ -360,8 +373,7 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
         } else if (name == "clang") {
             r = detail::discoverGcc(Family::Clang, req);
         } else if (name == "clang-cl") {
-            failures.push_back("clang-cl: not implemented yet (planned for M4)");
-            continue;
+            r = detail::discoverClangCl(req);
         } else {
             failures.push_back(std::format("{}: unknown toolchain family", name));
             continue;

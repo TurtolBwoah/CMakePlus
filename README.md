@@ -59,6 +59,10 @@ What works today:
   JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or
   the environment of an already open developer prompt.
+- clang-cl on Windows (`[toolchain] prefer = ["clang-cl"]` or `CMAKEPLUS_TOOLCHAIN=clang-cl`),
+  with lld-link and llvm-lib when installed, against the same MSVC headers and vcpkg packages.
+- Early cutoff: an edit that leaves an object file unchanged (a comment, say) skips the
+  archive and link steps after it.
 - Usage-requirement propagation like modern CMake (public/private/interface), with
   deterministic link order.
 - Builds run on a pinned, vendored Ninja. `compile_commands.json` is written for clangd.
@@ -68,7 +72,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: CMake+'s own build cache, clang-cl, LTO and link options. Using one of these keys gives
+Not yet: CMake+'s own build cache, LTO and link options. Using one of these keys gives
 error E0004 ("not implemented yet") rather than being ignored.
 
 ## Commands

@@ -151,7 +151,7 @@ diag::Result<ProbeResult> probeCl(const std::string& cl, const std::vector<std::
 
 }  // namespace
 
-diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& req) {
+diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req) {
 #ifndef _WIN32
     (void)req;
     return diag::fail("E3001", "MSVC is only available on Windows");
@@ -180,7 +180,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& re
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 mi.fingerprint = *h;
                 diag::debug("using cached MSVC discovery from {}", platform::toUtf8(cacheFile));
-                return makeMsvc(std::move(mi));
+                return mi;
             }
         }
     }
@@ -258,7 +258,98 @@ diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& re
         diag::debug("toolchain cache not written: {}", w.error().message);
     // Machine-global copy shared across projects (Doc 8 §8.1) is planned with the
     // user cache directory work in M2; the per-project cache already avoids vcvars.
-    return makeMsvc(std::move(mi));
+    return mi;
+#endif
+}
+
+diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& req) {
+    auto mi = discoverMsvcInstall(req);
+    if (!mi) return std::unexpected(mi.error());
+    return makeMsvc(std::move(*mi));
+}
+
+std::optional<std::string> parseClangVersion(std::string_view output) {
+    // "clang version 19.1.5" (LLVM) or "... clang version 17.0.3 (...)" (vendor builds).
+    const auto at = output.find("clang version ");
+    if (at == std::string_view::npos) return std::nullopt;
+    auto line = output.substr(at + 14);
+    if (auto nl = line.find_first_of("\r\n"); nl != std::string_view::npos) line = line.substr(0, nl);
+    return parseClVersion(line);
+}
+
+diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest& req) {
+#ifndef _WIN32
+    (void)req;
+    return diag::fail("E3001", "clang-cl is only supported on Windows (it needs the MSVC headers and libraries)");
+#else
+    // clang-cl compiles against the MSVC environment, so that comes first.
+    auto msvc = discoverMsvcInstall(req);
+    if (!msvc) return std::unexpected(msvc.error());
+
+    // clang-cl.exe: on the MSVC environment's PATH (vcvars adds VS's bundled
+    // LLVM), then on ours, then the LLVM installer's default location.
+    std::optional<fs::path> clangCl;
+    if (auto path = lookup(msvc->env, "PATH")) {
+        std::string_view rest = *path;
+        while (!clangCl && !rest.empty()) {
+            const auto semi = rest.find(';');
+            const std::string dir(rest.substr(0, semi));
+            rest = semi == std::string_view::npos ? std::string_view{} : rest.substr(semi + 1);
+            if (!dir.empty() && fs::exists(platform::fromUtf8(dir) / "clang-cl.exe"))
+                clangCl = platform::fromUtf8(dir) / "clang-cl.exe";
+        }
+    }
+    if (!clangCl) clangCl = platform::findOnPath("clang-cl");
+    if (!clangCl) {
+        const fs::path llvm = platform::fromUtf8(platform::getEnv("ProgramFiles").value_or("C:\\Program Files")) /
+                              "LLVM" / "bin" / "clang-cl.exe";
+        if (fs::exists(llvm)) clangCl = llvm;
+    }
+    if (!clangCl)
+        return diag::fail("E3001", "clang-cl.exe was not found (install the \"C++ Clang tools for Windows\" "
+                                   "Visual Studio component, or LLVM)");
+    const fs::path binDir = clangCl->parent_path();
+    ClangClInstall ci;
+    ci.clangClPath = platform::toUtf8(clangCl->lexically_normal().make_preferred());
+    const fs::path lld = binDir / "lld-link.exe", llvmLib = binDir / "llvm-lib.exe";
+    ci.lldLink = fs::exists(lld);
+    ci.linkerPath = ci.lldLink ? platform::toUtf8(lld.lexically_normal().make_preferred()) : msvc->linkPath;
+    ci.archiverPath = fs::exists(llvmLib) ? platform::toUtf8(llvmLib.lexically_normal().make_preferred()) : msvc->libPath;
+
+    const fs::path cacheFile = req.stateDir / "toolchains" / "clang-cl.txt";
+    if (!req.refresh) {
+        if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("clang-cl") == ci.clangClPath &&
+                                             rec->field("msvc") == msvc->fingerprint.hex()) {
+            if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
+                ci.version = rec->field("version");
+                ci.fingerprint = *h;
+                ci.msvc = std::move(*msvc);
+                return makeClangCl(std::move(ci));
+            }
+        }
+    }
+    platform::ProcessSpec spec;
+    spec.exe = *clangCl;
+    spec.args = {"--version"};
+    spec.env = msvc->env;
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r) return std::unexpected(r.error());
+    if (r->exitCode != 0) return diag::fail("E3004", std::format("'{} --version' failed:\n{}", ci.clangClPath, r->output));
+    ci.version = parseClangVersion(r->output).value_or("");
+
+    CacheRecord rec;
+    std::vector<std::string> files{ci.clangClPath, ci.linkerPath, ci.archiverPath};
+    for (const auto& f : files)
+        if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
+    auto fph = fingerprintFiles(files, {{"version", ci.version}, {"msvc", msvc->fingerprint.hex()}});
+    if (!fph) return std::unexpected(fph.error());
+    ci.fingerprint = *fph;
+    rec.fields = {{"clang-cl", ci.clangClPath}, {"msvc", msvc->fingerprint.hex()}, {"version", ci.version},
+                  {"fingerprint", fph->hex()}};
+    if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+    ci.msvc = std::move(*msvc);
+    return makeClangCl(std::move(ci));
 #endif
 }
 

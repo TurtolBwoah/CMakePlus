@@ -103,6 +103,30 @@ TEST_CASE("plan: MSVC skeleton graph") {
     CHECK(link.rspPath.find("/out/debug/rsp/") != std::string::npos);
 }
 
+TEST_CASE("plan: clang-cl gets PDBs, import libraries and early cutoff like MSVC") {
+    toolchain::ClangClInstall ci;
+    ci.msvc.clPath = "C:/VS/cl.exe";
+    ci.msvc.linkPath = "C:/VS/link.exe";
+    ci.msvc.libPath = "C:/VS/lib.exe";
+    ci.clangClPath = "C:/LLVM/clang-cl.exe";
+    ci.linkerPath = "C:/LLVM/lld-link.exe";
+    ci.archiverPath = "C:/LLVM/llvm-lib.exe";
+    ci.lldLink = true;
+    ci.fingerprint = fp::hashBytes("clang-cl");
+    auto tc = toolchain::makeClangCl(ci);
+    auto g = plan(skeletonModel(*tc), *tc);
+    REQUIRE(g);
+    const auto& app = find(*g, "LINK out/debug/bin/app.exe");
+    bool pdb = false;
+    for (auto o : app.implicitOutputs) pdb |= g->artifact(o).path.ends_with("bin/app.pdb");
+    CHECK(pdb);
+    CHECK(find(*g, "LINK out/debug/bin/render.dll").preserveIfEquivalent.size() == 1);
+    const auto& cc = find(*g, "CXX m/vec.cpp");
+    CHECK(cc.argv.front() == "C:/LLVM/clang-cl.exe");
+    CHECK(cc.restat);
+    CHECK(cc.depsStyle == toolchain::DepsStyle::MsvcShowIncludes);
+}
+
 TEST_CASE("plan: GCC uses depfiles and links the .so directly") {
     auto tc = fakeGcc();
     auto g = plan(skeletonModel(*tc), *tc);

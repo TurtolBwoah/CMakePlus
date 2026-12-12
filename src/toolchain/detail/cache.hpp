@@ -45,7 +45,9 @@ struct CacheRecord {
 [[nodiscard]] diag::Result<fp::Hash256> fingerprintFiles(const std::vector<std::string>& files,
                                                          const std::vector<std::pair<std::string, std::string>>& extra);
 
+[[nodiscard]] diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req);
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& req);
+[[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest& req);
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req);
 
 // Parses a captured `set` listing ("KEY=VALUE" lines) into a sorted environment.
@@ -55,6 +57,8 @@ struct CacheRecord {
                                                                  std::string_view headerName);
 // Extracts "19.44.35207" from the cl.exe banner.
 [[nodiscard]] std::optional<std::string> parseClVersion(std::string_view output);
+// Extracts "19.1.5" from `clang-cl --version`.
+[[nodiscard]] std::optional<std::string> parseClangVersion(std::string_view output);
 // UTF-16LE bytes (as produced by `cmd /u`) to UTF-8.
 [[nodiscard]] std::string utf16leToUtf8(std::string_view bytes);
 

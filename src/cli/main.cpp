@@ -71,6 +71,11 @@ global options:
   --refresh-toolchain  re-run toolchain discovery instead of using the cache
   -h, --help           show this help
 
+environment:
+  CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer)
+  CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)
+  CMAKEPLUS_NINJA      ninja to use when none sits next to cmakeplus
+
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
 )";

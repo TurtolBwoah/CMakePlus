@@ -23,6 +23,20 @@ std::unique_ptr<Toolchain> msvc() {
     return makeMsvc(mi);
 }
 
+std::unique_ptr<Toolchain> clangCl(bool lld) {
+    ClangClInstall ci;
+    ci.msvc.clPath = "C:\\VS\\cl.exe";
+    ci.msvc.linkPath = "C:\\VS\\link.exe";
+    ci.msvc.libPath = "C:\\VS\\lib.exe";
+    ci.msvc.vcToolsVersion = "14.44.35207";
+    ci.clangClPath = "C:\\LLVM\\clang-cl.exe";
+    ci.linkerPath = lld ? "C:\\LLVM\\lld-link.exe" : "C:\\VS\\link.exe";
+    ci.archiverPath = "C:\\LLVM\\llvm-lib.exe";
+    ci.lldLink = lld;
+    ci.version = "19.1.5";
+    return makeClangCl(ci);
+}
+
 std::unique_ptr<Toolchain> gcc() {
     GccInstall gi;
     gi.cc = "/usr/bin/gcc";
@@ -154,6 +168,43 @@ TEST_CASE("MSVC archive") {
     CHECK_FALSE(inv.removeOutputFirst);
 }
 
+TEST_CASE("clang-cl: MSVC options with LLVM tools") {
+    auto tc = clangCl(true);
+    CHECK(tc->family() == Family::ClangCl);
+    CHECK(tc->showIncludesPrefix() == "Note: including file:");
+    auto inv = tc->compile(debugOpts(), {"C:/p/a.cpp", "C:/p/out/a.obj", ""});
+    CHECK(inv.depsStyle == DepsStyle::MsvcShowIncludes);
+    CHECK(join(inv.argv) ==
+          "C:\\LLVM\\clang-cl.exe /nologo /showIncludes /FC /diagnostics:caret /TP /std:c++20 /EHsc /permissive- "
+          "/Zc:__cplusplus /utf-8 /W3 /Od /Z7 /MDd /DA /DB=2 /IC:/p/inc "
+          "/external:IC:/vcpkg/include /external:W0 /c C:/p/a.cpp /FoC:/p/out/a.obj");
+    CompileOptions o = debugOpts();
+    o.optimize = Optimize::Max;
+    o.warnings = Warnings::Max;
+    const std::string rel = join(tc->compile(o, {"a.cpp", "a.obj", ""}).argv);
+    CHECK(rel.find("/Ob2") != std::string::npos);
+    CHECK(rel.find("/Ob3") == std::string::npos);
+    CHECK(rel.find("/W4 -Wextra") != std::string::npos);
+    CHECK(rel.find("/Wall") == std::string::npos);
+
+    // lld-link: no incremental linking and no .ilk in Debug.
+    LinkOptions lo;
+    lo.kind = BinaryKind::Executable;
+    auto link = tc->link(lo, {{"a.obj"}, {}, "C:/p/out/app.exe", "", "C:/p/out/app.pdb", ""}, "app.rsp");
+    CHECK(link.argv.front() == "C:\\LLVM\\lld-link.exe");
+    CHECK(link.rspContent.find("/INCREMENTAL:NO\r\n/OPT:NOREF\r\n/OPT:NOICF") != std::string::npos);
+    CHECK(std::ranges::none_of(link.implicitOutputs, [](const std::string& x) { return x.ends_with(".ilk"); }));
+    CHECK(tc->archive({{"a.obj"}, "C:/p/out/a.lib"}, "a.rsp").argv.front() == "C:\\LLVM\\llvm-lib.exe");
+    // vcpkg ports keep building with cl.exe (same ABI).
+    CHECK(tc->packageBuildInfo().cxx == "C:\\VS\\cl.exe");
+    CHECK(tc->packageBuildInfo().msvcToolsetVersion == "14.44");
+
+    // Without lld-link, link.exe links incrementally as for MSVC.
+    auto linkExe = clangCl(false)->link(lo, {{"a.obj"}, {}, "C:/p/out/app.exe", "", "C:/p/out/app.pdb", ""}, "app.rsp");
+    CHECK(linkExe.argv.front() == "C:\\VS\\link.exe");
+    CHECK(linkExe.rspContent.find("/INCREMENTAL\r\n") != std::string::npos);
+}
+
 TEST_CASE("GCC compile, link and archive") {
     auto tc = gcc();
     CompileOptions o = debugOpts();
@@ -215,6 +266,9 @@ TEST_CASE("discovery parsers") {
     CHECK(detail::parseClVersion("Compilateur d'optimisation Microsoft (R) C/C++ version 19.40.33811.2 pour x64") ==
           "19.40.33811.2");
     CHECK_FALSE(detail::parseClVersion("no version here 1.2"));
+    CHECK(detail::parseClangVersion("clang version 19.1.5\nTarget: x86_64-pc-windows-msvc\n") == "19.1.5");
+    CHECK(detail::parseClangVersion("Ubuntu clang version 18.1.3 (1ubuntu1)\n") == "18.1.3");
+    CHECK_FALSE(detail::parseClangVersion("Microsoft (R) C/C++ Optimizing Compiler Version 19.44.35207"));
 }
 
 TEST_CASE("toolchain cache round trip and stamp validation") {

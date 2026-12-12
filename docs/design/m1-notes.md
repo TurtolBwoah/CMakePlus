@@ -244,3 +244,14 @@ mode = "auto"                           # default; or "read-only", "read-write"
 | E0701 | `tests/unit/model/model_test.cpp` (packages: release_in_debug) |
 
 E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `NAME=value` (or two values) in one `defines` list: one config, one visibility of a target, or one `[[when]]` block.
+
+## M4 progress
+
+### clang-cl (Doc 12 M4, Doc 8 §8.3)
+
+- `[toolchain] prefer = ["clang-cl"]`, or `CMAKEPLUS_TOOLCHAIN=clang-cl` for one shell or CI job (a comma-separated list also works; it replaces `prefer`).
+- Discovery: the MSVC environment first (developer prompt or vswhere + vcvarsall, as for MSVC), then `clang-cl.exe` on that environment's PATH (vcvars adds Visual Studio's bundled LLVM), on our PATH, or in `%ProgramFiles%\LLVM\bin`. `lld-link.exe` and `llvm-lib.exe` next to it are used when present, else `link.exe` and `lib.exe`. `clang-cl --version` gives the version; results are cached in `.cmakeplus/toolchains/clang-cl.txt` with file stamps and the MSVC fingerprint.
+- Options: the MSVC mapping, except no `/Zc:preprocessor` (clang already conforms), no `/RTC1` (ignored by clang-cl), `/Ob2` instead of `/Ob3`, and `warnings = "max"` as `/W4 -Wextra` (clang-cl's `/Wall` is `-Weverything`). The `/showIncludes` prefix is always English.
+- lld-link has no incremental linking: Debug links use `/INCREMENTAL:NO /OPT:NOREF /OPT:NOICF` and declare no `.ilk`.
+- vcpkg ports still build with `cl.exe` and the same toolset (same ABI), so the package set is shared with MSVC configs; `.lib` compatibility checks run as for MSVC.
+- Not yet: a clang-cl run on real Windows (CI job added, blocked by billing); the lld-link-by-default-for-MSVC probe (Doc 18 L3).

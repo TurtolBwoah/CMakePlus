@@ -212,6 +212,17 @@ struct MsvcInstall {
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeMsvc(MsvcInstall install);
 
+// clang-cl (Doc 12 M4): the MSVC environment, headers, libraries and ABI, with
+// LLVM's compiler, and lld-link / llvm-lib where they are installed.
+struct ClangClInstall {
+    MsvcInstall msvc;  // environment, SDK, cl.exe (vcpkg ports keep building with it)
+    std::string clangClPath, linkerPath, archiverPath;
+    bool lldLink = false;  // linkerPath is lld-link (no incremental linking)
+    std::string version;   // clang version, e.g. "19.1.5"
+    fp::Hash256 fingerprint;
+};
+[[nodiscard]] std::unique_ptr<Toolchain> makeClangCl(ClangClInstall install);
+
 struct GccInstall {
     Family family = Family::Gcc;  // Gcc or Clang
     std::string cc, cxx, ar;
