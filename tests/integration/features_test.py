@@ -878,6 +878,63 @@ def test_check_unity(cmakeplus, work):
     print("ok: check --unity")
 
 
+def test_std_pch(cmakeplus, work):
+    """std_pch = true (Doc 18 L6): the standard headers the sources include are
+    precompiled and force-included; `check --std-pch` lists unsafe directives."""
+    root = os.path.join(work, "std_pch")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "stdpch"
+            [defaults]
+            warnings_as_errors = true
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            std_pch = true
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "src/a.cpp": "#include <vector>\n#include \"local.h\"\nint a() { std::vector<int> v{1, 2}; return v[1]; }\n",
+        "src/b.cpp": "#include <string>\n#include <vector>\nint b() { return int(std::string(\"abc\").size()); }\n",
+        "src/local.h": "#pragma once\n",
+        "app/main.cpp": "int a(); int b();\nint main() { return a() + b() == 5 ? 0 : 1; }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    check("PCH std (core)" in out, f"no std PCH step:\n{out}")
+    check(out.count("] PCH") == 1, f"app has no std_pch, core has one PCH:\n{out}")
+    check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+    wrapper = os.path.join(root, "out", "debug", "obj", "core", "pch", "cmakeplus_pch.hxx")
+    with open(wrapper, encoding="utf-8") as f:
+        text = f.read()
+    check("#include <string>\n#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
+    p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)])
+    check(p.returncode == 0, f"app exited {p.returncode}")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+
+    out = run(cmakeplus, root, "check", "--std-pch")
+    check("safe for all of them" in out, out)
+
+    # A new file (a replan) with another standard header and a define before it.
+    time.sleep(0.05)
+    write(root, {"src/c.cpp": "#define _USE_MATH_DEFINES\n#include <map>\nint c() { return int(std::map<int, int>{}.size()); }\n"})
+    out = run(cmakeplus, root, "build")
+    check("PCH std (core)" in out, f"the std PCH did not rebuild for <map>:\n{out}")
+    with open(wrapper, encoding="utf-8") as f:
+        check("#include <map>" in f.read(), "wrapper lacks <map>")
+    out = run(cmakeplus, root, "check", "--std-pch", expect=1)
+    check("core (std_pch on):" in out and "src/c.cpp:1: #define _USE_MATH_DEFINES  (before <map>)" in out, out)
+
+    # std_pch with pch is E0425.
+    with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[target.other]\ntype = "static"\nsources = ["src/a.cpp"]\nstd_pch = true\npch = "src/local.h"\n')
+    out = run(cmakeplus, root, "build", expect=2)
+    check("E0425" in out, out)
+
+
 def test_pch_apply(cmakeplus, work):
     root = os.path.join(work, "pch-apply")
     files = {"cmakeplus.toml": """
@@ -931,6 +988,7 @@ def main():
     test_pch_unity(a.cmakeplus, a.work)
     test_check_unity(a.cmakeplus, a.work)
     test_pch_apply(a.cmakeplus, a.work)
+    test_std_pch(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

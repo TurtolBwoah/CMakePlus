@@ -986,7 +986,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
         "public", "private", "interface", "when", "test", "generate", "host_tool",
-        "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude"};
+        "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "unity_exclude"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
@@ -1040,9 +1040,12 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             target.pch = getString(k, n, where);
         } else if (s == "pch_reuse_from" && !when) {
             target.pchReuseFrom = getString(k, n, where);
+        } else if (s == "std_pch" && !when) {
+            target.stdPch = getBool(k, n, where);
         } else if (s == "unity_exclude" && !when) {
             getStringList(k, n, where, target.unityExclude);
-        } else if ((s == "generate" || s == "host_tool" || s == "pch" || s == "pch_reuse_from" || s == "unity_exclude") && when) {
+        } else if ((s == "generate" || s == "host_tool" || s == "pch" || s == "pch_reuse_from" || s == "std_pch" ||
+                    s == "unity_exclude") && when) {
             error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
                                        "version of cmakeplus", s, where),
                   keyLoc(k));
@@ -1257,6 +1260,9 @@ void Parser::validateTargets(const Manifest& m) {
         if (t.pch && t.pchReuseFrom)
             error("E0422", std::format("[target.{}] sets both 'pch' and 'pch_reuse_from'", t.name.value),
                   t.pchReuseFrom->loc, "keep one: its own header, or another target's precompiled header");
+        if (t.stdPch && t.stdPch->value && (t.pch || t.pchReuseFrom))
+            error("E0425", std::format("[target.{}] sets both 'std_pch' and '{}'", t.name.value, t.pch ? "pch" : "pch_reuse_from"),
+                  t.stdPch->loc, "a target has one precompiled header: put the standard headers in your own pch header instead");
         if (t.pchReuseFrom && !(t.pch)) {
             const auto& r = *t.pchReuseFrom;
             auto it = byName.find(r.value);
@@ -1266,7 +1272,7 @@ void Parser::validateTargets(const Manifest& m) {
                 error("E0201", std::format("target '{}' reuses the PCH of unknown target '{}'", t.name.value, r.value), r.loc, help);
             } else if (r.value == t.name.value) {
                 error("E0423", std::format("target '{}' cannot reuse its own precompiled header", t.name.value), r.loc);
-            } else if (!it->second->pch) {
+            } else if (!it->second->pch && !(it->second->stdPch && it->second->stdPch->value)) {
                 error("E0423", std::format("target '{}' reuses the precompiled header of '{}', which has no 'pch'", t.name.value, r.value),
                       r.loc, std::format("set pch = \"...\" in [target.{}]", r.value));
             }

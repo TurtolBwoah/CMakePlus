@@ -1,0 +1,16 @@
+error[E0102]: [target.text].std_pch must be a boolean, found string
+  --> 34-std-pch-errors.toml:15:11
+   |
+15 | std_pch = "yes"
+   |           ^^^^^
+error[E0004]: 'std_pch' in [target.cond].when is part of the format but not implemented yet in this version of cmakeplus
+  --> 34-std-pch-errors.toml:23:1
+   |
+23 | std_pch = true
+   | ^^^^^^^
+error[E0425]: [target.both] sets both 'std_pch' and 'pch'
+  --> 34-std-pch-errors.toml:10:11
+   |
+10 | std_pch = true
+   |           ^^^^
+   = help: a target has one precompiled header: put the standard headers in your own pch header instead

@@ -167,6 +167,9 @@ struct Target {
     // manifest, or the PCH of another target with the same compile options.
     std::optional<Located<std::string>> pch;
     std::optional<Located<std::string>> pchReuseFrom;
+    // Precompiled standard headers (Doc 18 L6): the standard library headers
+    // the target's sources include, force-included into every C++ compile.
+    std::optional<Located<bool>> stdPch;
     StringList unityExclude;  // sources compiled on their own in unity builds
 };
 

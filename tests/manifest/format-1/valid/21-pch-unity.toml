@@ -19,3 +19,14 @@ type = "test"
 sources = ["core/tests/*.cpp"]
 deps = ["core"]
 pch_reuse_from = "core"
+
+# Precompiled standard headers (Doc 18 L6), reused by a target with the same flags.
+[target.util]
+type = "static"
+sources = ["util/*.cpp"]
+std_pch = true
+
+[target.util_more]
+type = "static"
+sources = ["util_more/*.cpp"]
+pch_reuse_from = "util"

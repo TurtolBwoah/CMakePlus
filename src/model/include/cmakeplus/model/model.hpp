@@ -81,8 +81,11 @@ struct Target {
     // Precompiled header (Doc 8 §8.6): the header, and the target that builds
     // it (this one, or the one named by pch_reuse_from).
     struct Pch {
-        std::string header;  // absolute
+        std::string header;  // absolute; empty for std_pch
         TargetId owner;
+        // std_pch (Doc 18 L6): the standard headers the target's C++ sources
+        // include, sorted; the precompiled header includes these instead.
+        std::vector<std::string> stdHeaders;
     };
     std::optional<Pch> pch;
 };

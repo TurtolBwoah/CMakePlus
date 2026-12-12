@@ -2,6 +2,7 @@
 
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/model/std_headers.hpp>
 #include <cmakeplus/pkg/compat.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
@@ -719,8 +720,19 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                 diags_.add(std::move(e));
                 ok = false;
             } else {
-                t.pch = Target::Pch{header, t.id};
+                t.pch = Target::Pch{header, t.id, {}};
             }
+        } else if (mt.stdPch && mt.stdPch->value) {
+            // The standard headers the sources include now. A header added
+            // later without a replan is only a missed speedup: sources still
+            // include what they use.
+            std::set<std::string> headers;
+            for (const auto& src : t.sources) {
+                if (src.language != tc::Language::Cxx) continue;
+                if (auto text = platform::readFile(platform::fromUtf8(src.path)))
+                    for (auto& h : standardIncludes(*text)) headers.insert(std::move(h));
+            }
+            if (!headers.empty()) t.pch = Target::Pch{"", t.id, {headers.begin(), headers.end()}};
         }
         pm.targets.push_back(std::move(t));
     }

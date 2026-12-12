@@ -67,6 +67,8 @@ commands:
       --apply                write it next to the sources and set pch = ...
   check --unity        compile every unity chunk, and every chunk member on
                        its own, and report code that is not unity-safe
+  check --std-pch      list #define/#undef/#pragma pack lines that come before
+                       a standard include (unsafe with std_pch = true)
       -c, --config <name>
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
@@ -251,7 +253,7 @@ int run(std::vector<std::string> argv) {
     bool all = false, dot = false;
     std::size_t top = 10;
     bool reportPch = false;
-    bool checkUnity = false;
+    bool checkUnity = false, checkStdPch = false;
     bool pchApply = false;
     std::optional<std::string> importOutput;
     bool importForce = false;
@@ -291,6 +293,8 @@ int run(std::vector<std::string> argv) {
             importForce = true;
         } else if (command == "check" && x == "--unity") {
             checkUnity = true;
+        } else if (command == "check" && x == "--std-pch") {
+            checkStdPch = true;
         } else if (command == "report" && x == "--pch") {
             reportPch = true;
         } else if (command == "report" && x == "--top") {
@@ -349,7 +353,9 @@ int run(std::vector<std::string> argv) {
     if (command == "deps") return cmdDeps(s, depsAction);
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, pchApply);
     if (command == "check") {
-        if (!checkUnity || !bo.targets.empty()) return usageError("usage: cmakeplus check --unity [-c <config>]");
+        if (checkUnity == checkStdPch || !bo.targets.empty())
+            return usageError("usage: cmakeplus check --unity|--std-pch [-c <config>]");
+        if (checkStdPch) return cmdCheckStdPch(s, bo.config);
         return cmdCheckUnity(s, bo.config, bo.jobs);
     }
     if (command == "report") {

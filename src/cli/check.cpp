@@ -7,6 +7,7 @@
 #include <cmakeplus/exec/explain.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/model.hpp>
+#include <cmakeplus/model/std_headers.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
@@ -176,6 +177,64 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) 
                   : "\ncheck --unity: the code is unity-safe for this configuration\n";
     diag::write(diag::Stream::Out, o);
     return failures ? kBuildFailed : kOk;
+}
+
+}  // namespace cmakeplus::cli
+
+namespace cmakeplus::cli {
+
+// `cmakeplus check --std-pch` (Doc 18 L6): with std_pch the standard headers
+// are force-included before the first line of every C++ source, so a
+// #define, #undef or #pragma pack that a source puts before one of its
+// standard includes would no longer take effect there.
+int cmdCheckStdPch(Session& s, std::optional<std::string> config) {
+    const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
+    toolchain::DiscoveryRequest req;
+    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
+    req.stateDir = s.root / ".cmakeplus";
+    req.refresh = s.global.refreshToolchain;
+    auto tc = toolchain::discover(req);
+    if (!tc) {
+        s.report(tc.error());
+        return kUsage;
+    }
+    auto packages = resolveDependencies(s, **tc, false);
+    if (!packages) return kUsage;
+    diag::Diagnostics diags;
+    auto pm = model::buildModel(*s.manifest, **tc, cfg, diags, &*packages);
+    s.report(diags);
+    if (!pm) return kUsage;
+
+    std::size_t files = 0, problems = 0;
+    std::string o;
+    for (const auto& t : pm->targets) {
+        const bool on = t.pch && t.pch->header.empty();
+        std::string block;
+        for (const auto& src : t.sources) {
+            if (src.language != toolchain::Language::Cxx) continue;
+            auto text = platform::readFile(platform::fromUtf8(src.path));
+            if (!text) continue;
+            ++files;
+            for (const auto& h : model::stdPchHazards(*text)) {
+                block += std::format("  {}:{}: {}", fp::relativeTo(src.path, s.root.generic_string(), kWindows), h.line, h.text);
+                if (!h.header.empty()) block += std::format("  (before <{}>)", h.header);
+                block += "\n";
+                ++problems;
+            }
+        }
+        if (!block.empty()) o += std::format("{}{}:\n{}", o.empty() ? "" : "\n", t.name + (on ? " (std_pch on)" : ""), block);
+    }
+    if (problems == 0) {
+        diag::write(diag::Stream::Out, std::format("check --std-pch ({}): {} C++ file{} checked; std_pch is safe for all of them\n",
+                                                   cfg, files, files == 1 ? "" : "s"));
+        return 0;
+    }
+    o += std::format("\ncheck --std-pch: {} directive{} before a standard include. With std_pch = true the\n"
+                     "standard headers are read first, so these would no longer affect them. Move each one\n"
+                     "to the compile options (defines = [...]) or after the includes, or keep std_pch off.\n",
+                     problems, problems == 1 ? "" : "s");
+    diag::write(diag::Stream::Out, o);
+    return 1;
 }
 
 }  // namespace cmakeplus::cli

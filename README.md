@@ -53,7 +53,9 @@ What works today:
   triplets are copied next to the programs that need them, and a dependency built for
   another runtime is reported before linking instead of as LNK2038.
 - Faster builds: `pch = "src/pch.h"` precompiles a header and force-includes it into the
-  target's C++ files (`pch_reuse_from` shares one between targets with the same flags), and
+  target's C++ files (`pch_reuse_from` shares one between targets with the same flags);
+  `std_pch = true` does the same for the standard headers the sources include, with no
+  header to write; and
   `unity = { enabled = true }` in a config compiles C++ sources in stable chunks
   (`unity_exclude` opts a file out). `compile_commands.json` still lists every source.
 - `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
@@ -98,6 +100,7 @@ error E0004 ("not implemented yet") rather than being ignored.
 | `cmakeplus report [-c <config>] [--top N] [--pch]` | Where the build time goes: the last build's wall time and parallelism, the slowest compiles and links, time per target, and the critical path of a full build. Every build that runs steps also writes a Chrome trace to `out/<config>/trace.json` (open it in [Perfetto](https://ui.perfetto.dev)). `--pch` suggests a precompiled header per target. |
 | `cmakeplus pch <target> [--apply]` | Show the suggested precompiled header of a target, or write it next to its sources and set `pch = ...` in the manifest |
 | `cmakeplus check --unity [-c <config>]` | Compile every unity chunk, and every chunk member on its own, in throwaway folders and report code that is not unity-safe (name collisions, missing includes), with a `unity_exclude` suggestion |
+| `cmakeplus check --std-pch [-c <config>]` | List `#define`, `#undef` and `#pragma pack` lines that come before a standard include; with `std_pch = true` they would no longer affect the standard headers |
 | `cmakeplus doctor` | Show the selected toolchain, Ninja, Defender real-time scanning and Dev Drive status |
 | `cmakeplus graph [--dot]` | Print the planned actions, or the target graph as Graphviz DOT |
 

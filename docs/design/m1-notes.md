@@ -54,6 +54,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0422 | A target sets both `pch` and `pch_reuse_from` |
 | E0423 | `pch_reuse_from` names the target itself or a target without `pch` |
 | E0424 | `pch_reuse_from` between targets whose compile flags differ (the note lists what differs) |
+| E0425 | A target sets `std_pch = true` together with `pch` or `pch_reuse_from` |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
 | E3001–E3004 | Toolchain discovery failures |
 | E3100 | vcpkg not found (Doc 9 uses E3001, which toolchain discovery already had) |
@@ -214,7 +215,7 @@ mode = "auto"                           # default; or "read-only", "read-write"
 - GCC/Clang: the wrapper is compiled with `-x c++-header` to `cmakeplus_pch.hxx.gch`, and users pass `-include <wrapper> -Winvalid-pch` (both compilers look for `<wrapper>.gch` first; clangd ignores a GCC `.gch` with a warning). MSVC: a stub `cmakeplus_pch.cxx` is compiled with `/Yc<wrapper> /Fp<t>.pch /FI<wrapper>`; users get `/Yu<wrapper> /Fp<t>.pch /FI<wrapper>`, and the stub's object is linked into the target and every target that reuses the PCH (it carries the `/Z7` type information). **The MSVC path is not yet tested on Windows.**
 - `pch_reuse_from = "core"` uses core's PCH when all compile settings match; otherwise E0424 lists what differs. On Linux an executable cannot reuse a library's PCH (`-fPIC` differs).
 - `pch`, `pch_reuse_from` and `unity_exclude` are not allowed in `[[when]]` blocks yet (E0004).
-- Not yet: `report --pch` suggestions, `std_pch`, PCH caching. With `[cache] backend = "sccache"`, MSVC compiles that use a PCH are not cached by sccache.
+- Not yet: PCH caching. (`report --pch` and `std_pch` came later; see below and "M6 progress".) With `[cache] backend = "sccache"`, MSVC compiles that use a PCH are not cached by sccache.
 
 ### Unity builds (Doc 8 §8.7, Doc 6 §6.6)
 
@@ -331,3 +332,12 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - New target `fuzz_cache` (`tests/fuzz/cache_fuzz.cpp`): cache action results and manifests, remote ActionResult protobufs, depfiles, `/showIncludes`, cache spec files, sizes, cache URLs and graph.bin. The fuzzer appends graph.bin's checksum itself so the body reader is reached. Every entry format must round-trip.
 - Found: toml++ 3.4.0's `is_non_ascii_horizontal_whitespace` reached `TOML_UNREACHABLE` for most non-ASCII characters outside strings (e.g. `name = "x" é`), which is undefined behaviour in a release build. Patched with the 3.5 version of the function (noted in `third_party/tomlplusplus/VERSION`); regression case `invalid/33-non-ascii`.
 - After the fix, 150 s × 4 workers of each fuzzer (manifest, cfg, pkg, ninja_deps, cache) found nothing more.
+
+### `std_pch = true` (Doc 18 L6, roadmap M5)
+
+- A target with `std_pch = true` gets a precompiled header made of the standard library headers its C++ sources include (`#include <vector>` etc., C++23 list, `<cxxx>` included, `<xxx.h>` not). It uses the `pch` machinery: the generated `cmakeplus_pch.hxx` lists the headers, a `PCH std (<target>)` step builds it, and every C++ compile force-includes it. No source changes. `pch_reuse_from` can name a `std_pch` target.
+- The header set is scanned when the graph is planned (adding or removing a source, or a manifest edit). A standard include added to an existing file later only misses the speedup until the next plan; the file still includes what it uses.
+- Deviation from Doc 18: the PCH is per target, not shared machine-wide per toolchain and flags (PCHs are path-bound and not cached; see the own-cache notes).
+- `std_pch` with `pch` or `pch_reuse_from` is E0425; inside `[[when]]` it is E0004 like `pch`.
+- `cmakeplus check --std-pch` lists `#define`, `#undef` and `#pragma pack` lines that come before a source's last standard include (e.g. `_USE_MATH_DEFINES` before `<cmath>`, `NOMINMAX`), which the force-included header would bypass. It exits 1 when it finds any. It reads directives only; `#if` is not evaluated.
+- Tests: `tests/unit/model/std_headers_test.cpp`, `features_test.py test_std_pch`, conformance `valid/21` and `invalid/34-std-pch-errors`.
