@@ -122,18 +122,32 @@ struct HeaderCost {
 
 // ---- Flame graph (`cmakeplus build --flamegraph`, `cmakeplus report --flamegraph`)
 
-// A standalone, interactive SVG flame graph of where build time goes: the
-// root spans all step time; above it come targets, then the folders and file
-// of each compiled source (other steps are one frame, "LINK app"). Widths are
-// the latest duration of each step. Hovering shows a frame's time and share,
-// clicking zooms into it (an embedded script; without it the full graph still
-// renders). Pure.
-// With `traces` (keyed by ActionId::v), a traced compile's frame gets its
-// includes above it (nested as they were included) and a "(codegen)" frame
-// for the backend, scaled to the step's time.
-[[nodiscard]] std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest,
-                                        const std::vector<Step>& lastRun,
-                                        const std::map<std::uint32_t, CompileTrace>& traces = {});
+// One frame of the build flame graph.
+struct FlameFrame {
+    std::string name;
+    std::string detail;    // steps: description, cache status and whether it ran; headers: full path
+    std::string category;  // "" (steps and folders), "header" or "codegen"
+    std::uint64_t us = 0;  // inclusive
+    std::size_t steps = 0;
+    std::vector<std::size_t> children;  // indices into the frame list, widest first
+};
+
+// Where build time goes, as a merged tree: frame 0 ("all steps") spans all
+// step time; above it come targets, then the folders and file of each
+// compiled source (other steps are one frame, "LINK app"). Widths are the
+// latest duration of each step. With `traces` (keyed by ActionId::v), a
+// traced compile's frame gets its includes above it (nested as they were
+// included) and a "(codegen)" frame, scaled to the step's time. Pure.
+[[nodiscard]] std::vector<FlameFrame> flameGraphTree(const graph::Graph& g, const std::vector<Step>& latest,
+                                                     const std::vector<Step>& lastRun,
+                                                     const std::map<std::uint32_t, CompileTrace>& traces = {});
+
+// The tree as a .flamegraph file (zstd-compressed), for Flamegrapher
+// (`flamegrapher <file>` opens it; `flamegrapher convert` makes svg/html/png).
+// Title "Build flame graph: <project> (<config>)"; wall time from `lastRun`.
+[[nodiscard]] std::string flameGraphFile(const graph::Graph& g, const std::vector<Step>& latest,
+                                         const std::vector<Step>& lastRun,
+                                         const std::map<std::uint32_t, CompileTrace>& traces = {});
 
 // ---- PCH suggestions (Doc 18 L6 suggest mode, `cmakeplus report --pch`)
 

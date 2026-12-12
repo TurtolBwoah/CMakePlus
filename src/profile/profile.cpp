@@ -3,10 +3,16 @@
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/pkg/json.hpp>
 
+// Flamegrapher's single-header writer for .flamegraph files, zstd-compressed.
+#define FLAMEGRAPHER_IMPLEMENTATION
+#define FG_USE_ZSTD
+#include <flamegrapher.h>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <map>
 #include <set>
@@ -368,29 +374,11 @@ std::string pchReport(const std::vector<PchSuggestion>& s, std::size_t top) {
 
 namespace {
 
-std::string xmlEscape(std::string_view s) {
-    std::string o;
-    o.reserve(s.size());
-    for (char c : s) {
-        switch (c) {
-            case '&': o += "&amp;"; break;
-            case '<': o += "&lt;"; break;
-            case '>': o += "&gt;"; break;
-            case '"': o += "&quot;"; break;
-            default:
-                // XML 1.0 forbids most control characters, even escaped.
-                if (static_cast<unsigned char>(c) < 0x20 && c != '\t' && c != '\n') o += '?';
-                else o += c;
-        }
-    }
-    return o;
-}
-
 struct FlameNode {
     std::string name;
     std::string detail;  // leaves: the step's description; includes: the header's path
     std::uint64_t us = 0;
-    bool include = false;  // a header from -ftime-trace (or "(codegen)")
+    std::string category;  // "header" for -ftime-trace includes, "codegen" for the backend
     std::size_t steps = 0;
     bool ran = false;  // a step under it ran in the last build
     std::map<std::string, std::size_t> kids;
@@ -419,65 +407,11 @@ std::vector<std::string> flamePath(const graph::Graph& g, const graph::Action& a
     return path;
 }
 
-// Brendan Gregg's "hot" palette, keyed by the frame name so colors are stable
-// between builds.
-// Headers use a yellow variant so they stand apart from steps and folders.
-std::string flameColor(std::string_view name, bool include = false) {
-    std::uint32_t h = 2166136261u;
-    for (char c : name) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
-    if (include)
-        return std::format("rgb({},{},{})", 195 + (h & 0xFF) * 40 / 255, 195 + ((h >> 8) & 0xFF) * 40 / 255,
-                           50 + ((h >> 16) & 0xFF) * 60 / 255);
-    const unsigned r = 205 + (h & 0xFF) * 50 / 255;
-    const unsigned gr = ((h >> 8) & 0xFF) * 230 / 255;
-    const unsigned b = ((h >> 16) & 0xFF) * 55 / 255;
-    return std::format("rgb({},{},{})", r, gr, b);
-}
-
-constexpr std::string_view kFlameScript = R"JS(
-(function () {
-  var svg = document.documentElement, W = +svg.getAttribute('data-width'), PAD = 10;
-  var frames = Array.prototype.slice.call(document.querySelectorAll('g.f'));
-  var details = document.getElementById('details'), reset = document.getElementById('reset');
-  var total = +svg.getAttribute('data-total');
-  function fit(g, w) {
-    var t = g.querySelector('text'), name = g.getAttribute('data-n'), n = Math.floor((w - 6) / 7);
-    t.textContent = n < 3 ? '' : (name.length <= n ? name : name.substring(0, n - 2) + '..');
-  }
-  function show(x0, x1, depth) {
-    var scale = (W - 2 * PAD) / (x1 - x0);
-    frames.forEach(function (g) {
-      var x = +g.getAttribute('data-x'), w = +g.getAttribute('data-w'), d = +g.getAttribute('data-d');
-      var r = g.querySelector('rect');
-      var visible = d < depth ? (x <= x0 && x + w >= x1) : (x >= x0 && x + w <= x1);
-      if (!visible) { g.style.display = 'none'; return; }
-      g.style.display = '';
-      var px = d < depth ? PAD : PAD + (x - x0) * scale, pw = d < depth ? W - 2 * PAD : w * scale;
-      r.setAttribute('x', px); r.setAttribute('width', Math.max(0, pw - 1));
-      g.querySelector('text').setAttribute('x', px + 3);
-      g.style.opacity = d < depth ? 0.6 : 1;
-      fit(g, pw);
-    });
-  }
-  frames.forEach(function (g) {
-    g.addEventListener('mouseover', function () { details.textContent = g.getAttribute('data-info'); });
-    g.addEventListener('mouseout', function () { details.textContent = ' '; });
-    g.addEventListener('click', function () {
-      var x = +g.getAttribute('data-x'), w = +g.getAttribute('data-w');
-      show(x, x + w, +g.getAttribute('data-d'));
-      reset.style.display = '';
-    });
-  });
-  reset.addEventListener('click', function () { show(0, total, 0); reset.style.display = 'none'; });
-  show(0, total, 0);
-})();
-)JS";
-
 }  // namespace
 
-std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest, const std::vector<Step>& lastRun,
-                          const std::map<std::uint32_t, CompileTrace>& traces) {
-    constexpr int kWidth = 1200, kPad = 10, kFrame = 17, kTop = 50, kBottom = 34;
+std::vector<FlameFrame> flameGraphTree(const graph::Graph& g, const std::vector<Step>& latest,
+                                       const std::vector<Step>& lastRun,
+                                       const std::map<std::uint32_t, CompileTrace>& traces) {
     std::set<std::uint32_t> ran;
     std::unordered_map<std::uint32_t, char> cacheOf;
     for (const auto& s : lastRun) {
@@ -486,8 +420,7 @@ std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest
     }
 
     std::vector<FlameNode> nodes(1);
-    nodes[0].name = "all";
-    std::size_t maxDepth = 0;
+    nodes[0].name = "all steps";
     auto child = [&](std::size_t parent, const std::string& name) {
         auto it = nodes[parent].kids.find(name);
         if (it == nodes[parent].kids.end()) {
@@ -516,7 +449,6 @@ std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest
         nodes[at].detail = a.description;
         if (auto c = cacheOf.find(s.action.v); c != cacheOf.end())
             nodes[at].detail += std::format(" ({})", cacheStatusText(c->second));
-        maxDepth = std::max(maxDepth, path.size());
 
         // -ftime-trace: the includes above the file, scaled to the step (the
         // trace and the step's wall time differ by process start-up).
@@ -526,109 +458,79 @@ std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest
         const double f = std::min(1.0, static_cast<double>(stepUs) / static_cast<double>(tr.totalUs));
         auto scaled = [&](std::uint64_t us) { return static_cast<std::uint64_t>(static_cast<double>(us) * f); };
         std::vector<std::size_t> nodeOf(tr.includes.size());
-        std::vector<std::size_t> depthOf(tr.includes.size());
         for (std::size_t i = 0; i < tr.includes.size(); ++i) {
             const auto& inc = tr.includes[i];
             const bool top = inc.parent < 0 || static_cast<std::size_t>(inc.parent) >= i;
             const std::size_t parent = top ? at : nodeOf[static_cast<std::size_t>(inc.parent)];
             const std::size_t k = child(parent, headerLabel(inc.path, g.meta().root));
             nodes[k].us += scaled(inc.us);
-            nodes[k].include = true;
+            nodes[k].category = "header";
             nodes[k].detail = inc.path;
             ++nodes[k].steps;
             nodes[k].ran |= fresh;
             nodeOf[i] = k;
-            depthOf[i] = (top ? path.size() : depthOf[static_cast<std::size_t>(inc.parent)]) + 1;
-            maxDepth = std::max(maxDepth, depthOf[i]);
         }
         if (tr.backendUs > 0) {
             const std::size_t k = child(at, "(codegen)");
             nodes[k].us += scaled(tr.backendUs);
-            nodes[k].include = true;
+            nodes[k].category = "codegen";
             nodes[k].detail = "optimization and code generation";
             ++nodes[k].steps;
             nodes[k].ran |= fresh;
-            maxDepth = std::max(maxDepth, path.size() + 1);
         }
     }
-    const std::uint64_t total = std::max<std::uint64_t>(1, nodes[0].us);
-    const int height = kTop + static_cast<int>(maxDepth + 1) * kFrame + kBottom;
-    const double scale = static_cast<double>(kWidth - 2 * kPad) / static_cast<double>(total);
 
-    std::string frames;
-    // Depth-first; children widest first.
-    struct Item {
-        std::size_t node;
-        std::uint64_t x;
-        std::size_t depth;
-    };
-    std::vector<Item> stack{{0, 0, 0}};
-    while (!stack.empty()) {
-        const Item it = stack.back();
-        stack.pop_back();
-        const FlameNode& n = nodes[it.node];
-        const double px = kPad + static_cast<double>(it.x) * scale;
-        const double pw = static_cast<double>(n.us) * scale;
-        const int y = height - kBottom - static_cast<int>(it.depth + 1) * kFrame;
-        const double pct = 100.0 * static_cast<double>(n.us) / static_cast<double>(total);
-        std::string info = std::format("{}: {}, {:.1f}%", it.node == 0 ? "all steps" : n.name, formatMicros(n.us), pct);
-        if (n.include) {
-            if (n.steps > 1) info += std::format(" (in {} compiles)", n.steps);
-            if (n.detail != n.name) info += std::format(" | {}", n.detail);
-        } else {
-            if (n.steps > 1 || n.detail.empty()) info += std::format(" ({} step{})", n.steps, n.steps == 1 ? "" : "s");
-            if (!n.detail.empty() && n.kids.empty()) info += std::format(" | {}", n.detail);
+    std::vector<FlameFrame> out;
+    out.reserve(nodes.size());
+    for (const auto& n : nodes) {
+        FlameFrame f;
+        f.name = n.name;
+        f.detail = n.detail == n.name ? std::string() : n.detail;
+        if (!lastRun.empty() && n.category.empty()) {
+            const std::string_view note = n.ran ? "ran in the last build" : "up to date in the last build";
+            f.detail = f.detail.empty() ? std::string(note) : std::format("{} | {}", f.detail, note);
         }
-        if (!lastRun.empty()) info += n.ran ? " | ran in the last build" : " | up to date in the last build";
-        const std::string label = it.node == 0 ? std::string("all steps") : n.name;
-        const std::size_t fitChars = pw > 6 ? static_cast<std::size_t>((pw - 6) / 7) : 0;
-        std::string shown;
-        if (fitChars >= 3) shown = label.size() <= fitChars ? label : label.substr(0, fitChars - 2) + "..";
-        frames += std::format(
-            "<g class=\"f\" data-n=\"{0}\" data-x=\"{1}\" data-w=\"{2}\" data-d=\"{3}\" data-info=\"{4}\">"
-            "<title>{4}</title><rect x=\"{5:.2f}\" y=\"{6}\" width=\"{7:.2f}\" height=\"{8}\" rx=\"2\" fill=\"{9}\"/>"
-            "<text x=\"{10:.2f}\" y=\"{11}\">{12}</text></g>\n",
-            xmlEscape(label), it.x, n.us, it.depth, xmlEscape(info), px, y, std::max(0.0, pw - 1), kFrame - 1,
-            it.node == 0 ? std::string("rgb(240,72,60)") : flameColor(n.name, n.include), px + 3, y + kFrame - 5, xmlEscape(shown));
-        std::vector<std::size_t> kids;
-        for (const auto& [_, k] : n.kids) kids.push_back(k);
-        std::ranges::stable_sort(kids, [&](std::size_t a, std::size_t b) { return nodes[a].us > nodes[b].us; });
-        // Children start at the parent's left edge, widest first; pushed in
-        // reverse so the widest is drawn first.
-        std::vector<Item> next;
-        std::uint64_t x = it.x;
-        for (auto k : kids) {
-            next.push_back({k, x, it.depth + 1});
-            x += nodes[k].us;
-        }
-        for (auto r = next.rbegin(); r != next.rend(); ++r) stack.push_back(*r);
+        f.category = n.category;
+        f.us = n.us;
+        f.steps = n.steps;
+        for (const auto& [_, k] : n.kids) f.children.push_back(k);
+        std::ranges::stable_sort(f.children, [&](std::size_t a, std::size_t b) { return nodes[a].us > nodes[b].us; });
+        out.push_back(std::move(f));
     }
-
-    std::string out = std::format(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}\" height=\"{1}\" viewBox=\"0 0 {0} {1}\" "
-        "data-width=\"{0}\" data-total=\"{2}\">\n"
-        "<defs><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">"
-        "<stop offset=\"5%\" stop-color=\"#eeeeee\"/><stop offset=\"95%\" stop-color=\"#eeeeb0\"/></linearGradient></defs>\n"
-        "<style>\n"
-        "  text {{ font: 12px Verdana, 'DejaVu Sans', sans-serif; fill: #000; }}\n"
-        "  g.f {{ cursor: pointer; }} g.f:hover rect {{ stroke: #000; stroke-width: 0.5; }}\n"
-        "  g.f text {{ pointer-events: none; }}\n"
-        "  #reset {{ cursor: pointer; }}\n"
-        "</style>\n"
-        "<rect width=\"100%\" height=\"100%\" fill=\"url(#bg)\"/>\n"
-        "<text x=\"{3}\" y=\"24\" text-anchor=\"middle\" font-size=\"17\" style=\"font-size:17px\">Build flame graph: {4} ({5})</text>\n"
-        "<text x=\"{3}\" y=\"40\" text-anchor=\"middle\" fill=\"#555\" style=\"fill:#555\">width = time of each step (latest run), "
-        "{6} steps, {7} in total. Click a frame to zoom.</text>\n"
-        "<text id=\"reset\" x=\"{8}\" y=\"24\" style=\"display:none\">Reset zoom</text>\n"
-        "<text id=\"details\" x=\"{8}\" y=\"{9}\"> </text>\n",
-        kWidth, height, total, kWidth / 2, xmlEscape(g.meta().projectName), xmlEscape(g.meta().config), latest.size(),
-        formatMicros(nodes[0].us), kPad, height - 12);
-    out += frames;
-    out += "<script type=\"text/ecmascript\"><![CDATA[";
-    out += kFlameScript;
-    out += "]]></script>\n</svg>\n";
     return out;
+}
+
+std::string flameGraphFile(const graph::Graph& g, const std::vector<Step>& latest, const std::vector<Step>& lastRun,
+                           const std::map<std::uint32_t, CompileTrace>& traces) {
+    const auto frames = flameGraphTree(g, latest, lastRun, traces);
+    fg_writer* w = fg_new(std::format("Build flame graph: {} ({})", g.meta().projectName, g.meta().config).c_str());
+    fg_set_root_name(w, frames[0].name.c_str());
+    if (!lastRun.empty()) {
+        std::uint64_t begin = UINT64_MAX, end = 0;
+        for (const auto& s : lastRun) {
+            begin = std::min(begin, s.startMs);
+            end = std::max(end, s.endMs);
+        }
+        if (end > begin) fg_set_wall_ns(w, (end - begin) * 1'000'000);
+    }
+    // Frame times are inclusive already: add to each frame only.
+    std::vector<std::pair<std::size_t, std::uint32_t>> stack{{0, 0}};
+    while (!stack.empty()) {
+        const auto [i, id] = stack.back();
+        stack.pop_back();
+        const FlameFrame& f = frames[i];
+        fg_add(w, id, f.us * 1000, f.steps, 0);
+        if (!f.detail.empty()) fg_set_detail(w, id, f.detail.c_str());
+        if (!f.category.empty()) fg_set_category(w, id, fg_category(w, f.category.c_str()));
+        for (auto k : f.children) stack.emplace_back(k, fg_child(w, id, frames[k].name.c_str()));
+    }
+    unsigned char* buf = nullptr;
+    std::size_t len = 0;
+    std::string bytes;
+    if (fg_write_buffer(w, &buf, &len) == 0) bytes.assign(reinterpret_cast<const char*>(buf), len);
+    std::free(buf);
+    fg_free(w);
+    return bytes;
 }
 
 std::string formatDuration(std::uint64_t ms) {

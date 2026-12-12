@@ -133,17 +133,31 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
 
     // Flame graph: a root frame for all steps, a frame per target, then the
     // source's folders and file; widths are microseconds of step time.
-    const std::string svg = profile::flameGraphSvg(g, steps, steps);
-    CHECK(svg.starts_with("<?xml"));
-    CHECK(svg.ends_with("</svg>\n"));
-    CHECK(svg.find("data-total=\"550000\"") != std::string::npos);
-    CHECK(svg.find("data-n=\"all steps\" data-x=\"0\" data-w=\"550000\" data-d=\"0\"") != std::string::npos);
-    CHECK(svg.find("data-n=\"core\" data-x=\"0\" data-w=\"420000\" data-d=\"1\"") != std::string::npos);
-    CHECK(svg.find("data-n=\"b.cpp\"") != std::string::npos);
-    CHECK(svg.find("b.cpp: 300 ms, 54.5% | CXX src/b.cpp | ran in the last build") != std::string::npos);
-    CHECK(svg.find("<script") != std::string::npos);
+    auto kid = [](const std::vector<profile::FlameFrame>& f, std::size_t parent, std::string_view name) -> std::size_t {
+        for (auto k : f[parent].children)
+            if (f[k].name == name) return k;
+        return 0;
+    };
+    const auto tree = profile::flameGraphTree(g, steps, steps);
+    REQUIRE(!tree.empty());
+    CHECK(tree[0].name == "all steps");
+    CHECK(tree[0].us == 550000);
+    CHECK(tree[0].steps == 5);
+    const auto core = kid(tree, 0, "core");
+    REQUIRE(core != 0);
+    CHECK(tree[core].us == 420000);
+    CHECK(tree[tree[0].children.front()].us >= tree[tree[0].children.back()].us);  // widest first
+    const auto bFile = kid(tree, kid(tree, core, "src"), "b.cpp");
+    REQUIRE(bFile != 0);
+    CHECK(tree[bFile].us == 300000);
+    CHECK(tree[bFile].detail == "CXX src/b.cpp | ran in the last build");
     const std::vector<profile::Step> one(steps.begin(), steps.begin() + 1);
-    CHECK(profile::flameGraphSvg(g, steps, one).find("up to date in the last build") != std::string::npos);
+    bool upToDate = false;
+    for (const auto& f : profile::flameGraphTree(g, steps, one)) upToDate |= f.detail.ends_with("up to date in the last build");
+    CHECK(upToDate);
+    // The file: Flamegrapher's format, version 1, zstd-compressed.
+    const std::string file = profile::flameGraphFile(g, steps, steps);
+    CHECK(file.starts_with(std::string("FLMG\x01\x01", 6)));
 
     // Cache status: by output path (absolute or relative to the root).
     auto cached = steps;
@@ -152,7 +166,9 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
     CHECK(cached[1].cache == 0);
     CHECK(profile::report(g, cached, cached, {}).find("cache: 1 step restored") != std::string::npos);
     CHECK(profile::chromeTrace(g, cached).find("\"cache\": \"restored from the cache\"") != std::string::npos);
-    CHECK(profile::flameGraphSvg(g, cached, cached).find("(restored from the cache)") != std::string::npos);
+    bool restored = false;
+    for (const auto& f : profile::flameGraphTree(g, cached, cached)) restored |= f.detail.find("(restored from the cache)") != std::string::npos;
+    CHECK(restored);
     CHECK(profile::cacheStatusText(0).empty());
 
     // -ftime-trace: includes stack above the traced compile's file frame,
@@ -165,12 +181,22 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
     const auto bStep = std::ranges::find_if(steps, [&](const profile::Step& st) { return g.action(st.action).description == "CXX src/b.cpp"; });
     REQUIRE(bStep != steps.end());
     const std::map<std::uint32_t, profile::CompileTrace> traces{{bStep->action.v, t}};
-    const std::string traced = profile::flameGraphSvg(g, steps, steps, traces);
-    CHECK(traced.find("data-n=\"c++/13/vector\" data-x=\"0\" data-w=\"100000\" data-d=\"4\"") != std::string::npos);
-    CHECK(traced.find("data-n=\"c++/13/bits/stl_vector.h\" data-x=\"0\" data-w=\"60000\" data-d=\"5\"") != std::string::npos);
-    CHECK(traced.find("data-n=\"src/b.h\"") != std::string::npos);
-    CHECK(traced.find("data-n=\"(codegen)\" data-x=\"") != std::string::npos);
-    CHECK(traced.find("c++/13/vector: 100 ms, 18.2% | /usr/include/c++/13/vector") != std::string::npos);
+    const auto traced = profile::flameGraphTree(g, steps, steps, traces);
+    const auto tb = kid(traced, kid(traced, kid(traced, 0, "core"), "src"), "b.cpp");
+    REQUIRE(tb != 0);
+    const auto vec = kid(traced, tb, "c++/13/vector");
+    REQUIRE(vec != 0);
+    CHECK(traced[vec].us == 100000);
+    CHECK(traced[vec].category == "header");
+    CHECK(traced[vec].detail == "/usr/include/c++/13/vector");
+    const auto stl = kid(traced, vec, "c++/13/bits/stl_vector.h");
+    REQUIRE(stl != 0);
+    CHECK(traced[stl].us == 60000);
+    CHECK(kid(traced, tb, "src/b.h") != 0);
+    const auto cg = kid(traced, tb, "(codegen)");
+    REQUIRE(cg != 0);
+    CHECK(traced[cg].category == "codegen");
+    CHECK(traced[cg].us == 50000);
 
     CHECK(profile::formatDuration(999) == "999 ms");
     CHECK(profile::formatDuration(1234) == "1.23 s");
