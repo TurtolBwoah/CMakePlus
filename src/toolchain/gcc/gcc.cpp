@@ -94,6 +94,7 @@ public:
         if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
         if (o.positionIndependent) a.push_back("-fPIC");
         if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
+        if (o.timeTrace && install_.family == Family::Clang) a.push_back("-ftime-trace");
         for (const auto& d : o.defines) a.push_back("-D" + d);
         for (const auto& inc : o.includes) {
             if (inc.external) {

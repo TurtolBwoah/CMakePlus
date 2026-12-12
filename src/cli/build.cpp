@@ -132,9 +132,11 @@ std::vector<DirStamp> readGlobDirs(const fs::path& file) {
 // (adding or removing a file changes its directory's mtime).
 fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolchain::Toolchain& tc,
                       const std::vector<std::string>& globDirs, const fp::Hash256& packagesKey,
-                      const std::string& compilerLauncher, const std::set<std::string>& unityIsolated) {
+                      const std::string& compilerLauncher, const std::set<std::string>& unityIsolated,
+                      bool timeTrace) {
     fp::Hasher h;
     h.field("cmakeplus", versionString());
+    h.field("time-trace", static_cast<std::uint64_t>(timeTrace));
     // The binary itself, so a rebuilt cmakeplus (same version string) re-plans.
     if (auto self = platform::executablePath()) {
         const auto st = platform::statFile(*self);
@@ -262,6 +264,25 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     p.toolchain = std::move(*tc);
     diag::verbose("toolchain: {}", p.toolchain->describe());
 
+    // ---- --time-trace (Clang -ftime-trace), sticky per config
+    const fs::path traceStamp = stateDir(s) / config / "time-trace";
+    bool timeTrace = s.timeTrace.value_or(platform::statFile(traceStamp).exists);
+    if (timeTrace && p.toolchain->family() != toolchain::Family::Clang &&
+        p.toolchain->family() != toolchain::Family::ClangCl) {
+        if (s.timeTrace) diag::warn("--time-trace needs Clang or clang-cl ({} has no per-header trace); ignored",
+                                    toolchain::toString(p.toolchain->family()));
+        timeTrace = false;
+    }
+    if (s.timeTrace) {
+        std::error_code ec;
+        if (timeTrace) {
+            fs::create_directories(traceStamp.parent_path(), ec);
+            (void)platform::writeIfChanged(traceStamp, "on\n");
+        } else {
+            fs::remove(traceStamp, ec);
+        }
+    }
+
     if (auto cfg = model::resolveConfig(*s.manifest, config); !cfg) {
         s.report(cfg.error());
         return std::nullopt;
@@ -290,7 +311,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
                 for (auto& f : editedUnityMembers(*g)) newlyEdited |= isolated.insert(f).second;
                 if (newlyEdited) diag::verbose("unity: isolating files edited since the last build");
             }
-            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, isolated);
+            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, isolated, timeTrace);
             if (!newlyEdited && key == storedKey && exec::responseFilesPresent(*g) &&
                 platform::statFile(platform::fromUtf8(g->meta().buildDir) / "build.ninja").exists) {
                 diag::debug("graph.bin is current; skipping resolve and plan ({} us)",
@@ -323,6 +344,15 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         isolated.clear();
     }
     writeIsolated(isolatedFile, isolated);
+    if (timeTrace) {
+        // Traced compiles write a .json the caches do not know about, and the
+        // timings should be real compiles: no caching in a traced build.
+        for (auto& t : pm->targets) t.compile.timeTrace = true;
+        if (pm->ownCache || !pm->compilerLauncher.empty()) diag::info("time trace: compiles are not cached while it is on");
+        pm->ownCache = false;
+        pm->compilerLauncher.clear();
+        pm->launcherEnv.clear();
+    }
     auto g = graph::plan(*pm, *p.toolchain);
     if (!g) {
         s.report(g.error());
@@ -374,7 +404,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     std::string dirs;
     for (const auto& d : keyDirs) dirs += d + "\n";
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
-    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, isolated);
+    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, isolated, timeTrace);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
     // Keep .cmakeplus and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");
@@ -414,6 +444,17 @@ std::optional<std::vector<graph::ActionId>> writeTrace(const graph::Graph& g, co
     return ran;
 }
 
+std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g) {
+    std::map<std::uint32_t, profile::CompileTrace> out;
+    for (std::uint32_t i = 0; i < g.actions().size(); ++i) {
+        const auto file = profile::timeTracePath(g, g.actions()[i]);
+        if (file.empty()) continue;
+        if (auto text = platform::readFile(platform::fromUtf8(file)))
+            if (auto t = profile::parseTimeTrace(*text)) out.emplace(i, std::move(*t));
+    }
+    return out;
+}
+
 void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested) {
     if (!requested) return;
     const fs::path buildDir = platform::fromUtf8(g.meta().buildDir);
@@ -427,7 +468,7 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
     auto last = profile::stepsOf(g, profile::lastRun(text));
     if (auto c = platform::readFile(buildDir / "cache-status.txt")) profile::applyCacheStatus(g, last, *c);
     const fs::path file = requested->empty() ? buildDir / "flamegraph.svg" : platform::fromUtf8(*requested);
-    if (auto w = platform::atomicWrite(file, profile::flameGraphSvg(g, latest, last)); !w) {
+    if (auto w = platform::atomicWrite(file, profile::flameGraphSvg(g, latest, last, loadTimeTraces(g))); !w) {
         diag::info("flame graph: {}", w.error().message);
         return;
     }

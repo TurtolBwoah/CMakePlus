@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,6 +78,48 @@ struct ReportOptions {
 [[nodiscard]] std::string report(const graph::Graph& g, const std::vector<Step>& lastRun,
                                  const std::vector<Step>& latest, const ReportOptions& o);
 
+// ---- Clang -ftime-trace (`cmakeplus build --time-trace`, Doc 4 §4.B.6)
+
+// One compile's trace: where its time went, by header.
+struct CompileTrace {
+    struct Include {
+        std::string path;           // normalized ("/a/b/../c.h" -> "/a/c.h")
+        std::uint64_t us = 0;       // inclusive: parsing it and what it includes
+        std::int32_t parent = -1;   // index of the including header, -1 = the source itself
+    };
+    std::uint64_t totalUs = 0;     // ExecuteCompiler
+    std::uint64_t frontendUs = 0;  // parsing and semantic analysis
+    std::uint64_t backendUs = 0;   // optimization and code generation
+    std::vector<Include> includes;  // in the order they were entered (parents first)
+};
+
+// Parses a Clang -ftime-trace JSON file. Includes shorter than Clang's
+// granularity (500 us by default) are not in the file. nullopt when the
+// text is not such a trace. Pure (fuzzed).
+[[nodiscard]] std::optional<CompileTrace> parseTimeTrace(std::string_view json);
+
+// Where a compile's -ftime-trace file is: its first output with the
+// extension replaced by .json, if the action was compiled with -ftime-trace;
+// "" otherwise.
+[[nodiscard]] std::string timeTracePath(const graph::Graph& g, const graph::Action& a);
+
+// A short name for a header: relative to `root` when under it, else the
+// part after the last "/include/" ("c++/v1/vector"), else the path.
+[[nodiscard]] std::string headerLabel(std::string_view path, std::string_view root);
+
+struct HeaderCost {
+    std::string path;
+    std::uint64_t us = 0;      // summed over compiles (inclusive)
+    std::size_t compiles = 0;  // compiles that included it
+};
+
+// The most expensive headers over all traced compiles, most expensive first.
+[[nodiscard]] std::vector<HeaderCost> headerCosts(const std::map<std::uint32_t, CompileTrace>& traces);
+
+// The "Most expensive headers" section of `cmakeplus report`.
+[[nodiscard]] std::string headerReport(const std::vector<HeaderCost>& costs, std::size_t traced, std::uint64_t totalUs,
+                                       std::string_view root, std::size_t top);
+
 // ---- Flame graph (`cmakeplus build --flamegraph`, `cmakeplus report --flamegraph`)
 
 // A standalone, interactive SVG flame graph of where build time goes: the
@@ -85,8 +128,12 @@ struct ReportOptions {
 // the latest duration of each step. Hovering shows a frame's time and share,
 // clicking zooms into it (an embedded script; without it the full graph still
 // renders). Pure.
+// With `traces` (keyed by ActionId::v), a traced compile's frame gets its
+// includes above it (nested as they were included) and a "(codegen)" frame
+// for the backend, scaled to the step's time.
 [[nodiscard]] std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest,
-                                        const std::vector<Step>& lastRun);
+                                        const std::vector<Step>& lastRun,
+                                        const std::map<std::uint32_t, CompileTrace>& traces = {});
 
 // ---- PCH suggestions (Doc 18 L6 suggest mode, `cmakeplus report --pch`)
 

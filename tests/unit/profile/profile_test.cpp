@@ -132,13 +132,13 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
     CHECK(profile::report(g, {}, {}, {}).starts_with("No timings yet"));
 
     // Flame graph: a root frame for all steps, a frame per target, then the
-    // source's folders and file; widths are milliseconds of step time.
+    // source's folders and file; widths are microseconds of step time.
     const std::string svg = profile::flameGraphSvg(g, steps, steps);
     CHECK(svg.starts_with("<?xml"));
     CHECK(svg.ends_with("</svg>\n"));
-    CHECK(svg.find("data-total=\"550\"") != std::string::npos);
-    CHECK(svg.find("data-n=\"all steps\" data-x=\"0\" data-w=\"550\" data-d=\"0\"") != std::string::npos);
-    CHECK(svg.find("data-n=\"core\" data-x=\"0\" data-w=\"420\" data-d=\"1\"") != std::string::npos);
+    CHECK(svg.find("data-total=\"550000\"") != std::string::npos);
+    CHECK(svg.find("data-n=\"all steps\" data-x=\"0\" data-w=\"550000\" data-d=\"0\"") != std::string::npos);
+    CHECK(svg.find("data-n=\"core\" data-x=\"0\" data-w=\"420000\" data-d=\"1\"") != std::string::npos);
     CHECK(svg.find("data-n=\"b.cpp\"") != std::string::npos);
     CHECK(svg.find("b.cpp: 300 ms, 54.5% | CXX src/b.cpp | ran in the last build") != std::string::npos);
     CHECK(svg.find("<script") != std::string::npos);
@@ -155,9 +155,78 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
     CHECK(profile::flameGraphSvg(g, cached, cached).find("(restored from the cache)") != std::string::npos);
     CHECK(profile::cacheStatusText(0).empty());
 
+    // -ftime-trace: includes stack above the traced compile's file frame,
+    // scaled to its step (trace 600 ms, step 300 ms: half), plus codegen.
+    profile::CompileTrace t;
+    t.totalUs = 600'000;
+    t.backendUs = 100'000;
+    t.includes = {{"/usr/include/c++/13/vector", 200'000, -1}, {"/usr/include/c++/13/bits/stl_vector.h", 120'000, 0},
+                  {g.meta().root + "/src/b.h", 40'000, -1}};
+    const auto bStep = std::ranges::find_if(steps, [&](const profile::Step& st) { return g.action(st.action).description == "CXX src/b.cpp"; });
+    REQUIRE(bStep != steps.end());
+    const std::map<std::uint32_t, profile::CompileTrace> traces{{bStep->action.v, t}};
+    const std::string traced = profile::flameGraphSvg(g, steps, steps, traces);
+    CHECK(traced.find("data-n=\"c++/13/vector\" data-x=\"0\" data-w=\"100000\" data-d=\"4\"") != std::string::npos);
+    CHECK(traced.find("data-n=\"c++/13/bits/stl_vector.h\" data-x=\"0\" data-w=\"60000\" data-d=\"5\"") != std::string::npos);
+    CHECK(traced.find("data-n=\"src/b.h\"") != std::string::npos);
+    CHECK(traced.find("data-n=\"(codegen)\" data-x=\"") != std::string::npos);
+    CHECK(traced.find("c++/13/vector: 100 ms, 18.2% | /usr/include/c++/13/vector") != std::string::npos);
+
     CHECK(profile::formatDuration(999) == "999 ms");
     CHECK(profile::formatDuration(1234) == "1.23 s");
     CHECK(profile::formatDuration(125'000) == "2m05s");
+}
+
+TEST_CASE("profile: Clang -ftime-trace files") {
+    // Shape of clang 18 output: includes nest by time, "Total ..." rows are sums.
+    const std::string json = R"({"traceEvents":[
+      {"pid":1,"tid":1,"ph":"X","ts":100,"dur":5000,"name":"Source","args":{"detail":"/usr/lib/llvm/bin/../include/c++/v1/vector"}},
+      {"pid":1,"tid":1,"ph":"X","ts":200,"dur":3000,"name":"Source","args":{"detail":"/usr/include/c++/v1/__config"}},
+      {"pid":1,"tid":1,"ph":"X","ts":3300,"dur":1000,"name":"Source","args":{"detail":"/usr/include/c++/v1/__memory"}},
+      {"pid":1,"tid":1,"ph":"X","ts":6000,"dur":700,"name":"Source","args":{"detail":"/p/src/a.h"}},
+      {"pid":1,"tid":1,"ph":"X","ts":50,"dur":8000,"name":"Frontend"},
+      {"pid":1,"tid":1,"ph":"X","ts":8100,"dur":1500,"name":"Backend"},
+      {"pid":1,"tid":1,"ph":"X","ts":10,"dur":9800,"name":"ExecuteCompiler"},
+      {"pid":1,"tid":2,"ph":"X","ts":0,"dur":99999,"name":"Total Frontend","args":{"count":1}},
+      {"cat":"","pid":1,"tid":1,"ts":0,"ph":"M","name":"process_name","args":{"name":"clang"}}
+    ],"beginningOfTime":1})";
+    const auto t = profile::parseTimeTrace(json);
+    REQUIRE(t);
+    CHECK(t->totalUs == 9800);
+    CHECK(t->frontendUs == 8000);
+    CHECK(t->backendUs == 1500);
+    REQUIRE(t->includes.size() == 4);
+    CHECK(t->includes[0].path == "/usr/lib/llvm/include/c++/v1/vector");
+    CHECK(t->includes[0].parent == -1);
+    CHECK(t->includes[1].parent == 0);
+    CHECK(t->includes[2].parent == 0);
+    CHECK(t->includes[3].parent == -1);
+    CHECK(t->includes[3].us == 700);
+    CHECK_FALSE(profile::parseTimeTrace("{}"));
+    CHECK_FALSE(profile::parseTimeTrace("not json"));
+    CHECK_FALSE(profile::parseTimeTrace(R"({"traceEvents":[{"ph":"X","name":"Source","dur":1}]})"));
+
+    CHECK(profile::headerLabel("/p/src/a.h", "/p") == "src/a.h");
+    CHECK(profile::headerLabel("/usr/include/c++/13/vector", "/p") == "c++/13/vector");
+    CHECK(profile::headerLabel("/opt/x.h", "/p") == "/opt/x.h");
+
+    std::map<std::uint32_t, profile::CompileTrace> traces{{1, *t}, {2, *t}};
+    traces[2].includes.resize(1);
+    const auto costs = profile::headerCosts(traces);
+    REQUIRE(costs.size() == 4);
+    CHECK(costs[0].path == "/usr/lib/llvm/include/c++/v1/vector");
+    CHECK(costs[0].us == 10000);
+    CHECK(costs[0].compiles == 2);
+    CHECK(costs[3].path == "/p/src/a.h");
+    const auto text = profile::headerReport(costs, 2, 19600, "/p", 3);
+    CHECK(text.find("Most expensive headers (2 traced compiles, 19 ms compiling") != std::string::npos);
+    CHECK(text.find("10 ms         2     5.0 ms  c++/v1/vector") != std::string::npos);
+    CHECK(text.find("src/a.h") == std::string::npos);  // --top 3
+
+    // The trace file sits next to the object, for -ftime-trace compiles only.
+    const auto g = smallGraph();
+    for (const auto& a : g.actions())
+        if (a.kind == graph::ActionKind::Compile) CHECK(profile::timeTracePath(g, a).empty());
 }
 
 TEST_CASE("profile: direct <...> includes") {

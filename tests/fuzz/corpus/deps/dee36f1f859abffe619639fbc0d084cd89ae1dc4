@@ -1,0 +1,5 @@
+ninja exÿÿÿ.o  2)
+ninja explain: out/a.o is d+rty
+[1/2]han most recent input src/a.h (2 vs 2)
+ninja explain: out/a.o is d+rty
+[1/2] CXX a

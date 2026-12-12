@@ -91,6 +91,9 @@ struct CompileOptions {
     // Portable cache mode (Doc 7 §7.6): paths under this folder are written
     // relative to it in the outputs (debug info, __FILE__). Empty: off.
     std::string pathMapRoot;
+    // Clang -ftime-trace (`build --time-trace`): a <object stem>.json trace
+    // next to each object. Ignored by GCC and MSVC.
+    bool timeTrace = false;
 
     // The settings that differ from `o`, apart from the language and PCH
     // (pch_reuse_from requires none), e.g. {"defines", "position-independent code (-fPIC)"}.

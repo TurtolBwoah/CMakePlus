@@ -43,9 +43,9 @@ def write(root, files):
             f.write(textwrap.dedent(text).lstrip())
 
 
-def run(cmakeplus, root, *args, expect=0):
+def run(cmakeplus, root, *args, expect=0, env=None):
     p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace")
+                       errors="replace", env=env)
     out = p.stdout + p.stderr
     if p.returncode != expect:
         raise Failure(f"cmakeplus {' '.join(args)} exited {p.returncode}, expected {expect}:\n{out}")
@@ -1127,6 +1127,54 @@ def test_own_cache_pch(cmakeplus, work):
     print("ok: own cache with a PCH")
 
 
+def test_time_trace(cmakeplus, work):
+    """build --time-trace (Doc 4 §4.B.6): Clang -ftime-trace per compile; the
+    report lists the most expensive headers and the flame graph stacks them
+    above each file. Sticky per config until --time-trace=off."""
+    if os.name == "nt" or not shutil.which("clang++"):
+        print("time trace: skipped (needs clang++ on Linux/macOS)")
+        return
+    root = os.path.join(work, "time_trace")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "tt"
+            [toolchain]
+            prefer = ["clang"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [cache]
+            backend = "cmakeplus"
+        """,
+        "src/a.cpp": '#include <map>\n#include <string>\nint a() { return (int)std::map<std::string, int>{{"x", 1}}.size(); }\n',
+        "src/main.cpp": '#include <string>\nint a();\nint main() { return a() - 1; }\n',
+    })
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "time_trace_store"))
+    env.pop("CMAKEPLUS_TOOLCHAIN", None)
+    out = run(cmakeplus, root, "build", "--time-trace", "--flamegraph", env=env)
+    check("not cached while it is on" in out, out)
+    obj = os.path.join(root, "out", "debug", "obj", "app")
+    traces = [f for f in os.listdir(obj) if f.endswith(".json")]
+    check(len(traces) == 2, f"expected two trace files: {os.listdir(obj)}")
+    report = run(cmakeplus, root, "report", env=env)
+    check("Most expensive headers (2 traced compiles" in report, report)
+    check("/string" in report, report)
+    with open(os.path.join(root, "out", "debug", "flamegraph.svg"), encoding="utf-8") as f:
+        svg = f.read()
+    check('data-n="(codegen)"' in svg and "/map: " in svg, "flame graph without includes")
+    # Sticky: a plain build (and report) keeps tracing, nothing rebuilds.
+    out = run(cmakeplus, root, "build", env=env)
+    check("no work to do" in out, out)
+    # Off: compiles rebuild without -ftime-trace and the report drops the table.
+    out = run(cmakeplus, root, "build", "--time-trace=off", env=env)
+    check("CXX src/a.cpp" in out, out)
+    report = run(cmakeplus, root, "report", env=env)
+    check("Most expensive headers" not in report, report)
+    print("ok: build --time-trace")
+
+
 def test_cacheable_generate(cmakeplus, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""
@@ -1290,6 +1338,7 @@ def main():
     test_import_std(a.cmakeplus, a.work)
     test_own_cache_portable(a.cmakeplus, a.work)
     test_own_cache_pch(a.cmakeplus, a.work)
+    test_time_trace(a.cmakeplus, a.work)
     test_cacheable_generate(a.cmakeplus, a.work)
     test_undeclared_generated_input(a.cmakeplus, a.work)
     print("all feature checks passed")

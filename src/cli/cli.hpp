@@ -55,6 +55,10 @@ struct Session {
     std::string manifestText;  // every manifest read, framed (part of the no-op key)
     std::optional<manifest::Manifest> manifest;
     diag::SourceMap sources;
+    // build --time-trace / --time-trace=off: Clang -ftime-trace for every
+    // compile. Sticky per config (.cmakeplus/<config>/time-trace); unset keeps
+    // what the last build used.
+    std::optional<bool> timeTrace;
 
     void report(const diag::Error& e) const;
     void report(const diag::Diagnostics& d) const;
@@ -92,6 +96,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
 
 int cmdBuild(Session& s, const BuildOptions& o);
 // Writes the flame graph SVG when `requested` (see BuildOptions::flamegraph).
+// Clang -ftime-trace files of the graph's compiles (empty unless built with --time-trace).
+std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g);
 void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested);
 int cmdDeps(Session& s, const std::string& action);
 int cmdTest(Session& s, const TestOptions& o);

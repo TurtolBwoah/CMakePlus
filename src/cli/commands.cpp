@@ -165,6 +165,11 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
     profile::ReportOptions o;
     o.top = top;
     diag::write(diag::Stream::Out, profile::report(g, last, latest, o));
+    if (const auto traces = loadTimeTraces(g); !traces.empty()) {
+        std::uint64_t total = 0;
+        for (const auto& [_, t] : traces) total += t.totalUs;
+        diag::write(diag::Stream::Out, profile::headerReport(profile::headerCosts(traces), traces.size(), total, g.meta().root, top));
+    }
     if (platform::statFile(buildDir / "trace.json").exists)
         diag::write(diag::Stream::Out,
                     std::format("\nTrace of the last build: {} (open in https://ui.perfetto.dev or chrome://tracing)\n",

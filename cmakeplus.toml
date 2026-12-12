@@ -221,6 +221,7 @@ type = "static"
 sources = ["src/profile/*.cpp"]
 public.includes = ["src/profile/include"]
 public_deps = ["flags", "graph"]
+deps = ["pkg"]
 
 # ---- the program
 [target.cmakeplus]

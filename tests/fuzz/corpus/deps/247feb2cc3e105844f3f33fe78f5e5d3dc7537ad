@@ -1,0 +1,5 @@
+ninja explain:h (1 vs 2)
+ninja explain: out/a.o is dirty
+[1/2 output out/a.o older than most recent input src/a.h (1 vs 2)
+ninja explain: out/a.o is dirty
+[1/2] CXX a

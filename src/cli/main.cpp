@@ -31,6 +31,9 @@ commands:
       --explain              print why each step runs
       --flamegraph[=<file>]  after the build, write a flame graph SVG of
                              step times (default: out/<config>/flamegraph.svg)
+      --time-trace[=off]     Clang only: trace every compile (-ftime-trace) so
+                             `report` and the flame graph show time per header;
+                             stays on for this config until --time-trace=off
   test [tests...]      build and run test targets (type = "test")
       -c, --config <name>    configuration
       -j, --jobs <n>         parallel jobs for building and for running tests
@@ -291,6 +294,8 @@ int run(std::vector<std::string> argv) {
         } else if ((command == "build" || command == "report") && (x == "--flamegraph" || x.starts_with("--flamegraph="))) {
             bo.flamegraph = x.size() > 12 ? x.substr(13) : std::string();
             if (x.size() > 12 && bo.flamegraph->empty()) return usageError("--flamegraph= needs a file name");
+        } else if (command == "build" && (x == "--time-trace" || x == "--time-trace=on" || x == "--time-trace=off")) {
+            s.timeTrace = x != "--time-trace=off";
         } else if (command == "pch" && x == "--apply") {
             pchApply = true;
         } else if (command == "import" && (x == "-o" || x == "--output")) {

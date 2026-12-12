@@ -157,6 +157,7 @@ public:
             }
         }
         if (anyExternal) a.push_back("/external:W0");
+        if (o.timeTrace && clang_) a.push_back("/clang:-ftime-trace");
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
         if (o.stdModule && o.language == Language::Cxx) {
             if (o.stdModule->mode == StdModuleOptions::Mode::Build) {
