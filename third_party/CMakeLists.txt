@@ -37,6 +37,11 @@ else()
   target_compile_options(cmakeplus_third_party_zstd PRIVATE -w)
 endif()
 
+# ---- flamegrapher.h (MIT): writes .flamegraph files for `--flamegraph`
+add_library(cmakeplus_third_party_flamegrapher INTERFACE)
+target_include_directories(cmakeplus_third_party_flamegrapher SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/flamegrapher)
+target_link_libraries(cmakeplus_third_party_flamegrapher INTERFACE cmakeplus_third_party_zstd)
+
 # ---- Catch2 v3 (BSL-1.0), amalgamated
 if(CMAKEPLUS_BUILD_TESTS)
   add_library(cmakeplus_third_party_catch2 STATIC ${CMAKE_CURRENT_SOURCE_DIR}/catch2/catch_amalgamated.cpp)
