@@ -145,6 +145,16 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
     const std::vector<profile::Step> one(steps.begin(), steps.begin() + 1);
     CHECK(profile::flameGraphSvg(g, steps, one).find("up to date in the last build") != std::string::npos);
 
+    // Cache status: by output path (absolute or relative to the root).
+    auto cached = steps;
+    profile::applyCacheStatus(g, cached, "H " + g.artifact(g.action(cached[0].action).outputs.front()).path + "\nS nowhere.o\n");
+    CHECK(cached[0].cache == 'H');
+    CHECK(cached[1].cache == 0);
+    CHECK(profile::report(g, cached, cached, {}).find("cache: 1 step restored") != std::string::npos);
+    CHECK(profile::chromeTrace(g, cached).find("\"cache\": \"restored from the cache\"") != std::string::npos);
+    CHECK(profile::flameGraphSvg(g, cached, cached).find("(restored from the cache)") != std::string::npos);
+    CHECK(profile::cacheStatusText(0).empty());
+
     CHECK(profile::formatDuration(999) == "999 ms");
     CHECK(profile::formatDuration(1234) == "1.23 s");
     CHECK(profile::formatDuration(125'000) == "2m05s");

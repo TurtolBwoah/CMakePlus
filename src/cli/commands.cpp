@@ -154,7 +154,8 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
     const fs::path buildDir = platform::fromUtf8(g.meta().buildDir);
     std::string text;
     if (auto t = platform::readFile(buildDir / ".ninja_log")) text = std::move(*t);
-    const auto last = profile::stepsOf(g, profile::lastRun(text));
+    auto last = profile::stepsOf(g, profile::lastRun(text));
+    if (auto c = platform::readFile(buildDir / "cache-status.txt")) profile::applyCacheStatus(g, last, *c);
     const auto latest = profile::stepsOf(g, profile::latestPerOutput(profile::parseNinjaLog(text)));
     writeFlameGraph(g, flamegraph);
     if (pch) {

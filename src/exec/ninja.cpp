@@ -270,6 +270,7 @@ CacheLogCounts takeCacheLog(const graph::Graph& g) {
     if (!text) return c;
     std::error_code ec;
     fs::remove(p, ec);
+    c.lines = *text;
     std::size_t pos = 0;
     while (pos < text->size()) {
         switch ((*text)[pos]) {

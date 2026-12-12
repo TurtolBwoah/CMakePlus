@@ -434,6 +434,11 @@ def test_own_cache(cmakeplus, work):
         out = rebuild_clean()
         check("cache: 4 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
+        # The report and the trace say which steps came from the cache.
+        rep = run(cmakeplus, root, "report")
+        check("cache: 4 steps restored" in rep, f"own cache: report:\n{rep}")
+        with open(os.path.join(root, "out", "debug", "trace.json"), encoding="utf-8") as f:
+            check(f.read().count('"cache": "restored from the cache"') == 4, "own cache: trace lacks cache status")
 
         # A header that now shadows lib/lib.h for app (quoted includes search
         # the includer's folder first): the cached object must not be used.

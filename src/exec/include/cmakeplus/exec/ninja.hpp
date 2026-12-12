@@ -95,6 +95,9 @@ struct CachedRun {
 struct CacheLogCounts {
     std::size_t hits = 0, remoteHits = 0, stored = 0, uploaded = 0, misses = 0, failed = 0, mismatches = 0;
     std::size_t remoteErrors = 0;  // actions whose remote lookup or upload failed
+    // One line per cached action of the build: "<code> <first output>", the
+    // codes as in cache.log (H hit, R remote hit, S stored, U uploaded, ...).
+    std::string lines;
 };
 [[nodiscard]] CacheLogCounts takeCacheLog(const graph::Graph& g);
 

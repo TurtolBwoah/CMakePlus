@@ -391,13 +391,20 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
 // (Doc 4 §4.B.6), and returns those steps' actions (nullopt when the log
 // cannot tell which ran).
 std::optional<std::vector<graph::ActionId>> writeTrace(const graph::Graph& g, const fs::path& ninjaLog,
-                                                       std::uint64_t sizeBefore) {
+                                                       std::uint64_t sizeBefore, const std::string& cacheLines) {
     const auto st = platform::statFile(ninjaLog);
     if (!st.exists || st.size <= sizeBefore) return std::nullopt;
     auto text = platform::readFile(ninjaLog);
     if (!text) return std::nullopt;
-    const auto steps = profile::stepsOf(g, profile::lastRun(*text, sizeBefore));
+    auto steps = profile::stepsOf(g, profile::lastRun(*text, sizeBefore));
     if (steps.empty()) return std::nullopt;
+    // The cache status of this build's steps, for the trace and for later
+    // `report` and `--flamegraph` runs.
+    const fs::path statusFile = platform::fromUtf8(g.meta().buildDir) / "cache-status.txt";
+    std::error_code ec;
+    if (cacheLines.empty()) fs::remove(statusFile, ec);
+    else (void)platform::atomicWrite(statusFile, cacheLines);
+    profile::applyCacheStatus(g, steps, cacheLines);
     const fs::path trace = platform::fromUtf8(g.meta().buildDir) / "trace.json";
     if (auto w = platform::atomicWrite(trace, profile::chromeTrace(g, steps)); !w) diag::debug("{}", w.error().message);
     else diag::verbose("trace: {}", platform::toUtf8(trace));
@@ -417,7 +424,8 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
         diag::info("flame graph: no step timings yet (build first)");
         return;
     }
-    const auto last = profile::stepsOf(g, profile::lastRun(text));
+    auto last = profile::stepsOf(g, profile::lastRun(text));
+    if (auto c = platform::readFile(buildDir / "cache-status.txt")) profile::applyCacheStatus(g, last, *c);
     const fs::path file = requested->empty() ? buildDir / "flamegraph.svg" : platform::fromUtf8(*requested);
     if (auto w = platform::atomicWrite(file, profile::flameGraphSvg(g, latest, last)); !w) {
         diag::info("flame graph: {}", w.error().message);
@@ -428,8 +436,7 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
 
 // One line about CMake+'s own cache after a build, and a garbage collection
 // at most once an hour when the build stored something (Doc 7 §7.4).
-void reportCache(const graph::Graph& g) {
-    const auto c = exec::takeCacheLog(g);
+void reportCache(const exec::CacheLogCounts& c) {
     const std::size_t total = c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors;
     if (total == 0) return;
     std::string line = std::format("cache: {} hit{}", c.hits, c.hits == 1 ? "" : "s");
@@ -486,9 +493,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
     auto rc = exec::runNinja(*p.graph, tools, ro);
     phase("ninja");
-    const auto ranActions = writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
+    exec::CacheLogCounts cacheLog;
+    if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
+    const auto ranActions = writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0, cacheLog.lines);
     phase("trace");
-    if (p.graph->meta().ownCache) reportCache(*p.graph);
+    if (p.graph->meta().ownCache) reportCache(cacheLog);
     writeFlameGraph(*p.graph, o.flamegraph);
     if (!rc) {
         s.report(rc.error());

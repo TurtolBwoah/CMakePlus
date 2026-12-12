@@ -39,6 +39,7 @@ struct Step {
     std::uint64_t startMs = 0;
     std::uint64_t endMs = 0;
     std::uint32_t lane = 0;  // trace row: steps on one lane never overlap
+    char cache = 0;          // CMake+'s own cache: 'H' hit, 'R' remote hit, 'S'/'U' stored, 0 unknown
     [[nodiscard]] std::uint64_t durationMs() const noexcept { return endMs - startMs; }
 };
 
@@ -46,6 +47,13 @@ struct Step {
 // the action has several outputs), sorted by start time, with lanes assigned.
 // Records of outputs the graph does not know are dropped.
 [[nodiscard]] std::vector<Step> stepsOf(const graph::Graph& g, const std::vector<LogEntry>& entries);
+
+// Applies a build's cache status lines ("<code> <first output>", as
+// exec::CacheLogCounts::lines and out/<config>/cache-status.txt hold them)
+// to its steps. Pure.
+void applyCacheStatus(const graph::Graph& g, std::vector<Step>& steps, std::string_view lines);
+// "restored from the cache" / "stored in the cache" / ..., or "" for 0.
+[[nodiscard]] std::string_view cacheStatusText(char code);
 
 // Chrome trace JSON (chrome://tracing, Perfetto, speedscope).
 [[nodiscard]] std::string chromeTrace(const graph::Graph& g, const std::vector<Step>& steps);

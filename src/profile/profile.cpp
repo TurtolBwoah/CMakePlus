@@ -135,6 +135,39 @@ std::vector<Step> stepsOf(const graph::Graph& g, const std::vector<LogEntry>& en
     return steps;
 }
 
+void applyCacheStatus(const graph::Graph& g, std::vector<Step>& steps, std::string_view lines) {
+    std::unordered_map<std::string, char> byOutput;
+    while (!lines.empty()) {
+        const auto nl = lines.find('\n');
+        const std::string_view line = lines.substr(0, nl);
+        lines = nl == std::string_view::npos ? std::string_view() : lines.substr(nl + 1);
+        if (line.size() < 3 || line[1] != ' ') continue;
+        byOutput[std::string(line.substr(2))] = line[0];  // later lines win
+    }
+    if (byOutput.empty()) return;
+    for (auto& s : steps) {
+        const auto& a = g.action(s.action);
+        if (a.outputs.empty()) continue;
+        const std::string& abs = g.artifact(a.outputs.front()).path;
+        auto it = byOutput.find(abs);
+        if (it == byOutput.end()) it = byOutput.find(fp::relativeTo(abs, g.meta().root, kWindows));
+        if (it != byOutput.end()) s.cache = it->second;
+    }
+}
+
+std::string_view cacheStatusText(char code) {
+    switch (code) {
+        case 'H': return "restored from the cache";
+        case 'R': return "restored from the remote cache";
+        case 'S': return "stored in the cache";
+        case 'U': return "stored in the cache and uploaded";
+        case 'M': return "not cacheable";
+        case 'F': return "cache: failed";
+        case 'V': return "cache: VERIFICATION MISMATCH";
+        default: return "";
+    }
+}
+
 std::string chromeTrace(const graph::Graph& g, const std::vector<Step>& steps) {
     std::string o = "{\"displayTimeUnit\": \"ms\", \"traceEvents\": [\n";
     std::uint32_t lanes = 0;
@@ -148,10 +181,11 @@ std::string chromeTrace(const graph::Graph& g, const std::vector<Step>& steps) {
         std::string target;
         if (a.target < g.targets().size()) target = g.targets()[a.target].name;
         o += std::format(",\n  {{\"name\": \"{}\", \"cat\": \"{}\", \"ph\": \"X\", \"ts\": {}, \"dur\": {}, \"pid\": 1, \"tid\": {}, "
-                         "\"args\": {{\"target\": \"{}\", \"output\": \"{}\"}}}}",
+                         "\"args\": {{\"target\": \"{}\", \"output\": \"{}\"{}}}}}",
                          jsonEscape(a.description), graph::toString(a.kind), s.startMs * 1000, s.durationMs() * 1000, s.lane,
                          jsonEscape(target),
-                         a.outputs.empty() ? std::string() : jsonEscape(fp::relativeTo(g.artifact(a.outputs.front()).path, g.meta().root, kWindows)));
+                         a.outputs.empty() ? std::string() : jsonEscape(fp::relativeTo(g.artifact(a.outputs.front()).path, g.meta().root, kWindows)),
+                         s.cache ? std::format(", \"cache\": \"{}\"", cacheStatusText(s.cache)) : std::string());
     }
     o += "\n]}\n";
     return o;
@@ -406,7 +440,11 @@ constexpr std::string_view kFlameScript = R"JS(
 std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest, const std::vector<Step>& lastRun) {
     constexpr int kWidth = 1200, kPad = 10, kFrame = 17, kTop = 50, kBottom = 34;
     std::set<std::uint32_t> ran;
-    for (const auto& s : lastRun) ran.insert(s.action.v);
+    std::unordered_map<std::uint32_t, char> cacheOf;
+    for (const auto& s : lastRun) {
+        ran.insert(s.action.v);
+        if (s.cache) cacheOf[s.action.v] = s.cache;
+    }
 
     std::vector<FlameNode> nodes(1);
     nodes[0].name = "all";
@@ -433,6 +471,8 @@ std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest
         // A step whose path ends at an existing folder frame keeps both; the
         // last step's description wins for the tooltip.
         nodes[at].detail = a.description;
+        if (auto c = cacheOf.find(s.action.v); c != cacheOf.end())
+            nodes[at].detail += std::format(" ({})", cacheStatusText(c->second));
         maxDepth = std::max(maxDepth, path.size());
     }
     const std::uint64_t total = std::max<std::uint64_t>(1, nodes[0].ms);
@@ -539,6 +579,15 @@ std::string report(const graph::Graph& g, const std::vector<Step>& last, const s
         out += std::format("Last build: {} step{} in {} (work {}, parallelism {:.1f}x)\n", last.size(),
                            last.size() == 1 ? "" : "s", formatDuration(wall), formatDuration(work),
                            wall ? static_cast<double>(work) / static_cast<double>(wall) : 1.0);
+        std::size_t restored = 0, stored = 0;
+        std::uint64_t restoredMs = 0;
+        for (const auto& s : last) {
+            if (s.cache == 'H' || s.cache == 'R') ++restored, restoredMs += s.durationMs();
+            if (s.cache == 'S' || s.cache == 'U') ++stored;
+        }
+        if (restored || stored)
+            out += std::format("  cache: {} step{} restored ({}), {} stored\n", restored, restored == 1 ? "" : "s",
+                               formatDuration(restoredMs), stored);
         const auto cp = criticalPath(g, last);
         if (!cp.chain.empty()) out += std::format("  its critical path: {} over {} step{}\n", formatDuration(cp.totalMs),
                                                  cp.chain.size(), cp.chain.size() == 1 ? "" : "s");
