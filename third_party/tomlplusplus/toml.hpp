@@ -8665,25 +8665,14 @@ TOML_IMPL_NAMESPACE_START
 	TOML_CONST_GETTER
 	constexpr bool is_non_ascii_horizontal_whitespace(char32_t c) noexcept
 	{
-		// 20 code units from 8 ranges (spanning a search area of 65120)
-
-		if (c < U'\xA0' || c > U'\uFEFF')
+		// CMake+ patch (from toml++ 3.5): the generated lookup table of 3.4.0
+		// reached TOML_UNREACHABLE for most non-ASCII characters (undefined
+		// behaviour, found by tests/fuzz/manifest_fuzz.cpp).
+		if (c < U'\u00A0')
 			return false;
 
-		const auto child_index_0 = (static_cast<uint_least64_t>(c) - 0xA0ull) / 0x3FAull;
-		if ((1ull << child_index_0) & 0x7FFFFFFFFFFFF75Eull)
-			return false;
-		if (c == U'\xA0' || c == U'\u3000' || c == U'\uFEFF')
-			return true;
-		switch (child_index_0)
-		{
-			case 0x05: return c == U'\u1680' || c == U'\u180E';
-			case 0x07:
-				return (U'\u2000' <= c && c <= U'\u200B') || (U'\u205F' <= c && c <= U'\u2060') || c == U'\u202F';
-			default: TOML_UNREACHABLE;
-		}
-
-		TOML_UNREACHABLE;
+		return c == U'\u00A0' || c == U'\u1680' || c == U'\u180E' || (c >= U'\u2000' && c <= U'\u200B')
+			|| c == U'\u202F' || c == U'\u205F' || c == U'\u2060' || c == U'\u3000' || c == U'\uFEFF';
 	}
 
 	TOML_CONST_GETTER

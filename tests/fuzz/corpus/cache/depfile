@@ -1,0 +1,2 @@
+out/a.o: src/a.cpp \
+  include/a.h /usr/include/c\ x.h

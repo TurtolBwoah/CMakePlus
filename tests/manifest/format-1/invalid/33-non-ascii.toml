@@ -1,0 +1,6 @@
+# Non-ASCII characters outside strings are a syntax error, not undefined
+# behaviour (toml++ 3.4.0 reached TOML_UNREACHABLE here; found by fuzzing).
+format = 1
+
+[project]
+name = "x" é

@@ -1,1 +1,4 @@
 v3.4.0 (https://github.com/marzer/tomlplusplus, single-header toml.hpp)
+
+Patched: is_non_ascii_horizontal_whitespace replaced with the 3.5 version (3.4.0 reached
+TOML_UNREACHABLE for most non-ASCII characters; found by the manifest fuzzer).

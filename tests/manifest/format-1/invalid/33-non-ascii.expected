@@ -1,0 +1,5 @@
+error[E0005]: invalid TOML: Error while parsing key-value pair: expected a comment or whitespace, saw 'é'
+ --> 33-non-ascii.toml:6:12
+  |
+6 | name = "x" é
+  |            ^

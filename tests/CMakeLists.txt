@@ -109,7 +109,6 @@ endif()
 # libFuzzer with ASan/UBSan (run e.g. `fuzz_manifest -max_total_time=600
 # tests/manifest/format-1`); otherwise a replay driver runs the seed corpora
 # as ordinary tests.
-option(CMAKEPLUS_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
 function(cmakeplus_fuzz name source corpus)
   set(T_DEPS ${ARGN})
   if(CMAKEPLUS_FUZZ)
@@ -135,3 +134,4 @@ cmakeplus_fuzz(manifest manifest_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/manifest c
 cmakeplus_fuzz(cfg cfg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cfg cmakeplus::model)
 cmakeplus_fuzz(pkg pkg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/pkg cmakeplus::pkg)
 cmakeplus_fuzz(ninja_deps ninja_deps_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/deps cmakeplus::exec cmakeplus::profile)
+cmakeplus_fuzz(cache cache_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cache cmakeplus::exec)

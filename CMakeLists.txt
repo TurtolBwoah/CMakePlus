@@ -19,6 +19,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(CMAKEPLUS_WERROR "Treat warnings as errors when building CMake+ itself" OFF)
 option(CMAKEPLUS_BUILD_TESTS "Build the unit tests" ON)
 option(CMAKEPLUS_BUILD_NINJA "Build the vendored Ninja next to cmakeplus" ON)
+option(CMAKEPLUS_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 # ---------------------------------------------------------------- third party
@@ -27,6 +28,12 @@ add_subdirectory(third_party)
 # Options for CMake+'s own code (set after third_party, which keeps its own flags).
 if(MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/permissive-> /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus> /EHsc)
+endif()
+if(CMAKEPLUS_FUZZ)
+  # Coverage feedback and sanitizers in every module, not only in the fuzz
+  # drivers: otherwise libFuzzer cannot see the parsers it is meant to explore.
+  add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -g)
+  add_link_options(-fsanitize=address,undefined)
 endif()
 
 # ---------------------------------------------------------------- modules
