@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -105,6 +106,9 @@ struct ProjectModel {
     std::vector<std::string> globDirs;  // absolute directories listed while globbing
     fp::Hash256 packagesKey;            // PackageSet::key of the packages used (zero if none)
     std::string compilerLauncher;       // [cache] backend program (absolute), or empty
+    // Unity builds: sources being worked on, compiled on their own (Doc 18 L5).
+    // Set by the caller (it depends on build state, not on the manifest).
+    std::set<std::string> unityIsolated;  // absolute paths
 };
 
 // Config names in default order: the first declared config is the default,

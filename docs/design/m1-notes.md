@@ -194,7 +194,8 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - C++ sources of each target, sorted by path, are cut into chunks: a chunk ends after a path whose hash is 0 mod `batch`, or at `2 × batch` files. Adding a file changes about one chunk (unit-tested: at most two). A chunk of one file compiles the file itself.
 - Chunk files are `out/<cfg>/obj/<t>/unity/unity_<hash of first member>.cxx`, written write-if-changed before Ninja runs (no generator step), and include members by absolute path. Members are implicit inputs of the chunk's compile.
 - `unity_exclude` globs and C sources always compile on their own. `compile_commands.json` lists each member with the chunk's flags.
-- Not yet: isolating files being edited (Doc 18 L5), `check --unity`, the oracle unity corpus.
+- Edit isolation (Doc 18 L5): before each build, unity members modified after their chunk's object was written leave the chunk and compile on their own (the chunk recompiles once), so the next edit of that file recompiles only it. The set is stored in `out/<cfg>/unity-isolated.txt` (reset by `clean`) and is part of the no-op key. When cmakeplus re-plans and git is available, files equal to `HEAD` rejoin their chunk (`git diff --name-only HEAD`). Without git they stay isolated until `clean`. Deviation: "modified in the git working tree" only takes effect for files edited since the last build or at a re-plan, so the no-op path never runs git.
+- Not yet: `check --unity`, the oracle unity corpus.
 
 ### Validation errors of Doc 10 §10.5: where each is tested (M2 acceptance 5)
 

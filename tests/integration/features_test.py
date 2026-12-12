@@ -529,6 +529,42 @@ def test_pch_unity(cmakeplus, work):
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     compiles = [x for x in s if x.startswith("CXX")]
     check(1 <= len(compiles) <= 3, f"adding one file recompiled {compiles}")
+
+    # Edit isolation (Doc 18 L5): an edited unity member leaves its chunk, so
+    # the next edit recompiles only that file.
+    isolated_txt = os.path.join(root, "out", "fast", "unity-isolated.txt")
+    f2 = os.path.join(root, "src", "f2.cpp")
+    time.sleep(0.05)
+    with open(f2, "a", encoding="utf-8") as f:
+        f.write("// edit 1\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    check("CXX src/f2.cpp" in s, f"first edit did not isolate f2.cpp: {s}")
+    time.sleep(0.05)
+    with open(f2, "a", encoding="utf-8") as f:
+        f.write("// edit 2\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    compiles = [x for x in s if x.startswith("CXX")]
+    check(compiles == ["CXX src/f2.cpp"], f"second edit recompiled {compiles}")
+    with open(isolated_txt, encoding="utf-8") as f:
+        check(f.read().strip().endswith("/src/f2.cpp"), "unity-isolated.txt lacks f2.cpp")
+    p = subprocess.run([os.path.join(root, "out", "fast", "bin", "app" + EXE)])
+    check(p.returncode == 0, "fast: app after isolation")
+
+    # With git: once the file matches HEAD it rejoins its chunk at the next plan.
+    git = shutil.which("git")
+    if git:
+        def g(*args):
+            subprocess.run([git, "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                           check=True, capture_output=True)
+        g("init", "-q")
+        g("add", "-A")
+        g("commit", "-q", "-m", "x")
+        with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+            f.write("# replan\n")
+        s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+        check("CXX src/f2.cpp" not in s, f"committed f2.cpp did not rejoin its chunk: {s}")
+        with open(isolated_txt, encoding="utf-8") as f:
+            check(f.read().strip() == "", "unity-isolated.txt not emptied after commit")
     print("ok: pch and unity")
 
 

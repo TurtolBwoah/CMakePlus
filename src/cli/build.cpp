@@ -15,6 +15,7 @@
 #include <charconv>
 #include <chrono>
 #include <format>
+#include <set>
 
 namespace cmakeplus::cli {
 
@@ -129,7 +130,7 @@ std::vector<DirStamp> readGlobDirs(const fs::path& file) {
 // (adding or removing a file changes its directory's mtime).
 fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolchain::Toolchain& tc,
                       const std::vector<std::string>& globDirs, const fp::Hash256& packagesKey,
-                      const std::string& compilerLauncher) {
+                      const std::string& compilerLauncher, const std::set<std::string>& unityIsolated) {
     fp::Hasher h;
     h.field("cmakeplus", versionString());
     // The binary itself, so a rebuilt cmakeplus (same version string) re-plans.
@@ -151,12 +152,87 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
         h.field("launcher", compilerLauncher);
         h.field("mtime", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
     }
+    for (const auto& f : unityIsolated) h.field("isolated", f);
     for (const auto& d : globDirs) {
         const auto st = platform::statFile(platform::fromUtf8(d));
         h.field("dir", d);
         h.field("mtime", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
     }
     return h.finish();
+}
+
+// ---- unity edit isolation (Doc 18 L5)
+// Sources being worked on leave their unity chunk and compile on their own,
+// so an edit recompiles one file instead of a chunk. "Being worked on" means
+// edited since its chunk was last compiled, or (where git is available)
+// different from HEAD. The set lives in out/<cfg>/unity-isolated.txt, so
+// `cmakeplus clean` resets it, and it is part of the no-op key.
+
+std::set<std::string> readIsolated(const fs::path& file) {
+    std::set<std::string> out;
+    if (auto text = platform::readFile(file)) {
+        std::string_view v = *text;
+        while (!v.empty()) {
+            const auto nl = v.find('\n');
+            if (auto line = v.substr(0, nl); !line.empty()) out.emplace(line);
+            if (nl == std::string_view::npos) break;
+            v.remove_prefix(nl + 1);
+        }
+    }
+    return out;
+}
+
+// Unity members modified after their chunk's object was written.
+std::set<std::string> editedUnityMembers(const graph::Graph& g) {
+    std::set<std::string> out;
+    for (const auto& a : g.actions()) {
+        if (!a.unity || a.outputs.empty()) continue;
+        const auto obj = platform::statFile(platform::fromUtf8(g.artifact(a.outputs.front()).path));
+        if (!obj.exists) continue;
+        for (auto id : a.implicitInputs) {
+            const auto& art = g.artifact(id);
+            if (art.kind != graph::ArtifactKind::Source) continue;
+            const auto st = platform::statFile(platform::fromUtf8(art.path));
+            if (st.exists && st.mtimeNs > obj.mtimeNs) out.insert(art.path);
+        }
+    }
+    return out;
+}
+
+bool hasUnity(const graph::Graph& g) {
+    return std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
+}
+
+// Files that differ from HEAD, or nullopt when git or a repository is missing.
+std::optional<std::set<std::string>> gitModified(const fs::path& root) {
+    const auto git = platform::findOnPath("git");
+    if (!git) return std::nullopt;
+    platform::ProcessSpec spec;
+    spec.exe = *git;
+    spec.args = {"-C", platform::toUtf8(root), "diff", "--name-only", "-z", "--relative", "HEAD"};
+    spec.captureOutput = true;
+    spec.timeout = std::chrono::milliseconds(10'000);
+    auto r = platform::runProcess(spec);
+    if (!r || r->exitCode != 0) return std::nullopt;
+    std::set<std::string> out;
+    const std::string base = fp::normalizePath(platform::toUtf8(root));
+    std::string_view v = r->output;
+    while (!v.empty()) {
+        const auto z = v.find('\0');
+        if (auto name = v.substr(0, z); !name.empty()) out.insert(fp::joinPath(base, name));
+        if (z == std::string_view::npos) break;
+        v.remove_prefix(z + 1);
+    }
+    return out;
+}
+
+void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
+    std::string text;
+    for (const auto& f : set) text += f + "\n";
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    if (set.empty() && !platform::statFile(file).exists) return;
+    (void)platform::writeIfChanged(file, text);
 }
 
 }  // namespace
@@ -189,6 +265,9 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     const fs::path graphBin = cfgState / "graph.bin";
     const fs::path globFile = cfgState / "globdirs.txt";
 
+    const fs::path isolatedFile = s.root / "out" / config / "unity-isolated.txt";
+    std::set<std::string> isolated = readIsolated(isolatedFile);
+
     // ---- the no-op fast path
     std::optional<graph::Graph> previous;
     if (auto bytes = platform::readFile(graphBin)) {
@@ -196,8 +275,13 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         if (auto g = graph::Graph::deserialize(*bytes, storedKey)) {
             std::vector<std::string> dirs;
             for (const auto& d : readGlobDirs(globFile)) dirs.push_back(d.path);
-            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher);
-            if (key == storedKey && exec::responseFilesPresent(*g) &&
+            bool newlyEdited = false;
+            if (hasUnity(*g)) {
+                for (auto& f : editedUnityMembers(*g)) newlyEdited |= isolated.insert(f).second;
+                if (newlyEdited) diag::verbose("unity: isolating files edited since the last build");
+            }
+            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, isolated);
+            if (!newlyEdited && key == storedKey && exec::responseFilesPresent(*g) &&
                 platform::statFile(platform::fromUtf8(g->meta().buildDir) / "build.ninja").exists) {
                 diag::debug("graph.bin is current; skipping resolve and plan ({} us)",
                             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -215,6 +299,20 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     auto pm = model::buildModel(*s.manifest, *p.toolchain, config, diags, &*packages);
     s.report(diags);
     if (!pm) return std::nullopt;
+    if (pm->config.unity) {
+        std::set<std::string> edited;
+        if (previous && hasUnity(*previous)) edited = editedUnityMembers(*previous);
+        // Files back at their committed state rejoin their chunk; files just
+        // edited stay out (they may be untracked, which git diff does not list).
+        if (!isolated.empty())
+            if (auto modified = gitModified(s.root))
+                std::erase_if(isolated, [&](const std::string& f) { return !modified->contains(f) && !edited.contains(f); });
+        isolated.insert(edited.begin(), edited.end());
+        pm->unityIsolated = isolated;
+    } else {
+        isolated.clear();
+    }
+    writeIsolated(isolatedFile, isolated);
     auto g = graph::plan(*pm, *p.toolchain);
     if (!g) {
         s.report(g.error());
@@ -259,7 +357,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     std::string dirs;
     for (const auto& d : keyDirs) dirs += d + "\n";
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
-    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher);
+    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, isolated);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
     // Keep .cmakeplus and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");

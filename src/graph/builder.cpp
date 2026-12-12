@@ -156,7 +156,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         {
             std::vector<const model::SourceFile*> pool;
             for (const auto& src : t.sources) {
-                if (pm.config.unity && src.language == toolchain::Language::Cxx && !src.unityExcluded)
+                if (pm.config.unity && src.language == toolchain::Language::Cxx && !src.unityExcluded &&
+                    !pm.unityIsolated.contains(src.path))
                     pool.push_back(&src);
                 else
                     units.push_back(Unit{src.path, src.relPath, src.language, {}});

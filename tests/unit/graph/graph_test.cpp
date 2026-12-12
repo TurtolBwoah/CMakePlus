@@ -461,3 +461,17 @@ TEST_CASE("unityChunks: bounded, complete, and stable when a file is added") {
     CHECK(changed <= 2);
     CHECK(unityChunks({}, 8).empty());
 }
+
+TEST_CASE("plan: isolated unity members compile on their own") {
+    auto tc = fakeGcc();
+    auto pm = pchUnityModel(*tc, true);
+    for (const auto& t : pm.targets)
+        for (const auto& src : t.sources)
+            if (src.relPath != "src/alone.cpp" && src.language == toolchain::Language::Cxx && t.name == "core")
+                pm.unityIsolated.insert(src.path);
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    CHECK(std::ranges::none_of(g->actions(), [](const Action& a) { return a.unity; }));
+    for (const char* f : {"CXX src/a.cpp", "CXX src/b.cpp", "CXX src/c.cpp", "CXX src/d.cpp", "CXX src/e.cpp"})
+        CHECK(findAction(*g, f));
+}
