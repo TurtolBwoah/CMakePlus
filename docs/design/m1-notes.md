@@ -136,7 +136,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 
 - `tests/fuzz/`: libFuzzer targets for the manifest parser (+ `applyWhens`), cfg expressions (with a canonical-text round-trip check), generate placeholders, glob matching, the `.ninja_deps` reader and the toolchain-capture parsers. Configure with Clang and `-DCMAKEPLUS_FUZZ=ON` to get ASan/UBSan fuzzers; otherwise each target is built with a replay driver and its seed corpus runs as a ctest (`fuzz.*.replay`).
 - First local run: 150 s per target, about 35 million inputs in total, no crashes, hangs or sanitizer reports.
-- `pkg_fuzz`: the JSON reader, usage-file blocks, File API fragments, the probe cache format (round-trip check) and the COFF archive reader; `ninja_deps_fuzz` also feeds the PE import reader. About 15 million inputs in total, no findings.
+- `pkg_fuzz`: the JSON reader, usage-file blocks, File API fragments, the probe cache format (round-trip check) and the COFF archive reader; `ninja_deps_fuzz` also feeds the PE import reader. About 15 million inputs in total, no findings. (These runs instrumented only the fuzz drivers; with coverage in every module the manifest fuzzer later found a toml++ bug: see "M6 progress".)
 
 ### vcpkg provider (Doc 9)
 
