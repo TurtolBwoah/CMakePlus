@@ -41,6 +41,14 @@ int cmdCache(Session& s, const std::vector<std::string>& args) {
                 std::format("folder:     {}\nsize:       {} of {}\nresults:    {}\nmanifests:  {}\nblobs:      {}\n",
                             platform::toUtf8(*root), mib(u.bytes), mib(cache::quotaBytes()), u.actions, u.manifests,
                             u.blobs));
+    if (const auto q = store.quarantined(); !q.empty()) {
+        diag::write(diag::Stream::Out,
+                    "\nNot cached after a verification mismatch (a cached output differed from a fresh build;\n"
+                    "please report it with the two copies; `cmakeplus cache clear` turns caching back on):\n");
+        for (const auto& e : q)
+            diag::write(diag::Stream::Out, std::format("  {}  first seen on {}\n    copies: {}\n", e.ruleClass, e.output,
+                                                       platform::toUtf8(e.dir)));
+    }
     return kOk;
 }
 

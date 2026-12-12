@@ -172,6 +172,7 @@ std::string_view cacheStatusText(char code) {
         case 'M': return "not cacheable";
         case 'F': return "cache: failed";
         case 'V': return "cache: VERIFICATION MISMATCH";
+        case 'Q': return "not cached: its kind of step failed cache verification";
         default: return "";
     }
 }

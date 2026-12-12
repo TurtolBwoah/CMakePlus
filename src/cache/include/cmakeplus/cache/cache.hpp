@@ -99,8 +99,22 @@ public:
     // under 90% of `quota`, then deletes blobs no AC entry names that are
     // older than `grace` (protects concurrent writers, Doc 7 §7.4).
     [[nodiscard]] GcResult gc(std::uint64_t quota, std::chrono::seconds grace = std::chrono::hours(1));
-    // Removes everything.
+    // Removes everything (quarantined rule classes too).
     [[nodiscard]] diag::Result<void> clear();
+
+    // Rule classes the sampling verifier caught (Doc 7 §7.5): a cached
+    // output differed from a fresh build. Caching stays off for the class
+    // until `cmakeplus cache clear`; both copies are kept under
+    // quarantine/<class>/ for a bug report.
+    struct Quarantined {
+        std::string ruleClass;      // "<tool> -> .<ext>"
+        std::string output;         // the output that differed (first report)
+        std::filesystem::path dir;  // quarantine/<id>/: what, cached-<name>, fresh-<name>
+    };
+    [[nodiscard]] diag::Result<void> quarantine(std::string_view ruleClass, std::string_view output,
+                                                std::string_view cached, std::string_view fresh);
+    [[nodiscard]] bool isQuarantined(std::string_view ruleClass) const;
+    [[nodiscard]] std::vector<Quarantined> quarantined() const;
 
 private:
     [[nodiscard]] std::filesystem::path pathOf(std::string_view area, const fp::Hash256& h) const;

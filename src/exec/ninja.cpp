@@ -282,6 +282,7 @@ CacheLogCounts takeCacheLog(const graph::Graph& g) {
             case 'M': ++c.misses; break;
             case 'F': ++c.failed; break;
             case 'V': ++c.mismatches; break;
+            case 'Q': ++c.quarantined; break;
             default: break;
         }
         const auto nl = text->find('\n', pos);

@@ -44,6 +44,25 @@ TEST_CASE("cache: blobs are content-addressed and verified on read") {
     CHECK_FALSE(store.hasBlob(*d));
 }
 
+TEST_CASE("cache: quarantined rule classes (sampling verifier)") {
+    cache::Store store(freshDir("store-quarantine"));
+    CHECK_FALSE(store.isQuarantined("g++ -> .o"));
+    CHECK(store.quarantined().empty());
+    REQUIRE(store.quarantine("g++ -> .o", "/p/out/debug/obj/a.o", "cached", "fresh"));
+    CHECK(store.isQuarantined("g++ -> .o"));
+    CHECK_FALSE(store.isQuarantined("g++ -> .gch"));
+    // The first report is kept.
+    REQUIRE(store.quarantine("g++ -> .o", "/p/out/debug/obj/b.o", "x", "y"));
+    const auto q = store.quarantined();
+    REQUIRE(q.size() == 1);
+    CHECK(q[0].ruleClass == "g++ -> .o");
+    CHECK(q[0].output == "/p/out/debug/obj/a.o");
+    CHECK(platform::readFile(q[0].dir / "cached-a.o") == std::string("cached"));
+    CHECK(platform::readFile(q[0].dir / "fresh-a.o") == std::string("fresh"));
+    REQUIRE(store.clear());
+    CHECK_FALSE(store.isQuarantined("g++ -> .o"));
+}
+
 TEST_CASE("cache: action results and manifests round-trip") {
     cache::ActionResult r;
     r.exitCode = 0;

@@ -69,14 +69,29 @@ bool isExecutable(const fs::path& p) {
     return !ec && (perms & fs::perms::owner_exec) != fs::perms::none;
 }
 
-double verifyRate() {
+// The sampling verifier's rate (Doc 7 §7.5): 1% of local hits and 5% of
+// remote hits by default; CMAKEPLUS_CACHE_VERIFY=<rate> sets both.
+double verifyRate(bool remoteHit) {
     if (auto v = platform::getEnv("CMAKEPLUS_CACHE_VERIFY")) {
         try {
             return std::clamp(std::stod(*v), 0.0, 1.0);
         } catch (...) {
         }
     }
-    return 0.0;
+    return remoteHit ? 0.05 : 0.01;
+}
+
+// The verifier's "rule class": the tool and the kind of output, e.g.
+// "g++ -> .o". A verification mismatch turns caching off for the class.
+std::string ruleClass(const CachedRun& run, const std::vector<std::string>& argv) {
+    std::string tool = platform::toUtf8(platform::fromUtf8(argv.front()).filename());
+    std::string ext = run.outputs.empty() ? std::string() : platform::toUtf8(platform::fromUtf8(run.outputs.front()).extension());
+    return std::format("{} -> {}", tool, ext.empty() ? std::string("(no extension)") : ext);
+}
+
+// Outputs that are valid but not byte-reproducible: never verified.
+bool reproducible(const CachedRun& run) {
+    return std::ranges::none_of(run.outputs, [](const std::string& o) { return o.ends_with(".gch") || o.ends_with(".pch"); });
 }
 
 // K1 (Doc 7 §7.2): schema, the action identity (tool fingerprint, argv,
@@ -201,6 +216,12 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     };
     if (!root) return runPlain();
     cache::Store store(*root);
+    const std::string rule = ruleClass(run, argv);
+    if (store.isQuarantined(rule)) {
+        diag::debug("cache: {} is quarantined after a verification mismatch (see `cmakeplus cache`)", rule);
+        appendLog(run.log, 'Q', run);
+        return runPlain();
+    }
     RootMap map;
     if (run.portable) {
         std::error_code ec;
@@ -307,7 +328,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
         // The sampling verifier (Doc 7 §7.5): now and then, run the action
         // anyway and compare.
         static thread_local std::mt19937_64 rng{std::random_device{}()};
-        const double rate = verifyRate();
+        const double rate = reproducible(run) ? verifyRate(remoteHit) : 0.0;
         if (rate > 0 && std::uniform_real_distribution<double>(0, 1)(rng) < rate) {
             auto code = runPlain();
             if (!code || *code != 0) return code;
@@ -315,9 +336,12 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
                 auto now = platform::readFile(platform::fromUtf8(hit->outputs[i].path));
                 if (now && hit->outputs[i].path == run.depfile) now = map.toPortable(*now);
                 if (!now || !outputsEquivalent(*now, fetched->contents[i])) {
-                    diag::warn("cache: verification mismatch for {} (the cached copy differs from a fresh build; "
-                               "please report this with both files)",
-                               hit->outputs[i].path);
+                    if (auto q = store.quarantine(rule, hit->outputs[i].path, fetched->contents[i], now.value_or("")); !q)
+                        diag::debug("{}", q.error().message);
+                    diag::warn("cache: verification mismatch for {}: the cached copy differs from a fresh build. "
+                               "Caching is now off for {} steps; `cmakeplus cache` shows where both copies are kept "
+                               "(please report this with them), `cmakeplus cache clear` turns it back on.",
+                               hit->outputs[i].path, rule);
                     appendLog(run.log, 'V', run);
                     return 0;
                 }

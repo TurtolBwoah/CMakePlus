@@ -354,11 +354,59 @@ GcResult Store::gc(std::uint64_t quota, std::chrono::seconds grace) {
 
 diag::Result<void> Store::clear() {
     std::error_code ec;
-    for (const char* area : {"ac", "mf", "cas"}) {
+    for (const char* area : {"ac", "mf", "cas", "quarantine"}) {
         fs::remove_all(root_ / area, ec);
         if (ec) return diag::fail("E7001", std::format("cannot remove {}: {}", platform::toUtf8(root_ / area), ec.message()));
     }
     return {};
+}
+
+namespace {
+
+std::string classId(std::string_view ruleClass) {
+    fp::Hasher h;
+    h.field("rule-class", ruleClass);
+    return h.finish().hexPrefix(16);
+}
+
+}  // namespace
+
+diag::Result<void> Store::quarantine(std::string_view ruleClass, std::string_view output, std::string_view cached,
+                                     std::string_view fresh) {
+    const fs::path dir = root_ / "quarantine" / classId(ruleClass);
+    std::error_code ec;
+    if (fs::exists(dir / "what", ec)) return {};  // the first report is kept
+    fs::create_directories(dir, ec);
+    if (ec) return diag::fail("E7001", std::format("cannot create {}: {}", platform::toUtf8(dir), ec.message()));
+    const std::string name = platform::toUtf8(platform::fromUtf8(std::string(output)).filename());
+    if (auto w = platform::atomicWrite(dir / ("cached-" + name), cached); !w) return w;
+    if (auto w = platform::atomicWrite(dir / ("fresh-" + name), fresh); !w) return w;
+    // Written last: the class counts as quarantined once this exists.
+    return platform::atomicWrite(dir / "what", std::format("{}\n{}\n", ruleClass, output));
+}
+
+bool Store::isQuarantined(std::string_view ruleClass) const {
+    return platform::statFile(root_ / "quarantine" / classId(ruleClass) / "what").exists;
+}
+
+std::vector<Store::Quarantined> Store::quarantined() const {
+    std::vector<Quarantined> out;
+    std::error_code ec;
+    for (fs::directory_iterator it(root_ / "quarantine", ec), end; !ec && it != end; it.increment(ec)) {
+        auto text = platform::readFile(it->path() / "what");
+        if (!text) continue;
+        const auto nl = text->find('\n');
+        Quarantined q;
+        q.ruleClass = text->substr(0, nl);
+        if (nl != std::string::npos) {
+            q.output = text->substr(nl + 1);
+            while (!q.output.empty() && (q.output.back() == '\n' || q.output.back() == '\r')) q.output.pop_back();
+        }
+        q.dir = it->path();
+        out.push_back(std::move(q));
+    }
+    std::ranges::sort(out, [](const Quarantined& a, const Quarantined& b) { return a.ruleClass < b.ruleClass; });
+    return out;
 }
 
 std::optional<fs::path> defaultRoot() {

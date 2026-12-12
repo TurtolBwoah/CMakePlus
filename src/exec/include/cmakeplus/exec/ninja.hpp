@@ -78,7 +78,8 @@ struct CachedRun {
     enum class Deps : std::uint8_t { None, Gcc, Msvc } deps = Deps::None;
     std::string depsPrefix;  // /showIncludes prefix
     std::string log;         // out/<cfg>/cache.log: one line per action (H hit, R remote hit, S stored,
-                             // U stored and uploaded, M not cacheable, F failed, V verification mismatch)
+                             // U stored and uploaded, M not cacheable, F failed, V verification mismatch,
+                             // Q not cached: quarantined rule class)
     std::string remote;      // [cache] remote: http(s) base URL, or empty
     bool remoteWritable = false;
     bool portable = false;   // [cache] portable: dependency paths and depfiles use $SRC for the root
@@ -95,6 +96,7 @@ struct CachedRun {
 struct CacheLogCounts {
     std::size_t hits = 0, remoteHits = 0, stored = 0, uploaded = 0, misses = 0, failed = 0, mismatches = 0;
     std::size_t remoteErrors = 0;  // actions whose remote lookup or upload failed
+    std::size_t quarantined = 0;   // not cached: their rule class failed verification
     // One line per cached action of the build: "<code> <first output>", the
     // codes as in cache.log (H hit, R remote hit, S stored, U uploaded, ...).
     std::string lines;

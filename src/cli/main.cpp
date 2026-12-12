@@ -96,7 +96,7 @@ environment:
   CMAKEPLUS_NINJA      ninja to use when none sits next to cmakeplus
   CMAKEPLUS_CACHE_DIR  folder of the cmakeplus cache (default: the user cache folder)
   CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
-  CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare, e.g. 0.01
+  CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare (default 0.01, remote 0.05)
   CMAKEPLUS_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the cmakeplus backend
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal

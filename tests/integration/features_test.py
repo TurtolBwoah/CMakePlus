@@ -1233,6 +1233,66 @@ def test_cacheable_generate(cmakeplus, work):
     check("cached (all declared inputs)" in out, out)
 
 
+def test_cache_quarantine(cmakeplus, work):
+    """The sampling verifier (Doc 7 §7.5): a cached output that differs from a
+    fresh run turns caching off for that kind of step, keeps both copies for
+    a bug report, and `cache clear` turns it back on."""
+    root = os.path.join(work, "quarantine")
+    python = sys.executable.replace("\\", "/")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "quarantine_store"))
+    def go(*args, verify=None):
+        e = dict(env)
+        if verify is not None:
+            e["CMAKEPLUS_CACHE_VERIFY"] = verify
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=e)
+        check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "quarantine"
+            [cache]
+            backend = "cmakeplus"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [[target.app.generate]]
+            name = "stamp"
+            tool = "python"
+            args = ["${{in:gen.py}}", "${{out:stamp.h}}"]
+            outputs = ["stamp.h"]
+            cacheable = true
+        """,
+        # Not reproducible: what the key cannot see changes the output.
+        "gen.py": """
+            import os, sys
+            open(sys.argv[1], "w").write("#pragma once\\n#define STAMP 0x" + os.urandom(4).hex() + "\\n")
+        """,
+        "src/main.cpp": '#include "stamp.h"\nint main() { return STAMP == 0 ? 1 : 0; }\n',
+    })
+    time.sleep(0.2)
+    go("build", verify="0")
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build", verify="1")
+    check("verification mismatch for" in out and "-> .h" in out and "VERIFICATION MISMATCH" in out, out)
+    stats = go("cache")
+    check("Not cached after a verification mismatch" in stats and "-> .h" in stats and "stamp.h" in stats, stats)
+    copies = stats.split("copies: ")[1].splitlines()[0].strip()
+    check(sorted(os.listdir(copies)) == ["cached-stamp.h", "fresh-stamp.h", "what"], str(os.listdir(copies)))
+    # Quarantined: the generator runs on every clean build, compiles still hit.
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build", verify="0")
+    check("1 not cached after a verification mismatch" in out and "GEN" in out, out)
+    go("cache", "clear")
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build", verify="0")
+    check("not cached after" not in out and "stored" in out, out)
+    print("ok: cache verification quarantine")
+
+
 def test_undeclared_generated_input(cmakeplus, work):
     """E2101 (Doc 5 §5.4): a compile that reads a build-folder file it does not
     wait for fails the build, every time, until the manifest is fixed."""
@@ -1340,6 +1400,7 @@ def main():
     test_own_cache_pch(a.cmakeplus, a.work)
     test_time_trace(a.cmakeplus, a.work)
     test_cacheable_generate(a.cmakeplus, a.work)
+    test_cache_quarantine(a.cmakeplus, a.work)
     test_undeclared_generated_input(a.cmakeplus, a.work)
     print("all feature checks passed")
 
