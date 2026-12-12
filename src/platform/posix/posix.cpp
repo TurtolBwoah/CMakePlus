@@ -334,6 +334,10 @@ Result<int> runInteractive(const ProcessSpec& spec) {
     return decodeStatus(status);
 }
 
+bool stdinIsTerminal() noexcept {
+    return ::isatty(0) != 0;
+}
+
 bool installConsoleSink() {
     // stdio is already UTF-8 on POSIX terminals; keep the default sink.
     const char* term = std::getenv("TERM");

@@ -67,6 +67,9 @@ struct ProcessResult {
 
 [[nodiscard]] unsigned hardwareConcurrency() noexcept;
 
+// True when stdin is an interactive terminal (so a prompt can be answered).
+[[nodiscard]] bool stdinIsTerminal() noexcept;
+
 // Installs a console log sink for diag: UTF-8 via WriteConsoleW on a Windows
 // console (bytes through WriteFile when redirected); stdio elsewhere. Also
 // enables VT processing where available. Returns true if stderr is a terminal

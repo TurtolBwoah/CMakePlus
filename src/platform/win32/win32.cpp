@@ -443,6 +443,11 @@ void consoleSink(diag::Stream s, std::string_view text) {
 
 }  // namespace
 
+bool stdinIsTerminal() noexcept {
+    DWORD mode = 0;
+    return ::GetConsoleMode(::GetStdHandle(STD_INPUT_HANDLE), &mode) != FALSE;
+}
+
 bool installConsoleSink() {
     diag::setSink(consoleSink);
     HANDLE h = ::GetStdHandle(STD_ERROR_HANDLE);
