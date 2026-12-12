@@ -286,10 +286,26 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     }
     if (!cxx || !cc)
         return diag::fail("E3001", std::format("{} was not found on PATH", clang ? "clang/clang++" : "gcc/g++"));
-    auto ar = resolveTool("AR", "ar");
-    if (clang) {
-        if (auto llvmAr = resolveTool(nullptr, "llvm-ar")) ar = llvmAr;
+    // The archiver: $AR if set, else the compiler's own (gcc-ar for GCC,
+    // llvm-ar for Clang, version suffix and target prefix kept), else ar.
+    // Plain binutils ar loads every plugin in bfd-plugins on each run (with
+    // LLVMgold installed, ~14 ms per archive); gcc-ar names GCC's LTO plugin
+    // instead, which also makes GCC LTO archives work.
+    std::optional<std::string> ar;
+    if (auto envAr = platform::getEnv("AR"); envAr && !envAr->empty()) ar = resolveTool("AR", "");
+    if (!ar) {
+        const std::string base = std::filesystem::path(platform::fromUtf8(*cxx)).filename().string();
+        const std::string_view driver = clang ? "clang++" : "g++";
+        if (const auto at = base.find(driver); at != std::string::npos) {
+            const std::string name =
+                base.substr(0, at) + (clang ? "llvm-ar" : "gcc-ar") + base.substr(at + driver.size());
+            const auto sibling = std::filesystem::path(platform::fromUtf8(*cxx)).parent_path() / name;
+            if (platform::statFile(sibling).exists) ar = platform::toUtf8(sibling);
+            else ar = resolveTool(nullptr, name);
+        }
     }
+    if (!ar && clang) ar = resolveTool(nullptr, "llvm-ar");
+    if (!ar) ar = resolveTool(nullptr, "ar");
     if (!ar) return diag::fail("E3001", "'ar' was not found on PATH");
 
     if (!req.refresh) {

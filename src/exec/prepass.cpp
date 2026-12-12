@@ -424,8 +424,12 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
             continue;
         }
         const auto sig = platform::fileSignature(platform::fromUtf8(*p));
+        // Strictly later: a file written just before the build can share the
+        // marker's clock tick (coarse kernel timestamps), and treating it as
+        // racy would rebuild its readers once more for nothing. An edit in
+        // that same tick after the build started is the case this misses.
         const bool changedDuring = startStamp != 0 && sig.exists && !key(*p).starts_with(buildPrefix) &&
-                                   std::max(sig.mtimeNs, sig.changeNs) >= startStamp;
+                                   std::max(sig.mtimeNs, sig.changeNs) > startStamp;
         if (!changedDuring && !allRan && old != previous.end() &&
             old->second != std::format("F\t{}\t{}\n", *p, sigText(sig))) {
             out += old->second;

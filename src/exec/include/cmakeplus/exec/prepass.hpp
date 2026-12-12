@@ -51,7 +51,7 @@ struct UndeclaredInput {
 // a marker file, so it has the file system's clock and granularity).
 [[nodiscard]] std::int64_t buildStartStamp(const graph::Graph& g);
 // After a successful build. An input outside the build folder whose mtime or
-// change time is at or after `startStamp` changed while the build ran
+// change time is after `startStamp` changed while the build ran
 // (Doc 6 §6.5.3): it is recorded as racy, so the next build reruns its
 // consumers whatever the timestamps say. 0 disables the check.
 // `ranActions`, when given, are the actions this build ran: inputs that only
