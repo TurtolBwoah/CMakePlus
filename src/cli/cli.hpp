@@ -6,6 +6,7 @@
 #include <cmakeplus/graph/graph.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
 #include <cmakeplus/pkg/probe.hpp>
+#include <cmakeplus/profile/profile.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <filesystem>
@@ -92,7 +93,11 @@ int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
 int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args);
+// PCH candidates per target (report --pch, pch --apply).
+[[nodiscard]] std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const std::vector<profile::Step>& latest);
 int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch);
+int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs);
+int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std::string>& args, bool apply);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 
 }  // namespace cmakeplus::cli

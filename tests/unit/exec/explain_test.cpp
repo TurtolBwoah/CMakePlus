@@ -59,3 +59,23 @@ TEST_CASE("explain: recorded deps") {
     CHECK_FALSE(d[1].valid);
     CHECK(exec::parseDeps("    orphan\nnot a record\n").empty());
 }
+
+TEST_CASE("check --unity: FAILED blocks of a ninja -k 0 run") {
+    const auto f = exec::parseFailures(
+        "[1/3] CXX src/a.cpp (unity, 3 files)\n"
+        "FAILED: out/x/obj/core/1_unity.o\n"
+        "/usr/bin/g++ -c out/x/obj/core/unity/u.cxx -o out/x/obj/core/1_unity.o\n"
+        "src/b.cpp:1:12: error: redefinition of 'int helper()'\n"
+        "src/a.cpp:2:12: note: previously defined here\n"
+        "[2/3] CXX src/d.cpp\n"
+        "FAILED: out/with$ space.o out/second.o\n"
+        "cl.exe /c x\n"
+        "x.cpp(1): error C2065\n"
+        "ninja: build stopped: cannot make progress due to previous errors.\n");
+    REQUIRE(f.size() == 2);
+    CHECK(f[0].outputs == std::vector<std::string>{"out/x/obj/core/1_unity.o"});
+    CHECK(f[0].text == "src/b.cpp:1:12: error: redefinition of 'int helper()'\nsrc/a.cpp:2:12: note: previously defined here\n");
+    CHECK(f[1].outputs == std::vector<std::string>{"out/with space.o", "out/second.o"});
+    CHECK(f[1].text == "x.cpp(1): error C2065\n");
+    CHECK(exec::parseFailures("[1/1] CXX a\nninja: no work to do.\n").empty());
+}

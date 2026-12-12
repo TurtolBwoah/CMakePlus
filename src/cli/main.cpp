@@ -54,6 +54,11 @@ commands:
       -c, --config <name>
       --top <n>              rows per table (default 10)
       --pch                  suggest precompiled headers per target
+  pch <target>         show the precompiled header suggested for a target
+      --apply                write it next to the sources and set pch = ...
+  check --unity        compile every unity chunk, and every chunk member on
+                       its own, and report code that is not unity-safe
+      -c, --config <name>
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
   doctor               show the selected toolchain and environment
@@ -182,6 +187,8 @@ int run(std::vector<std::string> argv) {
     bool all = false, dot = false;
     std::size_t top = 10;
     bool reportPch = false;
+    bool checkUnity = false;
+    bool pchApply = false;
     while (a.more()) {
         const std::string x = a.next();
         auto value = [&](std::string_view what) -> std::optional<std::string> {
@@ -208,6 +215,10 @@ int run(std::vector<std::string> argv) {
             diag::setLevel(diag::Level::Verbose);
         } else if (command == "build" && x == "--explain") {
             bo.explain = true;
+        } else if (command == "pch" && x == "--apply") {
+            pchApply = true;
+        } else if (command == "check" && x == "--unity") {
+            checkUnity = true;
         } else if (command == "report" && x == "--pch") {
             reportPch = true;
         } else if (command == "report" && x == "--top") {
@@ -245,7 +256,7 @@ int run(std::vector<std::string> argv) {
             return usageError("usage: cmakeplus deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain" && command != "report")
+        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch")
         return usageError(std::format("unknown command '{}'", command));
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
@@ -260,6 +271,11 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "doctor") return cmdDoctor(s);
     if (command == "deps") return cmdDeps(s, depsAction);
+    if (command == "pch") return cmdPch(s, bo.config, bo.targets, pchApply);
+    if (command == "check") {
+        if (!checkUnity || !bo.targets.empty()) return usageError("usage: cmakeplus check --unity [-c <config>]");
+        return cmdCheckUnity(s, bo.config, bo.jobs);
+    }
     if (command == "report") {
         if (!bo.targets.empty()) return usageError("report takes no arguments");
         return cmdReport(s, bo.config, top, reportPch);

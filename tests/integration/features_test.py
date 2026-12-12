@@ -10,6 +10,8 @@
   explain  `cmakeplus explain` for targets, sources, headers and outputs
   report   the Chrome trace written by each build and `cmakeplus report`
   pch      precompiled headers (pch, pch_reuse_from) and unity builds
+  check    `cmakeplus check --unity` finds unity-unsafe code
+  pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
 """
 import argparse
 import os
@@ -570,6 +572,67 @@ def test_pch_unity(cmakeplus, work):
     print("ok: pch and unity")
 
 
+def test_check_unity(cmakeplus, work):
+    root = os.path.join(work, "check-unity")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "cu"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+        """,
+        "src/a.cpp": "#include <vector>\nstatic int helper() { return 1; }\nint a() { std::vector<int> v; return helper(); }\n",
+        "src/b.cpp": "static int helper() { return 2; }\nint b() { return helper(); }\n",
+        "src/c.cpp": "int c() { std::vector<int> v; return 3; }\n",
+    })
+    out = run(cmakeplus, root, "check", "--unity", expect=1)
+    check("redefinition" in out and "unity_exclude = [\"src/b.cpp\"]" in out, f"check --unity collision:\n{out}")
+    check("CXX src/c.cpp on its own" in out, f"check --unity hidden dependency:\n{out}")
+    # Fixed code passes.
+    write(root, {
+        "src/b.cpp": "namespace { int helper_b() { return 2; } }\nint b() { return helper_b(); }\n",
+        "src/c.cpp": "#include <vector>\nint c() { std::vector<int> v; return 3; }\n",
+    })
+    out = run(cmakeplus, root, "check", "--unity")
+    check("the code is unity-safe" in out, f"check --unity on fixed code:\n{out}")
+    run(cmakeplus, root, "check", expect=2)
+    print("ok: check --unity")
+
+
+def test_pch_apply(cmakeplus, work):
+    root = os.path.join(work, "pch-apply")
+    files = {"cmakeplus.toml": """
+        format = 1
+        [project]
+        name = "pa"
+
+        [target.lib]   # the library
+        type = "static"
+        sources = ["lib/src/*.cpp"]
+        public.includes = ["lib/include"]
+    """, "lib/include/lib/own.h": "#pragma once\nint own();\n"}
+    for i in range(4):
+        files[f"lib/src/f{i}.cpp"] = ("#include <vector>\n#include <string>\n#include <lib/own.h>\n"
+                                      f"int f{i}() {{ std::vector<std::string> v{{\"a\"}}; return (int)v.size(); }}\n")
+    write(root, files)
+    run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "pch", "lib")
+    check("#include <vector>" in out and "own.h" not in out and "--apply" in out, f"pch lib:\n{out}")
+    out = run(cmakeplus, root, "pch", "lib", "--apply")
+    check('set pch = "lib/src/pch.h" in [target.lib] (cmakeplus.toml:6)' in out, f"pch --apply:\n{out}")
+    with open(os.path.join(root, "lib", "src", "pch.h"), encoding="utf-8") as f:
+        header = f.read()
+    check("#include <string>\n#include <vector>\n" in header and "own.h" not in header, f"pch.h:\n{header}")
+    out = run(cmakeplus, root, "build")
+    check("PCH lib/src/pch.h" in out, f"build after --apply:\n{out}")
+    out = run(cmakeplus, root, "pch", "lib", "--apply")
+    check("already sets pch" in out, f"second --apply:\n{out}")
+    run(cmakeplus, root, "pch", expect=2)
+    print("ok: pch --apply")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -585,6 +648,8 @@ def main():
     test_explain(a.cmakeplus, a.work)
     test_report(a.cmakeplus, a.work)
     test_pch_unity(a.cmakeplus, a.work)
+    test_check_unity(a.cmakeplus, a.work)
+    test_pch_apply(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

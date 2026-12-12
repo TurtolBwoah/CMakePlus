@@ -166,4 +166,57 @@ Result<std::vector<RecordedDeps>> recordedDeps(const graph::Graph& g, const Tool
     return parseDeps(*text);
 }
 
+std::vector<FailedStep> parseFailures(std::string_view output) {
+    std::vector<FailedStep> out;
+    bool inBlock = false, sawCommand = false;
+    for (std::string_view l : lines(output)) {
+        if (consume(l, "FAILED: ")) {
+            FailedStep f;
+            // Outputs are space separated; Ninja escapes spaces in paths with '$'.
+            std::string cur;
+            for (std::size_t i = 0; i < l.size(); ++i) {
+                if (l[i] == '$' && i + 1 < l.size()) {
+                    cur += l[++i];
+                } else if (l[i] == ' ') {
+                    if (!cur.empty()) f.outputs.push_back(std::move(cur));
+                    cur.clear();
+                } else {
+                    cur += l[i];
+                }
+            }
+            if (!cur.empty()) f.outputs.push_back(std::move(cur));
+            out.push_back(std::move(f));
+            inBlock = true;
+            sawCommand = false;
+            continue;
+        }
+        if (!inBlock) continue;
+        if (l.starts_with("ninja: ") || (l.starts_with('[') && l.find("] ") != std::string_view::npos)) {
+            inBlock = false;
+            continue;
+        }
+        if (!sawCommand) {  // the line after FAILED is the command
+            sawCommand = true;
+            continue;
+        }
+        out.back().text += std::string(l) + "\n";
+    }
+    return out;
+}
+
+Result<CapturedRun> runNinjaCaptured(const graph::Graph& g, const Tools& tools, const std::vector<std::string>& outputs,
+                                     unsigned jobs) {
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(tools.ninja);
+    spec.cwd = platform::fromUtf8(g.meta().root);
+    spec.args = {"-f", fp::relativeTo(g.meta().buildDir + "/build.ninja", g.meta().root, kWindows), "-k", "0"};
+    if (jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(jobs)});
+    for (const auto& o : outputs) spec.args.push_back(fp::relativeTo(o, g.meta().root, kWindows));
+    if (!g.meta().env.empty()) spec.env = g.meta().env;
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r) return std::unexpected(r.error());
+    return CapturedRun{r->exitCode, std::move(r->output)};
+}
+
 }  // namespace cmakeplus::exec

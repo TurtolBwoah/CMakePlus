@@ -115,6 +115,36 @@ int cmdDoctor(Session& s) {
     return rc;
 }
 
+std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const std::vector<profile::Step>& latest) {
+    // Direct <...> includes of every C++ source (Doc 18 L6 suggest mode).
+    std::map<std::string, std::vector<std::string>> includes;
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Compile || a.inputs.empty()) continue;
+        std::vector<graph::ArtifactId> files{a.inputs.front()};
+        if (a.unity) files = a.implicitInputs;
+        for (auto id : files) {
+            const auto& art = g.artifact(id);
+            if (art.kind != graph::ArtifactKind::Source || includes.contains(art.path)) continue;
+            if (auto text = platform::readFile(platform::fromUtf8(art.path))) includes[art.path] = profile::angleIncludes(*text);
+        }
+    }
+    // Project-owned headers: found in a target's own include folders (-I, /I;
+    // system and package folders are -isystem, /external:I).
+    std::map<std::uint32_t, std::set<std::string>> projectDirs;
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Compile) continue;
+        for (const auto& arg : a.argv)
+            for (std::string_view p : {"-I", "/I"})
+                if (arg.starts_with(p) && arg.size() > p.size()) projectDirs[a.target].insert(arg.substr(p.size()));
+    }
+    auto isProject = [&](std::uint32_t t, const std::string& h) {
+        for (const auto& d : projectDirs[t])
+            if (platform::statFile(platform::fromUtf8(fp::joinPath(d, h))).exists) return true;
+        return false;
+    };
+    return profile::suggestPch(g, includes, latest, isProject);
+}
+
 int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch) {
     const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
     auto p = prepare(s, cfg);
@@ -126,33 +156,7 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
     const auto last = profile::stepsOf(g, profile::lastRun(text));
     const auto latest = profile::stepsOf(g, profile::latestPerOutput(profile::parseNinjaLog(text)));
     if (pch) {
-        // Direct <...> includes of every C++ source (Doc 18 L6 suggest mode).
-        std::map<std::string, std::vector<std::string>> includes;
-        for (const auto& a : g.actions()) {
-            if (a.kind != graph::ActionKind::Compile || a.inputs.empty()) continue;
-            std::vector<graph::ArtifactId> files{a.inputs.front()};
-            if (a.unity) files = a.implicitInputs;
-            for (auto id : files) {
-                const auto& art = g.artifact(id);
-                if (art.kind != graph::ArtifactKind::Source || includes.contains(art.path)) continue;
-                if (auto text = platform::readFile(platform::fromUtf8(art.path))) includes[art.path] = profile::angleIncludes(*text);
-            }
-        }
-        // Project-owned headers: found in a target's own include folders (-I, /I;
-        // system and package folders are -isystem, /external:I).
-        std::map<std::uint32_t, std::set<std::string>> projectDirs;
-        for (const auto& a : g.actions()) {
-            if (a.kind != graph::ActionKind::Compile) continue;
-            for (const auto& arg : a.argv)
-                for (std::string_view p : {"-I", "/I"})
-                    if (arg.starts_with(p) && arg.size() > p.size()) projectDirs[a.target].insert(arg.substr(p.size()));
-        }
-        auto isProject = [&](std::uint32_t t, const std::string& h) {
-            for (const auto& d : projectDirs[t])
-                if (platform::statFile(platform::fromUtf8(fp::joinPath(d, h))).exists) return true;
-            return false;
-        };
-        diag::write(diag::Stream::Out, profile::pchReport(profile::suggestPch(g, includes, latest, isProject), top));
+        diag::write(diag::Stream::Out, profile::pchReport(pchSuggestions(g, latest), top));
         return kOk;
     }
     profile::ReportOptions o;

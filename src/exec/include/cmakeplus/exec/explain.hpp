@@ -46,4 +46,23 @@ struct RecordedDeps {
 [[nodiscard]] Result<std::vector<RecordedDeps>> recordedDeps(const graph::Graph& g, const Tools& tools,
                                                              const std::vector<std::string>& outputs);
 
+// One failed step of a `ninja -k 0` run: what it should have produced and
+// what the tool printed.
+struct FailedStep {
+    std::vector<std::string> outputs;  // relative to the root, as Ninja printed them
+    std::string text;                  // the tool's output (without the command line)
+};
+
+// Parses the FAILED blocks of a captured ninja run. Pure (fuzzed).
+[[nodiscard]] std::vector<FailedStep> parseFailures(std::string_view output);
+
+struct CapturedRun {
+    int exitCode = 0;
+    std::string output;
+};
+
+// Runs ninja on `outputs` with `-k 0`, capturing everything it prints.
+[[nodiscard]] Result<CapturedRun> runNinjaCaptured(const graph::Graph& g, const Tools& tools,
+                                                   const std::vector<std::string>& outputs, unsigned jobs = 0);
+
 }  // namespace cmakeplus::exec
