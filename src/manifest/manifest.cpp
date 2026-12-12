@@ -257,6 +257,7 @@ private:
     void parseManual(const toml::key& key, const toml::node& node, const std::string& where, Dependency& d);
     void parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m);
     void checkDefines(const StringList& defines, std::string_view where);
+    void parseCache(const toml::key& key, const toml::node& node, Manifest& m);
 
 public:
     void validateReferences(const Manifest& m);
@@ -329,7 +330,7 @@ std::optional<Manifest> Parser::run(std::string_view text) {
 
     static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
                                                     "toolchain", "target", "workspace", "tools",
-                                                    "dependencies", "vcpkg"};
+                                                    "dependencies", "vcpkg", "cache"};
     bool haveProject = false;
     for (auto [kp, np] : ordered(root)) {
         const toml::key& k = *kp;
@@ -355,6 +356,8 @@ std::optional<Manifest> Parser::run(std::string_view text) {
             parseDependencies(k, n, m);
         } else if (name == "vcpkg") {
             parseVcpkg(k, n, m);
+        } else if (name == "cache") {
+            parseCache(k, n, m);
         } else {
             unknownKey(k, "the manifest root", kRootKeys, kFutureRootKeys);
         }
@@ -549,6 +552,26 @@ void Parser::parseManual(const toml::key& key, const toml::node& node, const std
     checkRel(mu.libsDebug);
     checkRel(mu.libsRelease);
     d.manual = std::move(mu);
+}
+
+constexpr std::array kCacheBackends{EnumEntry<CacheBackend>{"none", CacheBackend::None},
+                                    EnumEntry<CacheBackend>{"sccache", CacheBackend::Sccache},
+                                    EnumEntry<CacheBackend>{"ccache", CacheBackend::Ccache}};
+
+void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"backend", "program"};
+    CacheSettings c;
+    c.loc = keyLoc(key);
+    for (auto [kp, np] : ordered(*t)) {
+        if (kp->str() == "backend") c.backend = getEnum(*kp, *np, "[cache]", kCacheBackends);
+        else if (kp->str() == "program") c.program = getString(*kp, *np, "[cache]");
+        else unknownKey(*kp, "[cache]", kKeys, {});
+    }
+    if (c.program && !c.backend)
+        error("E0108", "[cache] sets 'program' but not 'backend'", c.program->loc, "backend = \"sccache\"");
+    m.cache = std::move(c);
 }
 
 void Parser::parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m) {
@@ -1191,6 +1214,8 @@ void Parser::validateTargets(const Manifest& m) {
 }
 
 }  // namespace
+
+std::string_view toString(CacheBackend b) noexcept { return nameOf(kCacheBackends, b); }
 
 PackageRef parsePackageRef(std::string_view ref) {
     PackageRef r;

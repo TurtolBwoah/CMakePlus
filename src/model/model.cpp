@@ -711,6 +711,28 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     }
     pm.globDirs.assign(dirs.begin(), dirs.end());
     if (pkgs_) pm.packagesKey = pkgs_->key;
+    if (m_.cache && m_.cache->backend && m_.cache->backend->value != mf::CacheBackend::None) {
+        // Doc 12 M3: a compiler cache as launcher until cmakeplus has its own.
+        const auto& c = *m_.cache;
+        const std::string name(mf::toString(c.backend->value));
+        std::optional<std::filesystem::path> prog;
+        if (c.program) {
+            std::filesystem::path p = platform::fromUtf8(c.program->value);
+            if (p.is_relative()) p = m_.dir / p;
+            if (platform::statFile(p).exists) prog = p;
+        } else {
+            prog = platform::findOnPath(name);
+        }
+        if (!prog) {
+            auto e = diag::makeError("E0801", c.program ? std::format("[cache] program '{}' does not exist", c.program->value)
+                                                        : std::format("[cache] backend '{}' was not found on PATH", name));
+            e.loc = c.program ? c.program->loc : c.backend->loc;
+            e.help.push_back(std::format("install {} or set backend = \"none\"", name));
+            diags_.add(e);
+            return std::unexpected(e);
+        }
+        pm.compilerLauncher = fp::normalizePath(platform::toUtf8(*prog));
+    }
     if (!ok) {
         for (const auto& e : diags_.items())
             if (e.severity == diag::Severity::Error) return std::unexpected(e);

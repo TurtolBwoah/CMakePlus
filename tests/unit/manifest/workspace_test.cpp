@@ -131,6 +131,8 @@ members = []
 optimize = "speed"
 [toolchain]
 prefer = ["gcc"]
+[cache]
+backend = "ccache"
 [target.x]
 type = "static"
 )"},
@@ -145,7 +147,7 @@ deps = ["missing"]
     diag::Diagnostics d;
     std::vector<LoadedFile> files;
     CHECK_FALSE(loadWorkspace(root, d, files));
-    CHECK(codes(d) == std::vector<std::string>{"E0504", "E0502", "E0502", "E0502", "E0501", "E0201"});
+    CHECK(codes(d) == std::vector<std::string>{"E0504", "E0502", "E0502", "E0502", "E0502", "E0501", "E0201"});
 }
 
 TEST_CASE("findWorkspaceRoot finds the workspace that lists a member") {

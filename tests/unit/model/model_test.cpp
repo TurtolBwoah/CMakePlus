@@ -390,3 +390,39 @@ TEST_CASE("packages: a static library built for another runtime is E3201 before 
     CHECK(dbg.error().message.find("config 'debug' uses MDd_DynamicDebug") != std::string::npos);
     CHECK(model::buildModel(p.m, *tc, "release", d, &pkgs));
 }
+
+TEST_CASE("cache: the launcher resolves relative to the root, or is E0801") {
+    constexpr std::string_view kBase = R"(format = 1
+[project]
+name = "cached"
+[target.app]
+type = "executable"
+sources = ["a.cpp"]
+)";
+    auto tc = fakeMsvc();
+    {
+        auto p = makeProject("cache-ok", std::string(kBase) + "[cache]\nbackend = \"sccache\"\nprogram = \"tools/sccache\"\n",
+                             {"a.cpp", "tools/sccache"});
+        diag::Diagnostics d;
+        auto pm = model::buildModel(p.m, *tc, "debug", d);
+        REQUIRE(pm);
+        CHECK(pm->compilerLauncher.ends_with("/cache-ok/tools/sccache"));
+    }
+    {
+        auto p = makeProject("cache-none", std::string(kBase) + "[cache]\nbackend = \"none\"\n", {"a.cpp"});
+        diag::Diagnostics d;
+        auto pm = model::buildModel(p.m, *tc, "debug", d);
+        REQUIRE(pm);
+        CHECK(pm->compilerLauncher.empty());
+    }
+    {
+        auto p = makeProject("cache-missing", std::string(kBase) + "[cache]\nbackend = \"ccache\"\nprogram = \"nope/ccache\"\n",
+                             {"a.cpp"});
+        diag::Diagnostics d;
+        auto pm = model::buildModel(p.m, *tc, "debug", d);
+        REQUIRE_FALSE(pm);
+        CHECK(pm.error().code == "E0801");
+        REQUIRE(pm.error().loc);
+        CHECK(pm.error().loc->line == 9);
+    }
+}

@@ -1,0 +1,11 @@
+error[E0101]: unknown key 'backend_dir' in [cache]
+ --> 27-cache-errors.toml:8:1
+  |
+8 | backend_dir = "x"
+  | ^^^^^^^^^^^
+error[E0108]: [cache] sets 'program' but not 'backend'
+ --> 27-cache-errors.toml:7:11
+  |
+7 | program = "tools/sccache"
+  |           ^^^^^^^^^^^^^^^
+  = help: backend = "sccache"

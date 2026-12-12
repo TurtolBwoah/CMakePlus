@@ -6,6 +6,7 @@
   ws     workspaces: members, cross-member deps, running inside a member
   gen    [[generate]] steps: [tools] and host_tool generators, generated
          headers and sources, write-if-changed (restat)
+  cache  [cache] runs compiles (and only compiles) through the launcher
 """
 import argparse
 import os
@@ -335,6 +336,53 @@ def test_generate(cmakeplus, work):
     print("ok: [[generate]]")
 
 
+def test_cache(cmakeplus, work):
+    if WINDOWS:
+        print("skip: [cache] (the fake launcher is a shell script)")
+        return
+    root = os.path.join(work, "cache")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "cache"
+            [cache]
+            backend = "sccache"
+            program = "tools/fake-sccache"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "tools/fake-sccache": """
+            #!/bin/sh
+            echo "$1" >> "$(dirname "$0")/launches.txt"
+            exec "$@"
+        """,
+        "src/core.cpp": "int core() { return 42; }\n",
+        "app/main.cpp": """
+            #include <cstdio>
+            int core();
+            int main() { std::printf("%d\\n", core()); }
+        """,
+    })
+    launcher = os.path.join(root, "tools", "fake-sccache")
+    os.chmod(launcher, 0o755)
+    log = os.path.join(root, "tools", "launches.txt")
+    run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "42", "cache: program output")
+    with open(log, encoding="utf-8") as f:
+        launches = f.read().split()
+    check(len(launches) == 2, f"cache: expected 2 launched compiles, got {launches}")
+    os.remove(launcher)
+    out = run(cmakeplus, root, "build", expect=2)
+    check("E0801" in out, f"cache: missing launcher should be E0801:\n{out}")
+    print("ok: [cache]")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -346,6 +394,7 @@ def main():
     test_tests(a.cmakeplus, a.work)
     test_workspace(a.cmakeplus, a.work)
     test_generate(a.cmakeplus, a.work)
+    test_cache(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

@@ -94,6 +94,7 @@ struct ProjectModel {
     std::vector<Target> targets;  // dependencies before dependents (stable)
     std::vector<std::string> globDirs;  // absolute directories listed while globbing
     fp::Hash256 packagesKey;            // PackageSet::key of the packages used (zero if none)
+    std::string compilerLauncher;       // [cache] backend program (absolute), or empty
 };
 
 // Config names in default order: the first declared config is the default,

@@ -60,6 +60,8 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
     }
+    if (a.kind == ActionKind::Compile && !g.meta().compilerLauncher.empty())
+        argv.push_back(g.meta().compilerLauncher);  // [cache] backend, e.g. sccache
     const std::size_t toolIndex = argv.size();
     argv.insert(argv.end(), a.argv.begin(), a.argv.end());
     // Paths under the root are written relative to it: shorter command lines,

@@ -29,7 +29,8 @@ building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 1
 ## Status
 
 **Milestone M1 done, M2 in progress (v0.0.x).** This is early software: it builds real
-multi-target MSVC projects and consumes vcpkg packages, but caching is not in yet. See the [roadmap](docs/assessment/12-roadmap.md) and the
+multi-target MSVC projects and consumes vcpkg packages. Compile caching works through
+sccache or ccache (`[cache] backend = "sccache"`); CMake+'s own cache is not in yet. See the [roadmap](docs/assessment/12-roadmap.md) and the
 [M1 checklist](docs/assessment/16-first-milestone-checklist.md).
 
 What works today:
@@ -62,7 +63,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: caching, PCH and unity builds, clang-cl. Using one of these keys gives
+Not yet: CMake+'s own build cache, PCH and unity builds, clang-cl. Using one of these keys gives
 error E0004 ("not implemented yet") rather than being ignored.
 
 ## Commands

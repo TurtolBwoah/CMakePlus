@@ -14,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 4;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy
+constexpr std::uint32_t kVersion = 5;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher
 
 class Writer {
 public:
@@ -119,6 +119,7 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
     w.u8(static_cast<std::uint8_t>(meta_.rspEncoding));
     w.str(meta_.showIncludesPrefix);
     w.hash(meta_.toolchainFingerprint);
+    w.str(meta_.compilerLauncher);
     w.u32(static_cast<std::uint32_t>(meta_.env.size()));
     for (const auto& [k, v] : meta_.env) {
         w.str(k);
@@ -194,6 +195,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     m.rspEncoding = static_cast<toolchain::RspEncoding>(r.u8());
     m.showIncludesPrefix = r.str();
     m.toolchainFingerprint = r.hash();
+    m.compilerLauncher = r.str();
     const auto nenv = r.u32();
     for (std::uint32_t i = 0; i < nenv && r.ok(); ++i) {
         auto k = r.str();

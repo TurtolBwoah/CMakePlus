@@ -41,6 +41,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     meta.showIncludesPrefix = tc.showIncludesPrefix();
     meta.toolchainFingerprint = tc.fingerprint().hash;
     meta.env = tc.environment();
+    meta.compilerLauncher = pm.compilerLauncher;
 
     const std::string bd = meta.buildDir;
     const auto& nm = tc.naming();

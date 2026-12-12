@@ -37,6 +37,7 @@ enum class Subsystem : std::uint8_t { Console, Windows };
 enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Determinism : std::uint8_t { Off, Strict };
+enum class CacheBackend : std::uint8_t { None, Sccache, Ccache };
 
 [[nodiscard]] std::string_view toString(TargetType) noexcept;
 [[nodiscard]] std::string_view toString(Optimize) noexcept;
@@ -47,6 +48,7 @@ enum class Determinism : std::uint8_t { Off, Strict };
 [[nodiscard]] std::string_view toString(CxxStd) noexcept;
 [[nodiscard]] std::string_view toString(CStd) noexcept;
 [[nodiscard]] std::string_view toString(Determinism) noexcept;
+[[nodiscard]] std::string_view toString(CacheBackend) noexcept;
 
 // Splits a package reference ("pkg:catch2::Catch2WithMain") into the port
 // ("catch2") and a target selector ("Catch2WithMain", empty when only the port
@@ -237,6 +239,14 @@ struct VcpkgSettings {
     std::optional<Located<bool>> releaseInDebug;
 };
 
+// [cache] (Doc 7 §7.11, Doc 12 M3): until cmakeplus has its own action cache,
+// compiles can run through a compiler cache used as a launcher.
+struct CacheSettings {
+    SourceLoc loc;
+    std::optional<Located<CacheBackend>> backend;
+    std::optional<Located<std::string>> program;  // explicit launcher path (relative to the root)
+};
+
 struct ToolchainPrefs {
     StringList prefer;  // "msvc", "clang-cl", "clang", "gcc"
 };
@@ -254,6 +264,7 @@ struct Manifest {
     std::vector<ToolDecl> tools;
     std::vector<Dependency> dependencies;  // in declaration order
     std::optional<VcpkgSettings> vcpkg;
+    std::optional<CacheSettings> cache;
     // Filled by loadWorkspace:
     std::vector<Member> members;
     std::vector<std::string> listedDirs;  // absolute directories listed while expanding member globs

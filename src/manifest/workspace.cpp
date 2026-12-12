@@ -221,6 +221,10 @@ std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& d
                               std::format("[dependencies] in a workspace member; the workspace has one package set, "
                                           "declared in {}", rootDisplay),
                               mm->dependencies.front().name.loc));
+        if (mm->cache)
+            diags.add(errorAt("E0502", std::format("[cache] in a workspace member; configure caching once, in {}",
+                                                   rootDisplay),
+                              mm->cache->loc));
         if (mm->vcpkg)
             diags.add(errorAt("E0502", std::format("[vcpkg] in a workspace member; configure vcpkg once, in {}",
                                                    rootDisplay),

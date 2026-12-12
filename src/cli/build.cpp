@@ -127,7 +127,8 @@ std::vector<DirStamp> readGlobDirs(const fs::path& file) {
 // toolchain fingerprint, and the mtimes of every directory a glob listed
 // (adding or removing a file changes its directory's mtime).
 fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolchain::Toolchain& tc,
-                      const std::vector<std::string>& globDirs, const fp::Hash256& packagesKey) {
+                      const std::vector<std::string>& globDirs, const fp::Hash256& packagesKey,
+                      const std::string& compilerLauncher) {
     fp::Hasher h;
     h.field("cmakeplus", versionString());
     // The binary itself, so a rebuilt cmakeplus (same version string) re-plans.
@@ -143,6 +144,12 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
     h.field("config", config);
     h.field("toolchain", tc.fingerprint().hash);
     h.field("packages", packagesKey);
+    if (!compilerLauncher.empty()) {
+        // A removed or upgraded [cache] launcher re-plans (and reports E0801 if gone).
+        const auto st = platform::statFile(platform::fromUtf8(compilerLauncher));
+        h.field("launcher", compilerLauncher);
+        h.field("mtime", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
+    }
     for (const auto& d : globDirs) {
         const auto st = platform::statFile(platform::fromUtf8(d));
         h.field("dir", d);
@@ -188,7 +195,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         if (auto g = graph::Graph::deserialize(*bytes, storedKey)) {
             std::vector<std::string> dirs;
             for (const auto& d : readGlobDirs(globFile)) dirs.push_back(d.path);
-            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key);
+            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher);
             if (key == storedKey && exec::responseFilesPresent(*g) &&
                 platform::statFile(platform::fromUtf8(g->meta().buildDir) / "build.ninja").exists) {
                 diag::debug("graph.bin is current; skipping resolve and plan ({} us)",
@@ -251,7 +258,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     std::string dirs;
     for (const auto& d : keyDirs) dirs += d + "\n";
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
-    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key);
+    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
     // Keep .cmakeplus and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");

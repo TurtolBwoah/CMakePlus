@@ -11,15 +11,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
-graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr) {
-    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / (msvc ? "sk-msvc" : "sk-gcc");
+graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false) {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : ""));
     fs::remove_all(root);
-    for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "a/main.cpp", "a/with space.cpp"}) {
+    for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "a/main.cpp", "a/with space.cpp", "tools/sccache"}) {
         fs::create_directories((root / f).parent_path());
         std::ofstream(root / f) << "int x;\n";
     }
     diag::Diagnostics d;
-    auto m = manifest::parse(R"(format = 1
+    std::string toml = R"(format = 1
 [project]
 name = "skeleton"
 [target.mathlib]
@@ -33,7 +33,9 @@ public_deps = ["mathlib"]
 type = "executable"
 sources = ["a/*.cpp"]
 deps = ["render"]
-)", "cmakeplus.toml", d);
+)";
+    if (cache) toml += "[cache]\nbackend = \"sccache\"\nprogram = \"tools/sccache\"\n";
+    auto m = manifest::parse(toml, "cmakeplus.toml", d);
     REQUIRE(m);
     m->dir = root;
     std::unique_ptr<toolchain::Toolchain> tc;
@@ -105,6 +107,30 @@ TEST_CASE("compile_commands.json lists every compile with arguments") {
     for (std::size_t p = 0; (p = j.find("\"file\"", p)) != std::string::npos; ++p) ++entries;
     CHECK(entries == 4);
     CHECK(exporter::jsonEscape("a\"b\\c\n\x01") == "a\\\"b\\\\c\\n\\u0001");
+}
+
+TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
+    for (bool msvc : {false, true}) {
+        const auto g = skeleton(msvc, nullptr, true);
+        const std::string launcher = g.meta().compilerLauncher;
+        REQUIRE(launcher.ends_with("/tools/sccache"));
+        const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
+        std::size_t compiles = 0, prefixed = 0;
+        for (std::size_t p = 0; (p = n.find("\n  cmd = ", p)) != std::string::npos; ++p) {
+            const std::size_t eol = n.find('\n', p + 1);
+            const std::string line = n.substr(p + 9, eol - p - 9);
+            const bool compile = contains(line, msvc ? " /c " : " -c ");
+            compiles += compile;
+            if (line.find("sccache") != std::string::npos) {
+                ++prefixed;
+                CHECK(compile);
+            }
+        }
+        CHECK(compiles == 4);
+        CHECK(prefixed == 4);
+        // compile_commands.json shows the real compiler, not the launcher.
+        CHECK_FALSE(contains(exporter::compileCommandsJson(g), "sccache"));
+    }
 }
 
 TEST_CASE("target graph DOT") {

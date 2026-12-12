@@ -1,0 +1,12 @@
+format = 1
+
+[project]
+name = "bad-cache"
+
+[cache]
+program = "tools/sccache"
+backend_dir = "x"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

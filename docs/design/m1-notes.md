@@ -32,10 +32,11 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0109 | `[target.X.test]` on a target whose type is not `test` |
 | E0110 | A value has the wrong form (vcpkg baseline, dependency version, manual path, package reference) |
 | E0204 | A target uses a package that is not in `[dependencies]` |
-| E0502 | `[workspace]`, `[configs]`, `[toolchain]`, `[tools]`, `[dependencies]` or `[vcpkg]` in a workspace member (they belong in the root) |
+| E0502 | `[workspace]`, `[configs]`, `[toolchain]`, `[tools]`, `[dependencies]`, `[vcpkg]` or `[cache]` in a workspace member (they belong in the root) |
 | E0702 | A `[dependencies]` version constraint without a `[vcpkg] baseline` |
 | E0703 | A dependency `platform` cfg that cannot be written as a vcpkg platform expression |
 | E0704 | Configs mix static and dynamic runtimes while using vcpkg dependencies (one triplet) |
+| E0801 | The `[cache]` launcher program does not exist or the backend is not on PATH |
 | E0503 | A literal workspace member directory has no `cmakeplus.toml` |
 | E0504 | A `default_members` entry is not a member |
 | E0505 | A member path is absolute or leaves the workspace root |
@@ -141,7 +142,23 @@ The format's error table (Doc 10 §10.5) is extended with:
 - CPS (§9.6 step 2): a port whose installed-file list has a `.cps` under `share/cps` or `lib/cps` is read directly: `@prefix@` from `cps_path` or `prefix`, the selected components (selector, `targets`, else `default_components`, else all), `requires`/`compile_requires`/`link_requires` across components and sibling `<package>.cps` files, `definitions` (`*` then `cpp`), list or per-language `includes`/`compile_flags`, `location`/`link_location`, and per-configuration overrides (Debug uses a `debug` entry, Release a `release` entry or the package's preferred order). If anything fails, the probe is used and the reason is printed with `-v`. Tested with synthetic files and a header-only overlay port. Not yet: `compile_features`, `link_languages`, version checks on `requires`.
 - Runtime DLLs (§9.6.1): on Windows, every executable or DLL that links package libraries gets a `DLLS` action after its link. `cmakeplus __deploy-dlls` reads the PE import and delay-load tables natively, finds each DLL (case-insensitively) in the package `bin` folder of the usage variant in use, copies it next to the image unless an identical copy is there, and repeats for the copied DLLs. Its stamp is restat, and its depfile names the source DLLs, so a reinstalled DLL is copied again. On Linux, dynamic triplets work through the rpath CMake reports in the link fragments.
 - Compatibility (§9.8): while planning an MSVC or clang-cl config, each package `.lib` is read (COFF archive members, normal and /bigobj objects) for `/FAILIFMISMATCH` RuntimeLibrary and `_ITERATOR_DEBUG_LEVEL` and the machine type; a mismatch with the config stops before linking. Results are cached in `.cmakeplus/libinfo.txt` by path, size and mtime. Not yet: the `@comp.id` toolset-version check.
-- Not yet (Windows work): `deps why`/`deps update`, `cmakeplus deps bootstrap`, CPS reading, retrying the probe without a failing package, the hermetic PATH for tests using the triplet's `bin`.
+- Not yet (Windows work): `deps why`/`deps update`, `cmakeplus deps bootstrap`, retrying the probe without a failing package, the hermetic PATH for tests using the triplet's `bin`.
+
+## M3 progress
+
+### `[cache]`: sccache or ccache as a compiler launcher (Doc 12 M3, Doc 7 §7.11)
+
+```toml
+[cache]
+backend = "sccache"            # or "ccache", or "none"
+program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on PATH
+```
+
+- Only compile commands in `build.ninja` get the launcher. Links, archives, generators and DLL deployment do not, and `compile_commands.json` shows the plain compiler so clangd is unaffected.
+- `/Z7` is already the only MSVC debug-info mode (decision D5), so sccache can cache MSVC objects without extra flags.
+- The resolved launcher path is part of the no-op key: deleting or upgrading it re-plans, and a missing one is E0801.
+- `[cache]` belongs in the workspace root (E0502 in a member).
+- Not yet: a launcher installed earlier on PATH after the last plan is not noticed until something else re-plans; sccache shared-backend auto-config (Doc 18 §18.7); CMake+'s own cache.
 
 ### Validation errors of Doc 10 §10.5: where each is tested (M2 acceptance 5)
 

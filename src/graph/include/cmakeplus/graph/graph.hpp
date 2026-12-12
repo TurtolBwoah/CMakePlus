@@ -94,6 +94,7 @@ struct GraphMeta {
     std::string showIncludesPrefix;
     fp::Hash256 toolchainFingerprint;
     std::vector<std::pair<std::string, std::string>> env;  // compile/link environment (empty: inherit)
+    std::string compilerLauncher;  // prefixed to compile commands in build.ninja (sccache); not part of identities
 };
 
 class Graph {

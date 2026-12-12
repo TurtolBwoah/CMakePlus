@@ -1,0 +1,5 @@
+error[E0103]: [cache].backend = "buildcache"; expected one of: none, sccache, ccache
+ --> 28-cache-backend.toml:7:11
+  |
+7 | backend = "buildcache"
+  |           ^^^^^^^^^^^^
