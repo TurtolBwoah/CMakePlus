@@ -425,7 +425,12 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         return kInternal;
     }
     if (*rc != 0) return kBuildFailed;
-    if (auto rec = exec::recordInputSignatures(*p.graph); !rec) s.report(rec.error());
+    // Nothing ran (the log did not grow): the recorded signatures still hold.
+    const auto logAfter = platform::statFile(ninjaLog);
+    const bool ranSteps = !logBefore.exists || !logAfter.exists || logAfter.size != logBefore.size;
+    if (ranSteps) {
+        if (auto rec = exec::recordInputSignatures(*p.graph); !rec) s.report(rec.error());
+    }
     return kOk;
 }
 

@@ -255,3 +255,9 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - lld-link has no incremental linking: Debug links use `/INCREMENTAL:NO /OPT:NOREF /OPT:NOICF` and declare no `.ilk`.
 - vcpkg ports still build with `cl.exe` and the same toolset (same ABI), so the package set is shared with MSVC configs; `.lib` compatibility checks run as for MSVC.
 - Not yet: a clang-cl run on real Windows (CI job added, blocked by billing); the lld-link-by-default-for-MSVC probe (Doc 18 L3).
+
+### Benchmark harness (Doc 13)
+
+- `bench/harness/bench.py` + `scenarios.toml` + `gen_synthetic.py`; results in `bench/results/<version>/`, summary in `bench/README.md`. ctest `bench.smoke` runs it on a tiny project.
+- Deviations: wall clock only (no ETW/Job Object CPU, memory or I/O yet); the CMake build step is `ninja -C` (not `cmake --build`); the synthetic project stands in for the Doc 13 §13.6 projects until they are ported.
+- Found and fixed with it: the no-op path read `.ninja_deps` twice and rewrote `inputs.sig` (with fsync) on every build. Now the pre-pass stats the recorded files first and loads the deps log only when one changed, and signatures are recorded only when `.ninja_log` grew.

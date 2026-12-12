@@ -61,6 +61,11 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-unity)
+  # The benchmark harness (bench/harness, Doc 13) on a tiny project, so it keeps working.
+  add_test(NAME bench.smoke
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/bench/harness/bench.py
+            --cmakeplus $<TARGET_FILE:cmakeplus> --work ${CMAKE_CURRENT_BINARY_DIR}/bench-smoke
+            --size 2,3,2 --reps 1 --only 1,2,3a --no-cmake)
   # M4: the second toolchain on this OS runs the same acceptance checks and
   # oracle (Linux: Clang next to GCC; Windows: clang-cl next to MSVC).
   if(WIN32)

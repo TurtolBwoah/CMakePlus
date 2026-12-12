@@ -41,7 +41,7 @@ std::string key(std::string_view p) { return kCaseInsensitive ? fp::asciiLower(p
 // Every input file of the graph with the actions that read it: declared
 // source inputs plus the discovered dependencies of each action's outputs.
 std::unordered_map<std::string, std::pair<std::string, std::vector<graph::ActionId>>> collectInputs(
-    const graph::Graph& g) {
+    const graph::Graph& g, const std::map<std::string, std::vector<std::string>>& deps) {
     std::unordered_map<std::string, std::pair<std::string, std::vector<graph::ActionId>>> inputs;
     auto add = [&](const std::string& path, graph::ActionId a) {
         auto& e = inputs[key(path)];
@@ -60,7 +60,6 @@ std::unordered_map<std::string, std::pair<std::string, std::vector<graph::Action
             }
         for (auto out : a.outputs) producerByPath[key(g.artifact(out).path)] = id;
     }
-    const auto deps = readNinjaDeps(g.meta().buildDir + "/.ninja_deps");
     for (const auto& [out, list] : deps) {
         auto it = producerByPath.find(key(absolute(g, out)));
         if (it == producerByPath.end()) continue;  // an edge that no longer exists
@@ -193,7 +192,24 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     const fs::path sigFile = platform::fromUtf8(g.meta().buildDir) / kSigFile;
     auto text = platform::readFile(sigFile);
     if (!text || !std::string_view(*text).starts_with(kSigHeader)) return st;  // first build: Ninja decides
-    const auto inputs = collectInputs(g);
+    // Fast path (the no-op build): stat every recorded file and directory, and
+    // only when one changed load Ninja's deps log to find the actions to redo.
+    {
+        bool any = false;
+        std::string_view rest = std::string_view(*text).substr(kSigHeader.size());
+        while (!any && !rest.empty()) {
+            const auto nl = rest.find('\n');
+            const std::string_view line = rest.substr(0, nl);
+            rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+            if (!(line.starts_with("F\t") || line.starts_with("D\t"))) continue;
+            const auto t1 = line.find('\t', 2);
+            if (t1 == std::string_view::npos) continue;
+            const std::string path(line.substr(2, t1 - 2));
+            any = sigText(platform::fileSignature(platform::fromUtf8(path))) != line.substr(t1 + 1);
+        }
+        if (!any) return st;
+    }
+    const auto inputs = collectInputs(g, readNinjaDeps(g.meta().buildDir + "/.ninja_deps"));
     std::unordered_map<std::string, graph::ActionId> compileByOutput;
     {
         const auto actions = g.actions();
@@ -267,7 +283,8 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
 }
 
 Result<void> recordInputSignatures(const graph::Graph& g) {
-    const auto inputs = collectInputs(g);
+    const auto deps = readNinjaDeps(g.meta().buildDir + "/.ninja_deps");
+    const auto inputs = collectInputs(g, deps);
     std::vector<const std::string*> paths;
     for (const auto& [k, v] : inputs) paths.push_back(&v.first);
     std::ranges::sort(paths, [](const auto* a, const auto* b) { return *a < *b; });
@@ -275,7 +292,7 @@ Result<void> recordInputSignatures(const graph::Graph& g) {
     for (const auto* p : paths) out += std::format("F\t{}\t{}\n", *p, sigText(platform::fileSignature(platform::fromUtf8(*p))));
     // Watched directories first, so the reader knows which changed before it
     // sees their candidates.
-    const auto shadows = shadowCandidates(g, readNinjaDeps(g.meta().buildDir + "/.ninja_deps"));
+    const auto shadows = shadowCandidates(g, deps);
     std::set<std::string> dirs;
     for (const auto& sh : shadows) dirs.insert(sh.watched);
     for (const auto& d : dirs) out += std::format("D\t{}\t{}\n", d, sigText(platform::fileSignature(platform::fromUtf8(d))));
