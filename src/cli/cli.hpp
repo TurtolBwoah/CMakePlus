@@ -100,5 +100,7 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs);
 int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std::string>& args, bool apply);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 int cmdIde(Session& s, const std::vector<std::string>& args);
+int cmdImport(Session& s, const std::vector<std::string>& args, const std::optional<std::string>& output,
+              bool force);
 
 }  // namespace cmakeplus::cli

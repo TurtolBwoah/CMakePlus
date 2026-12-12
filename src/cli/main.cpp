@@ -43,6 +43,11 @@ commands:
       --all                  remove out/ and .cmakeplus/ entirely
   ide vs               write Visual Studio Open Folder files (.vs/tasks.vs.json,
                        .vs/launch.vs.json, CppProperties.json)
+  import cmake <dir>   draft a cmakeplus.toml from a configured CMake build
+                       folder (CMake File API); TODOs mark what needs review
+      -o, --output <file>    where to write it (- for stdout; default:
+                             cmakeplus.toml in the CMake source folder)
+      --force                overwrite an existing file
   graph                print the planned actions
       --dot                  print the target graph in Graphviz DOT format
       -c, --config <name>
@@ -196,6 +201,8 @@ int run(std::vector<std::string> argv) {
     bool reportPch = false;
     bool checkUnity = false;
     bool pchApply = false;
+    std::optional<std::string> importOutput;
+    bool importForce = false;
     while (a.more()) {
         const std::string x = a.next();
         auto value = [&](std::string_view what) -> std::optional<std::string> {
@@ -224,6 +231,12 @@ int run(std::vector<std::string> argv) {
             bo.explain = true;
         } else if (command == "pch" && x == "--apply") {
             pchApply = true;
+        } else if (command == "import" && (x == "-o" || x == "--output")) {
+            auto v = value("output");
+            if (!v) return usageError(x + " needs a file name (or - for stdout)");
+            importOutput = *v;
+        } else if (command == "import" && x == "--force") {
+            importForce = true;
         } else if (command == "check" && x == "--unity") {
             checkUnity = true;
         } else if (command == "report" && x == "--pch") {
@@ -264,8 +277,10 @@ int run(std::vector<std::string> argv) {
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
-        command != "ide")
+        command != "ide" && command != "import")
         return usageError(std::format("unknown command '{}'", command));
+    // Migration works without a cmakeplus.toml (it writes one).
+    if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
         if (!findRoot(s)) return kUsage;

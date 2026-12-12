@@ -8,7 +8,9 @@ Rules:
      (a relative include that leaves its own module directory).
   3. OS headers (windows.h, unistd.h, ...) only inside platform/win32 and
      platform/posix.
-  4. No "TODO" without an issue link in src/ (Doc 16, A8).
+  4. No "TODO" comment without an issue link in src/ (Doc 16, A8). TODO in
+     string literals is output text (`import cmake` writes TODO comments
+     into the manifests it drafts), not a code comment.
 
 Exit code 0 if clean, 1 with a list of violations otherwise.
 """
@@ -20,7 +22,7 @@ import tomllib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
-TODO = re.compile(r"\bTODO\b(?!.*(https?://|#\d+))")
+TODO = re.compile(r"(//|/\*|^\s*\*).*\bTODO\b(?!.*(https?://|#\d+))")
 
 
 def module_of(path: pathlib.Path) -> str:

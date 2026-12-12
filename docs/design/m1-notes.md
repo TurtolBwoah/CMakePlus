@@ -64,6 +64,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E3114 | A package reference was not resolved (internal) |
 | E3190 | Invalid JSON (vcpkg files, File API replies) |
 | E3120 | A `.cps` file is malformed or a component cannot be resolved (the probe is used instead) |
+| E3130, E3131 | `import cmake`: the folder is not a configured CMake build tree; the output file exists (pass --force) |
 | E3200, W3200 | A dependency library is not a readable COFF archive |
 | E3201, E3202, E3204 | A dependency library was built for another runtime, `_ITERATOR_DEBUG_LEVEL` or machine than the config |
 | W3203 | A dependency library contains LTCG (/GL) objects (Doc 9 says E3203; it is a warning because link.exe restarts with /LTCG on its own) |
@@ -267,3 +268,24 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - `cmakeplus ide vs` writes `.vs/tasks.vs.json` (Build and Clean bound to the first config, plus build/clean/test tasks per config), `.vs/launch.vs.json` (one F5 entry per program and test per config) and `CppProperties.json` (IntelliSense include folders and defines per config: the union over the config's compiles).
 - On request only: `CppProperties.json` lands in the project root, and generating it on every build would surprise people.
 - Not yet: spike S10 itself (VS 2022 on Windows: do F5, breakpoints and IntelliSense work?). Not tried on Windows.
+
+## M5 progress
+
+### `cmakeplus import cmake <build-dir>` (Doc 10 §10.12)
+
+- One File API reader (`pkg/fileapi.hpp`) serves both the vcpkg probe and the import, as Doc 10 asks. It keeps backtraces, so each include, define and option says which CMake command added it.
+- If the tree has no reply for our queries (codemodel-v2, cache-v2, cmakeFiles-v1), the import writes the queries and re-runs the `cmake` that configured the tree (`CMAKE_COMMAND` from `CMakeCache.txt`) once.
+- Public or private is not in the File API, so it is inferred:
+  - A value whose backtrace is `target_link_libraries` was inherited from another target; every other value is the target's own.
+  - An own value of a library is public when some target that depends on it inherited the same value.
+  - A dependency edge is public when a target inherited a public value of a library that it reaches only through that edge.
+  - Inherited values that no project library explains came from INTERFACE or IMPORTED targets, which CMake 3.28's codemodel does not list. They stay on the target with a TODO, except that defines and options are dropped (with a TODO) when the target links vcpkg packages, whose usage brings them back.
+- Dependencies are the minimal set: the File API lists transitive link dependencies, so a dependency reachable through another one is left out. Dependencies on programs (`add_dependencies`) become TODOs, since CMake+ links only libraries.
+- Sources are explicit lists, collapsed to `dir/**/*.ext` or `dir/*.ext` only when `expandGlob` gives exactly the compiled files of that folder (headers and other non-compiled sources are dropped; CMake+ finds headers through depfiles).
+- Per-configuration values (`$<CONFIG:...>`) become `[[target.x.when]] cfg = 'config = "..."'` blocks; this needs a multi-config tree. A single-config tree gets a TODO. Configurations other than Debug and Release become `[configs.<name>] inherits = "release"`; then every CMake configuration is declared, in CMake's order, so CMake's first configuration stays the default.
+- vcpkg: a library on a link line that a port installed (from `vcpkg_installed/vcpkg/info/*.list`) becomes `packages = ["port"]`, and the port goes to `[dependencies]`. With a project `vcpkg.json`, the draft keeps it in charge (`[vcpkg] manifest = "user"`). Packages found outside vcpkg (`Find*.cmake` / `*Config.cmake` in cmakeFiles-v1) are mapped through a small port-hints table, with a TODO.
+- Tests come from the generated `CTestTestfile.cmake` files (they name the program even before it is built, unlike `ctest --show-only`). One test per program becomes `type = "test"` with `test.args`, `test.labels` and `test.timeout`; tests that run scripts are a TODO.
+- `<target>_EXPORTS` is added to shared libraries, as CMake defines it.
+- TODOs (in the TOML as comments): custom targets, `configure_file` inputs, generated sources and build-tree include folders, per-source flags, OBJECT/MODULE/INTERFACE libraries, PCH, renamed targets, values that hard-code this machine's folders, platform conditions.
+- `tools/check_layering.py` now flags TODO only in code comments; `import` has TODO in string literals as output text.
+- Checked on CMake+'s own CMakeLists.txt (33 targets): the draft builds everything except ninja's browse.cc (its generated header is a TODO), and `cmakeplus test` passes 15 of 15. `tests/integration/import_test.py` covers a multi-config project and a vcpkg-toolchain project with an overlay port; the unit tests cover the inference on File API models built in memory.

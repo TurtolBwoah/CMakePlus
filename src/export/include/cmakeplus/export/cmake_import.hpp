@@ -1,0 +1,41 @@
+// `cmakeplus import cmake <build-dir>` (Doc 10 §10.12): a draft
+// cmakeplus.toml from the CMake File API reply of a configured build tree.
+#pragma once
+
+#include <cmakeplus/pkg/fileapi.hpp>
+
+#include <string>
+#include <vector>
+
+namespace cmakeplus::exporter {
+
+// One CTest test (add_test) whose program is a target of the project.
+struct ImportedTest {
+    std::string target, name;  // CMake target name, test name
+    std::vector<std::string> args, labels;
+    double timeout = 0;                        // seconds; 0 = none
+    std::vector<std::string> otherProperties;  // set_tests_properties CMake+ can't express ("ENVIRONMENT")
+};
+
+struct CmakeImportOptions {
+    std::vector<ImportedTest> tests;          // from the CTestTestfile.cmake files
+    std::vector<std::string> foreignTests;    // "name (program)": tests that run something else
+};
+
+struct CmakeImport {
+    std::string toml;                // the draft manifest
+    std::vector<std::string> todos;  // what needs a human (also written into the TOML as comments)
+    std::size_t targets = 0;         // targets written
+};
+
+[[nodiscard]] CmakeImport importCmake(const pkg::fileapi::Codemodel& cm, const CmakeImportOptions& opts);
+
+// A CMake target name as a CMake+ target name (letters, digits, '_', '-').
+[[nodiscard]] std::string cmakeplusTargetName(std::string_view cmakeName);
+
+// Collapses a sorted list of '/'-separated source paths (relative to `root`)
+// into globs where a glob matches exactly those files (Doc 10 §10.12).
+[[nodiscard]] std::vector<std::string> collapseToGlobs(const std::filesystem::path& root,
+                                                       std::vector<std::string> files);
+
+}  // namespace cmakeplus::exporter

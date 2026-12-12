@@ -3,6 +3,7 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/pkg/cps.hpp>
+#include <cmakeplus/pkg/fileapi.hpp>
 #include <cmakeplus/pkg/json.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
@@ -487,56 +488,24 @@ struct TargetFlags {
 };
 
 diag::Result<std::map<std::string, std::map<std::string, TargetFlags>>> readCodemodel(const fs::path& build) {
-    const fs::path reply = build / ".cmake" / "api" / "v1" / "reply";
-    std::error_code ec;
-    fs::path index;
-    for (fs::directory_iterator it(reply, ec), end; !ec && it != end; it.increment(ec)) {
-        const auto name = platform::toUtf8(it->path().filename());
-        if (name.starts_with("index-") && name.ends_with(".json") && (index.empty() || it->path() > index))
-            index = it->path();
-    }
-    if (index.empty()) return diag::fail("E3112", "the CMake probe produced no File API reply");
-    auto readJson = [&](const fs::path& p) -> diag::Result<json::Value> {
-        auto text = platform::readFile(p);
-        if (!text) return std::unexpected(text.error());
-        return json::parse(*text);
-    };
-    auto idx = readJson(index);
-    if (!idx) return std::unexpected(idx.error());
-    const json::Value* cm = idx->get("reply") ? idx->get("reply")->get("codemodel-v2") : nullptr;
-    if (!cm || cm->str("jsonFile").empty()) return diag::fail("E3112", "the File API reply has no codemodel-v2");
-    auto model = readJson(reply / platform::fromUtf8(cm->str("jsonFile")));
-    if (!model) return std::unexpected(model.error());
-
+    auto model = fileapi::read(build);
+    if (!model) return diag::fail("E3112", "the CMake probe produced no File API reply: " + model.error().message);
     std::map<std::string, std::map<std::string, TargetFlags>> out;  // config -> target -> flags
-    for (const auto& cfg : model->get("configurations") ? model->get("configurations")->items()
-                                                        : std::vector<json::Value>{}) {
-        const std::string cfgName(cfg.str("name"));
-        for (const auto& t : cfg.get("targets") ? cfg.get("targets")->items() : std::vector<json::Value>{}) {
-            auto tj = readJson(reply / platform::fromUtf8(t.str("jsonFile")));
-            if (!tj) return std::unexpected(tj.error());
+    for (const auto& cfg : model->configurations)
+        for (const auto& t : cfg.targets) {
             TargetFlags f;
-            if (const auto* groups = tj->get("compileGroups"))
-                for (const auto& g : groups->items()) {
-                    for (const auto& inc : g.get("includes") ? g.get("includes")->items() : std::vector<json::Value>{})
-                        f.includes.emplace_back(inc.str("path"));
-                    for (const auto& d : g.get("defines") ? g.get("defines")->items() : std::vector<json::Value>{})
-                        f.defines.emplace_back(d.str("define"));
-                    for (const auto& fr : g.get("compileCommandFragments") ? g.get("compileCommandFragments")->items()
-                                                                           : std::vector<json::Value>{})
-                        for (auto& tok : splitFragment(fr.str("fragment"))) f.compileTokens.push_back(std::move(tok));
-                    break;  // one source file, one group
-                }
-            if (const auto* link = tj->get("link"))
-                for (const auto& fr : link->get("commandFragments") ? link->get("commandFragments")->items()
-                                                                    : std::vector<json::Value>{}) {
-                    const std::string_view role = fr.str("role");
-                    for (auto& tok : splitFragment(fr.str("fragment")))
-                        (role == "libraries" ? f.libraries : f.linkFlags).push_back(std::move(tok));
-                }
-            out[cfgName][std::string(t.str("name"))] = std::move(f);
+            if (!t.compileGroups.empty()) {  // one source file, one group
+                const auto& g = t.compileGroups.front();
+                for (const auto& inc : g.includes) f.includes.push_back(inc.value);
+                for (const auto& d : g.defines) f.defines.push_back(d.value);
+                for (const auto& fr : g.fragments)
+                    for (auto& tok : splitFragment(fr.value)) f.compileTokens.push_back(std::move(tok));
+            }
+            for (const auto& fr : t.link)
+                for (auto& tok : splitFragment(fr.fragment))
+                    (fr.role == "libraries" ? f.libraries : f.linkFlags).push_back(std::move(tok));
+            out[cfg.name][t.name] = std::move(f);
         }
-    }
     return out;
 }
 

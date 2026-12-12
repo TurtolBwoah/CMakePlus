@@ -19,7 +19,7 @@ cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
-cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp deploy_test.cpp explain_test.cpp DEPS cmakeplus::exec cmakeplus::export)
+cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp DEPS cmakeplus::exec cmakeplus::export)
 cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
 cmakeplus_test(profile SOURCES profile_test.cpp DEPS cmakeplus::profile)
 
@@ -49,6 +49,12 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-vcpkg)
   set_tests_properties(integration.vcpkg PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # `cmakeplus import cmake` on a configured CMake project; skipped (77) without cmake.
+  add_test(NAME integration.import
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/import_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-import)
+  set_tests_properties(integration.import PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
   # Rebuild oracle (Doc 6 §6.8): the deterministic sequence is the PR gate;
   # run tests/oracle/oracle.py with --seed for randomized sequences.
   add_test(NAME oracle.small

@@ -1,0 +1,156 @@
+// `cmakeplus import cmake` (Doc 10 §10.12) on File API models built in memory.
+#include "catch_amalgamated.hpp"
+
+#include <cmakeplus/export/cmake_import.hpp>
+
+#include <filesystem>
+#include <fstream>
+
+using namespace cmakeplus;
+namespace fs = std::filesystem;
+namespace fa = pkg::fileapi;
+
+namespace {
+
+void touch(const fs::path& p) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p) << "\n";
+}
+
+fa::Item own(std::string v, std::string command = "target_include_directories") {
+    return {std::move(v), {std::move(command), "CMakeLists.txt", 1}, false};
+}
+fa::Item inherited(std::string v) { return {std::move(v), {"target_link_libraries", "CMakeLists.txt", 9}, false}; }
+
+fa::Target target(std::string name, std::string type, std::vector<std::string> sources) {
+    fa::Target t;
+    t.id = name + "::@1";
+    t.name = std::move(name);
+    t.type = std::move(type);
+    fa::CompileGroup g;
+    g.language = "CXX";
+    g.standard = "20";
+    for (auto& s : sources) {
+        g.sources.push_back(t.sources.size());
+        t.sources.push_back({std::move(s), false, 0});
+    }
+    t.compileGroups.push_back(std::move(g));
+    return t;
+}
+
+}  // namespace
+
+TEST_CASE("import cmake: target names") {
+    CHECK(exporter::cmakeplusTargetName("core") == "core");
+    CHECK(exporter::cmakeplusTargetName("my.lib") == "my_lib");
+    CHECK(exporter::cmakeplusTargetName("3d") == "t_3d");
+}
+
+TEST_CASE("import cmake: sources collapse to globs only when exact") {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "import-globs";
+    fs::remove_all(root);
+    for (const char* f : {"a/x.cpp", "a/y.cpp", "a/sub/z.cpp", "b/p.cpp", "b/q.cpp", "b/extra.cpp", "c/one.cpp"})
+        touch(root / f);
+
+    // Everything under a/ (two folders): one recursive glob.
+    CHECK(exporter::collapseToGlobs(root, {"a/x.cpp", "a/y.cpp", "a/sub/z.cpp"}) ==
+          std::vector<std::string>{"a/**/*.cpp"});
+    // a/*.cpp alone is exact; a/sub/z.cpp is not part of the list.
+    CHECK(exporter::collapseToGlobs(root, {"a/y.cpp", "a/x.cpp"}) == std::vector<std::string>{"a/*.cpp"});
+    // b/extra.cpp exists but is not compiled: no glob for b.
+    CHECK(exporter::collapseToGlobs(root, {"b/p.cpp", "b/q.cpp"}) == std::vector<std::string>{"b/p.cpp", "b/q.cpp"});
+    // One file stays a file.
+    CHECK(exporter::collapseToGlobs(root, {"c/one.cpp"}) == std::vector<std::string>{"c/one.cpp"});
+}
+
+TEST_CASE("import cmake: usage requirements become public or private") {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "import-model";
+    fs::remove_all(root);
+    for (const char* f : {"core/a.cpp", "core/b.cpp", "mid/m.cpp", "app/main.cpp", "t/t.cpp"}) touch(root / f);
+
+    fa::Codemodel cm;
+    cm.sourceDir = root;
+    cm.buildDir = root / "build";
+    cm.projectName = "demo";
+    for (const char* cfgName : {"Debug", "Release"}) {
+        fa::Configuration c;
+        c.name = cfgName;
+        // core: public include, private define, a Debug-only define, -Wall.
+        auto core = target("core", "STATIC_LIBRARY", {"core/a.cpp", "core/b.cpp"});
+        core.compileGroups[0].includes = {own((root / "core/include").generic_string())};
+        core.compileGroups[0].defines = {own("CORE_BUILDING", "target_compile_definitions")};
+        if (std::string(cfgName) == "Debug")
+            core.compileGroups[0].defines.push_back(own("CORE_DEBUG", "target_compile_definitions"));
+        core.compileGroups[0].fragments = {{"-g", {}, false}, own("-Wall", "target_compile_options")};
+        core.artifacts = {std::string(cfgName) + "/libcore.a"};
+        // mid: shared, links core and passes it on.
+        auto mid = target("mid", "SHARED_LIBRARY", {"mid/m.cpp"});
+        mid.dependencies = {"core::@1"};
+        mid.compileGroups[0].includes = {inherited((root / "core/include").generic_string())};
+        mid.artifacts = {std::string(cfgName) + "/libmid.so"};
+        // app: links mid only, sees core's include through it, plus an
+        // include of an INTERFACE target the File API does not list.
+        auto app = target("app", "EXECUTABLE", {"app/main.cpp"});
+        app.dependencies = {"mid::@1", "core::@1"};
+        app.compileGroups[0].includes = {inherited((root / "core/include").generic_string()),
+                                         inherited((root / "iface").generic_string())};
+        app.link = {{std::string(cfgName) + "/libmid.so", "libraries", {}},
+                    {std::string(cfgName) + "/libcore.a", "libraries", {}},
+                    {"-lm", "libraries", {}}};
+        app.artifacts = {std::string(cfgName) + "/app"};
+        auto t = target("unit", "EXECUTABLE", {"t/t.cpp"});
+        t.dependencies = {"core::@1"};
+        t.artifacts = {std::string(cfgName) + "/unit"};
+        fa::Target docs;
+        docs.id = "docs::@1";
+        docs.name = "docs";
+        docs.type = "UTILITY";
+        c.targets = {app, core, docs, mid, t};
+        cm.configurations.push_back(std::move(c));
+    }
+    exporter::CmakeImportOptions opts;
+    opts.tests.push_back({"unit", "unit", {(root / "t/data").generic_string()}, {"fast"}, 30, {"ENVIRONMENT"}});
+
+    const auto r = exporter::importCmake(cm, opts);
+    const std::string& toml = r.toml;
+    INFO(toml);
+    CHECK(r.targets == 4);
+    CHECK(toml.find("name = \"demo\"") != std::string::npos);
+    CHECK(toml.find("cxx_std = \"c++20\"") != std::string::npos);
+    // core: the include is public (dependents inherited it), the rest private.
+    CHECK(toml.find("[target.core]\ntype = \"static\"\nsources = [\"core/*.cpp\"]\ndefines = [\"CORE_BUILDING\"]\n"
+                    "compile_options = [\"-Wall\"]\npublic.includes = [\"core/include\"]\n") != std::string::npos);
+    CHECK(toml.find("[[target.core.when]]\ncfg = 'config = \"debug\"'\ndefines = [\"CORE_DEBUG\"]") !=
+          std::string::npos);
+    // mid passes core on (app sees core's include through mid only).
+    CHECK(toml.find("[target.mid]\ntype = \"shared\"\nsources = [\"mid/m.cpp\"]\npublic_deps = [\"core\"]\n"
+                    "defines = [\"mid_EXPORTS\"]") != std::string::npos);
+    // app: only its direct dep; the unexplained include stays, with a TODO.
+    CHECK(toml.find("deps = [\"mid\"]\nincludes = [\"iface\"]\nlink_libraries = [\"m\"]") != std::string::npos);
+    CHECK(toml.find("INTERFACE or IMPORTED target") != std::string::npos);
+    // The test: type, args relative to the project, labels, timeout, TODO for the rest.
+    CHECK(toml.find("[target.unit]\n# TODO: test 'unit' sets ENVIRONMENT") != std::string::npos);
+    CHECK(toml.find("type = \"test\"") != std::string::npos);
+    CHECK(toml.find("test.args = [\"t/data\"]\ntest.labels = [\"fast\"]\ntest.timeout = 30") != std::string::npos);
+    // The custom target is a project-wide TODO; no [configs] for Debug/Release only.
+    CHECK(toml.find("custom target 'docs'") != std::string::npos);
+    CHECK(toml.find("[configs.") == std::string::npos);
+    CHECK(toml.find("[target.docs]") == std::string::npos);
+}
+
+TEST_CASE("import cmake: extra configurations keep CMake's first one the default") {
+    fa::Codemodel cm;
+    cm.sourceDir = fs::path(CMAKEPLUS_TEST_TMP) / "import-configs";
+    cm.buildDir = cm.sourceDir / "build";
+    for (const char* n : {"Debug", "Release", "RelWithDebInfo", "MinSizeRel"}) cm.configurations.push_back({n, {}});
+    const auto toml = exporter::importCmake(cm, {}).toml;
+    INFO(toml);
+    const auto debug = toml.find("[configs.debug]"), release = toml.find("[configs.release]"),
+               rwdi = toml.find("[configs.relwithdebinfo]\ninherits = \"release\""),
+               msr = toml.find("[configs.minsizerel]\ninherits = \"release\"\noptimize = \"size\"");
+    REQUIRE(debug != std::string::npos);
+    CHECK(debug < release);
+    CHECK(release < rwdi);
+    CHECK(rwdi < msr);
+    CHECK(msr != std::string::npos);
+}

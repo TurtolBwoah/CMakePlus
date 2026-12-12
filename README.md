@@ -63,6 +63,10 @@ What works today:
   with lld-link and llvm-lib when installed, against the same MSVC headers and vcpkg packages.
 - `cmakeplus ide vs` writes Visual Studio "Open Folder" files: Build runs cmakeplus, F5
   debugs any program or test, IntelliSense gets the include folders and defines.
+- `cmakeplus import cmake <build-dir>` drafts a `cmakeplus.toml` from a configured CMake
+  build tree (CMake File API): targets, sources (as globs where exact), public/private
+  includes and defines, dependencies, tests and vcpkg packages, with TODO comments for what
+  it can't carry over (custom commands, `configure_file`, platform conditions).
 - Early cutoff: an edit that leaves an object file unchanged (a comment, say) skips the
   archive and link steps after it.
 - Usage-requirement propagation like modern CMake (public/private/interface), with

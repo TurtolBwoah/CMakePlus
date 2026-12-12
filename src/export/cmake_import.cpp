@@ -1,0 +1,910 @@
+#include <cmakeplus/export/cmake_import.hpp>
+
+#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/pkg/probe.hpp>
+#include <cmakeplus/platform/fs.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <deque>
+#include <format>
+#include <map>
+#include <set>
+#include <sstream>
+#include <functional>
+#include <optional>
+#include <system_error>
+
+namespace cmakeplus::exporter {
+
+namespace fs = std::filesystem;
+namespace fa = pkg::fileapi;
+
+namespace {
+
+// ---------------------------------------------------------------- helpers
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+void addUnique(std::vector<std::string>& v, const std::string& x) {
+    if (!std::ranges::contains(v, x)) v.push_back(x);
+}
+
+std::string tomlString(std::string_view s) {
+    std::string out = "\"";
+    for (char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20) out += std::format("\\u{:04X}", static_cast<int>(c));
+                else out += c;
+        }
+    }
+    return out + "\"";
+}
+
+std::string tomlList(const std::vector<std::string>& v) {
+    std::string out = "[";
+    for (std::size_t i = 0; i < v.size(); ++i) out += (i ? ", " : "") + tomlString(v[i]);
+    return out + "]";
+}
+
+// Items that reach a target through target_link_libraries() came from
+// another target's usage requirements; everything else is the target's own.
+bool isInherited(const fa::Origin& o) {
+    return o.command == "target_link_libraries" || o.command == "link_libraries";
+}
+
+// The ports that installed each file of a vcpkg installed tree, from
+// <installed>/vcpkg/info/<port>_<version>_<triplet>.list.
+class VcpkgOwners {
+public:
+    explicit VcpkgOwners(fs::path installed) : installed_(std::move(installed)) {
+        if (installed_.empty()) return;
+        std::error_code ec;
+        for (fs::directory_iterator it(installed_ / "vcpkg" / "info", ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string file = platform::toUtf8(it->path().filename());
+            if (!file.ends_with(".list")) continue;
+            const std::string port = file.substr(0, file.find('_'));
+            auto text = platform::readFile(it->path());
+            if (!text) continue;
+            std::istringstream in(*text);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                while (!line.empty() && line.back() == '/') line.pop_back();
+                if (!line.empty()) owner_[lower(line)] = port;
+            }
+        }
+    }
+    [[nodiscard]] bool known() const { return !installed_.empty(); }
+    // "" when `path` is not in the installed tree; "?" when it is, but no port lists it.
+    [[nodiscard]] std::string portOf(const fs::path& path) const {
+        if (installed_.empty()) return "";
+        const fs::path rel = path.lexically_normal().lexically_relative(installed_);
+        const std::string r = rel.generic_string();
+        if (r.empty() || r.starts_with("..")) return "";
+        if (auto it = owner_.find(lower(r)); it != owner_.end()) return it->second;
+        return "?";
+    }
+    [[nodiscard]] bool contains(const fs::path& path) const { return !portOf(path).empty(); }
+
+private:
+    fs::path installed_;
+    std::map<std::string, std::string> owner_;  // lower-case "triplet/..." -> port
+};
+
+fs::path findVcpkgInstalled(const fa::Codemodel& cm) {
+    if (auto it = cm.cache.find("VCPKG_INSTALLED_DIR"); it != cm.cache.end() && !it->second.empty())
+        return platform::fromUtf8(it->second);
+    // Fall back to the first include or library path inside a vcpkg_installed folder.
+    for (const auto& c : cm.configurations)
+        for (const auto& t : c.targets)
+            for (const auto& g : t.compileGroups)
+                for (const auto& i : g.includes)
+                    if (auto pos = i.value.find("/vcpkg_installed/"); pos != std::string::npos)
+                        return platform::fromUtf8(i.value.substr(0, pos + 16));
+    return {};
+}
+
+// CMake package names commonly found with find_package(), and their vcpkg
+// ports, for packages that were not found inside a vcpkg tree (Doc 10 §10.12).
+const std::map<std::string, std::string>& portHints() {
+    static const std::map<std::string, std::string> kHints{
+        {"absl", "abseil"},           {"benchmark", "benchmark"},     {"boost", "boost"},
+        {"bzip2", "bzip2"},           {"catch2", "catch2"},           {"cli11", "cli11"},
+        {"curl", "curl"},             {"doctest", "doctest"},         {"eigen3", "eigen3"},
+        {"expat", "expat"},           {"flatbuffers", "flatbuffers"}, {"fmt", "fmt"},
+        {"freetype", "freetype"},     {"gflags", "gflags"},           {"glew", "glew"},
+        {"glfw3", "glfw3"},           {"glm", "glm"},                 {"glog", "glog"},
+        {"gtest", "gtest"},           {"harfbuzz", "harfbuzz"},       {"jpeg", "libjpeg-turbo"},
+        {"libxml2", "libxml2"},       {"lz4", "lz4"},                 {"magic_enum", "magic-enum"},
+        {"microsoft.gsl", "ms-gsl"},  {"nlohmann_json", "nlohmann-json"}, {"openal", "openal-soft"},
+        {"opencv", "opencv"},         {"openssl", "openssl"},         {"png", "libpng"},
+        {"protobuf", "protobuf"},     {"pugixml", "pugixml"},         {"qt5", "qt5-base"},
+        {"qt6", "qtbase"},            {"range-v3", "range-v3"},       {"rapidjson", "rapidjson"},
+        {"sdl2", "sdl2"},             {"sfml", "sfml"},               {"spdlog", "spdlog"},
+        {"sqlite3", "sqlite3"},       {"tbb", "tbb"},                 {"tiff", "tiff"},
+        {"tinyxml2", "tinyxml2"},     {"utf8cpp", "utfcpp"},          {"vulkan", "vulkan"},
+        {"yaml-cpp", "yaml-cpp"},     {"zlib", "zlib"},               {"zstd", "zstd"},
+        {"gsl", "ms-gsl"},            {"lua", "lua"},                 {"imgui", "imgui"},
+    };
+    return kHints;
+}
+
+// Packages the configure step looked for: Find<Name>.cmake modules and
+// <Name>Config.cmake / <name>-config.cmake files.
+struct FoundPackage {
+    std::string name;
+    std::string configFile;  // absolute, for config packages
+};
+
+std::vector<FoundPackage> foundPackages(const fa::Codemodel& cm) {
+    std::vector<FoundPackage> out;
+    auto add = [&](std::string name, std::string file) {
+        for (const auto& p : out)
+            if (lower(p.name) == lower(name)) return;
+        out.push_back({std::move(name), std::move(file)});
+    };
+    for (const auto& f : cm.cmakeFiles) {
+        if (f.isGenerated) continue;
+        const std::string file = platform::toUtf8(platform::fromUtf8(f.path).filename());
+        if (file.starts_with("Find") && file.ends_with(".cmake")) {
+            const std::string name = file.substr(4, file.size() - 10);
+            if (name == "PackageHandleStandardArgs" || name == "PackageMessage" || name.empty()) continue;
+            add(name, "");
+        } else if (!f.isCMake && file.ends_with(".cmake")) {
+            std::string stem = file.substr(0, file.size() - 6);
+            if (stem.ends_with("-config")) stem.resize(stem.size() - 7);
+            else if (stem.ends_with("Config") && stem.size() > 6) stem.resize(stem.size() - 6);
+            else continue;
+            if (stem.ends_with("Version") || stem.ends_with("-version") || stem.empty()) continue;
+            add(stem, f.path);
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- per-config analysis
+
+struct TargetData {
+    std::string cmakeName, name, type;  // name: CMake+ name; type: File API type
+    std::vector<std::string> deps;      // CMake+ names of every dependency the reply lists
+    // Lists, keyed by kind: "includes", "defines", "compile_options"
+    std::map<std::string, std::vector<std::string>> own, inherited;
+    std::vector<std::string> sources, generated, outside, buildIncludes;
+    std::vector<std::string> linkLibraries, linkOptions, ports, unknownLinks;
+    bool packageIncludes = false;
+    bool windowsSubsystem = false;
+    bool groupsDiffer = false;
+    bool pch = false;
+    std::string cxxStd, cStd, outputName;
+};
+
+// The manifest lists of one target in one configuration.
+using Lists = std::map<std::string, std::vector<std::string>>;
+
+class Importer {
+public:
+    Importer(const fa::Codemodel& cm, const CmakeImportOptions& opts)
+        : cm_(cm), opts_(opts), owners_(findVcpkgInstalled(cm)) {}
+
+    CmakeImport run();
+
+private:
+    std::string relSource(const std::string& p, bool* inBuild = nullptr, bool* outside = nullptr) const;
+    TargetData analyze(const fa::Target& t, const std::map<std::string, std::string>& artifacts,
+                       const std::map<std::string, std::string>& idToName) const;
+    std::map<std::string, Lists> resolveConfig(const fa::Configuration& c);
+    void todo(std::string target, std::string text) { todos_[std::move(target)].push_back(std::move(text)); }
+
+    const fa::Codemodel& cm_;
+    const CmakeImportOptions& opts_;
+    VcpkgOwners owners_;
+    std::map<std::string, std::vector<std::string>> todos_;  // "" = project-wide
+    std::map<std::string, TargetData> first_;                // per target, from the first configuration
+    std::set<std::string> ports_;
+};
+
+std::string Importer::relSource(const std::string& p, bool* inBuild, bool* outside) const {
+    fs::path path = platform::fromUtf8(p);
+    if (path.is_relative()) return path.generic_string();  // already relative to the source folder
+    path = path.lexically_normal();
+    const auto underDir = [&](const fs::path& dir) -> std::optional<std::string> {
+        if (dir.empty()) return std::nullopt;
+        const std::string r = path.lexically_relative(dir.lexically_normal()).generic_string();
+        if (r.empty() || r.starts_with("..")) return std::nullopt;
+        return r;
+    };
+    const auto inSource = underDir(cm_.sourceDir);
+    const auto inBuildDir = underDir(cm_.buildDir);
+    if (inBuildDir && (!inSource || inBuildDir->size() < inSource->size())) {
+        if (inBuild) *inBuild = true;
+        return path.generic_string();
+    }
+    if (inSource) return *inSource == "" ? "." : *inSource;
+    if (outside) *outside = true;
+    return path.generic_string();
+}
+
+TargetData Importer::analyze(const fa::Target& t, const std::map<std::string, std::string>& artifacts,
+                             const std::map<std::string, std::string>& idToName) const {
+    TargetData d;
+    d.cmakeName = t.name;
+    d.name = cmakeplusTargetName(t.name);
+    d.type = t.type;
+    d.pch = t.hasPrecompileHeaders;
+    for (const auto& id : t.dependencies)
+        if (auto it = idToName.find(id); it != idToName.end()) addUnique(d.deps, it->second);
+
+    for (const auto& s : t.sources) {
+        if (s.compileGroup < 0) continue;
+        bool inBuild = false, outside = false;
+        const std::string rel = relSource(s.path, &inBuild, &outside);
+        if (s.generated || inBuild) addUnique(d.generated, rel);
+        else if (outside) addUnique(d.outside, rel);
+        else addUnique(d.sources, rel);
+    }
+
+    // Compile groups: CMake+ has one set of flags per target, so take the
+    // union and note when groups of one language disagree.
+    std::map<std::string, std::string> groupKey;  // language -> flags of its first group
+    for (const auto& g : t.compileGroups) {
+        std::string key;
+        for (const auto& i : g.includes) key += "i" + i.value + '\n';
+        for (const auto& x : g.defines) key += "d" + x.value + '\n';
+        for (const auto& f : g.fragments) key += "f" + f.value + '\n';
+        if (auto [it, fresh] = groupKey.emplace(g.language, key); !fresh && it->second != key) d.groupsDiffer = true;
+
+        std::string standard = g.standard;
+        for (const auto& f : g.fragments) {
+            for (const auto& tok : pkg::splitFragment(f.value)) {
+                if (tok.starts_with("-std=") || tok.starts_with("/std:") || tok.starts_with("-std:")) {
+                    if (standard.empty()) {
+                        const auto digits = tok.find_first_of("0123456789");
+                        if (digits != std::string::npos) standard = tok.substr(digits);
+                    }
+                    continue;
+                }
+                if (f.origin.command.empty()) continue;  // CMAKE_<LANG>_FLAGS[_<CONFIG>]: toolchain defaults
+                if (tok == "-fPIC" || tok == "-fpic" || tok == "-fPIE" || tok == "-fpie") continue;
+                addUnique((isInherited(f.origin) ? d.inherited : d.own)["compile_options"], tok);
+            }
+        }
+        if (!standard.empty()) {
+            if (g.language == "CXX" && (d.cxxStd.empty() || std::stoi(standard) > std::stoi(d.cxxStd)))
+                d.cxxStd = standard;
+            if (g.language == "C" && (d.cStd.empty() || std::stoi(standard) > std::stoi(d.cStd))) d.cStd = standard;
+        }
+        for (const auto& i : g.includes) {
+            bool inBuild = false;
+            const std::string rel = relSource(i.value, &inBuild);
+            if (owners_.contains(platform::fromUtf8(i.value))) {
+                d.packageIncludes = true;
+                continue;
+            }
+            if (inBuild) {
+                addUnique(d.buildIncludes, rel);
+                continue;
+            }
+            addUnique((isInherited(i.origin) ? d.inherited : d.own)["includes"], rel);
+        }
+        for (const auto& x : g.defines) {
+            if (x.origin.command.empty()) continue;  // <target>_EXPORTS and other CMake-made defines
+            addUnique((isInherited(x.origin) ? d.inherited : d.own)["defines"], x.value);
+        }
+    }
+
+    // Link line: project libraries become deps (already listed), vcpkg files
+    // become packages, the rest stays as link_libraries / link_options.
+    std::set<std::string> stdLibs;
+    for (const char* k : {"CMAKE_CXX_STANDARD_LIBRARIES", "CMAKE_C_STANDARD_LIBRARIES"})
+        if (auto it = cm_.cache.find(k); it != cm_.cache.end())
+            for (auto& x : pkg::splitFragment(it->second)) stdLibs.insert(lower(x));
+    for (const auto& f : t.link) {
+        for (const auto& tok : pkg::splitFragment(f.fragment)) {
+            if (tok.empty()) continue;
+            const std::string low = lower(tok);
+            if (low == "/subsystem:windows" || low == "-mwindows" || low == "-wl,-subsystem,windows") {
+                d.windowsSubsystem = true;
+                continue;
+            }
+            if (f.role != "libraries") {
+                if (!f.origin.command.empty() && !isInherited(f.origin)) addUnique(d.linkOptions, tok);
+                continue;
+            }
+            if (tok.starts_with("-Wl,-rpath") || tok.starts_with("-Wl,--enable-new-dtags")) continue;
+            if (stdLibs.contains(low)) continue;
+            fs::path p = platform::fromUtf8(tok);
+            const bool looksLikePath = tok.find('/') != std::string::npos || tok.find('\\') != std::string::npos;
+            if (looksLikePath && p.is_relative()) p = cm_.buildDir / p;
+            if (looksLikePath) {
+                const std::string key = p.lexically_normal().generic_string();
+                if (artifacts.contains(key)) continue;
+                if (const std::string port = owners_.portOf(p); !port.empty()) {
+                    if (port == "?") addUnique(d.unknownLinks, key);
+                    else addUnique(d.ports, port);
+                    continue;
+                }
+                bool inBuild = false, outside = false;
+                const std::string rel = relSource(key, &inBuild, &outside);
+                if (outside || inBuild) addUnique(d.unknownLinks, rel);
+                addUnique(d.linkLibraries, rel);
+                continue;
+            }
+            if (tok == "-pthread") addUnique(d.linkLibraries, "pthread");
+            else if (tok.starts_with("-l") && tok.size() > 2) addUnique(d.linkLibraries, tok.substr(2));
+            else if (tok.starts_with("-") || tok.starts_with("/")) addUnique(d.linkOptions, tok);
+            else addUnique(d.linkLibraries, tok);
+        }
+    }
+
+    // output_name, when the artifact is not named after the target.
+    if (!t.artifacts.empty() && (t.type == "EXECUTABLE" || t.type == "STATIC_LIBRARY" ||
+                                 t.type == "SHARED_LIBRARY" || t.type == "MODULE_LIBRARY")) {
+        std::string stem = platform::toUtf8(platform::fromUtf8(t.artifacts.front()).stem());
+        if (t.type != "EXECUTABLE" && stem != t.name && stem.starts_with("lib")) stem = stem.substr(3);
+        if (stem != t.name && stem != d.name) d.outputName = stem;
+    }
+    return d;
+}
+
+std::map<std::string, Lists> Importer::resolveConfig(const fa::Configuration& c) {
+    // Artifacts of project targets, to recognize them on link lines.
+    std::map<std::string, std::string> artifacts, idToName;
+    std::map<std::string, const fa::Target*> byName;
+    for (const auto& t : c.targets) {
+        if (t.type == "UTILITY" || t.type == "GLOBAL_TARGET") continue;
+        idToName[t.id] = cmakeplusTargetName(t.name);
+        for (const auto& a : t.artifacts) {
+            fs::path p = platform::fromUtf8(a);
+            if (p.is_relative()) p = cm_.buildDir / p;
+            artifacts[p.lexically_normal().generic_string()] = t.name;
+        }
+    }
+    std::map<std::string, TargetData> data;
+    for (const auto& t : c.targets)
+        if (idToName.contains(t.id)) data[cmakeplusTargetName(t.name)] = analyze(t, artifacts, idToName);
+
+    // Closure and the minimal (direct) dependency set.
+    std::map<std::string, std::set<std::string>> closure;
+    std::function<const std::set<std::string>&(const std::string&)> close = [&](const std::string& n)
+        -> const std::set<std::string>& {
+        if (auto it = closure.find(n); it != closure.end()) return it->second;
+        auto& out = closure[n];
+        for (const auto& d : data[n].deps) {
+            if (d == n || !data.contains(d) || data[d].type == "EXECUTABLE") continue;
+            out.insert(d);
+            const auto sub = close(d);
+            out.insert(sub.begin(), sub.end());
+        }
+        return closure[n];
+    };
+    for (const auto& [n, _] : data) (void)close(n);
+    std::map<std::string, std::vector<std::string>> direct;
+    for (const auto& [n, d] : data)
+        for (const auto& dep : d.deps) {
+            if (!data.contains(dep) || data[dep].type == "EXECUTABLE") continue;
+            bool viaOther = false;
+            for (const auto& other : d.deps)
+                if (other != dep && data.contains(other) && closure[other].contains(dep)) viaOther = true;
+            if (!viaOther) direct[n].push_back(dep);
+        }
+
+    // Public items: a library's own items that a dependent inherited.
+    auto inheritedHas = [](const TargetData& t, const std::string& kind, const std::string& v) {
+        auto it = t.inherited.find(kind);
+        return it != t.inherited.end() && std::ranges::contains(it->second, v);
+    };
+    std::map<std::string, Lists> pub;
+    for (const auto& [n, d] : data) {
+        const bool iface = d.type == "INTERFACE_LIBRARY";
+        for (const auto& [kind, values] : d.own)
+            for (const auto& v : values) {
+                bool isPublic = iface;
+                for (const auto& [m, md] : data)
+                    if (closure[m].contains(n) && inheritedHas(md, kind, v)) isPublic = true;
+                if (isPublic) pub[n][kind].push_back(v);
+            }
+    }
+
+    // Public edges: every edge on the path from a target to the library whose
+    // public items it inherited, after the first, must pass them on.
+    std::set<std::pair<std::string, std::string>> publicEdge;
+    for (const auto& [t, td] : data)
+        for (const auto& e : closure[t]) {
+            bool uses = false;
+            for (const auto& [kind, values] : pub[e])
+                for (const auto& v : values) uses = uses || inheritedHas(td, kind, v);
+            if (!uses) continue;
+            std::map<std::string, std::string> parent;
+            std::deque<std::string> queue{t};
+            parent[t] = "";
+            while (!queue.empty() && !parent.contains(e)) {
+                const std::string cur = queue.front();
+                queue.pop_front();
+                for (const auto& nx : direct[cur])
+                    if (!parent.contains(nx)) {
+                        parent[nx] = cur;
+                        queue.push_back(nx);
+                    }
+            }
+            if (!parent.contains(e)) continue;
+            for (std::string cur = e; !parent[cur].empty() && parent[cur] != t; cur = parent[cur])
+                publicEdge.emplace(parent[cur], cur);
+        }
+
+    // Packages a library passes on: a dependent sees vcpkg includes without
+    // linking the port itself.
+    std::map<std::string, Lists> out;
+    for (auto& [n, d] : data) {
+        Lists& l = out[n];
+        const bool lib = d.type != "EXECUTABLE";
+        const bool iface = d.type == "INTERFACE_LIBRARY";
+        l["sources"] = collapseToGlobs(cm_.sourceDir, d.sources);
+        for (const auto& [kind, values] : d.own)
+            for (const auto& v : values) {
+                const bool isPublic = pub.contains(n) && pub[n].contains(kind) && std::ranges::contains(pub[n][kind], v);
+                l[(isPublic && lib ? (iface ? "interface." : "public.") : "") + kind].push_back(v);
+            }
+        // Inherited items no project library explains came from INTERFACE or
+        // IMPORTED targets that the File API does not describe.
+        // With packages, inherited defines and options most likely come from
+        // them (the package usage brings them back); without, keep them.
+        std::vector<std::string> leftovers, dropped;
+        for (const auto& [kind, values] : d.inherited)
+            for (const auto& v : values) {
+                bool explained = false;
+                for (const auto& e : closure[n])
+                    if (pub.contains(e) && pub[e].contains(kind) && std::ranges::contains(pub[e][kind], v))
+                        explained = true;
+                if (explained) continue;
+                const std::string what =
+                    std::format("{} {}", kind == "includes" ? "include" : kind == "defines" ? "define" : "option", v);
+                if (!d.ports.empty() && kind != "includes") {
+                    dropped.push_back(what);
+                    continue;
+                }
+                addUnique(l[kind], v);
+                leftovers.push_back(what);
+            }
+        auto joined = [](const std::vector<std::string>& v) {
+            std::string list;
+            for (const auto& x : v) list += (list.empty() ? "" : ", ") + x;
+            return list;
+        };
+        if (&c == &cm_.configurations.front()) {
+            if (!leftovers.empty())
+                todo(n, "came from an INTERFACE or IMPORTED target that the File API does not describe "
+                        "(kept on this target): " + joined(leftovers));
+            if (!dropped.empty())
+                todo(n, "left out, assuming the packages bring them (add them back if not): " + joined(dropped));
+        }
+        for (const auto& dep : direct[n])
+            (publicEdge.contains({n, dep}) && lib ? l["public_deps"] : l["deps"]).push_back(dep);
+        for (const auto& port : d.ports) {
+            bool passOn = false;
+            if (lib)
+                for (const auto& [m, md] : data)
+                    if (closure[m].contains(n) && md.packageIncludes && !std::ranges::contains(md.ports, port))
+                        passOn = true;
+            (passOn ? l["public_packages"] : l["packages"]).push_back(port);
+            ports_.insert(port);
+        }
+        l["link_libraries"] = d.linkLibraries;
+        l["link_options"] = d.linkOptions;
+        if (d.type == "SHARED_LIBRARY" || d.type == "MODULE_LIBRARY") {
+            // CMake defines <target>_EXPORTS while building a shared library.
+            l["defines"].push_back(d.cmakeName + "_EXPORTS");
+        }
+        for (auto it = l.begin(); it != l.end();) it = it->second.empty() ? l.erase(it) : std::next(it);
+    }
+    if (first_.empty()) first_ = data;
+    return out;
+}
+
+std::string configName(std::string_view cmake) { return lower(cmake); }
+
+CmakeImport Importer::run() {
+    CmakeImport result;
+    if (cm_.configurations.empty()) {
+        result.toml = "# The CMake build tree has no configurations.\n";
+        return result;
+    }
+    // Per configuration, per target lists.
+    std::vector<std::pair<std::string, std::map<std::string, Lists>>> perConfig;
+    for (const auto& c : cm_.configurations) perConfig.emplace_back(c.name, resolveConfig(c));
+
+    // UTILITY targets (add_custom_target) other than CMake's own.
+    static const std::set<std::string> kBuiltinUtility{"ALL_BUILD", "ZERO_CHECK", "INSTALL", "RUN_TESTS",
+                                                      "PACKAGE", "Continuous", "Experimental", "Nightly",
+                                                      "NightlyMemoryCheck", "edit_cache", "rebuild_cache"};
+    for (const auto& t : cm_.configurations.front().targets)
+        if (t.type == "UTILITY" && !kBuiltinUtility.contains(t.name) && !t.name.starts_with("Continuous") &&
+            !t.name.starts_with("Experimental") && !t.name.starts_with("Nightly"))
+            todo("", std::format("custom target '{}' (add_custom_target) was not migrated; "
+                                 "a [[target.<name>.generate]] step or a script may replace it", t.name));
+    // configure_file() inputs: files the configure step read that are not CMake code.
+    for (const auto& f : cm_.cmakeFiles) {
+        if (f.isCMake || f.isExternal || f.isGenerated) continue;
+        const std::string file = platform::toUtf8(platform::fromUtf8(f.path).filename());
+        if (file == "CMakeLists.txt" || file.ends_with(".cmake") || file == "CMakePresets.json" ||
+            file == "CMakeUserPresets.json" || file == "vcpkg.json" || file == "vcpkg-configuration.json")
+            continue;
+        todo("", std::format("'{}' is read by the configure step (configure_file?); generate its output "
+                             "with a [[target.<name>.generate]] step or commit it",
+                             f.path));
+    }
+
+    // find_package(): map to ports.
+    std::map<std::string, std::string> assumedPorts;  // port -> package name, for hint-table guesses
+    for (const auto& p : foundPackages(cm_)) {
+        if (lower(p.name) == "threads") continue;  // the system thread library: link_libraries
+        if (!p.configFile.empty()) {
+            const std::string port = owners_.portOf(platform::fromUtf8(p.configFile));
+            if (!port.empty() && port != "?") {
+                if (!ports_.contains(port))
+                    todo("", std::format("find_package({}) found vcpkg port '{}', but no target links a library "
+                                         "of it (header-only?): add it to the 'packages' of the targets that use it",
+                                         p.name, port));
+                ports_.insert(port);
+                continue;
+            }
+        }
+        const auto& hints = portHints();
+        if (auto it = hints.find(lower(p.name)); it != hints.end()) {
+            if (!ports_.contains(it->second)) {
+                assumedPorts[it->second] = p.name;
+                todo("", std::format("find_package({}) was found outside vcpkg; assuming vcpkg port '{}'. Add "
+                                     "it to the 'packages' of the targets that use it, and drop the system paths "
+                                     "in their link_libraries",
+                                     p.name, it->second));
+            }
+            continue;
+        }
+        todo("", std::format("find_package({}) has no known vcpkg port; find it in the vcpkg registry, or "
+                             "describe it with a 'manual' dependency",
+                             p.name));
+    }
+
+    // Project-wide language standards.
+    std::string cxx, c;
+    for (const auto& [n, d] : first_) {
+        if (!d.cxxStd.empty() && (cxx.empty() || std::stoi(d.cxxStd) > std::stoi(cxx))) cxx = d.cxxStd;
+        if (!d.cStd.empty() && (c.empty() || std::stoi(d.cStd) > std::stoi(c))) c = d.cStd;
+    }
+    std::string cxxStd, cStd;
+    if (!cxx.empty()) {
+        const int v = std::stoi(cxx);
+        cxxStd = v <= 17 ? "c++17" : v <= 20 ? "c++20" : v <= 23 ? "c++23" : "c++26";
+        if (v < 17 && v != 98 && v != 3) todo("", std::format("the project used C++{}; CMake+ starts at C++17", cxx));
+        if (v == 98 || v == 3) todo("", "the project used C++98/03; CMake+ starts at C++17");
+    }
+    if (!c.empty()) {
+        const int v = std::stoi(c);
+        cStd = v == 90 || v == 99 || v == 11 ? "c11" : v == 17 ? "c17" : "c23";
+        if (v == 90 || v == 99) todo("", std::format("the project used C{}; CMake+ starts at C11", c));
+    }
+    for (const auto& [n, d] : first_) {
+        if (!d.cxxStd.empty() && d.cxxStd != cxx)
+            todo(n, std::format("CMake built this target as C++{}; CMake+ uses one standard per project", d.cxxStd));
+    }
+
+    // Emit.
+    std::string o;
+    o += "# Draft generated by `cmakeplus import cmake` from the CMake build tree\n";
+    o += std::format("#   {}\n", cm_.buildDir.generic_string());
+    std::string cfgList;
+    for (const auto& c2 : cm_.configurations) cfgList += (cfgList.empty() ? "" : ", ") + (c2.name.empty() ? "(none)" : c2.name);
+    o += std::format("# (configurations: {}). Review every TODO, then run `cmakeplus build`.\n", cfgList);
+    o += "format = 1\n\n[project]\n";
+    std::string projectName = cm_.projectName.empty() ? platform::toUtf8(cm_.sourceDir.filename()) : cm_.projectName;
+    o += std::format("name = {}\n", tomlString(projectName));
+    if (!cxxStd.empty()) o += std::format("cxx_std = {}\n", tomlString(cxxStd));
+    if (!cStd.empty()) o += std::format("c_std = {}\n", tomlString(cStd));
+    o += "\n";
+
+    std::set<std::string> allPorts = ports_;
+    for (const auto& [p, _] : assumedPorts) allPorts.insert(p);
+    if (!allPorts.empty()) {
+        o += "[dependencies]\n";
+        for (const auto& p : allPorts)
+            o += std::format("{} = \"*\"{}\n", p.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") ==
+                                                       std::string::npos
+                                                   ? p
+                                                   : tomlString(p),
+                             assumedPorts.contains(p) ? "  # TODO: assumed from find_package(" + assumedPorts[p] + ")" : "");
+        o += "\n";
+    }
+    if (std::error_code ec; fs::exists(cm_.sourceDir / "vcpkg.json", ec)) {
+        o += "[vcpkg]\nmanifest = \"user\"  # keep the project's vcpkg.json while CMake still builds it\n\n";
+        todo("", "the project's own vcpkg.json stays in charge ([vcpkg] manifest = \"user\"); once CMake no "
+                 "longer builds the project, move its dependencies to [dependencies] and delete it");
+    }
+
+    // Extra configurations (built-in: debug, release).
+    const bool multiConfig = cm_.configurations.size() > 1;
+    // Declared configs come first in `cmakeplus build`'s default order, so
+    // list CMake's own order (its first configuration stays the default).
+    bool extraConfigs = false;
+    for (const auto& c2 : cm_.configurations) {
+        const std::string n = configName(c2.name);
+        if (!n.empty() && n != "debug" && n != "release") extraConfigs = true;
+    }
+    for (const auto& c2 : cm_.configurations) {
+        const std::string n = configName(c2.name);
+        if (!extraConfigs || n.empty()) continue;
+        if (n == "debug" || n == "release") {
+            o += std::format("[configs.{}]\n\n", n);
+            continue;
+        }
+        o += std::format("[configs.{}]\ninherits = \"release\"\n", n);
+        if (n == "minsizerel") o += "optimize = \"size\"\n";
+        if (n == "relwithdebinfo") o += "# TODO: CMake's RelWithDebInfo keeps debug information\n";
+        o += "\n";
+    }
+    if (!multiConfig) {
+        const std::string n = cm_.configurations.front().name;
+        todo("", std::format("only the {} configuration was configured, so per-configuration settings "
+                             "($<CONFIG:...>) came out unconditional. Configure with -G \"Ninja Multi-Config\" "
+                             "(or Visual Studio) and import again to separate them",
+                             n.empty() ? "default" : n));
+    }
+    todo("", "platform conditions (if(WIN32), $<PLATFORM_ID:...>) are resolved for the platform CMake configured "
+             "on; add [[target.<name>.when]] blocks for the others");
+
+    if (!opts_.foreignTests.empty()) {
+        std::string list;
+        for (const auto& t : opts_.foreignTests) list += (list.empty() ? "" : ", ") + t;
+        todo("", std::format("{} test{} run{} a program that is not a target of the project (a script?); "
+                             "CMake+ runs test targets only: {}",
+                             opts_.foreignTests.size(), opts_.foreignTests.size() == 1 ? "" : "s",
+                             opts_.foreignTests.size() == 1 ? "s" : "", list));
+    }
+    // Project-wide TODOs go first.
+    if (todos_.contains("")) {
+        for (const auto& t : todos_[""]) {
+            o += "# TODO: " + t + "\n";
+            result.todos.push_back(t);
+        }
+        o += "\n";
+    }
+
+    static const std::vector<std::string> kOrder{
+        "sources",         "deps",          "public_deps",          "packages",
+        "public_packages", "includes",      "defines",              "compile_options",
+        "link_options",    "link_libraries", "public.includes",     "public.defines",
+        "public.compile_options", "interface.includes", "interface.defines", "interface.compile_options"};
+    std::map<std::string, std::vector<const ImportedTest*>> tests;  // CMake target -> its tests
+    for (const auto& t : opts_.tests) tests[t.target].push_back(&t);
+    const std::string srcAbs = cm_.sourceDir.lexically_normal().generic_string();
+    const std::string buildAbs = cm_.buildDir.lexically_normal().generic_string();
+    for (const auto& t : cm_.configurations.front().targets) {
+        const std::string n = cmakeplusTargetName(t.name);
+        if (!first_.contains(n)) continue;
+        const TargetData& d = first_[n];
+        std::vector<std::string> testLines;
+        std::vector<std::string> testTodos;
+        if (auto it = tests.find(t.name); it != tests.end()) {
+            const ImportedTest& test = *it->second.front();
+            std::vector<std::string> args;
+            bool machinePaths = false;
+            for (const auto& a : test.args) {
+                fs::path p = platform::fromUtf8(a);
+                std::string r = a;
+                if (p.is_absolute()) {
+                    bool inBuild = false, outside = false;
+                    r = relSource(a, &inBuild, &outside);
+                    machinePaths = machinePaths || inBuild || outside;
+                }
+                args.push_back(r);
+            }
+            if (!args.empty()) testLines.push_back("test.args = " + tomlList(args));
+            if (!test.labels.empty()) testLines.push_back("test.labels = " + tomlList(test.labels));
+            if (test.timeout > 0) testLines.push_back(std::format("test.timeout = {}", test.timeout));
+            if (machinePaths) testTodos.push_back("test.args names paths of this machine or of the CMake build tree");
+            if (!test.otherProperties.empty()) {
+                std::string list;
+                for (const auto& p : test.otherProperties) list += (list.empty() ? "" : ", ") + p;
+                testTodos.push_back(std::format("test '{}' sets {}, which CMake+ does not support", test.name, list));
+            }
+            if (it->second.size() > 1) {
+                std::string list;
+                for (std::size_t i = 1; i < it->second.size(); ++i) list += (i > 1 ? ", " : "") + it->second[i]->name;
+                testTodos.push_back(std::format("CMake ran this program in more tests ({}); CMake+ has one test per "
+                                                "target (test '{}' was kept)",
+                                                list, test.name));
+            }
+        }
+        std::string type;
+        if (d.type == "EXECUTABLE") type = tests.contains(t.name) ? "test" : "executable";
+        else if (d.type == "STATIC_LIBRARY" || d.type == "OBJECT_LIBRARY" || d.type == "INTERFACE_LIBRARY") type = "static";
+        else if (d.type == "SHARED_LIBRARY" || d.type == "MODULE_LIBRARY") type = "shared";
+        else continue;
+        ++result.targets;
+        auto& tt = todos_[n];
+        if (n != t.name) tt.insert(tt.begin(), std::format("renamed from CMake target '{}'", t.name));
+        if (d.type == "OBJECT_LIBRARY") tt.push_back("was an OBJECT library; CMake+ builds it as a static library");
+        if (d.type == "MODULE_LIBRARY") tt.push_back("was a MODULE library (a plugin); CMake+ builds it as shared");
+        if (d.type == "INTERFACE_LIBRARY") tt.push_back("was an INTERFACE library; CMake+ builds it as a static library without sources");
+        if (!d.generated.empty()) {
+            std::string list;
+            for (const auto& g : d.generated) list += (list.empty() ? "" : ", ") + g;
+            tt.push_back("compiles generated sources (add_custom_command or configure_file); add a "
+                         "[[target." + n + ".generate]] step for: " + list);
+        }
+        if (!d.buildIncludes.empty()) {
+            std::string list;
+            for (const auto& g : d.buildIncludes) list += (list.empty() ? "" : ", ") + g;
+            tt.push_back("includes folders of the CMake build tree (generated headers): " + list);
+        }
+        if (!d.outside.empty()) {
+            std::string list;
+            for (const auto& g : d.outside) list += (list.empty() ? "" : ", ") + g;
+            tt.push_back("compiles sources outside the project folder, which CMake+ can't list: " + list);
+        }
+        if (!d.unknownLinks.empty()) {
+            std::string list;
+            for (const auto& g : d.unknownLinks) list += (list.empty() ? "" : ", ") + g;
+            tt.push_back("links libraries by path; replace them with packages where you can: " + list);
+        }
+        if (d.groupsDiffer) tt.push_back("some sources had their own flags (set_source_files_properties); "
+                                         "CMake+ applies one set per target");
+        if (d.pch) tt.push_back("used target_precompile_headers; set pch = \"<header>\"");
+        for (const auto& dep : d.deps)
+            if (!first_.contains(dep)) tt.push_back("depended on '" + dep + "', which was not migrated");
+            else if (first_[dep].type == "EXECUTABLE")
+                tt.push_back("was built after program '" + dep + "' (add_dependencies); CMake+ orders only "
+                             "libraries it links and generator tools");
+        tt.insert(tt.end(), testTodos.begin(), testTodos.end());
+        // Values that hard-code this machine's folders.
+        {
+            std::vector<std::string> pinned;
+            for (const auto& [cn, lists] : perConfig)
+                if (auto it = lists.find(n); it != lists.end())
+                    for (const auto& [key, values] : it->second)
+                        for (const auto& v : values)
+                            if ((!srcAbs.empty() && v.find(srcAbs) != std::string::npos) ||
+                                (!buildAbs.empty() && v.find(buildAbs) != std::string::npos))
+                                addUnique(pinned, std::format("{} {}", key.ends_with("defines") ? "define" : key.ends_with("includes") ? "include" : key, v));
+            if (!pinned.empty()) {
+                std::string list;
+                for (const auto& x : pinned) list += (list.empty() ? "" : ", ") + x;
+                tt.push_back("these values name folders of this machine: " + list);
+            }
+        }
+
+        o += std::format("[target.{}]\n", n);
+        for (const auto& x : tt) {
+            o += "# TODO: " + x + "\n";
+            result.todos.push_back(std::format("{}: {}", n, x));
+        }
+        o += std::format("type = {}\n", tomlString(type));
+        if (!d.outputName.empty()) o += std::format("output_name = {}\n", tomlString(d.outputName));
+        if (d.windowsSubsystem) o += "subsystem = \"windows\"\n";
+
+        // Common lists, then per-configuration extras.
+        Lists common;
+        std::vector<std::pair<std::string, Lists>> extras;
+        for (const auto& key : kOrder) {
+            std::vector<std::string> inAll;
+            const Lists* firstLists = perConfig.front().second.contains(n) ? &perConfig.front().second.at(n) : nullptr;
+            if (firstLists && firstLists->contains(key))
+                for (const auto& v : firstLists->at(key)) {
+                    bool everywhere = true;
+                    for (const auto& [cn, lists] : perConfig) {
+                        auto it = lists.find(n);
+                        if (it == lists.end() || !it->second.contains(key) ||
+                            !std::ranges::contains(it->second.at(key), v))
+                            everywhere = false;
+                    }
+                    if (everywhere) inAll.push_back(v);
+                }
+            if (!inAll.empty()) common[key] = inAll;
+        }
+        if (multiConfig)
+            for (const auto& [cn, lists] : perConfig) {
+                Lists extra;
+                if (auto it = lists.find(n); it != lists.end())
+                    for (const auto& [key, values] : it->second)
+                        for (const auto& v : values)
+                            if (!common.contains(key) || !std::ranges::contains(common[key], v)) extra[key].push_back(v);
+                if (!extra.empty()) extras.emplace_back(configName(cn), std::move(extra));
+            }
+        if (!common.contains("sources") && type != "static" && type != "shared")
+            o += "sources = []  # TODO: CMake reported no sources\n";
+        for (const auto& key : kOrder)
+            if (common.contains(key)) o += std::format("{} = {}\n", key, tomlList(common[key]));
+        for (const auto& l : testLines) o += l + "\n";
+        o += "\n";
+        for (const auto& [cn, extra] : extras) {
+            o += std::format("[[target.{}.when]]\ncfg = 'config = \"{}\"'\n", n, cn);
+            for (const auto& key : kOrder)
+                if (extra.contains(key)) o += std::format("{} = {}\n", key, tomlList(extra.at(key)));
+            o += "\n";
+        }
+    }
+    while (o.ends_with("\n\n")) o.pop_back();
+    result.toml = std::move(o);
+    return result;
+}
+
+}  // namespace
+
+std::string cmakeplusTargetName(std::string_view cmakeName) {
+    std::string out;
+    for (char c : cmakeName) {
+        const bool ok = std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
+        out += ok ? c : '_';
+    }
+    if (out.empty() || !std::isalpha(static_cast<unsigned char>(out.front()))) out.insert(0, "t_");
+    return out;
+}
+
+std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::string> files) {
+    std::ranges::sort(files);
+    files.erase(std::unique(files.begin(), files.end()), files.end());
+    std::set<std::string> remaining(files.begin(), files.end());
+    std::vector<std::string> out;
+    model::GlobOptions opts;
+#ifdef _WIN32
+    opts.caseInsensitive = true;
+#endif
+    // Candidate patterns, shallowest folder first: "dir/**/*.ext", then "dir/*.ext".
+    auto tryPattern = [&](const std::string& pattern) {
+        const auto r = model::expandGlob(root, pattern, opts);
+        if (r.files.size() < 2) return;
+        for (const auto& f : r.files)
+            if (!remaining.contains(f)) return;
+        for (const auto& f : r.files) remaining.erase(f);
+        out.push_back(pattern);
+    };
+    std::vector<std::pair<std::size_t, std::string>> recursive, flat;
+    std::set<std::string> seen;
+    for (const auto& f : files) {
+        const auto slash = f.rfind('/');
+        const auto dot = f.rfind('.');
+        if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) continue;
+        if (model::hasGlobChars(f)) continue;
+        const std::string ext = f.substr(dot);
+        const std::string dir = slash == std::string::npos ? "" : f.substr(0, slash);
+        const std::string flatPattern = (dir.empty() ? "" : dir + "/") + "*" + ext;
+        if (seen.insert(flatPattern).second) flat.emplace_back(std::ranges::count(dir, '/'), flatPattern);
+        // Every ancestor folder, for "**".
+        std::string anc = dir;
+        while (true) {
+            const std::string p = (anc.empty() ? "" : anc + "/") + "**/*" + ext;
+            if (seen.insert(p).second) recursive.emplace_back(anc.empty() ? 0 : std::ranges::count(anc, '/') + 1, p);
+            if (anc.empty()) break;
+            const auto s = anc.rfind('/');
+            anc = s == std::string::npos ? "" : anc.substr(0, s);
+        }
+    }
+    std::ranges::sort(recursive);
+    std::ranges::sort(flat);
+    for (const auto& [depth, p] : recursive) {
+        // "**" only pays off when it spans more than one folder.
+        const auto r = model::expandGlob(root, p, opts);
+        std::set<std::string> dirs;
+        for (const auto& f : r.files) dirs.insert(f.substr(0, f.rfind('/') == std::string::npos ? 0 : f.rfind('/')));
+        if (dirs.size() > 1) tryPattern(p);
+    }
+    for (const auto& [depth, p] : flat) tryPattern(p);
+    out.insert(out.end(), remaining.begin(), remaining.end());
+    // Globs first (in the order found), then the files no glob covers.
+    return out;
+}
+
+CmakeImport importCmake(const fa::Codemodel& cm, const CmakeImportOptions& opts) {
+    Importer imp(cm, opts);
+    return imp.run();
+}
+
+}  // namespace cmakeplus::exporter

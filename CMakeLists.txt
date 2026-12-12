@@ -86,7 +86,7 @@ cmakeplus_module(toolchain
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg
-  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp
+  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp fileapi.cpp
   DEPS cmakeplus::manifest cmakeplus::toolchain)
 
 cmakeplus_module(model
@@ -102,7 +102,7 @@ cmakeplus_module(exec
   DEPS cmakeplus::graph)
 
 cmakeplus_module(export
-  SOURCES compile_commands.cpp dot.cpp visual_studio.cpp
+  SOURCES compile_commands.cpp dot.cpp visual_studio.cpp cmake_import.cpp
   DEPS cmakeplus::graph)
 
 cmakeplus_module(testrun
@@ -113,7 +113,7 @@ cmakeplus_module(profile
   SOURCES profile.cpp
   DEPS cmakeplus::graph)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp)
+add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp)
 target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun cmakeplus::profile)
 target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
 cmakeplus_warnings(cmakeplus)
