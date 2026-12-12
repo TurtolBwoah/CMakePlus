@@ -133,11 +133,15 @@ public:
     Result<ProjectModel> run(std::string_view configName);
 
 private:
-    std::string absDir(const std::string& rel) const {
-        return fp::joinPath(platform::toUtf8(m_.dir), rel);
+    // The directory a target's relative paths are resolved against: its
+    // workspace member directory, or the root.
+    const std::filesystem::path& dirOf(const mf::Target& t) const { return t.origin ? t.origin->dir : m_.dir; }
+    std::string absDir(const mf::Target& t, const std::string& rel) const {
+        return fp::joinPath(platform::toUtf8(dirOf(t)), rel);
     }
-    void addUsage(const mf::Usage& u, Exported& e) const {
-        for (const auto& i : u.includes) e.includes.push_back({absDir(i.value), false});
+    const mf::Defaults& defaultsOf(const mf::Target& t) const { return t.origin ? t.origin->defaults : m_.defaults; }
+    void addUsage(const mf::Target& t, const mf::Usage& u, Exported& e) const {
+        for (const auto& i : u.includes) e.includes.push_back({absDir(t, i.value), false});
         for (const auto& d : u.defines) e.defines.push_back(d.value);
         for (const auto& o : u.compileOptions) e.compileOptions.push_back(o.value);
         for (const auto& o : u.linkOptions) e.linkOptions.push_back(o.value);
@@ -211,8 +215,8 @@ const Exported& Builder::exported(std::size_t t) {
     if (exported_[t]) return *exported_[t];
     const auto& mt = m_.targets[t];
     Exported e;
-    addUsage(mt.publicUsage, e);
-    addUsage(mt.interfaceUsage, e);
+    addUsage(mt, mt.publicUsage, e);
+    addUsage(mt, mt.interfaceUsage, e);
     for (const auto& d : mt.publicDeps) append(e, exported(index_.at(d.value)));
     exported_[t] = std::move(e);
     return *exported_[t];
@@ -263,8 +267,8 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
             ok = false;
             continue;
         }
-        auto r = expandGlob(m_.dir, norm, gopts);
-        for (const auto& d : r.directories) dirs.insert(absDir(d));
+        auto r = expandGlob(dirOf(t), norm, gopts);
+        for (const auto& d : r.directories) dirs.insert(absDir(t, d));
         if (r.files.empty()) {
             diag::Error w = diag::makeWarning(
                 "W0301", std::format("sources glob '{}' in [target.{}] matched no files", pat.value, t.name.value));
@@ -292,7 +296,9 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
             continue;
         }
         if (!cls->second) continue;
-        out.sources.push_back(SourceFile{absDir(f), f, cls->first});
+        // relPath is relative to the workspace root (object names, progress lines).
+        std::string rel = t.origin ? t.origin->relDir + "/" + f : f;
+        out.sources.push_back(SourceFile{absDir(t, f), std::move(rel), cls->first});
     }
 }
 
@@ -328,7 +334,6 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     std::set<std::string> dirs;
     bool ok = true;
 
-    const auto& defs = m_.defaults;
     const bool posix = !tc_.naming().hasImportLibs;
 
     for (std::size_t k = 0; k < order.size(); ++k) {
@@ -343,12 +348,12 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                                                            : TargetKind::Executable;
         if (mt.type.value == mf::TargetType::Test) {
             TestSpec ts;
-            ts.workingDir = fp::normalizePath(platform::toUtf8(m_.dir));
+            ts.workingDir = fp::normalizePath(platform::toUtf8(dirOf(mt)));
             if (mt.test) {
                 for (const auto& a : mt.test->args) ts.args.push_back(a.value);
                 for (const auto& l : mt.test->labels) ts.labels.push_back(l.value);
                 if (mt.test->timeout) ts.timeoutSeconds = mt.test->timeout->value;
-                if (mt.test->workingDir) ts.workingDir = fp::normalizePath(absDir(mt.test->workingDir->value));
+                if (mt.test->workingDir) ts.workingDir = absDir(mt, mt.test->workingDir->value);
             }
             t.test = std::move(ts);
         }
@@ -357,8 +362,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
 
         // Effective usage = own private + own public + exported(deps ∪ public_deps).
         Exported eff;
-        addUsage(mt.privateUsage, eff);
-        addUsage(mt.publicUsage, eff);
+        addUsage(mt, mt.privateUsage, eff);
+        addUsage(mt, mt.publicUsage, eff);
         for (const auto* list : {&mt.publicDeps, &mt.deps})
             for (const auto& d : *list) {
                 const std::size_t j = index_.at(d.value);
@@ -367,8 +372,11 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             }
 
         auto& c = t.compile;
-        c.cxxStd = m_.project.cxxStd ? conv(m_.project.cxxStd->value) : tc::CxxStd::Cxx20;
-        if (m_.project.cStd) c.cStd = conv(m_.project.cStd->value);
+        const auto& cxxStd = mt.origin ? mt.origin->cxxStd : m_.project.cxxStd;
+        const auto& cStd = mt.origin ? mt.origin->cStd : m_.project.cStd;
+        c.cxxStd = cxxStd ? conv(cxxStd->value) : tc::CxxStd::Cxx20;
+        if (cStd) c.cStd = conv(cStd->value);
+        const auto& defs = defaultsOf(mt);
         c.optimize = conv(cfg->optimize);
         c.debugInfo = conv(cfg->debugInfo);
         c.runtime = conv(cfg->runtime);

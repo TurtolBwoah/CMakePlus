@@ -9,6 +9,7 @@
 #include <cmakeplus/manifest/cfg.hpp>
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -83,6 +84,7 @@ struct Defaults {
 };
 
 struct When;
+struct TargetOrigin;
 
 // [target.X.test]: how `cmakeplus test` runs a type = "test" target.
 struct TestSettings {
@@ -106,7 +108,8 @@ struct Target {
     Usage publicUsage;
     Usage interfaceUsage;
     std::optional<TestSettings> test;
-    std::vector<When> whens;  // [[target.X.when]] blocks, in file order
+    std::vector<When> whens;
+    std::shared_ptr<const TargetOrigin> origin;  // nullptr: declared in the root manifest  // [[target.X.when]] blocks, in file order
 };
 
 // One [[target.X.when]] block: target keys that apply when `cfg` matches.
@@ -124,6 +127,31 @@ struct When {
 // matching blocks that set one scalar to different values are E0420.
 [[nodiscard]] diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx);
 
+// Where a target was declared, for targets from a workspace member manifest.
+// Paths in the target are relative to `dir`; defaults and language standards
+// come from the member manifest, falling back to the root's (Doc 10 §10.4).
+struct TargetOrigin {
+    std::string relDir;          // member directory relative to the root, '/'-separated
+    std::filesystem::path dir;   // absolute member directory
+    std::string manifestPath;    // display path, e.g. "libs/core/cmakeplus.toml"
+    Defaults defaults;           // merged: member over root
+    std::optional<Located<CxxStd>> cxxStd;
+    std::optional<Located<CStd>> cStd;
+};
+
+struct WorkspaceDecl {
+    SourceLoc loc;  // the [workspace] header
+    StringList members;         // directory globs relative to the root
+    StringList defaultMembers;  // directories; empty = all members
+};
+
+// A loaded workspace member (filled by loadWorkspace).
+struct Member {
+    std::string relDir;
+    std::string manifestPath;
+    std::vector<std::string> targets;
+};
+
 struct ToolchainPrefs {
     StringList prefer;  // "msvc", "clang-cl", "clang", "gcc"
 };
@@ -136,13 +164,50 @@ struct Manifest {
     std::vector<Config> configs;  // in declaration order
     Defaults defaults;
     ToolchainPrefs toolchain;
-    std::vector<Target> targets;  // in declaration order
+    std::vector<Target> targets;  // in declaration order (root first, then members)
+    std::optional<WorkspaceDecl> workspace;
+    // Filled by loadWorkspace:
+    std::vector<Member> members;
+    std::vector<std::string> listedDirs;  // absolute directories listed while expanding member globs
+};
+
+struct ParseOptions {
+    // Check that deps name targets of this manifest. Off for workspace
+    // manifests, whose deps may name targets of other members; loadWorkspace
+    // checks them on the merged manifest.
+    bool checkReferences = true;
 };
 
 // Parses and validates manifest text. All problems are reported to `diags`
 // (it does not stop at the first one). Returns nullopt if any error occurred.
 [[nodiscard]] std::optional<Manifest> parse(std::string_view text, std::string displayPath,
-                                            diag::Diagnostics& diags);
+                                            diag::Diagnostics& diags, ParseOptions options = {});
+
+// Checks deps between the targets of a (merged) manifest: E0201, E0203, E2001.
+void validateTargetReferences(const Manifest& m, diag::Diagnostics& diags);
+
+struct LoadedFile {
+    std::string displayPath;  // relative to the root, '/'-separated
+    std::string text;
+};
+
+// Loads `<root>/cmakeplus.toml` and, if it has a [workspace], every member
+// manifest, and merges them into one Manifest: member targets are appended
+// with their origin set (Doc 10). `files` receives every manifest read, for
+// diagnostics rendering and the no-op key.
+[[nodiscard]] std::optional<Manifest> loadWorkspace(const std::filesystem::path& root, diag::Diagnostics& diags,
+                                                    std::vector<LoadedFile>& files);
+
+// Given the directory of the nearest cmakeplus.toml, returns the root of the
+// workspace that lists it as a member (searching parent directories), or
+// nullopt when it is not a member of any workspace.
+[[nodiscard]] std::optional<std::filesystem::path> findWorkspaceRoot(const std::filesystem::path& manifestDir);
+
+// Expands [workspace] members patterns ('*' and '?' within a path segment;
+// no '**') to member directories relative to `root`, sorted. Directories
+// that were listed go to `listed` (absolute). Errors (E0505) go to `diags`.
+[[nodiscard]] std::vector<std::string> expandMembers(const std::filesystem::path& root, const StringList& patterns,
+                                                     diag::Diagnostics& diags, std::vector<std::string>* listed);
 
 // Reads and parses `<dir>/cmakeplus.toml`.
 [[nodiscard]] std::optional<Manifest> load(const std::filesystem::path& manifestFile,

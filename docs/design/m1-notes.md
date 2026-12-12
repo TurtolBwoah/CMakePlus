@@ -30,6 +30,11 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0107 | Unknown config requested on the command line |
 | E0108 | A required key or table is missing |
 | E0109 | `[target.X.test]` on a target whose type is not `test` |
+| E0502 | `[workspace]`, `[configs]` or `[toolchain]` in a workspace member (they belong in the root) |
+| E0503 | A literal workspace member directory has no `cmakeplus.toml` |
+| E0504 | A `default_members` entry is not a member |
+| E0505 | A member path is absolute or leaves the workspace root |
+| W0501 | A members pattern matched no directory with a manifest |
 | E0411 | `type` set inside a `[[when]]` block (a target's kind cannot depend on cfg) |
 | E0311 | A `sources` pattern is absolute or leaves the project directory |
 | E0312 | A matched source file has a type cmakeplus cannot compile yet |
@@ -69,3 +74,13 @@ The format's error table (Doc 10 §10.5) is extended with:
 - Exit codes: 0 all passed, 4 a test failed or timed out, 1 the build failed, 2 usage or project errors.
 - `[target.X.test]` inside a `[[when]]` block is E0004 for now. Per-case parallelism (Catch2/GoogleTest list integration) and sharding are later work.
 - `runProcess` now has a timeout and no longer waits for grandchildren that keep the output pipe open; on POSIX the capture pipe is created with `O_CLOEXEC` so parallel spawns cannot leak it into each other.
+
+### Workspaces (Doc 10 §10.3)
+
+- The root `cmakeplus.toml` lists `[workspace] members` (directory globs with `*`/`?` inside one segment; no `**`). Each member has its own manifest with `[project]`, `[defaults]` and targets. The root may have targets of its own.
+- Target names are unique across the workspace (E0501), so `deps` name targets of any member directly.
+- `[configs]` and `[toolchain]` are root-only (E0502): one build uses one set of configurations and one compiler. A member's `[defaults]` override the root's key by key; `cxx_std`/`c_std` come from the member's `[project]`, else the root's.
+- Paths in a member are relative to the member directory. All outputs go to the root's `out/<cfg>`; progress lines and object names use paths relative to the root (`libs/core/src/a.cpp`).
+- Running cmakeplus inside a member directory finds the workspace root (the nearest ancestor whose `[workspace]` lists the directory) and builds/tests only that member's targets (plus their deps). At the root, `default_members` limits the default build; without it everything is built.
+- The no-op key covers every manifest's text and the directories listed while expanding member globs, so adding a member directory triggers a re-plan.
+- Root target globs can still reach into member directories (e.g. `**/*.cpp` at the root); excluding member directories automatically is left for later.

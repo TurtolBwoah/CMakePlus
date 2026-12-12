@@ -3,6 +3,7 @@
 
   when   [[target.X.when]] blocks apply per configuration
   test   `cmakeplus test`: build + run, filters, timeouts, JUnit, exit codes
+  ws     workspaces: members, cross-member deps, running inside a member
 """
 import argparse
 import os
@@ -167,6 +168,82 @@ def test_tests(cmakeplus, work):
     print("ok: cmakeplus test")
 
 
+def test_workspace(cmakeplus, work):
+    root = os.path.join(work, "ws")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "ws"
+            [workspace]
+            members = ["libs/*", "app"]
+        """,
+        "libs/core/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "core"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            public.includes = ["include"]
+            [target.core_tests]
+            type = "test"
+            sources = ["tests/*.cpp"]
+            deps = ["core"]
+        """,
+        "libs/core/include/core/core.hpp": "int core_value();\n",
+        "libs/core/src/core.cpp": '#include "core/core.hpp"\nint core_value() { return 21; }\n',
+        "libs/core/tests/t.cpp": '#include "core/core.hpp"\nint main() { return core_value() == 21 ? 0 : 1; }\n',
+        "app/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "app"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["core"]
+        """,
+        "app/src/main.cpp": '#include <cstdio>\n#include "core/core.hpp"\nint main() { std::printf("%d\\n", core_value() * 2); }\n',
+    })
+    out = run(cmakeplus, root, "build")
+    check("CXX libs/core/src/core.cpp" in out and "CXX app/src/main.cpp" in out, f"workspace build:\n{out}")
+    check(program(root, "debug", "app") == "42", "workspace: app output")
+    check("no work to do" in run(cmakeplus, root, "build"), "workspace: second build is not a no-op")
+
+    # Inside a member: build and test that member, with outputs at the workspace root.
+    out = run(cmakeplus, os.path.join(root, "libs", "core"), "test")
+    check("1 passed" in out and "core_tests" in out, f"test inside member:\n{out}")
+    check(not os.path.exists(os.path.join(root, "libs", "core", "out")), "member build wrote its own out/")
+
+    # A new member directory is noticed without touching the root manifest.
+    write(root, {
+        "libs/extra/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "extra"
+            [target.extra]
+            type = "static"
+            sources = ["src/*.cpp"]
+            deps = ["core"]
+        """,
+        "libs/extra/src/extra.cpp": "int extra() { return 1; }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    check("CXX libs/extra/src/extra.cpp" in out, f"new member not built:\n{out}")
+
+    # Duplicate target names across members are an error.
+    write(root, {"libs/extra/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "extra"
+            [target.core]
+            type = "static"
+        """})
+    out = run(cmakeplus, root, "build", expect=2)
+    check("error[E0501]" in out and "libs/core/cmakeplus.toml" in out, f"E0501 missing:\n{out}")
+    print("ok: workspaces")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -176,6 +253,7 @@ def main():
     os.makedirs(a.work)
     test_when(a.cmakeplus, a.work)
     test_tests(a.cmakeplus, a.work)
+    test_workspace(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

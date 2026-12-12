@@ -69,7 +69,12 @@ int cmdTest(Session& s, const TestOptions& o) {
         }
         return kUsage;
     }
-    const auto tests = testrun::collect(g, filter, o.extraArgs);
+    auto tests = testrun::collect(g, filter, o.extraArgs);
+    if (o.build.targets.empty()) {
+        // In a workspace member (or with default_members): only those tests.
+        if (const auto scope = defaultTargets(s); !scope.empty())
+            std::erase_if(tests, [&](const testrun::TestCase& c) { return std::ranges::find(scope, c.name) == scope.end(); });
+    }
 
     if (o.list) {
         for (const auto& t : tests) {

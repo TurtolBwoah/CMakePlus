@@ -45,7 +45,8 @@ struct TestOptions {
 struct Session {
     GlobalOptions global;
     std::filesystem::path root;
-    std::string manifestText;
+    std::string memberDir;     // workspace member we were started in, relative to root ("" = root)
+    std::string manifestText;  // every manifest read, framed (part of the no-op key)
     std::optional<manifest::Manifest> manifest;
     diag::SourceMap sources;
 
@@ -67,6 +68,11 @@ struct Prepared {
 
 // Resolve + plan, or reuse graph.bin when nothing changed (the no-op fast path).
 [[nodiscard]] std::optional<Prepared> prepare(Session& s, const std::string& config);
+
+// Targets that `build`/`test` act on when none are named: the targets of
+// the workspace member we were started in, else of [workspace]
+// default_members; empty means all.
+[[nodiscard]] std::vector<std::string> defaultTargets(const Session& s);
 
 // Runs ninja for `outputs` (empty: everything) of a prepared graph.
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,

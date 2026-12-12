@@ -64,7 +64,7 @@ std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
 // Keys of the format-1 schema (Doc 10 §10.3) that this version does not
 // implement yet. They are recognized so that the user gets E0004 ("not
 // implemented yet") instead of E0101 ("unknown key").
-const std::set<std::string, std::less<>> kFutureRootKeys{"workspace", "dependencies", "vcpkg",
+const std::set<std::string, std::less<>> kFutureRootKeys{"dependencies", "vcpkg",
                                                          "pools", "tools", "unstable"};
 const std::set<std::string, std::less<>> kFutureTargetKeys{
     "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude", "host_tool",
@@ -76,7 +76,8 @@ const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_s
 
 class Parser {
 public:
-    Parser(std::string path, diag::Diagnostics& diags) : path_(std::move(path)), diags_(diags) {}
+    Parser(std::string path, diag::Diagnostics& diags, ParseOptions opts = {})
+        : path_(std::move(path)), diags_(diags), opts_(opts) {}
 
     std::optional<Manifest> run(std::string_view text);
 
@@ -250,10 +251,16 @@ private:
                        Usage& u);
     void parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where, Usage& u,
                          When* when);
-    void validateReferences(const Manifest& m);
+    void parseWorkspace(const toml::key& key, const toml::node& node, Manifest& m);
 
+public:
+    void validateReferences(const Manifest& m);
+    void validateTargets(const Manifest& m);
+
+private:
     std::string path_;
     diag::Diagnostics& diags_;
+    ParseOptions opts_;
 };
 
 bool validName(std::string_view s, bool allowUpper) {
@@ -294,7 +301,7 @@ std::optional<Manifest> Parser::run(std::string_view text) {
     }
 
     static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
-                                                    "toolchain", "target"};
+                                                    "toolchain", "target", "workspace"};
     bool haveProject = false;
     for (auto [kp, np] : ordered(root)) {
         const toml::key& k = *kp;
@@ -312,6 +319,8 @@ std::optional<Manifest> Parser::run(std::string_view text) {
             parseToolchain(k, n, m);
         } else if (name == "target") {
             parseTargets(k, n, m);
+        } else if (name == "workspace") {
+            parseWorkspace(k, n, m);
         } else {
             unknownKey(k, "the manifest root", kRootKeys, kFutureRootKeys);
         }
@@ -323,6 +332,28 @@ std::optional<Manifest> Parser::run(std::string_view text) {
     validateReferences(m);
     if (diags_.hasErrors()) return std::nullopt;
     return m;
+}
+
+void Parser::parseWorkspace(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"members", "default_members"};
+    WorkspaceDecl w;
+    w.loc = keyLoc(key);
+    bool haveMembers = false;
+    for (auto [kp, np] : ordered(*t)) {
+        if (kp->str() == "members") {
+            haveMembers = true;
+            getStringList(*kp, *np, "[workspace]", w.members);
+        } else if (kp->str() == "default_members") {
+            getStringList(*kp, *np, "[workspace]", w.defaultMembers);
+        } else {
+            unknownKey(*kp, "[workspace]", kKeys, {});
+        }
+    }
+    if (!haveMembers)
+        error("E0108", "[workspace] is missing the required key 'members'", w.loc, "members = [\"libs/*\", \"app\"]");
+    m.workspace = std::move(w);
 }
 
 void Parser::parseProject(const toml::key& key, const toml::node& node, Manifest& m) {
@@ -688,6 +719,10 @@ void Parser::validateReferences(const Manifest& m) {
         }
     }
 
+    if (opts_.checkReferences) validateTargets(m);
+}
+
+void Parser::validateTargets(const Manifest& m) {
     // Targets: deps must name local targets that are libraries.
     std::map<std::string, const Target*, std::less<>> byName;
     std::vector<std::string> names;
@@ -809,9 +844,15 @@ diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx) {
     return out;
 }
 
-std::optional<Manifest> parse(std::string_view text, std::string displayPath, diag::Diagnostics& diags) {
-    Parser p(std::move(displayPath), diags);
+std::optional<Manifest> parse(std::string_view text, std::string displayPath, diag::Diagnostics& diags,
+                              ParseOptions options) {
+    Parser p(std::move(displayPath), diags, options);
     return p.run(text);
+}
+
+void validateTargetReferences(const Manifest& m, diag::Diagnostics& diags) {
+    Parser p(m.path, diags);
+    p.validateTargets(m);
 }
 
 std::optional<Manifest> load(const std::filesystem::path& manifestFile, std::string displayPath,

@@ -50,27 +50,49 @@ bool findRoot(Session& s) {
         dir = dir.parent_path();
     }
     s.root = dir;
+    // Inside a workspace member: the build happens at the workspace root.
+    if (auto ws = manifest::findWorkspaceRoot(dir)) {
+        s.memberDir = fp::relativeTo(fp::normalizePath(platform::toUtf8(dir)), fp::normalizePath(platform::toUtf8(*ws)),
+#ifdef _WIN32
+                                     true);
+#else
+                                     false);
+#endif
+        s.root = *ws;
+        diag::verbose("workspace root: {} (member '{}')", platform::toUtf8(s.root), s.memberDir);
+    }
     return true;
 }
 
 bool loadProject(Session& s) {
     if (!findRoot(s)) return false;
-    const fs::path& dir = s.root;
-    const fs::path file = dir / manifest::kManifestName;
-    auto text = platform::readFile(file);
-    if (!text) {
-        s.report(text.error());
-        return false;
-    }
-    s.manifestText = *text;
-    const std::string display(manifest::kManifestName);
-    s.sources.add(display, *text);
     diag::Diagnostics diags;
-    s.manifest = manifest::parse(*text, display, diags);
+    std::vector<manifest::LoadedFile> files;
+    s.manifest = manifest::loadWorkspace(s.root, diags, files);
+    s.manifestText.clear();
+    for (const auto& f : files) {
+        s.sources.add(f.displayPath, f.text);
+        s.manifestText += std::format("{}\n{}\n{}\n", f.displayPath, f.text.size(), f.text);
+    }
     s.report(diags);
-    if (!s.manifest) return false;
-    s.manifest->dir = dir;
-    return true;
+    return s.manifest.has_value();
+}
+
+std::vector<std::string> defaultTargets(const Session& s) {
+    std::vector<std::string> out;
+    const auto& m = *s.manifest;
+    auto addMember = [&](std::string_view rel) {
+        for (const auto& mem : m.members)
+            if (mem.relDir == rel) out.insert(out.end(), mem.targets.begin(), mem.targets.end());
+    };
+    if (!s.memberDir.empty()) {
+        addMember(s.memberDir);
+    } else if (m.workspace && !m.workspace->defaultMembers.empty()) {
+        for (const auto& t : m.targets)
+            if (!t.origin) out.push_back(t.name.value);  // the root's own targets
+        for (const auto& d : m.workspace->defaultMembers) addMember(fp::normalizePath(d.value));
+    }
+    return out;
 }
 
 namespace {
@@ -209,10 +231,12 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         (void)exec::runNinjaTool(*g, tools, "cleandead");
 
     // Persist graph.bin last: it is only valid once build.ninja matches it.
+    std::vector<std::string> keyDirs = pm->globDirs;
+    keyDirs.insert(keyDirs.end(), s.manifest->listedDirs.begin(), s.manifest->listedDirs.end());
     std::string dirs;
-    for (const auto& d : pm->globDirs) dirs += d + "\n";
+    for (const auto& d : keyDirs) dirs += d + "\n";
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
-    const auto key = inputsKey(s, config, *p.toolchain, pm->globDirs);
+    const auto key = inputsKey(s, config, *p.toolchain, keyDirs);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
     // Keep .cmakeplus and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");
@@ -254,7 +278,14 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     if (!p) return kUsage;
 
     std::vector<std::string> outputs;
-    for (const auto& name : o.targets) {
+    const auto selected = o.targets.empty() ? defaultTargets(s) : o.targets;
+    if (o.targets.empty() && !selected.empty())
+        diag::verbose("building the default targets: {}", [&] {
+            std::string l;
+            for (const auto& t : selected) l += (l.empty() ? "" : " ") + t;
+            return l;
+        }());
+    for (const auto& name : selected) {
         const auto targets = p->graph->targets();
         auto it = std::ranges::find_if(targets, [&](const graph::TargetInfo& t) { return t.name == name; });
         if (it == targets.end()) {

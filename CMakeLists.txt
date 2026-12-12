@@ -77,7 +77,7 @@ cmakeplus_module(fp
   PRIVATE_DEPS cmakeplus_third_party_blake3)
 
 cmakeplus_module(manifest
-  SOURCES manifest.cpp cfg.cpp
+  SOURCES manifest.cpp cfg.cpp workspace.cpp
   DEPS cmakeplus::fp
   PRIVATE_DEPS cmakeplus_third_party_tomlplusplus)
 
