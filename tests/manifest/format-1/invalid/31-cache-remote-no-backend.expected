@@ -4,3 +4,9 @@ error[E0108]: [cache] sets 'remote' but no backend that can use it
 7 | remote = "redis://cache.example.com"
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = help: backend = "sccache"
+error[E0110]: [cache].portable needs backend = "cmakeplus"
+ --> 31-cache-remote-no-backend.toml:8:12
+  |
+8 | portable = true
+  |            ^^^^
+  = help: sccache and ccache have their own settings for this (SCCACHE_BASEDIRS, CCACHE_BASEDIR)

@@ -88,6 +88,9 @@ struct CompileOptions {
     std::vector<std::string> extraFlags;  // compile_options, appended last
     std::optional<PchOptions> pch;        // C++ only
     std::optional<StdModuleOptions> stdModule;  // C++ only
+    // Portable cache mode (Doc 7 §7.6): paths under this folder are written
+    // relative to it in the outputs (debug info, __FILE__). Empty: off.
+    std::string pathMapRoot;
 
     // The settings that differ from `o`, apart from the language and PCH
     // (pch_reuse_from requires none), e.g. {"defines", "position-independent code (-fPIC)"}.

@@ -48,6 +48,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     meta.ownCache = pm.ownCache;
     meta.cacheRemote = pm.cacheRemote;
     meta.cacheRemoteWritable = pm.cacheRemoteWritable;
+    meta.cachePortable = pm.cachePortable;
 
     const std::string bd = meta.buildDir;
     const auto& nm = tc.naming();
@@ -62,9 +63,12 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     std::vector<ArtifactId> primary(pm.targets.size());
 
     auto rspPathFor = [&](std::string_view content, std::string_view salt) {
+        // Named by content; portable mode leaves the root out, so the
+        // command line (and the cache identity) match across checkouts.
+        const std::string_view root = meta.cachePortable ? std::string_view(meta.root) : std::string_view();
         fp::Hasher h;
-        h.field("rsp", content);
-        h.field("salt", salt);
+        h.field("rsp", fp::mapRoot(content, root, "$SRC"));
+        h.field("salt", fp::mapRoot(salt, root, "$SRC"));
         return std::format("{}/rsp/{}.rsp", bd, h.finish().hexPrefix(16));
     };
 

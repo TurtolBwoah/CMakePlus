@@ -581,7 +581,7 @@ bool remoteSchemeOk(CacheBackend b, std::string_view url) {
 void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& m) {
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
-    static const std::vector<std::string> kKeys{"backend", "program", "remote", "mode"};
+    static const std::vector<std::string> kKeys{"backend", "program", "remote", "mode", "portable"};
     CacheSettings c;
     c.loc = keyLoc(key);
     for (auto [kp, np] : ordered(*t)) {
@@ -589,6 +589,7 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
         else if (kp->str() == "program") c.program = getString(*kp, *np, "[cache]");
         else if (kp->str() == "remote") c.remote = getString(*kp, *np, "[cache]");
         else if (kp->str() == "mode") c.mode = getEnum(*kp, *np, "[cache]", kCacheModes);
+        else if (kp->str() == "portable") c.portable = getBool(*kp, *np, "[cache]");
         else unknownKey(*kp, "[cache]", kKeys, {});
     }
     if (c.program && !c.backend)
@@ -612,6 +613,9 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
                       : "cmakeplus takes http(s)://host[:port][/prefix] of an HTTP cache (bazel-remote, or a REAPI server's HTTP endpoint)");
         }
     }
+    if (c.portable && (!c.backend || c.backend->value != CacheBackend::Cmakeplus))
+        error("E0110", "[cache].portable needs backend = \"cmakeplus\"", c.portable->loc,
+              "sccache and ccache have their own settings for this (SCCACHE_BASEDIRS, CCACHE_BASEDIR)");
     if (c.mode && !c.remote)
         error("E0108", "[cache] sets 'mode' but not 'remote'", c.mode->loc, "remote = \"s3://bucket/prefix\"");
     m.cache = std::move(c);

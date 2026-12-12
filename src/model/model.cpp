@@ -781,6 +781,30 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             pm.cacheRemote = m_.cache->remote->value;
             pm.cacheRemoteWritable = cacheRemoteWritable(m_.cache->mode ? m_.cache->mode->value : mf::CacheMode::Auto);
         }
+        // Portable keys need the compiler to write root-relative paths. GCC and
+        // Clang have -ffile-prefix-map; MSVC's /pathmap awaits spike S6.
+        const bool want = m_.cache->portable ? m_.cache->portable->value : m_.cache->remote.has_value();
+        const bool canMap = tc_.family() == tc::Family::Gcc || tc_.family() == tc::Family::Clang;
+        if (want && canMap) {
+            pm.cachePortable = true;
+            const std::string rootText = fp::normalizePath(platform::toUtf8(pm.root));
+            for (auto& t : pm.targets) t.compile.pathMapRoot = rootText;
+        } else if (want && m_.cache->portable) {
+            diag::Error e = diag::makeError(
+                "E3006", std::format("[cache] portable = true, but {} has no reliable path mapping yet", tc::toString(tc_.family())));
+            e.loc = m_.cache->portable->loc;
+            e.notes.push_back("MSVC's /pathmap is undocumented and waits on spike S6 (Doc 7 §7.6)");
+            e.help.push_back("remove portable, or build every checkout at the same path (e.g. a subst drive)");
+            diags_.add(std::move(e));
+            ok = false;
+        } else if (want) {
+            diag::Error w = diag::makeWarning(
+                "W0302", std::format("cache keys stay absolute with {}: only checkouts at the same path share remote entries",
+                                     tc::toString(tc_.family())));
+            w.loc = m_.cache->remote->loc;
+            w.help.push_back("build every checkout at the same path (e.g. a subst drive), or set portable = false to silence this");
+            diags_.add(std::move(w));
+        }
     } else if (m_.cache && m_.cache->backend && m_.cache->backend->value != mf::CacheBackend::None) {
         // Doc 12 M3: a compiler cache as launcher until cmakeplus has its own.
         const auto& c = *m_.cache;

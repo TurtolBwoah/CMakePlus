@@ -271,6 +271,9 @@ struct CacheSettings {
     // for sccache; http(s)://, redis(s)://, file:// for ccache.
     std::optional<Located<std::string>> remote;
     std::optional<Located<CacheMode>> mode;
+    // cmakeplus backend: keys and outputs free of the project root, so other
+    // checkouts and CI share entries (Doc 7 §7.6). Default: on with a remote.
+    std::optional<Located<bool>> portable;
 };
 
 struct ToolchainPrefs {

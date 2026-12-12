@@ -63,6 +63,7 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
             argv.insert(argv.end(), {"--remote", g.meta().cacheRemote});
             if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
         }
+        if (g.meta().cachePortable) argv.push_back("--portable");
         for (auto id : a.preserveIfEquivalent) {
             argv.push_back("--preserve");
             argv.push_back(rel(g, g.artifact(id).path));

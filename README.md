@@ -32,7 +32,7 @@ building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 1
 multi-target MSVC projects and consumes vcpkg packages. Compile caching works through
 sccache or ccache (`[cache] backend = "sccache"`), including a shared team cache
 (`remote = "s3://bucket/prefix"`: CI writes, developers read), or through CMake+'s own cache
-(`backend = "cmakeplus"`, local, with an optional shared HTTP remote such as bazel-remote). See the [roadmap](docs/assessment/12-roadmap.md) and the
+(`backend = "cmakeplus"`, local, with an optional shared HTTP remote such as bazel-remote; with GCC and Clang its keys do not depend on the checkout path, so CI results fit every developer checkout). See the [roadmap](docs/assessment/12-roadmap.md) and the
 [M1 checklist](docs/assessment/16-first-milestone-checklist.md).
 
 What works today:

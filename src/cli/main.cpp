@@ -134,8 +134,8 @@ int run(std::vector<std::string> argv) {
         exec::CachedRun run;
         while (a.more() && a.peek() != "--") {
             const std::string opt = a.next();
-            if (opt == "--direct" || opt == "--remote-write") {
-                (opt == "--direct" ? run.direct : run.remoteWritable) = true;
+            if (opt == "--direct" || opt == "--remote-write" || opt == "--portable") {
+                (opt == "--direct" ? run.direct : opt == "--portable" ? run.portable : run.remoteWritable) = true;
                 continue;
             }
             if (!a.more()) return usageError("__cache: " + opt + " needs a value");

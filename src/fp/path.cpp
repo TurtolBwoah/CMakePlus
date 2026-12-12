@@ -120,4 +120,27 @@ PathId PathTable::find(std::string_view path) const {
     return it == index_.end() ? PathId{} : PathId{it->second};
 }
 
+std::string mapRoot(std::string_view text, std::string_view root, std::string_view token) {
+    if (root.empty()) return std::string(text);
+    std::string out;
+    out.reserve(text.size());
+    std::size_t pos = 0;
+    while (true) {
+        const std::size_t at = text.find(root, pos);
+        if (at == std::string_view::npos) break;
+        const std::size_t end = at + root.size();
+        const char next = end < text.size() ? text[end] : '\0';
+        if (next == '\0' || next == '/' || next == '\\' || next == '=' || next == '"' || next == ' ' || next == '\n' ||
+            next == '\t' || next == '\r') {
+            out.append(text.substr(pos, at - pos));
+            out.append(token);
+        } else {
+            out.append(text.substr(pos, end - pos));
+        }
+        pos = end;
+    }
+    out.append(text.substr(pos));
+    return out;
+}
+
 }  // namespace cmakeplus::fp

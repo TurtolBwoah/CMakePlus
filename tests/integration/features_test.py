@@ -999,6 +999,76 @@ def test_import_std(cmakeplus, work):
     check(program(root, "debug", "app") == "hi 3 6", "after the edit")
 
 
+def test_own_cache_portable(cmakeplus, work):
+    """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
+    one cache; the second builds entirely from it and gets the same program;
+    its depfiles name its own files, so a header edit there still rebuilds."""
+    if os.name == "nt":
+        return  # MSVC: portable mode waits on spike S6 (E3006)
+    base = os.path.join(work, "portable")
+    cache_dir = os.path.join(base, "cache")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=cache_dir)
+    def go(root, *args, expect=0):
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
+        out = p.stdout + p.stderr
+        check(p.returncode == expect, f"cmakeplus {' '.join(args)} in {root} exited {p.returncode}:\n{out}")
+        return out
+    roots = [os.path.join(base, "one", "a"), os.path.join(base, "two", "deeper", "b")]
+    for root in roots:
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "pt"
+                [cache]
+                backend = "cmakeplus"
+                portable = true
+                [target.lib]
+                type = "static"
+                sources = ["src/l*.cpp"]
+                includes = ["inc"]
+                [target.app]
+                type = "executable"
+                sources = ["src/main.cpp"]
+                deps = ["lib"]
+                includes = ["inc"]
+            """,
+            "inc/h.h": "#pragma once\ninline int base() { return 40; }\n",
+            "src/l1.cpp": '#include "h.h"\nint l1() { return base() + 1; }\n',
+            "src/l2.cpp": '#include "h.h"\nint l2() { return base() + 1; }\n',
+            "src/main.cpp": '#include <cstdio>\nint l1(); int l2();\nint main() { std::printf("%d %s\\n", l1() + l2(), __FILE__); }\n',
+        })
+    time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
+    out = go(roots[0], "build")
+    check("5 stored" in out, f"first checkout:\n{out}")
+    out = go(roots[1], "build")
+    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
+    with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
+        check(f1.read() == f2.read(), "the two checkouts produced different programs")
+    p = subprocess.run([apps[1]], capture_output=True, text=True)
+    check(p.stdout.strip() == "82 src/main.cpp" or p.stdout.strip() == "82 ./src/main.cpp", f"app printed {p.stdout!r}")
+    time.sleep(0.05)
+    write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 50; }\n"})
+    out = go(roots[1], "build")
+    check("CXX src/l1.cpp" in out and "CXX src/l2.cpp" in out, f"a header edit in the second checkout did not rebuild:\n{out}")
+    p = subprocess.run([apps[1]], capture_output=True, text=True)
+    check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
+
+    # Absolute keys (portable = false): the second checkout shares nothing.
+    for root in roots:
+        with open(os.path.join(root, "cmakeplus.toml"), encoding="utf-8") as f:
+            text = f.read()
+        with open(os.path.join(root, "cmakeplus.toml"), "w", encoding="utf-8") as f:
+            f.write(text.replace("portable = true", "portable = false"))
+        shutil.rmtree(os.path.join(root, "out"))
+    write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 40; }\n"})
+    time.sleep(0.2)
+    go(roots[0], "build")
+    out = go(roots[1], "build")
+    check("cache: 0 hits" in out, f"absolute keys were shared across checkouts:\n{out}")
+
+
 def test_pch_apply(cmakeplus, work):
     root = os.path.join(work, "pch-apply")
     files = {"cmakeplus.toml": """
@@ -1054,6 +1124,7 @@ def main():
     test_pch_apply(a.cmakeplus, a.work)
     test_std_pch(a.cmakeplus, a.work)
     test_import_std(a.cmakeplus, a.work)
+    test_own_cache_portable(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

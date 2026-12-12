@@ -81,6 +81,7 @@ struct CachedRun {
                              // U stored and uploaded, M not cacheable, F failed, V verification mismatch)
     std::string remote;      // [cache] remote: http(s) base URL, or empty
     bool remoteWritable = false;
+    bool portable = false;   // [cache] portable: dependency paths and depfiles use $SRC for the root
 };
 // Looks the action up; on a hit restores its outputs and replays its output,
 // otherwise runs it and stores the result. Returns the exit code.

@@ -56,6 +56,8 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0424 | `pch_reuse_from` between targets whose compile flags differ (the note lists what differs) |
 | E0425 | A target sets `std_pch = true` together with `pch` or `pch_reuse_from` |
 | E0426 | `import_std = true` with a C++ standard before C++23 |
+| E3006 | `[cache] portable = true` with a toolchain that has no path mapping yet (MSVC, clang-cl) |
+| W0302 | A `[cache]` remote with MSVC or clang-cl: keys stay absolute, so only checkouts at the same path share entries |
 | E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC, clang-cl, Clang without libc++, no `std.ixx`) |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
 | E3001–E3004 | Toolchain discovery failures |
@@ -301,7 +303,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
   - Archives and links use one key over every declared input. The inputs are listed in `out/<cfg>/cache-spec/<id>.txt`, written with build.ninja, so command lines stay short.
 - Not cached (Doc 7 §7.1): PCH (path-bound), `/Zi` and `/ZI` compiles (shared PDB), and links that write an `.ilk` or use `/DEBUG:FASTLINK`. MSVC Debug links are therefore not cached; /Z7 compiles are.
 - Failed actions are never stored. A compile is not stored when one of its headers was written within 100 ms of its start (it may have changed while the compiler read it).
-- Absolute mode only, as Doc 7 makes the local default: the identity contains the project root, so two checkouts don't share entries. Portable mode needs spike S6.
+- Absolute mode by default, as Doc 7 makes the local default: the identity contains the project root, so two checkouts don't share entries. Portable mode is below.
 - No zstd compression yet (no vendored zstd); blobs are stored as is.
 - GC: LRU by AC/manifest mtime (refreshed on every hit), then mark and sweep of unnamed blobs older than an hour. After a build that stored something, at most once an hour (`gc.stamp`). The quota is `CMAKEPLUS_CACHE_MAX_SIZE`, default 10G.
 - `CMAKEPLUS_CACHE_VERIFY=<rate>` is the sampling verifier: a hit is rebuilt and compared (COFF timestamps ignored). A mismatch is reported in the build summary.
@@ -370,3 +372,15 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - The module step is a `Pch`-kind action: never cached (BMIs are path-bound), not in `compile_commands.json`. Importers list the BMI as an input, so a rebuilt module recompiles them, and with the own cache its content is part of their key.
 - Deviation from Doc 18: per project build folder, not shared machine-wide. `std.compat` is not provided. No scan for `import` lines (a target either uses the module or not; user modules need the dyndep work of D7).
 - Tests: `features_test.py test_import_std` (shared module, program output, no-op, an edit does not rebuild the module; skipped without libc++'s module), conformance `valid/21` and `invalid/34`.
+
+### Portable cache keys: `[cache] portable` (Doc 7 §7.6, spike S6 Linux part)
+
+- Spike S6, Linux half: the same sources in `/tmp/s6/a/checkout-one` and `/tmp/s6/b/other/path`, built with `-g -ffile-prefix-map=<root>=.`, give bitwise-identical objects and executables with GCC 13 and Clang 18. `__FILE__` becomes `./src/m.cpp` (GCC) or `src/m.cpp` (Clang). The depfiles still name absolute paths. The MSVC half (`/pathmap`, `/d1trimfile`) still needs Windows.
+- `portable = true|false` in `[cache]` (cmakeplus backend only, else E0110). The default is on when `remote` is set, because a CI-filled remote is useless to checkouts at other paths. With GCC/Clang:
+  - every compile gets `-ffile-prefix-map=<root>=.`;
+  - action identities replace the root with `$SRC` in argv, response files, environment and paths, and response files are named by their mapped content;
+  - the wrapper (`__cache --portable`) records dependency paths with `$SRC` and stores depfiles with `$SRC`, then writes them back with the local root on restore, so Ninja's deps log names this checkout's headers.
+- MSVC and clang-cl: an explicit `portable = true` is E3006 (Doc 7: refuse, never fall back silently). A remote without `portable` gives warning W0302 and keeps absolute keys.
+- Paths outside the root (system headers, vcpkg's installed tree, the compiler) stay absolute. Two machines share entries only when those match too, which is the usual case for CI images and developer machines set up the same way. Named roots for `$VCPKG` etc. are not done yet.
+- Debugging: the debug info names sources relative to the build's working folder (the project root), so gdb/lldb find them when started from the root (or with `directory`/`settings set target.source-map`).
+- Tests: `fp_test` (mapRoot), `features_test.py test_own_cache_portable` (two checkouts at different paths: 5 of 5 hits, identical program, a header edit in the second checkout still rebuilds; with `portable = false` nothing is shared), conformance `valid/23` and `invalid/31`.

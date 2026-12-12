@@ -9,6 +9,8 @@ backend = "cmakeplus"
 # A shared HTTP cache (bazel-remote protocol): CI writes, developers read.
 remote = "https://cache.example.com/cmakeplus"
 mode = "auto"
+# Keys free of the checkout path (the default with a remote), so CI entries fit every checkout.
+portable = true
 
 [target.app]
 type = "executable"

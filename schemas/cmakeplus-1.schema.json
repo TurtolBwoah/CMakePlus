@@ -289,6 +289,10 @@
             "read-write"
           ],
           "description": "Who writes to the remote (auto: CI only)"
+        },
+        "portable": {
+          "type": "boolean",
+          "description": "cmakeplus backend: keys and outputs relative to the project root, so checkouts at other paths share entries (default: on with a remote; GCC/Clang)"
         }
       },
       "additionalProperties": false,

@@ -92,3 +92,15 @@ TEST_CASE("property: normalizePath is idempotent and separator-agnostic") {
         CHECK(once.find('\\') == std::string::npos);
     }
 }
+
+TEST_CASE("mapRoot replaces the root only where a path component ends") {
+    using cmakeplus::fp::mapRoot;
+    CHECK(mapRoot("/w/a/src/x.cpp", "/w/a", "$SRC") == "$SRC/src/x.cpp");
+    CHECK(mapRoot("-ffile-prefix-map=/w/a=.", "/w/a", "$SRC") == "-ffile-prefix-map=$SRC=.");
+    CHECK(mapRoot("/w/a", "/w/a", "$SRC") == "$SRC");
+    CHECK(mapRoot("/w/ab/x /w/a/y", "/w/a", "$SRC") == "/w/ab/x $SRC/y");  // /w/ab is another folder
+    CHECK(mapRoot("o.o: /w/a/s.cpp \\\n /w/a/h.h\n", "/w/a", "$SRC") == "o.o: $SRC/s.cpp \\\n $SRC/h.h\n");
+    CHECK(mapRoot("$SRC/h.h", "$SRC", "/other/b") == "/other/b/h.h");
+    CHECK(mapRoot("C:\\w\\a\\x.cpp", "C:\\w\\a", "$SRC") == "$SRC\\x.cpp");
+    CHECK(mapRoot("unchanged", "", "$SRC") == "unchanged");
+}

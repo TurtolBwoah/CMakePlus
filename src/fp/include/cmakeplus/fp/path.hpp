@@ -61,4 +61,10 @@ private:
 // does for ASCII; non-ASCII names compare exactly).
 [[nodiscard]] std::string asciiLower(std::string_view s);
 
+// Replaces every occurrence of `root` in `text` that ends a path component
+// (followed by '/', '\\', '=', '"', whitespace or the end) with `token`. Used
+// for portable cache keys and depfiles (Doc 7 §7.6): mapRoot(x, root, "$SRC"),
+// and back with mapRoot(y, "$SRC", root).
+[[nodiscard]] std::string mapRoot(std::string_view text, std::string_view root, std::string_view token);
+
 }  // namespace cmakeplus::fp

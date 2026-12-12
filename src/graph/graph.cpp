@@ -119,21 +119,25 @@ void Graph::index() {
 }
 
 fp::Hash256 actionIdentity(const Action& a, const std::vector<Artifact>& artifacts, const GraphMeta& meta) {
+    // Portable mode: the project root becomes $SRC, so checkouts at other
+    // paths compute the same identity.
+    const std::string_view root = meta.cachePortable ? std::string_view(meta.root) : std::string_view();
+    auto m = [&](const std::string& s) { return root.empty() ? s : fp::mapRoot(s, root, "$SRC"); };
     fp::Hasher h;
     h.field("kind", static_cast<std::uint64_t>(a.kind));
     h.field("tool", meta.toolchainFingerprint);
-    for (const auto& x : a.argv) h.field("arg", x);
-    h.field("rsp", a.rspContent);
+    for (const auto& x : a.argv) h.field("arg", m(x));
+    h.field("rsp", m(a.rspContent));
     for (const auto& [k, v] : meta.env) {
         h.field("envk", k);
-        h.field("envv", v);
+        h.field("envv", m(v));
     }
-    for (auto x : a.inputs) h.field("in", artifacts[x.v].path);
-    for (auto x : a.implicitInputs) h.field("implicit", artifacts[x.v].path);
-    for (auto x : a.orderOnly) h.field("orderonly", artifacts[x.v].path);
-    for (auto x : a.outputs) h.field("out", artifacts[x.v].path);
-    for (auto x : a.implicitOutputs) h.field("implicitout", artifacts[x.v].path);
-    h.field("cwd", meta.root);
+    for (auto x : a.inputs) h.field("in", m(artifacts[x.v].path));
+    for (auto x : a.implicitInputs) h.field("implicit", m(artifacts[x.v].path));
+    for (auto x : a.orderOnly) h.field("orderonly", m(artifacts[x.v].path));
+    for (auto x : a.outputs) h.field("out", m(artifacts[x.v].path));
+    for (auto x : a.implicitOutputs) h.field("implicitout", m(artifacts[x.v].path));
+    h.field("cwd", m(meta.root));
     return h.finish();
 }
 

@@ -95,15 +95,25 @@ fp::Hash256 firstKey(const CachedRun& r) {
 
 // K2 for a candidate dependency set, or nullopt when a file is missing or a
 // header that would now shadow one of them exists (include resolution changed).
+// Portable mode (Doc 7 §7.6): recorded dependency paths and depfile contents
+// name the project root as $SRC; `root` is empty otherwise.
+struct RootMap {
+    std::string root;
+    [[nodiscard]] std::string toPortable(std::string_view s) const { return fp::mapRoot(s, root, "$SRC"); }
+    [[nodiscard]] std::string toLocal(std::string_view s) const {
+        return root.empty() ? std::string(s) : fp::mapRoot(s, "$SRC", root);
+    }
+};
+
 std::optional<fp::Hash256> secondKey(const fp::Hash256& k1, const cache::DepSet& set,
-                                     const std::vector<std::string>& searchDirs) {
+                                     const std::vector<std::string>& searchDirs, const RootMap& map) {
     fp::Hasher h;
     h.field("k1", k1);
     for (const auto& d : set) {
         for (int j = 0; j < d.searchIndex && j < static_cast<int>(searchDirs.size()); ++j)
             if (platform::statFile(platform::fromUtf8(searchDirs[static_cast<std::size_t>(j)] + "/" + d.relName)).exists)
                 return std::nullopt;
-        auto c = fp::hashFile(platform::fromUtf8(d.path));
+        auto c = fp::hashFile(platform::fromUtf8(map.toLocal(d.path)));
         if (!c) return std::nullopt;
         h.field("dep", d.path);
         h.field("content", *c);
@@ -131,14 +141,16 @@ std::optional<Fetched> fetch(cache::Store& store, const cache::ActionResult& r) 
     return f;
 }
 
-Result<void> restore(const cache::ActionResult& r, const Fetched& f, const CachedRun& run) {
+Result<void> restore(const cache::ActionResult& r, const Fetched& f, const CachedRun& run, const RootMap& map) {
     for (std::size_t i = 0; i < r.outputs.size(); ++i) {
         const auto& o = r.outputs[i];
         const fs::path p = platform::fromUtf8(o.path);
         // An equivalent file already in place keeps its mtime (early cutoff).
         if (std::ranges::contains(run.preserve, o.path))
             if (auto old = platform::readFile(p); old && outputsEquivalent(*old, f.contents[i])) continue;
-        if (auto w = platform::atomicWrite(p, f.contents[i]); !w) return w;
+        // A depfile names this checkout's files again.
+        const std::string content = o.path == run.depfile ? map.toLocal(f.contents[i]) : f.contents[i];
+        if (auto w = platform::atomicWrite(p, content); !w) return w;
         if (o.executable) {
             std::error_code ec;
             fs::permissions(p, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
@@ -189,6 +201,11 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     };
     if (!root) return runPlain();
     cache::Store store(*root);
+    RootMap map;
+    if (run.portable) {
+        std::error_code ec;
+        map.root = fp::normalizePath(platform::toUtf8(fs::current_path(ec)));  // ninja runs in the project root
+    }
 
     const fp::Hash256 k1 = firstKey(run);
     // Where the compiler looks for a header, in order: for quoted includes the
@@ -222,7 +239,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     };
     if (run.direct) {
         for (const auto& set : store.getManifest(k1))
-            if (auto k2 = secondKey(k1, set, searchDirs); k2 && tryKey(*k2)) break;
+            if (auto k2 = secondKey(k1, set, searchDirs, map); k2 && tryKey(*k2)) break;
     } else {
         (void)tryKey(k1);
     }
@@ -271,7 +288,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
                 if (auto text = remote->getBlob(mr->outputs.front().digest))
                     if (auto sets = cache::decodeManifest(*text))
                         for (const auto& set : *sets)
-                            if (auto k2 = secondKey(k1, set, searchDirs); k2 && pull(*k2)) {
+                            if (auto k2 = secondKey(k1, set, searchDirs, map); k2 && pull(*k2)) {
                                 (void)store.addToManifest(k1, set);
                                 break;
                             }
@@ -296,6 +313,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
             if (!code || *code != 0) return code;
             for (std::size_t i = 0; i < hit->outputs.size(); ++i) {
                 auto now = platform::readFile(platform::fromUtf8(hit->outputs[i].path));
+                if (now && hit->outputs[i].path == run.depfile) now = map.toPortable(*now);
                 if (!now || !outputsEquivalent(*now, fetched->contents[i])) {
                     diag::warn("cache: verification mismatch for {} (the cached copy differs from a fresh build; "
                                "please report this with both files)",
@@ -307,7 +325,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
             appendLog(run.log, 'H', run);
             return 0;
         }
-        if (auto r = restore(*hit, *fetched, run); !r) return std::unexpected(r.error());
+        if (auto r = restore(*hit, *fetched, run, map); !r) return std::unexpected(r.error());
         diag::write(diag::Stream::Out, fetched->stdoutText);
         appendLog(run.log, remoteHit ? 'R' : 'H', run);
         return 0;
@@ -339,6 +357,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     for (const auto& out : run.outputs) {
         auto content = platform::readFile(platform::fromUtf8(out));
         if (!content) return noStore("an output is missing");
+        if (out == run.depfile) content = map.toPortable(*content);
         auto digest = store.putBlob(*content);
         if (!digest) return noStore(digest.error().message);
         result.outputs.push_back({out, *digest, content->size(), isExecutable(platform::fromUtf8(out))});
@@ -373,9 +392,11 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
             const auto mtime = fs::last_write_time(platform::fromUtf8(d), ec);
             if (ec) return noStore("a dependency disappeared");
             if (mtime >= recent) return noStore("a dependency changed during the compile");
-            set.push_back(cache::describeDep(std::move(d), searchDirs));
+            auto entry = cache::describeDep(std::move(d), searchDirs);
+            entry.path = map.toPortable(entry.path);
+            set.push_back(std::move(entry));
         }
-        auto k2 = secondKey(k1, set, searchDirs);
+        auto k2 = secondKey(k1, set, searchDirs, map);
         if (!k2) return noStore("dependencies changed");
         key = *k2;
     }
