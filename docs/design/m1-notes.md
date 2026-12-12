@@ -142,3 +142,15 @@ The format's error table (Doc 10 §10.5) is extended with:
 - Runtime DLLs (§9.6.1): on Windows, every executable or DLL that links package libraries gets a `DLLS` action after its link. `cmakeplus __deploy-dlls` reads the PE import and delay-load tables natively, finds each DLL (case-insensitively) in the package `bin` folder of the usage variant in use, copies it next to the image unless an identical copy is there, and repeats for the copied DLLs. Its stamp is restat, and its depfile names the source DLLs, so a reinstalled DLL is copied again. On Linux, dynamic triplets work through the rpath CMake reports in the link fragments.
 - Compatibility (§9.8): while planning an MSVC or clang-cl config, each package `.lib` is read (COFF archive members, normal and /bigobj objects) for `/FAILIFMISMATCH` RuntimeLibrary and `_ITERATOR_DEBUG_LEVEL` and the machine type; a mismatch with the config stops before linking. Results are cached in `.cmakeplus/libinfo.txt` by path, size and mtime. Not yet: the `@comp.id` toolset-version check.
 - Not yet (Windows work): `deps why`/`deps update`, `cmakeplus deps bootstrap`, CPS reading, retrying the probe without a failing package, the hermetic PATH for tests using the triplet's `bin`.
+
+### Validation errors of Doc 10 §10.5: where each is tested (M2 acceptance 5)
+
+| Code | Test |
+|---|---|
+| E0001, E0101, E0102, E0103, E0201, E0202, E0203, E0401, E0402, E0601, E0602, E2001, E0002, E0421 | golden conformance manifests in `tests/manifest/format-1/invalid/` |
+| W0301, E0310 | `tests/unit/model/model_test.cpp` (they need the file system) |
+| E0420 | `tests/unit/manifest/cfg_test.cpp` (`applyWhens`) |
+| E0501 | `tests/unit/manifest/workspace_test.cpp` |
+| E0701 | `tests/unit/model/model_test.cpp` (packages: release_in_debug) |
+
+E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `NAME=value` (or two values) in one `defines` list: one config, one visibility of a target, or one `[[when]]` block.

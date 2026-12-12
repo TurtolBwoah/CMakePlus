@@ -256,6 +256,7 @@ private:
     void parseDependency(const toml::key& key, const toml::node& node, Dependency& d);
     void parseManual(const toml::key& key, const toml::node& node, const std::string& where, Dependency& d);
     void parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m);
+    void checkDefines(const StringList& defines, std::string_view where);
 
 public:
     void validateReferences(const Manifest& m);
@@ -741,8 +742,10 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
                 c.runtime = getEnum(k, n, where, kRuntime);
             else if (k.str() == "determinism")
                 c.determinism = getEnum(k, n, where, kDeterminism);
-            else if (k.str() == "defines")
+            else if (k.str() == "defines") {
                 getStringList(k, n, where, c.defines);
+                checkDefines(c.defines, where);
+            }
             else
                 unknownKey(k, where, kKeys, kFutureConfigKeys);
         }
@@ -844,6 +847,20 @@ void Parser::parseUsageTable(const toml::key& key, const toml::node& node, std::
     }
 }
 
+// E0421: NAME and NAME=value (or two values) in one list: the same precedence
+// level, so neither can win (Doc 10 §10.4).
+void Parser::checkDefines(const StringList& defines, std::string_view where) {
+    std::map<std::string, const Located<std::string>*, std::less<>> seen;
+    for (const auto& d : defines) {
+        const std::string name = d.value.substr(0, d.value.find('='));
+        auto [it, fresh] = seen.emplace(name, &d);
+        if (fresh || it->second->value == d.value) continue;
+        error("E0421",
+              std::format("{} defines '{}' as both \"{}\" and \"{}\"", where, name, it->second->value, d.value),
+              d.loc, "keep one of them, or move one into a [[when]] block or another visibility");
+    }
+}
+
 void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m) {
     const std::string where = std::format("[target.{}]", key.str());
     Target target;
@@ -853,10 +870,19 @@ void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m
               std::format("target name '{}' is not valid; use letters, digits, '_' and '-'",
                           target.name.value),
               target.name.loc);
-    if (!parseTargetKeys(t, where, target, nullptr))
+    const bool haveType = parseTargetKeys(t, where, target, nullptr);
+    if (!haveType)
         error("E0108", std::format("{} is missing the required key 'type'", where), target.name.loc,
               "type = \"executable\"   # or \"static\", \"shared\", \"test\"");
-    else if (target.test && target.type.value != TargetType::Test)
+    checkDefines(target.privateUsage.defines, where);
+    checkDefines(target.publicUsage.defines, std::format("[target.{}.public]", target.name.value));
+    checkDefines(target.interfaceUsage.defines, std::format("[target.{}.interface]", target.name.value));
+    for (const auto& w : target.whens) {
+        checkDefines(w.overlay.privateUsage.defines, std::format("a [[target.{}.when]] block", target.name.value));
+        checkDefines(w.overlay.publicUsage.defines, std::format("a [[target.{}.when]] block", target.name.value));
+        checkDefines(w.overlay.interfaceUsage.defines, std::format("a [[target.{}.when]] block", target.name.value));
+    }
+    if (haveType && target.test && target.type.value != TargetType::Test)
         error("E0109",
               std::format("[target.{}.test] is only allowed on targets with type = \"test\"", target.name.value),
               target.test->loc, "set type = \"test\", or remove the [test] table");
@@ -895,6 +921,9 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             getStringList(k, n, where, target.deps);
         } else if (s == "public_deps") {
             getStringList(k, n, where, target.publicDeps);
+        } else if (s == "modules") {
+            error("E0002", std::format("'modules' requires format >= 2 (this manifest has format = 1)"), keyLoc(k),
+                  "C++ modules are reserved for a later format; remove the key for now");
         } else if (s == "packages") {
             getStringList(k, n, where, target.packages);
         } else if (s == "public_packages") {

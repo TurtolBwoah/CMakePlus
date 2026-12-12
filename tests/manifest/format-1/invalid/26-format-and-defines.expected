@@ -1,0 +1,24 @@
+error[E0421]: [configs.debug] defines 'TRACE' as both "TRACE" and "TRACE=1"
+ --> 26-format-and-defines.toml:7:21
+  |
+7 | defines = ["TRACE", "TRACE=1"]
+  |                     ^^^^^^^^^
+  = help: keep one of them, or move one into a [[when]] block or another visibility
+error[E0002]: 'modules' requires format >= 2 (this manifest has format = 1)
+  --> 26-format-and-defines.toml:12:1
+   |
+12 | modules = ["src/*.cppm"]
+   | ^^^^^^^
+   = help: C++ modules are reserved for a later format; remove the key for now
+error[E0421]: [target.core] defines 'LEVEL' as both "LEVEL=1" and "LEVEL=2"
+  --> 26-format-and-defines.toml:13:34
+   |
+13 | defines = ["LEVEL=1", "LEVEL=1", "LEVEL=2"]
+   |                                  ^^^^^^^^^
+   = help: keep one of them, or move one into a [[when]] block or another visibility
+error[E0421]: a [[target.core.when]] block defines 'WIN' as both "WIN=1" and "WIN"
+  --> 26-format-and-defines.toml:18:21
+   |
+18 | defines = ["WIN=1", "WIN"]
+   |                     ^^^^^
+   = help: keep one of them, or move one into a [[when]] block or another visibility
