@@ -3,9 +3,11 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/export/export.hpp>
+#include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/model.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
+#include <cmakeplus/profile/profile.hpp>
 
 #include <format>
 
@@ -109,6 +111,26 @@ int cmdDoctor(Session& s) {
 #endif
     line("cpu threads", std::to_string(platform::hardwareConcurrency()));
     return rc;
+}
+
+int cmdReport(Session& s, std::optional<std::string> config, std::size_t top) {
+    const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
+    auto p = prepare(s, cfg);
+    if (!p) return kUsage;
+    const graph::Graph& g = *p->graph;
+    const fs::path buildDir = platform::fromUtf8(g.meta().buildDir);
+    std::string text;
+    if (auto t = platform::readFile(buildDir / ".ninja_log")) text = std::move(*t);
+    const auto last = profile::stepsOf(g, profile::lastRun(text));
+    const auto latest = profile::stepsOf(g, profile::latestPerOutput(profile::parseNinjaLog(text)));
+    profile::ReportOptions o;
+    o.top = top;
+    diag::write(diag::Stream::Out, profile::report(g, last, latest, o));
+    if (platform::statFile(buildDir / "trace.json").exists)
+        diag::write(diag::Stream::Out,
+                    std::format("\nTrace of the last build: {} (open in https://ui.perfetto.dev or chrome://tracing)\n",
+                                fp::relativeTo(fp::normalizePath(platform::toUtf8(buildDir / "trace.json")), g.meta().root, false)));
+    return kOk;
 }
 
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot) {

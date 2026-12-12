@@ -1,0 +1,136 @@
+#include "catch_amalgamated.hpp"
+
+#include <cmakeplus/manifest/manifest.hpp>
+#include <cmakeplus/model/model.hpp>
+#include <cmakeplus/profile/profile.hpp>
+
+#include <filesystem>
+#include <fstream>
+
+using namespace cmakeplus;
+namespace fs = std::filesystem;
+
+namespace {
+
+// core (static, 2 sources) <- app (executable, 1 source).
+graph::Graph smallGraph() {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "profile";
+    fs::remove_all(root);
+    for (const char* f : {"src/a.cpp", "src/b.cpp", "app/main.cpp"}) {
+        fs::create_directories((root / f).parent_path());
+        std::ofstream(root / f) << "int x;\n";
+    }
+    diag::Diagnostics d;
+    auto m = manifest::parse(R"(format = 1
+[project]
+name = "prof"
+[target.core]
+type = "static"
+sources = ["src/*.cpp"]
+[target.app]
+type = "executable"
+sources = ["app/*.cpp"]
+deps = ["core"]
+)", "cmakeplus.toml", d);
+    REQUIRE(m);
+    m->dir = root;
+    toolchain::GccInstall gi;
+    gi.cc = "/usr/bin/gcc";
+    gi.cxx = "/usr/bin/g++";
+    gi.ar = "/usr/bin/ar";
+    auto tc = toolchain::makeGcc(gi);
+    auto pm = model::buildModel(*m, *tc, "debug", d);
+    REQUIRE(pm);
+    auto g = graph::plan(*pm, *tc);
+    REQUIRE(g);
+    return std::move(*g);
+}
+
+std::string rel(const graph::Graph& g, std::string_view descriptionPrefix) {
+    for (const auto& a : g.actions())
+        if (a.description.starts_with(descriptionPrefix)) {
+            const std::string& p = g.artifact(a.outputs.front()).path;
+            return p.substr(g.meta().root.size() + 1);
+        }
+    FAIL("no action " << descriptionPrefix);
+    return {};
+}
+
+std::string logLine(std::uint64_t start, std::uint64_t end, const std::string& out) {
+    return std::format("{}\t{}\t0\t{}\tdeadbeef\n", start, end, out);
+}
+
+}  // namespace
+
+TEST_CASE("profile: .ninja_log parsing") {
+    const std::string log = "# ninja log v6\n" + logLine(0, 10, "a.o") + "bad line\n" + logLine(5, 3, "neg.o") +
+                            logLine(10, 30, "lib.a") + "1\t2\t3\tpartial";
+    const auto e = profile::parseNinjaLog(log);
+    REQUIRE(e.size() == 2);
+    CHECK(e[0].output == "a.o");
+    CHECK(e[1].startMs == 10);
+    CHECK(e[1].endMs == 30);
+    CHECK(profile::parseNinjaLog("# ninja log v4\n" + logLine(0, 1, "x")).empty());
+    CHECK(profile::parseNinjaLog("").empty());
+}
+
+TEST_CASE("profile: the last run, by offset or by end times") {
+    const std::string first = "# ninja log v6\n" + logLine(0, 10, "a.o") + logLine(0, 20, "b.o") + logLine(20, 40, "app");
+    const std::string log = first + logLine(0, 12, "a.o") + logLine(12, 30, "app");
+    // By offset.
+    auto run = profile::lastRun(log, first.size());
+    REQUIRE(run.size() == 2);
+    CHECK(run[0].output == "a.o");
+    CHECK(run[1].output == "app");
+    // Without an offset: the trailing records whose end times do not decrease.
+    run = profile::lastRun(log);
+    REQUIRE(run.size() == 2);
+    CHECK(run[0].endMs == 12);
+    // An offset that is not at a line start falls back to the heuristic.
+    CHECK(profile::lastRun(log, first.size() - 3).size() == 2);
+    // Latest record per output, in log order.
+    const auto latest = profile::latestPerOutput(profile::parseNinjaLog(log));
+    REQUIRE(latest.size() == 3);
+    CHECK(latest[0].output == "b.o");
+    CHECK(latest[1].output == "a.o");
+    CHECK(latest[1].endMs == 12);
+    CHECK(latest[2].output == "app");
+}
+
+TEST_CASE("profile: steps, lanes, critical path, trace and report") {
+    const auto g = smallGraph();
+    const std::string a = rel(g, "CXX src/a.cpp"), b = rel(g, "CXX src/b.cpp"), m = rel(g, "CXX app/main.cpp");
+    const std::string lib = rel(g, "LIB"), exe = rel(g, "LINK");
+    const std::string log = "# ninja log v6\n" + logLine(0, 100, a) + logLine(0, 300, b) + logLine(0, 50, m) +
+                            logLine(300, 320, lib) + logLine(320, 400, exe) + logLine(0, 1, "not/in/graph.o");
+    const auto steps = profile::stepsOf(g, profile::parseNinjaLog(log));
+    REQUIRE(steps.size() == 5);
+    // Three compiles started together: three lanes; the archive reuses lane 0.
+    CHECK(steps[0].lane == 0);
+    CHECK(steps[1].lane == 1);
+    CHECK(steps[2].lane == 2);
+    CHECK(steps[3].lane == 0);
+
+    const auto cp = profile::criticalPath(g, steps);
+    CHECK(cp.totalMs == 400);  // b (300) -> lib (20) -> link (80)
+    REQUIRE(cp.chain.size() == 3);
+    CHECK(g.action(cp.chain[0]).description == "CXX src/b.cpp");
+    CHECK(g.action(cp.chain[2]).description.starts_with("LINK"));
+
+    const std::string trace = profile::chromeTrace(g, steps);
+    CHECK(trace.starts_with("{\"displayTimeUnit\""));
+    CHECK(trace.find("\"name\": \"CXX src/b.cpp\", \"cat\": \"compile\", \"ph\": \"X\", \"ts\": 0, \"dur\": 300000") != std::string::npos);
+    CHECK(trace.find("\"target\": \"core\"") != std::string::npos);
+    CHECK(trace.ends_with("]}\n"));
+
+    const std::string r = profile::report(g, steps, steps, {});
+    CHECK(r.find("Last build: 5 steps in 400 ms (work 550 ms, parallelism 1.4x)") != std::string::npos);
+    CHECK(r.find("     300 ms  CXX src/b.cpp  [core]") != std::string::npos);
+    CHECK(r.find("Critical path of a full build") != std::string::npos);
+    CHECK(r.find("420 ms  core  (400 ms compile, 20 ms other)") != std::string::npos);
+    CHECK(profile::report(g, {}, {}, {}).starts_with("No timings yet"));
+
+    CHECK(profile::formatDuration(999) == "999 ms");
+    CHECK(profile::formatDuration(1234) == "1.23 s");
+    CHECK(profile::formatDuration(125'000) == "2m05s");
+}

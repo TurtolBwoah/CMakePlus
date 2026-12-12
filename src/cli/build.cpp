@@ -9,6 +9,7 @@
 #include <cmakeplus/model/model.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
+#include <cmakeplus/profile/profile.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -271,6 +272,19 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     return p;
 }
 
+void writeTrace(const graph::Graph& g, const fs::path& ninjaLog, std::uint64_t sizeBefore) {
+    // Doc 4 §4.B.6: a Chrome trace of the steps this build ran, next to build.ninja.
+    const auto st = platform::statFile(ninjaLog);
+    if (!st.exists || st.size <= sizeBefore) return;  // nothing ran
+    auto text = platform::readFile(ninjaLog);
+    if (!text) return;
+    const auto steps = profile::stepsOf(g, profile::lastRun(*text, sizeBefore));
+    if (steps.empty()) return;
+    const fs::path trace = platform::fromUtf8(g.meta().buildDir) / "trace.json";
+    if (auto w = platform::atomicWrite(trace, profile::chromeTrace(g, steps)); !w) diag::debug("{}", w.error().message);
+    else diag::verbose("trace: {}", platform::toUtf8(trace));
+}
+
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
                  std::vector<std::string> outputs) {
     auto ninja = exec::findNinja();
@@ -288,7 +302,10 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
     if (auto pre = exec::invalidateChangedInputs(*p.graph); !pre) s.report(pre.error());
+    const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
+    const auto logBefore = platform::statFile(ninjaLog);
     auto rc = exec::runNinja(*p.graph, tools, ro);
+    writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
     if (!rc) {
         s.report(rc.error());
         return kInternal;

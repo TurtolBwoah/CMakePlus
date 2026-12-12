@@ -48,6 +48,11 @@ commands:
                        would (or would not) do work; works for sources,
                        outputs, headers and target names
       -c, --config <name>
+  report               where the build time goes: slowest compiles and links,
+                       time per target, critical path (the last build's
+                       Chrome trace is out/<config>/trace.json)
+      -c, --config <name>
+      --top <n>              rows per table (default 10)
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
   doctor               show the selected toolchain and environment
@@ -174,6 +179,7 @@ int run(std::vector<std::string> argv) {
     BuildOptions bo;
     TestOptions to;
     bool all = false, dot = false;
+    std::size_t top = 10;
     while (a.more()) {
         const std::string x = a.next();
         auto value = [&](std::string_view what) -> std::optional<std::string> {
@@ -200,6 +206,12 @@ int run(std::vector<std::string> argv) {
             diag::setLevel(diag::Level::Verbose);
         } else if (command == "build" && x == "--explain") {
             bo.explain = true;
+        } else if (command == "report" && x == "--top") {
+            auto v = value("top");
+            unsigned n = 0;
+            if (!v || std::from_chars(v->data(), v->data() + v->size(), n).ec != std::errc() || n == 0)
+                return usageError("--top needs a positive number");
+            top = n;
         } else if (x == "--all") {
             all = true;
         } else if (x == "--dot") {
@@ -229,7 +241,7 @@ int run(std::vector<std::string> argv) {
             return usageError("usage: cmakeplus deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain")
+        command != "test" && command != "deps" && command != "explain" && command != "report")
         return usageError(std::format("unknown command '{}'", command));
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
@@ -244,6 +256,10 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "doctor") return cmdDoctor(s);
     if (command == "deps") return cmdDeps(s, depsAction);
+    if (command == "report") {
+        if (!bo.targets.empty()) return usageError("report takes no arguments");
+        return cmdReport(s, bo.config, top);
+    }
     if (command == "explain") return cmdExplain(s, bo.config, bo.targets);
     return cmdGraph(s, bo.config, dot);
 }

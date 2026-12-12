@@ -75,6 +75,7 @@ error E0004 ("not implemented yet") rather than being ignored.
 | `cmakeplus clean [-c <config>] [--all]` | Remove the outputs of one config, or `out/` and `.cmakeplus/` entirely |
 | `cmakeplus deps [show\|install]` | Show what each vcpkg package contributes (includes, defines, libraries), or force a `vcpkg install` |
 | `cmakeplus explain [-c <config>] <file or target>` | What a file is in the build (source and the `sources` pattern that listed it, header and the compiles that read it, output and its action) and whether building it would do work, with the reasons. Builds nothing. |
+| `cmakeplus report [-c <config>] [--top N]` | Where the build time goes: the last build's wall time and parallelism, the slowest compiles and links, time per target, and the critical path of a full build. Every build that runs steps also writes a Chrome trace to `out/<config>/trace.json` (open it in [Perfetto](https://ui.perfetto.dev)). |
 | `cmakeplus doctor` | Show the selected toolchain, Ninja, Defender real-time scanning and Dev Drive status |
 | `cmakeplus graph [--dot]` | Print the planned actions, or the target graph as Graphviz DOT |
 

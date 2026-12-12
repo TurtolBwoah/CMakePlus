@@ -2,10 +2,12 @@
 // toolchain-capture parsers (vcvarsall `set` output, /showIncludes probe,
 // cl banner), which read text produced by other programs, and the PE import
 // reader used for DLL deployment, and the `ninja -n -d explain` / `-t deps`
-// output parsers behind `cmakeplus explain`.
+// output parsers behind `cmakeplus explain`, and the .ninja_log reader of
+// the profiler.
 #include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/exec/explain.hpp>
 #include <cmakeplus/exec/prepass.hpp>
+#include <cmakeplus/profile/profile.hpp>
 
 #include "../../src/toolchain/detail/cache.hpp"
 
@@ -20,6 +22,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     (void)exec::readPeImports(bytes);
     (void)exec::parseDryRun(bytes);
     (void)exec::parseDeps(bytes);
+    (void)profile::latestPerOutput(profile::parseNinjaLog(bytes));
+    (void)profile::lastRun(bytes, size / 2);
+    (void)profile::lastRun(bytes);
     (void)toolchain::detail::parseSetOutput(bytes);
     (void)toolchain::detail::parseShowIncludesPrefix(bytes, "probe.h");
     (void)toolchain::detail::parseClVersion(bytes);

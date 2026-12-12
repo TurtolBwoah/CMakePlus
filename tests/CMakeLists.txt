@@ -21,6 +21,7 @@ cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
 cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp deploy_test.cpp explain_test.cpp DEPS cmakeplus::exec cmakeplus::export)
 cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
+cmakeplus_test(profile SOURCES profile_test.cpp DEPS cmakeplus::profile)
 
 # End-to-end: builds examples/skeleton with the cmakeplus binary and checks
 # acceptance items A1-A4 of Doc 16 §16.10.
@@ -79,4 +80,4 @@ endfunction()
 cmakeplus_fuzz(manifest manifest_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/manifest cmakeplus::manifest)
 cmakeplus_fuzz(cfg cfg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cfg cmakeplus::model)
 cmakeplus_fuzz(pkg pkg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/pkg cmakeplus::pkg)
-cmakeplus_fuzz(ninja_deps ninja_deps_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/deps cmakeplus::exec)
+cmakeplus_fuzz(ninja_deps ninja_deps_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/deps cmakeplus::exec cmakeplus::profile)

@@ -8,6 +8,7 @@
          headers and sources, write-if-changed (restat)
   cache  [cache] runs compiles (and only compiles) through the launcher
   explain  `cmakeplus explain` for targets, sources, headers and outputs
+  report   the Chrome trace written by each build and `cmakeplus report`
 """
 import argparse
 import os
@@ -434,6 +435,26 @@ def test_explain(cmakeplus, work):
     print("ok: explain")
 
 
+def test_report(cmakeplus, work):
+    import json
+    root = os.path.join(work, "explain")  # reuses the project built by test_explain
+    trace_path = os.path.join(root, "out", "debug", "trace.json")
+    with open(trace_path, encoding="utf-8") as f:
+        trace = json.load(f)
+    names = [e["name"] for e in trace["traceEvents"] if e.get("ph") == "X"]
+    check("CXX src/core.cpp" in names and any(n.startswith("LINK") for n in names), f"trace events: {names}")
+    # A build with nothing to do keeps the last trace.
+    before = os.path.getmtime(trace_path)
+    run(cmakeplus, root, "build")
+    check(os.path.getmtime(trace_path) == before, "a no-op build rewrote trace.json")
+    out = run(cmakeplus, root, "report", "--top", "3")
+    for needle in ("Last build:", "Slowest compiles", "Time per target", "Critical path of a full build",
+                   "trace.json"):
+        check(needle in out, f"report lacks '{needle}':\n{out}")
+    run(cmakeplus, root, "report", "--top", "x", expect=2)
+    print("ok: report")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -447,6 +468,7 @@ def main():
     test_generate(a.cmakeplus, a.work)
     test_cache(a.cmakeplus, a.work)
     test_explain(a.cmakeplus, a.work)
+    test_report(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

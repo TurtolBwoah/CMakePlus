@@ -169,6 +169,13 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - The status comes from `ninja -n -d explain` on the relevant outputs, with Ninja's messages rewritten ("X is older than its input Y", "has a different command line than when it was built"). `build --explain` passes `-d explain` through unchanged, which is the "same engine" Doc 11 asks for.
 - Deviation: the "why" is Ninja's, so it covers the mtime and command-line checks. Changes found only by cmakeplus's own pre-pass (an input replaced with an older copy, Doc 6 §6.4) are not reported, because `explain` must not touch files. `explain --cache` waits for cmakeplus's own cache.
 
+### Profiler: `trace.json` and `cmakeplus report` (Doc 4 §4.B.6, Doc 12 M3)
+
+- New module `profile` (layer 8, depends on `graph`), pure functions only: it reads `.ninja_log` (v5–v7), maps records to graph actions (one step per action even with several outputs), assigns trace lanes, computes the critical path and renders the report.
+- After every build that ran steps, `out/<config>/trace.json` is rewritten with the steps of that run (the log is read from its size before the run; if Ninja recompacted it, the trailing records with non-decreasing end times are used). A no-op build keeps the previous trace.
+- `cmakeplus report` uses the newest record of every output, so its "full build" critical path and per-target times are estimates from mixed runs. It says how many of the graph's actions have a timing.
+- Not yet: queue wait and cache hit/miss per action (needs the native executor or our own cache), per-header cost (`-ftime-trace`, `/d1reportTime`), `report --pch` (comes with PCH).
+
 ### Validation errors of Doc 10 §10.5: where each is tested (M2 acceptance 5)
 
 | Code | Test |
