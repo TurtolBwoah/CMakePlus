@@ -405,7 +405,11 @@ int fg_write_file(fg_writer *w, const char *path) {
     FILE *f;
     int ok;
     if (fg_write_buffer(w, &buf, &len) != 0) return -1;
+#if defined(_MSC_VER)
+    if (fopen_s(&f, path, "wb") != 0) f = NULL; /* fopen is deprecated under MSVC */
+#else
     f = fopen(path, "wb");
+#endif
     if (!f) { free(buf); return -1; }
     ok = fwrite(buf, 1, len, f) == len;
     ok = (fclose(f) == 0) && ok;
