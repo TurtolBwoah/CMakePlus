@@ -491,13 +491,24 @@ def test_explain(cmakeplus, work):
         f.write("// changed\n")
     out = run(cmakeplus, root, "explain", "app")
     check("out of date; building it runs 4 steps" in out, f"explain after a header change:\n{out}")
-    check("is older than its input src/core.h" in out, f"explain reason:\n{out}")
+    # (Compiles use restat for early cutoff, so Ninja compares its recorded time.)
+    check("is older than its input src/core.h" in out or "was built before its input src/core.h last changed" in out,
+          f"explain reason:\n{out}")
     check("CXX src/core.cpp" in out and "CXX app/main.cpp" in out, f"explain steps:\n{out}")
     # explain builds nothing.
     out = run(cmakeplus, root, "explain", "app")
     check("out of date" in out, "explain must not build")
     out = run(cmakeplus, root, "build", "--explain")
     check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
+    # A comment-only header change leaves the objects identical: early cutoff
+    # skips the archive and the link (Doc 18 L4).
+    check("LINK " not in out and "LIB " not in out, f"early cutoff: comment edit relinked:\n{out}")
+    # A real change relinks (and leaves a trace with a link for test_report).
+    time.sleep(0.05)
+    with open(os.path.join(root, "src", "core.cpp"), "w", encoding="utf-8") as f:
+        f.write('#include "core.h"\nint core() { volatile int x = 7; return x; }\n')
+    out = run(cmakeplus, root, "build")
+    check("LINK " in out, f"a code change should relink:\n{out}")
     out = run(cmakeplus, root, "explain", "nope.cpp", expect=2)
     check("E0010" in out, f"explain unknown path:\n{out}")
     print("ok: explain")

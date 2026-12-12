@@ -218,6 +218,9 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             a.orderOnly = genHeaders;
             const ArtifactId objId = b.artifact(obj, ArtifactKind::Object);
             a.outputs.push_back(objId);
+            // Early cutoff (Doc 18 L4): an unchanged object keeps its mtime.
+            a.preserveIfEquivalent.push_back(objId);
+            a.restat = true;
             b.addAction(std::move(a));
             objects.push_back(objId);
             objPaths.push_back(obj);

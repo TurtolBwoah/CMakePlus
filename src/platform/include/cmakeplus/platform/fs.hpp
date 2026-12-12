@@ -65,7 +65,8 @@ struct FileSig {
 // file APIs accept them. Identity on POSIX.
 [[nodiscard]] fs::path longPathSafe(const fs::path& p);
 
-// The directory containing the running executable.
+// The running executable, and the directory containing it.
+[[nodiscard]] Result<fs::path> executablePath();
 [[nodiscard]] Result<fs::path> executableDir();
 
 // The per-user cache root: %LOCALAPPDATA%\cmakeplus on Windows,

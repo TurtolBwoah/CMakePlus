@@ -281,6 +281,12 @@ FileSig fileSignature(const fs::path& p) noexcept {
 }
 
 Result<fs::path> executableDir() {
+    auto p = executablePath();
+    if (!p) return p;
+    return p->parent_path();
+}
+
+Result<fs::path> executablePath() {
     std::wstring buf(MAX_PATH, L'\0');
     while (true) {
         const DWORD n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
@@ -291,7 +297,7 @@ Result<fs::path> executableDir() {
         }
         buf.resize(buf.size() * 2);
     }
-    return fs::path(buf).parent_path();
+    return fs::path(buf);
 }
 
 std::optional<fs::path> userCacheDir() {

@@ -134,13 +134,10 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
     fp::Hasher h;
     h.field("cmakeplus", versionString());
     // The binary itself, so a rebuilt cmakeplus (same version string) re-plans.
-    if (auto dir = platform::executableDir()) {
-#ifdef _WIN32
-        const auto st = platform::statFile(*dir / "cmakeplus.exe");
-#else
-        const auto st = platform::statFile(*dir / "cmakeplus");
-#endif
-        h.field("self", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
+    if (auto self = platform::executablePath()) {
+        const auto st = platform::statFile(*self);
+        h.field("self", platform::toUtf8(*self));
+        h.field("mtime", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
     }
     h.field("manifest", s.manifestText);
     h.field("config", config);
@@ -335,13 +332,9 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         s.report(ninja.error());
         return std::nullopt;
     }
-    auto self = platform::executableDir();
     exec::Tools tools{*ninja, ""};
-#ifdef _WIN32
-    tools.self = platform::toUtf8(*self / "cmakeplus.exe");
-#else
-    tools.self = platform::toUtf8(*self / "cmakeplus");
-#endif
+    // build.ninja runs this very binary for its wrappers, whatever it is named.
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
 
     // A different compiler or environment invalidates every output, but Ninja
     // only sees command lines. Remove the old outputs so everything rebuilds

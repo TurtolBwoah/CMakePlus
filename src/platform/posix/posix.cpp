@@ -70,11 +70,17 @@ FileSig fileSignature(const fs::path& p) noexcept {
     return s;
 }
 
-Result<fs::path> executableDir() {
+Result<fs::path> executablePath() {
     std::error_code ec;
     auto p = fs::read_symlink("/proc/self/exe", ec);
     if (ec) return diag::fail("", "cannot determine the executable path");
-    return p.parent_path();
+    return p;
+}
+
+Result<fs::path> executableDir() {
+    auto p = executablePath();
+    if (!p) return p;
+    return p->parent_path();
 }
 
 std::optional<fs::path> userCacheDir() {

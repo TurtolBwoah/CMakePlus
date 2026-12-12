@@ -94,7 +94,10 @@ TEST_CASE("emitNinja: GCC depfiles") {
     const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
     CHECK(contains(n, "  deps = gcc\n  depfile = $depfile\n"));
     CHECK(contains(n, "  depfile = out/debug/obj/mathlib/"));
-    CHECK_FALSE(contains(n, "__preserve-mtime"));
+    // Early cutoff: compiles run through the mtime-preserving wrapper with restat.
+    CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
+    CHECK(contains(n, ": compile_restat "));
+    CHECK(contains(n, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
 }
 
 TEST_CASE("compile_commands.json lists every compile with arguments") {
@@ -203,6 +206,34 @@ TEST_CASE("import libraries compare equal modulo timestamps") {
     CHECK_FALSE(exec::importLibsEquivalent(a, c));
     CHECK_FALSE(exec::importLibsEquivalent("not an archive", "not an archivX"));
     CHECK(exec::importLibsEquivalent("same", "same"));
+}
+
+TEST_CASE("objects compare equal modulo the COFF timestamp (early cutoff)") {
+    const auto obj = [](std::uint16_t machine, std::uint32_t stamp, char payload) {
+        std::string o(64, '\0');
+        o[0] = static_cast<char>(machine & 0xFF);
+        o[1] = static_cast<char>(machine >> 8);
+        for (int i = 0; i < 4; ++i) o[4 + i] = static_cast<char>((stamp >> (8 * i)) & 0xFF);
+        o[40] = payload;
+        return o;
+    };
+    CHECK(exec::outputsEquivalent(obj(0x8664, 1, 'x'), obj(0x8664, 2, 'x')));
+    CHECK_FALSE(exec::outputsEquivalent(obj(0x8664, 1, 'x'), obj(0x8664, 2, 'y')));
+    // Not a COFF object (e.g. ELF): only byte equality counts.
+    CHECK_FALSE(exec::outputsEquivalent(obj(0x457f, 1, 'x'), obj(0x457f, 2, 'x')));
+    CHECK(exec::outputsEquivalent(obj(0x457f, 1, 'x'), obj(0x457f, 1, 'x')));
+    // /bigobj: Sig1 = 0, Sig2 = 0xFFFF, timestamp at offset 8.
+    auto big1 = std::string(64, '\0'), big2 = big1;
+    for (auto* b : {&big1, &big2}) {
+        (*b)[2] = '\xFF';
+        (*b)[3] = '\xFF';
+    }
+    big1[8] = 1;
+    big2[8] = 2;
+    CHECK(exec::outputsEquivalent(big1, big2));
+    big2[50] = 'z';
+    CHECK_FALSE(exec::outputsEquivalent(big1, big2));
+    CHECK(exec::outputsEquivalent(fakeImportLib(1, 2), fakeImportLib(3, 4)));
 }
 
 TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent") {

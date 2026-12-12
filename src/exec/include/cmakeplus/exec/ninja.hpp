@@ -71,6 +71,9 @@ void syncLauncherServer(const graph::Graph& g);
 // timestamps link.exe writes into member headers, import objects and COFF
 // headers (Doc 5 §5.11 early cutoff on import libraries).
 [[nodiscard]] bool importLibsEquivalent(std::string_view a, std::string_view b);
+// Byte-equal, or equal after zeroing COFF timestamps (archives and objects):
+// what `__preserve-mtime` treats as unchanged.
+[[nodiscard]] bool outputsEquivalent(std::string_view a, std::string_view b);
 
 // Internal wrapper behind `cmakeplus __preserve-mtime <file>... -- <cmd...>`:
 // runs the command and, for each listed file whose new content is equivalent

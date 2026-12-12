@@ -64,8 +64,7 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) 
         return kUsage;
     }
     exec::Tools tools{*ninja, ""};
-    if (auto self = platform::executableDir())
-        tools.self = platform::toUtf8(*self / (kWindows ? "cmakeplus.exe" : "cmakeplus"));
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
 
     unsigned batch = 16;
     std::set<std::string> members;

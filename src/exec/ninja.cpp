@@ -126,15 +126,21 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += std::format("pool link\n  depth = {}\n\n", std::max(1u, cores / 4));
 
     const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
-    o += "rule compile\n  command = $cmd\n  description = $desc\n";
-    if (msvcDeps) {
-        o += "  deps = msvc\n";
-        if (!m.showIncludesPrefix.empty())
-            o += std::format("  msvc_deps_prefix = {}\n", ninjaEscapeValue(m.showIncludesPrefix));
-    } else {
-        o += "  deps = gcc\n  depfile = $depfile\n";
+    // compile_restat: early cutoff (Doc 18 L4). An object whose content did not
+    // change keeps its mtime, so its archive and links do not run.
+    for (const bool restat : {false, true}) {
+        o += restat ? "rule compile_restat\n" : "rule compile\n";
+        o += "  command = $cmd\n  description = $desc\n";
+        if (msvcDeps) {
+            o += "  deps = msvc\n";
+            if (!m.showIncludesPrefix.empty())
+                o += std::format("  msvc_deps_prefix = {}\n", ninjaEscapeValue(m.showIncludesPrefix));
+        } else {
+            o += "  deps = gcc\n  depfile = $depfile\n";
+        }
+        if (restat) o += "  restat = 1\n";
+        o += "\n";
     }
-    o += "\n";
     o += "rule archive\n  command = $cmd\n  description = $desc\n\n";
     o += "rule link\n  command = $cmd\n  description = $desc\n\n";
     o += "rule link_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
@@ -148,7 +154,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         std::string rule;
         switch (a.kind) {
             case ActionKind::Compile:
-            case ActionKind::Pch: rule = "compile"; break;
+            case ActionKind::Pch: rule = a.restat ? "compile_restat" : "compile"; break;
             case ActionKind::Archive: rule = "archive"; break;
             case ActionKind::Link: rule = a.restat ? "link_restat" : "link"; break;
             case ActionKind::Copy: rule = "copy"; break;
@@ -327,6 +333,25 @@ std::uint16_t rd16(std::string_view d, std::size_t o) {
     return static_cast<std::uint16_t>(static_cast<unsigned char>(d[o]) | (static_cast<unsigned char>(d[o + 1]) << 8));
 }
 
+// Zeroes the TimeDateStamp of the COFF object (or short import object, or
+// /bigobj object) at d[body, body + size). False if it is not one.
+bool zeroCoffTimestamp(std::string& d, std::size_t body, std::size_t size) {
+    if (size < 20) return false;
+    const std::uint16_t sig1 = rd16(d, body), sig2 = rd16(d, body + 2);
+    if (sig1 == 0 && sig2 == 0xFFFF) {
+        // Import object or /bigobj header: Sig1 Sig2 Version Machine TimeDateStamp ...
+        std::memset(d.data() + body + 8, 0, 4);
+        return true;
+    }
+    // A regular COFF object: Machine NumberOfSections TimeDateStamp ...
+    switch (sig1) {
+        case 0x8664: case 0x014c: case 0xAA64: case 0x01c4: case 0xA641:
+            std::memset(d.data() + body + 4, 0, 4);
+            return true;
+        default: return false;
+    }
+}
+
 // Returns the archive with timestamps zeroed, or nullopt if it is not a COFF archive.
 std::optional<std::string> normalizeArchive(std::string_view in) {
     constexpr std::string_view kSig = "!<arch>\n";
@@ -344,16 +369,8 @@ std::optional<std::string> normalizeArchive(std::string_view in) {
         }
         const std::size_t body = pos + 60;
         if (body + size > d.size()) return std::nullopt;
-        if (size >= 20) {
-            const std::uint16_t sig1 = rd16(d, body), sig2 = rd16(d, body + 2);
-            if (sig1 == 0 && sig2 == 0xFFFF) {
-                // Short import object: Sig1 Sig2 Version Machine TimeDateStamp ...
-                std::memset(d.data() + body + 8, 0, 4);
-            } else {
-                // A regular COFF object (import descriptors): Machine NumberOfSections TimeDateStamp ...
-                std::memset(d.data() + body + 4, 0, 4);
-            }
-        }
+        if (size >= 20 && !zeroCoffTimestamp(d, body, size))
+            std::memset(d.data() + body + 4, 0, 4);  // other members: same header layout
         pos = body + size + (size & 1);
     }
     return d;
@@ -367,6 +384,16 @@ bool importLibsEquivalent(std::string_view a, std::string_view b) {
     auto na = normalizeArchive(a);
     auto nb = normalizeArchive(b);
     return na && nb && *na == *nb;
+}
+
+bool outputsEquivalent(std::string_view a, std::string_view b) {
+    if (a == b) return true;
+    if (a.size() != b.size()) return false;
+    if (a.starts_with("!<arch>\n")) return importLibsEquivalent(a, b);
+    // An MSVC object built without /Brepro differs only in its header timestamp
+    // when the code did not change.
+    std::string na(a), nb(b);
+    return zeroCoffTimestamp(na, 0, na.size()) && zeroCoffTimestamp(nb, 0, nb.size()) && na == nb;
 }
 
 Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs, bool always,
@@ -446,7 +473,7 @@ Result<int> runPreservingMtime(const std::vector<std::string>& files, const std:
     for (const auto& b : before) {
         if (!b.existed) continue;
         auto now = platform::readFile(platform::fromUtf8(b.path));
-        if (now && importLibsEquivalent(b.content, *now)) {
+        if (now && outputsEquivalent(b.content, *now)) {
             if (auto s = platform::setMtime(platform::fromUtf8(b.path), b.mtime); !s)
                 diag::warn("{}", s.error().message);
         }

@@ -199,6 +199,14 @@ mode = "auto"                           # default; or "read-only", "read-write"
 - `pch <target> [--apply]`: shows one target's suggestion; `--apply` writes `<literal folder of the first sources pattern>/pch.h` (or `<target>_pch.h` if taken) and inserts `pch = "..."` right after the `[target.<name>]` line of the declaring manifest, after checking that the edited manifest still parses. It refuses when the target already sets `pch` or `pch_reuse_from`, or when no `[target.<name>]` line exists (dotted or inline definitions).
 - Not yet: queue wait and cache hit/miss per action (needs the native executor or our own cache), per-header cost (`-ftime-trace`, `/d1reportTime`).
 
+### Early cutoff on unchanged objects (Doc 18 L4, Doc 5 §5.13)
+
+- Every compile runs through `cmakeplus __preserve-mtime <obj> -- <compiler...>` under a `compile_restat` rule (`restat = 1`). When the new object equals the old one (byte for byte, or after zeroing the COFF header timestamp that MSVC writes without `/Brepro`), the wrapper puts the old mtime back and Ninja skips the archive and the links that depend on it. A comment or whitespace edit that keeps line numbers (so debug info is the same) now costs only its compiles.
+- It is only an optimization: a compiler whose output is not reproducible just means no cutoff. PCH builds are not wrapped (`.gch` files are not reproducible).
+- The wrapper is the running binary (`/proc/self/exe` or `GetModuleFileNameW`), not `cmakeplus` next to it, so a renamed or staged binary (self-hosting stage 2) works. The no-op key now holds the binary's path as well as its mtime.
+- Cost: one extra process per compile and two reads of the object. Gate G1 (native executor) is where that overhead gets measured.
+- Not yet: MSVC objects without `/Brepro` may differ in more than the header timestamp; this is untested on real MSVC (CI blocked).
+
 ### Precompiled headers (Doc 8 §8.6, Doc 6 §6.6)
 
 - `pch = "path"` on a target, relative to its manifest. cmakeplus writes a wrapper `out/<cfg>/obj/<t>/pch/cmakeplus_pch.hxx` that includes the header, builds it once per target in a `PCH` step, and force-includes it into every C++ compile of the target (C files are left alone), so sources need no `#include "pch.h"`.

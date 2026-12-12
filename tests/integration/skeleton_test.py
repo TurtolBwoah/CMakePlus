@@ -100,10 +100,17 @@ def main():
     compiled = sorted(s.split(" ", 1)[1] for s in steps if s.startswith("CXX "))
     check(compiled == ["app/src/main.cpp", "mathlib/src/vec.cpp", "render/src/canvas.cpp"],
           f"A3: header edit compiled {compiled}")
+    # Early cutoff (Doc 18 L4): a comment at the end changes no object, so
+    # nothing is archived or linked.
+    others = [s for s in steps if not s.startswith("CXX ")]
+    if WINDOWS:
+        print(f"A3a: steps after the comment-only edit besides compiles: {others}")
+    else:
+        check(not others, f"A3a: comment-only header edit archived or linked: {steps}")
     print("A3 ok: header edit rebuilt exactly the including TUs")
 
     # A3b: an implementation-only change inside the DLL.
-    p.touch_edit(os.path.join("render", "src", "format.cpp"), "\n// edit\n")
+    p.touch_edit(os.path.join("render", "src", "format.cpp"), "\nint render_private_helper() { return 1; }\n")
     out, steps = p.build()
     relinked_app = any(s.startswith("LINK") and "bin/app" in s for s in steps)
     check(any("render/src/format.cpp" in s for s in steps), f"A3b: format.cpp not rebuilt: {steps}")
