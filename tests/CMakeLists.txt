@@ -56,6 +56,12 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-import)
   set_tests_properties(integration.import PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # Release packaging (tools/package.py): zip layout, reproducibility, manifests.
+  add_test(NAME integration.package
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/package_test.py
+            --build ${PROJECT_BINARY_DIR} --config $<CONFIG>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-package)
+  set_tests_properties(integration.package PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
   # Rebuild oracle (Doc 6 §6.8): the deterministic sequence is the PR gate;
   # run tests/oracle/oracle.py with --seed for randomized sequences.
   add_test(NAME oracle.small

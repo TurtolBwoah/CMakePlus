@@ -333,6 +333,15 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - Found: toml++ 3.4.0's `is_non_ascii_horizontal_whitespace` reached `TOML_UNREACHABLE` for most non-ASCII characters outside strings (e.g. `name = "x" é`), which is undefined behaviour in a release build. Patched with the 3.5 version of the function (noted in `third_party/tomlplusplus/VERSION`); regression case `invalid/33-non-ascii`.
 - After the fix, 150 s × 4 workers of each fuzzer (manifest, cfg, pkg, ninja_deps, cache) found nothing more.
 
+### Release packaging (Doc 12 M6, Doc 17 Q12)
+
+- `cmake --install` gives the release layout: `bin/cmakeplus`, `bin/ninja` (installed from the root CMakeLists, because `third_party/ninja` is `EXCLUDE_FROM_ALL` and that drops its own install rules), `LICENSE`, `README.md`, and `licenses/` with the notices of ninja, BLAKE3 and toml++.
+- `tools/package.py` strips, zips and hashes it. The zip is reproducible: sorted entries and a fixed timestamp. The version is read from the packaged `cmakeplus --version`. On Windows it also writes `cmakeplus.json` (scoop, with `checkver`/`autoupdate` against GitHub releases) and `winget/manifests/t/TurtolBwoah/CMakePlus/<version>/` (manifest schema 1.6, a zip with a nested portable `cmakeplus.exe`). The templates are in `tools/packaging/`.
+- winget's portable installs start `cmakeplus.exe` through a symlink, so `findNinja` now also looks next to the resolved path.
+- `.github/workflows/release.yml`: on a `v*` tag, Windows and Linux packages go to a draft release (never published automatically). The manifests still have to be submitted to the scoop bucket and winget-pkgs by hand. Not run yet (Actions are blocked by billing).
+- Test: ctest `integration.package` (layout, reproducibility, `.sha256`, the unzipped cmakeplus uses its own ninja directly and through a symlink, manifest contents).
+- Still open in M6: the MSI/code signing question stays as Doc 17 Q12 decided (zip only); Linux packages beyond the zip (deb/rpm) are not planned.
+
 ### `std_pch = true` (Doc 18 L6, roadmap M5)
 
 - A target with `std_pch = true` gets a precompiled header made of the standard library headers its C++ sources include (`#include <vector>` etc., C++23 list, `<cxxx>` included, `<xxx.h>` not). It uses the `pch` machinery: the generated `cmakeplus_pch.hxx` lists the headers, a `PCH std (<target>)` step builds it, and every C++ compile force-includes it. No source changes. `pch_reuse_from` can name a `std_pch` target.

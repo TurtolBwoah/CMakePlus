@@ -340,9 +340,17 @@ Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools) {
 
 Result<std::string> findNinja() {
     const std::string name = kWindows ? "ninja.exe" : "ninja";
-    if (auto dir = platform::executableDir()) {
-        const fs::path p = *dir / name;
+    if (auto exe = platform::executablePath()) {
+        const fs::path p = exe->parent_path() / name;
         if (platform::statFile(p).exists) return platform::toUtf8(p);
+        // Started through a symlink (winget's portable install links
+        // cmakeplus.exe into its Links folder): look next to the real file.
+        std::error_code ec;
+        const fs::path real = fs::canonical(*exe, ec);
+        if (!ec && real.parent_path() != exe->parent_path()) {
+            const fs::path q = real.parent_path() / name;
+            if (platform::statFile(q).exists) return platform::toUtf8(q);
+        }
     }
     if (auto env = platform::getEnv("CMAKEPLUS_NINJA"); env && !env->empty()) {
         if (platform::statFile(platform::fromUtf8(*env)).exists) return *env;

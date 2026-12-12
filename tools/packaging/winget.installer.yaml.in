@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: TurtolBwoah.CMakePlus
+PackageVersion: @VERSION@
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: @ROOT@\bin\cmakeplus.exe
+    PortableCommandAlias: cmakeplus
+Installers:
+  - Architecture: @ARCH@
+    InstallerUrl: @URL@
+    InstallerSha256: @SHA256_UPPER@
+ManifestType: installer
+ManifestVersion: 1.6.0

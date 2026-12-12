@@ -134,6 +134,12 @@ build/bin/cmakeplus test -c release    # the unit tests
 stage 2 rebuilds it (stage 3), both pass the unit tests, and the two binaries must be
 bitwise identical.
 
+Release packages: `python3 tools/package.py --build build [--config Release] --out dist` installs
+the build into a zip (`cmakeplus-<version>-<os>-<arch>.zip`: `bin/cmakeplus`, `bin/ninja`,
+licenses) with a `.sha256`, and for Windows also writes the scoop manifest and the winget
+manifests. Pushing a `v*` tag runs `.github/workflows/release.yml`, which attaches them to a
+draft GitHub release.
+
 ## Repository layout
 
 | Path | Content |

@@ -137,6 +137,21 @@ if(CMAKEPLUS_BUILD_NINJA AND TARGET ninja)
   add_dependencies(cmakeplus ninja)
 endif()
 
+# ---------------------------------------------------------------- install
+# The release layout (Doc 17 Q12): bin/cmakeplus and bin/ninja side by side,
+# the license and the notices of what is compiled in. tools/package.py zips
+# it and writes the scoop and winget manifests.
+include(GNUInstallDirs)
+install(TARGETS cmakeplus RUNTIME DESTINATION bin)
+if(CMAKEPLUS_BUILD_NINJA AND TARGET ninja)
+  # third_party/ninja is EXCLUDE_FROM_ALL, which drops its own install rules.
+  install(TARGETS ninja RUNTIME DESTINATION bin)
+  install(FILES third_party/ninja/COPYING DESTINATION licenses RENAME ninja.txt)
+endif()
+install(FILES LICENSE README.md DESTINATION .)
+install(FILES third_party/blake3/LICENSE DESTINATION licenses RENAME blake3.txt)
+install(FILES third_party/tomlplusplus/LICENSE DESTINATION licenses RENAME tomlplusplus.txt)
+
 # ---------------------------------------------------------------- tests
 if(CMAKEPLUS_BUILD_TESTS)
   enable_testing()

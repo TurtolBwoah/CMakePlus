@@ -1,0 +1,59 @@
+name: release
+# Doc 12 M6 / Doc 17 Q12: on a v* tag, build Release on Windows and Linux,
+# package with tools/package.py (zip + .sha256; scoop and winget manifests
+# for Windows) and attach everything to a draft GitHub release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: windows-2022
+            configure: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
+            build: cmake --build build --config Release --parallel
+            package: python tools/package.py --build build --config Release --out dist
+          - os: ubuntu-24.04
+            configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKEPLUS_BUILD_TESTS=OFF
+            build: cmake --build build --parallel
+            package: python3 tools/package.py --build build --out dist
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure
+        run: ${{ matrix.configure }}
+      - name: Build
+        run: ${{ matrix.build }}
+      - name: Package
+        run: ${{ matrix.package }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/
+
+  publish:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "CMake+ ${GITHUB_REF_NAME#v}" --notes "Draft: review the notes and the manifests before publishing." \
+            dist/*.zip dist/*.sha256 dist/cmakeplus.json
+          tar -czf winget-manifests.tar.gz -C dist winget
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" winget-manifests.tar.gz

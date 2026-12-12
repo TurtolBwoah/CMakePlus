@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: TurtolBwoah.CMakePlus
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: TurtolBwoah
+PublisherUrl: https://github.com/TurtolBwoah
+PackageName: CMake+
+PackageUrl: https://github.com/TurtolBwoah/CMakePlus
+License: Apache-2.0
+LicenseUrl: https://github.com/TurtolBwoah/CMakePlus/blob/main/LICENSE
+ShortDescription: A fast C++ build system for MSVC and vcpkg, configured with cmakeplus.toml
+Tags:
+  - build-system
+  - cpp
+  - msvc
+  - vcpkg
+  - ninja
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
