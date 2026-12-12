@@ -8,6 +8,7 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <string>
@@ -74,6 +75,7 @@ struct TargetInfo {
     model::TargetKind kind = model::TargetKind::Executable;
     ArtifactId primaryOutput;            // exe, dll or static lib
     std::vector<ArtifactId> outputs;     // everything the target's "phony" covers
+    std::optional<model::TestSpec> test; // set for test targets
 };
 
 // Information the executor and exporters need besides the actions.

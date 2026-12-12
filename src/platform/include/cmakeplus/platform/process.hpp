@@ -4,6 +4,7 @@
 
 #include <cmakeplus/diag/error.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -24,11 +25,14 @@ struct ProcessSpec {
     std::optional<Environment> env;      // nullopt: inherit the parent's environment
     std::filesystem::path cwd;           // empty: inherit
     bool captureOutput = false;          // capture stdout+stderr (merged) into ProcessResult
+    // runProcess only: kill the whole process tree after this long.
+    std::optional<std::chrono::milliseconds> timeout;
 };
 
 struct ProcessResult {
     int exitCode = -1;
-    std::string output;  // merged stdout+stderr when captureOutput was set
+    std::string output;     // merged stdout+stderr when captureOutput was set
+    bool timedOut = false;  // killed because spec.timeout elapsed
 };
 
 // Runs a process to completion inside a fresh Job Object / process group, so

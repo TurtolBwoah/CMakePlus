@@ -1,4 +1,4 @@
-error[E0103]: [target.t].type = "library"; expected one of: executable, static, shared
+error[E0103]: [target.t].type = "library"; expected one of: executable, static, shared, test
  --> 08-bad-target-type.toml:7:8
   |
 7 | type = "library"

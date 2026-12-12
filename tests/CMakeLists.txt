@@ -19,6 +19,7 @@ cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
 cmakeplus_test(exec SOURCES ninja_test.cpp DEPS cmakeplus::exec cmakeplus::export)
+cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
 
 # End-to-end: builds examples/skeleton with the cmakeplus binary and checks
 # acceptance items A1-A4 of Doc 16 §16.10.
@@ -29,4 +30,8 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --example ${PROJECT_SOURCE_DIR}/examples/skeleton
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration)
+  add_test(NAME integration.features
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/features_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-features)
 endif()

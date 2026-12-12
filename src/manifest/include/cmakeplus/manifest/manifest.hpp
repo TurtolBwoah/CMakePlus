@@ -26,7 +26,7 @@ struct Located {
 
 using StringList = std::vector<Located<std::string>>;
 
-enum class TargetType : std::uint8_t { Executable, Static, Shared };
+enum class TargetType : std::uint8_t { Executable, Static, Shared, Test };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
 enum class DebugInfo : std::uint8_t { None, Embedded };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
@@ -84,6 +84,15 @@ struct Defaults {
 
 struct When;
 
+// [target.X.test]: how `cmakeplus test` runs a type = "test" target.
+struct TestSettings {
+    SourceLoc loc;  // the [target.X.test] header
+    StringList args;
+    std::optional<Located<std::int64_t>> timeout;  // seconds
+    std::optional<Located<std::string>> workingDir;  // relative to the manifest directory
+    StringList labels;
+};
+
 struct Target {
     Located<std::string> name;
     Located<TargetType> type;
@@ -96,6 +105,7 @@ struct Target {
     Usage privateUsage;
     Usage publicUsage;
     Usage interfaceUsage;
+    std::optional<TestSettings> test;
     std::vector<When> whens;  // [[target.X.when]] blocks, in file order
 };
 

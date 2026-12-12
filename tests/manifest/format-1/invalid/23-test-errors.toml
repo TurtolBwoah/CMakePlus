@@ -1,0 +1,22 @@
+format = 1
+
+[project]
+name = "bad-tests"
+
+[target.app]
+type = "executable"
+
+[target.app.test]
+timeout = 10
+
+[target.t]
+type = "test"
+
+[target.t.test]
+timeout = -5
+labels = "unit"
+retry = 2
+
+[target.lib]
+type = "static"
+deps = ["t"]

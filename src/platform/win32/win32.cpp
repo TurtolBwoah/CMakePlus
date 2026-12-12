@@ -348,13 +348,28 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     auto child = spawn(spec, spec.captureOutput, /*inheritStdio=*/false);
     if (!child) return std::unexpected(child.error());
     ProcessResult result;
+    // Read on a helper thread so the wait below can time out even while the
+    // child (or a grandchild holding the pipe) keeps it open.
+    std::thread reader;
     if (child->readPipe) {
-        char buf[65536];
-        DWORD n = 0;
-        while (::ReadFile(child->readPipe.get(), buf, sizeof buf, &n, nullptr) && n > 0)
-            result.output.append(buf, n);
+        reader = std::thread([&result, h = child->readPipe.get()] {
+            char buf[65536];
+            DWORD n = 0;
+            while (::ReadFile(h, buf, sizeof buf, &n, nullptr) && n > 0) result.output.append(buf, n);
+        });
     }
-    ::WaitForSingleObject(child->process.get(), INFINITE);
+    DWORD waitMs = INFINITE;
+    if (spec.timeout)
+        waitMs = static_cast<DWORD>(std::clamp<std::int64_t>(spec.timeout->count(), 0, INFINITE - 1));
+    if (::WaitForSingleObject(child->process.get(), waitMs) == WAIT_TIMEOUT) {
+        result.timedOut = true;
+        child->job.terminate(1);
+        ::WaitForSingleObject(child->process.get(), INFINITE);
+    } else {
+        // Leftover grandchildren would keep the pipe (and the reader) alive.
+        child->job.terminate(1);
+    }
+    if (reader.joinable()) reader.join();
     DWORD code = 1;
     ::GetExitCodeProcess(child->process.get(), &code);
     result.exitCode = static_cast<int>(code);

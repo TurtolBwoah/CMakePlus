@@ -131,6 +131,47 @@ TEST_CASE("the process tree is killed when the child exits (Job Object / process
     CHECK_FALSE(fs::exists(marker));
 }
 
+TEST_CASE("runProcess kills the tree and reports a timeout") {
+    ProcessSpec spec;
+#ifdef _WIN32
+    spec.exe = "cmd.exe";
+    spec.args = {"/d", "/c", "echo started& ping -n 30 127.0.0.1 >nul"};
+#else
+    spec.exe = "/bin/sh";
+    spec.args = {"-c", "echo started; sleep 30"};
+#endif
+    spec.captureOutput = true;
+    spec.timeout = std::chrono::milliseconds(300);
+    const auto start = std::chrono::steady_clock::now();
+    auto r = runProcess(spec);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    REQUIRE(r);
+    CHECK(r->timedOut);
+    CHECK(r->output.starts_with("started"));
+    CHECK(elapsed < std::chrono::seconds(10));
+}
+
+TEST_CASE("runProcess returns when the child exits even if a grandchild holds the output pipe") {
+    ProcessSpec spec;
+#ifdef _WIN32
+    spec.exe = "cmd.exe";
+    spec.args = {"/d", "/c", "start \"\" /b ping -n 30 127.0.0.1& echo done"};
+#else
+    spec.exe = "/bin/sh";
+    spec.args = {"-c", "sleep 30 & echo done"};
+#endif
+    spec.captureOutput = true;
+    spec.timeout = std::chrono::seconds(20);
+    const auto start = std::chrono::steady_clock::now();
+    auto r = runProcess(spec);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    REQUIRE(r);
+    CHECK_FALSE(r->timedOut);
+    CHECK(r->exitCode == 0);
+    CHECK(r->output.find("done") != std::string::npos);
+    CHECK(elapsed < std::chrono::seconds(10));
+}
+
 TEST_CASE("findOnPath and environment access") {
 #ifdef _WIN32
     CHECK(findOnPath("cmd").has_value());

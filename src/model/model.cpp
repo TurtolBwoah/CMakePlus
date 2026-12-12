@@ -338,9 +338,20 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         t.id = idOf[i];
         t.name = mt.name.value;
         t.loc = mt.name.loc;
-        t.kind = mt.type.value == mf::TargetType::Executable ? TargetKind::Executable
-                 : mt.type.value == mf::TargetType::Static   ? TargetKind::StaticLibrary
-                                                             : TargetKind::SharedLibrary;
+        t.kind = mt.type.value == mf::TargetType::Static   ? TargetKind::StaticLibrary
+                 : mt.type.value == mf::TargetType::Shared ? TargetKind::SharedLibrary
+                                                           : TargetKind::Executable;
+        if (mt.type.value == mf::TargetType::Test) {
+            TestSpec ts;
+            ts.workingDir = fp::normalizePath(platform::toUtf8(m_.dir));
+            if (mt.test) {
+                for (const auto& a : mt.test->args) ts.args.push_back(a.value);
+                for (const auto& l : mt.test->labels) ts.labels.push_back(l.value);
+                if (mt.test->timeout) ts.timeoutSeconds = mt.test->timeout->value;
+                if (mt.test->workingDir) ts.workingDir = fp::normalizePath(absDir(mt.test->workingDir->value));
+            }
+            t.test = std::move(ts);
+        }
         t.outputName = mt.outputName ? mt.outputName->value : mt.name.value;
         expandSources(mt, t, dirs, ok);
 

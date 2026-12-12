@@ -15,7 +15,7 @@
 
 namespace cmakeplus::cli {
 
-enum ExitCode : int { kOk = 0, kBuildFailed = 1, kUsage = 2, kInternal = 3 };
+enum ExitCode : int { kOk = 0, kBuildFailed = 1, kUsage = 2, kInternal = 3, kTestsFailed = 4 };
 
 struct GlobalOptions {
     std::filesystem::path directory;  // -C
@@ -29,6 +29,16 @@ struct BuildOptions {
     bool keepGoing = false;
     bool verbose = false;
     std::vector<std::string> targets;
+};
+
+struct TestOptions {
+    BuildOptions build;  // build.targets: test names to run (empty = all)
+    std::vector<std::string> labels;
+    std::vector<std::string> excludeLabels;
+    std::vector<std::string> extraArgs;  // after "--": passed to every test
+    std::optional<std::filesystem::path> junit;
+    bool noBuild = false;
+    bool list = false;
 };
 
 // Shared state of one invocation: the loaded manifest and how to report.
@@ -58,7 +68,12 @@ struct Prepared {
 // Resolve + plan, or reuse graph.bin when nothing changed (the no-op fast path).
 [[nodiscard]] std::optional<Prepared> prepare(Session& s, const std::string& config);
 
+// Runs ninja for `outputs` (empty: everything) of a prepared graph.
+int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
+                 std::vector<std::string> outputs);
+
 int cmdBuild(Session& s, const BuildOptions& o);
+int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);

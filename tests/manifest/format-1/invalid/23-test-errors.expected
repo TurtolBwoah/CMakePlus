@@ -1,0 +1,28 @@
+error[E0109]: [target.app.test] is only allowed on targets with type = "test"
+ --> 23-test-errors.toml:9:13
+  |
+9 | [target.app.test]
+  |             ^^^^
+  = help: set type = "test", or remove the [test] table
+error[E0103]: [target.t.test].timeout must be a positive number of seconds
+  --> 23-test-errors.toml:16:11
+   |
+16 | timeout = -5
+   |           ^^
+   = help: timeout = 60
+error[E0102]: [target.t.test].labels must be an array of strings, found string
+  --> 23-test-errors.toml:17:10
+   |
+17 | labels = "unit"
+   |          ^^^^^^
+   = help: labels = ["unit"]
+error[E0101]: unknown key 'retry' in [target.t.test]
+  --> 23-test-errors.toml:18:1
+   |
+18 | retry = 2
+   | ^^^^^
+error[E0203]: 'lib' depends on test 't'; only libraries can be linked
+  --> 23-test-errors.toml:22:9
+   |
+22 | deps = ["t"]
+   |         ^^^

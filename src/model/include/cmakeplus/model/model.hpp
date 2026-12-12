@@ -7,6 +7,7 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -29,6 +30,16 @@ struct SourceFile {
     toolchain::Language language = toolchain::Language::Cxx;
 };
 
+// How `cmakeplus test` runs a test target (from [target.X.test]).
+struct TestSpec {
+    static constexpr std::int64_t kDefaultTimeoutSeconds = 1500;  // CTest's default
+    std::vector<std::string> args;
+    std::int64_t timeoutSeconds = kDefaultTimeoutSeconds;
+    std::string workingDir;  // absolute; defaults to the project root
+    std::vector<std::string> labels;
+    friend bool operator==(const TestSpec&, const TestSpec&) = default;
+};
+
 struct Target {
     TargetId id;
     std::string name;
@@ -41,6 +52,7 @@ struct Target {
     std::vector<TargetId> directDeps;         // deps + public_deps, declaration order
     std::vector<TargetId> linkDeps;           // libraries to link, each after its dependents
     std::vector<std::string> linkLibraries;   // raw items such as "user32.lib" or "m"
+    std::optional<TestSpec> test;             // set for type = "test" (kind is Executable)
 };
 
 struct ResolvedConfig {

@@ -56,6 +56,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         TargetInfo info;
         info.name = t.name;
         info.kind = t.kind;
+        info.test = t.test;
 
         // ---- compile
         std::vector<ArtifactId> objects;

@@ -28,18 +28,20 @@ building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 1
 
 ## Status
 
-**Milestone M1, the walking skeleton (v0.0.x).** This is early software: it builds real
-multi-target MSVC projects, but vcpkg packages, caching, tests and conditionals are not in
-yet. See the [roadmap](docs/assessment/12-roadmap.md) and the
+**Milestone M1 done, M2 in progress (v0.0.x).** This is early software: it builds real
+multi-target MSVC projects, but vcpkg packages and caching are not in yet. See the [roadmap](docs/assessment/12-roadmap.md) and the
 [M1 checklist](docs/assessment/16-first-milestone-checklist.md).
 
 What works today:
 
 - A `cmakeplus.toml` subset: `[project]`, `[configs.*]` (with `inherits`), `[defaults]`,
-  `[toolchain] prefer`, and `[target.*]` with `type` (`executable`, `static`, `shared`),
+  `[toolchain] prefer`, and `[target.*]` with `type` (`executable`, `static`, `shared`, `test`),
   `sources`/`exclude` globs, `deps`/`public_deps`, `includes`, `defines`, `compile_options`,
   `link_options`, `link_libraries`, `public`/`private`/`interface` subtables, `output_name`,
-  `subsystem`. Mistakes get precise errors with a source snippet and a "did you mean".
+  `subsystem`, `[[target.*.when]]` conditionals (`cfg = 'all(windows, config = "release")'`)
+  and `[target.*.test]`. Mistakes get precise errors with a source snippet and a "did you mean".
+- `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
+  JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or
   the environment of an already open developer prompt.
 - Usage-requirement propagation like modern CMake (public/private/interface), with
@@ -51,8 +53,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: vcpkg (`[dependencies]`, `packages`), `[[when]]` conditionals, generated sources,
-`cmakeplus test`, caching, PCH and unity builds, clang-cl. Using one of these keys gives
+Not yet: vcpkg (`[dependencies]`, `packages`), workspaces, generated sources, caching, PCH and unity builds, clang-cl. Using one of these keys gives
 error E0004 ("not implemented yet") rather than being ignored.
 
 ## Commands
@@ -60,6 +61,7 @@ error E0004 ("not implemented yet") rather than being ignored.
 | Command | What it does |
 |---|---|
 | `cmakeplus build [-c <config>] [-j N] [-k] [targets...]` | Build (default command). The default config is the first one declared, else `debug`. |
+| `cmakeplus test [-c <config>] [-j N] [-l <label>] [--junit <file>] [tests...] [-- args]` | Build the selected test targets, run them in parallel and report. Exit code 4 when a test fails. |
 | `cmakeplus clean [-c <config>] [--all]` | Remove the outputs of one config, or `out/` and `.cmakeplus/` entirely |
 | `cmakeplus doctor` | Show the selected toolchain, Ninja, Defender real-time scanning and Dev Drive status |
 | `cmakeplus graph [--dot]` | Print the planned actions, or the target graph as Graphviz DOT |

@@ -101,8 +101,12 @@ cmakeplus_module(export
   SOURCES compile_commands.cpp dot.cpp
   DEPS cmakeplus::graph)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp)
-target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export)
+cmakeplus_module(testrun
+  SOURCES testrun.cpp
+  DEPS cmakeplus::graph)
+
+add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/test.cpp)
+target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun)
 target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
 cmakeplus_warnings(cmakeplus)
 

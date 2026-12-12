@@ -1,6 +1,8 @@
 #include "catch_amalgamated.hpp"
 
+#include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/graph/graph.hpp>
+#include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -152,6 +154,47 @@ TEST_CASE("graph.bin round trip and corruption detection") {
         bad[rng() % bad.size()] ^= static_cast<char>(1 << (rng() % 8));
         CHECK_FALSE(Graph::deserialize(bad, back));
     }
+}
+
+TEST_CASE("test targets are executables that carry their test settings through graph.bin") {
+    auto tc = fakeGcc();
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "tests";
+    fs::remove_all(root);
+    fs::create_directories(root / "t");
+    std::ofstream(root / "t/a.cpp") << "int main() {}\n";
+    diag::Diagnostics d;
+    auto m = manifest::parse(R"(format = 1
+[project]
+name = "p"
+[target.unit]
+type = "test"
+sources = ["t/*.cpp"]
+[target.unit.test]
+args = ["--fast"]
+timeout = 30
+working_dir = "t"
+labels = ["quick"]
+)", "cmakeplus.toml", d);
+    REQUIRE(m);
+    m->dir = root;
+    auto pm = model::buildModel(*m, *tc, "debug", d);
+    REQUIRE(pm);
+    REQUIRE(pm->targets.size() == 1);
+    CHECK(pm->targets[0].kind == model::TargetKind::Executable);
+    REQUIRE(pm->targets[0].test);
+    auto g = plan(*pm, *tc);
+    REQUIRE(g);
+    fp::Hash256 back;
+    auto g2 = Graph::deserialize(g->serialize(fp::hashBytes("k")), back);
+    REQUIRE(g2);
+    REQUIRE(g2->targets().size() == 1);
+    const auto& t = g2->targets()[0];
+    REQUIRE(t.test);
+    CHECK(t.test->args == std::vector<std::string>{"--fast"});
+    CHECK(t.test->timeoutSeconds == 30);
+    CHECK(t.test->labels == std::vector<std::string>{"quick"});
+    CHECK(t.test->workingDir == fp::normalizePath(platform::toUtf8(root / "t")));
+    CHECK(g2->artifact(t.primaryOutput).path.ends_with("/bin/unit"));
 }
 
 TEST_CASE("duplicate outputs are rejected (E2002)") {

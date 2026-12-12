@@ -225,12 +225,8 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     return p;
 }
 
-int cmdBuild(Session& s, const BuildOptions& o) {
-    const auto names = model::configNames(*s.manifest);
-    const std::string config = o.config.value_or(names.front());
-    auto p = prepare(s, config);
-    if (!p) return kUsage;
-
+int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
+                 std::vector<std::string> outputs) {
     auto ninja = exec::findNinja();
     if (!ninja) {
         s.report(ninja.error());
@@ -241,6 +237,23 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     ro.jobs = o.jobs;
     ro.keepGoing = o.keepGoing;
     ro.verbose = o.verbose;
+    ro.outputs = std::move(outputs);
+    diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
+    auto rc = exec::runNinja(*p.graph, tools, ro);
+    if (!rc) {
+        s.report(rc.error());
+        return kInternal;
+    }
+    return *rc == 0 ? kOk : kBuildFailed;
+}
+
+int cmdBuild(Session& s, const BuildOptions& o) {
+    const auto names = model::configNames(*s.manifest);
+    const std::string config = o.config.value_or(names.front());
+    auto p = prepare(s, config);
+    if (!p) return kUsage;
+
+    std::vector<std::string> outputs;
     for (const auto& name : o.targets) {
         const auto targets = p->graph->targets();
         auto it = std::ranges::find_if(targets, [&](const graph::TargetInfo& t) { return t.name == name; });
@@ -252,15 +265,9 @@ int cmdBuild(Session& s, const BuildOptions& o) {
             s.report(e);
             return kUsage;
         }
-        for (auto out : it->outputs) ro.outputs.push_back(p->graph->artifact(out).path);
+        for (auto out : it->outputs) outputs.push_back(p->graph->artifact(out).path);
     }
-    diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p->toolchain->describe());
-    auto rc = exec::runNinja(*p->graph, tools, ro);
-    if (!rc) {
-        s.report(rc.error());
-        return kInternal;
-    }
-    return *rc == 0 ? kOk : kBuildFailed;
+    return buildOutputs(s, *p, config, o, std::move(outputs));
 }
 
 }  // namespace cmakeplus::cli

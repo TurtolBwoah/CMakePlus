@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -152,8 +153,17 @@ Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup)
 
     int pipeFds[2] = {-1, -1};
     if (capture) {
+        // Both ends close-on-exec, atomically where possible: a write end leaked
+        // into a child spawned concurrently by another thread would hold the
+        // pipe open and delay EOF until that child exits. dup2 clears the flag
+        // on the child's stdout/stderr.
+#if defined(__linux__)
+        if (::pipe2(pipeFds, O_CLOEXEC) != 0) return diag::fail("", "pipe2() failed");
+#else
         if (::pipe(pipeFds) != 0) return diag::fail("", "pipe() failed");
         ::fcntl(pipeFds[0], F_SETFD, FD_CLOEXEC);
+        ::fcntl(pipeFds[1], F_SETFD, FD_CLOEXEC);
+#endif
         posix_spawn_file_actions_adddup2(&actions, pipeFds[1], 1);
         posix_spawn_file_actions_adddup2(&actions, pipeFds[1], 2);
         posix_spawn_file_actions_addclose(&actions, pipeFds[1]);
@@ -191,29 +201,65 @@ void onSigint(int) { g_interrupts.fetch_add(1); }
 }  // namespace
 
 Result<ProcessResult> runProcess(const ProcessSpec& spec) {
+    using Clock = std::chrono::steady_clock;
     auto sp = spawnChild(spec, spec.captureOutput, /*ownGroup=*/true);
     if (!sp) return std::unexpected(sp.error());
     ProcessResult result;
-    if (sp->outFd >= 0) {
-        char buf[65536];
-        while (true) {
-            const ssize_t n = ::read(sp->outFd, buf, sizeof buf);
-            if (n > 0) {
-                result.output.append(buf, static_cast<std::size_t>(n));
-            } else if (n == 0) {
-                break;
-            } else if (errno != EINTR) {
-                break;
-            }
-        }
-        ::close(sp->outFd);
-    }
+    const auto deadline = spec.timeout ? std::optional(Clock::now() + *spec.timeout) : std::nullopt;
+    auto expired = [&] { return deadline && Clock::now() >= *deadline; };
+
+    // Wait for the child to exit (or the deadline) while draining its output.
+    // A grandchild that inherited the pipe must not keep us waiting after the
+    // child itself has exited, so exit is checked independently of EOF.
     int status = 0;
-    while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
+    bool exited = false;
+    int fd = sp->outFd;
+    char buf[65536];
+    while (!exited) {
+        if (fd >= 0) {
+            pollfd pfd{fd, POLLIN, 0};
+            const int pr = ::poll(&pfd, 1, 20);
+            if (pr > 0) {
+                const ssize_t n = ::read(fd, buf, sizeof buf);
+                if (n > 0) {
+                    result.output.append(buf, static_cast<std::size_t>(n));
+                } else if (n == 0 || errno != EINTR) {
+                    ::close(fd);
+                    fd = -1;
+                }
+            }
+        } else if (!deadline) {
+            while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            break;
+        } else {
+            ::usleep(2000);
+        }
+        const pid_t r = ::waitpid(sp->pid, &status, WNOHANG);
+        if (r == sp->pid || (r < 0 && errno != EINTR)) exited = true;
+        else if (expired()) {
+            result.timedOut = true;
+            ::kill(-sp->pid, SIGKILL);
+            while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            exited = true;
+        }
     }
-    // Kill anything the child left behind in its process group.
+    // Kill anything the child left behind in its process group, then collect
+    // the output that is still buffered in the pipe.
     ::kill(-sp->pid, SIGKILL);
-    result.exitCode = decodeStatus(status);
+    if (fd >= 0) {
+        const auto drainUntil = Clock::now() + std::chrono::milliseconds(200);
+        while (Clock::now() < drainUntil) {
+            pollfd pfd{fd, POLLIN, 0};
+            if (::poll(&pfd, 1, 20) <= 0) continue;
+            const ssize_t n = ::read(fd, buf, sizeof buf);
+            if (n > 0) result.output.append(buf, static_cast<std::size_t>(n));
+            else if (n == 0 || errno != EINTR) break;
+        }
+        ::close(fd);
+    }
+    result.exitCode = result.timedOut ? -1 : decodeStatus(status);
     return result;
 }
 

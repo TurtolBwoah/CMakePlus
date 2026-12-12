@@ -6,6 +6,7 @@
 // flip makes deserialize() fail, and the caller just re-plans.
 #include <cmakeplus/graph/graph.hpp>
 
+#include <charconv>
 #include <cstring>
 
 namespace cmakeplus::graph {
@@ -13,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2;  // 2: TargetInfo.test
 
 class Writer {
 public:
@@ -159,6 +160,13 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.u8(static_cast<std::uint8_t>(t.kind));
         w.u32(t.primaryOutput.v);
         w.ids(t.outputs);
+        w.u8(t.test ? 1 : 0);
+        if (t.test) {
+            w.strs(t.test->args);
+            w.str(std::to_string(t.test->timeoutSeconds));
+            w.str(t.test->workingDir);
+            w.strs(t.test->labels);
+        }
     }
     w.hash(fp::hashBytes(w.data()));
     return std::move(w.data());
@@ -236,6 +244,16 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
         t.kind = static_cast<model::TargetKind>(r.u8());
         t.primaryOutput = ArtifactId{r.u32()};
         t.outputs = r.ids(nart);
+        if (r.u8() != 0) {
+            model::TestSpec ts;
+            ts.args = r.strs();
+            const std::string timeout = r.str();
+            auto [ptr, ec] = std::from_chars(timeout.data(), timeout.data() + timeout.size(), ts.timeoutSeconds);
+            if (ec != std::errc{} || ptr != timeout.data() + timeout.size()) return bad();
+            ts.workingDir = r.str();
+            ts.labels = r.strs();
+            t.test = std::move(ts);
+        }
         if (t.primaryOutput.v >= nart) return bad();
         g.targets_.push_back(std::move(t));
     }

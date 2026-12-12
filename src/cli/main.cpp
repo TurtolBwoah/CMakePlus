@@ -27,6 +27,15 @@ commands:
       -c, --config <name>    configuration (default: the first declared, else debug)
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
       -k, --keep-going       keep building after a failure
+  test [tests...]      build and run test targets (type = "test")
+      -c, --config <name>    configuration
+      -j, --jobs <n>         parallel jobs for building and for running tests
+      -l, --label <label>    run only tests with this label (repeatable)
+      --exclude-label <l>    skip tests with this label (repeatable)
+      --junit <file>         write a JUnit XML report
+      --no-build             run without building first
+      --list                 list the selected tests and exit
+      -- <args...>           pass the remaining arguments to every test
   clean                remove build outputs of one config
       -c, --config <name>    configuration to clean
       --all                  remove out/ and .cmakeplus/ entirely
@@ -42,6 +51,9 @@ global options:
   --log=debug          debug logging
   --refresh-toolchain  re-run toolchain discovery instead of using the cache
   -h, --help           show this help
+
+exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
+error, 4 tests failed
 )";
 
 struct Args {
@@ -117,6 +129,7 @@ int run(std::vector<std::string> argv) {
     }
 
     BuildOptions bo;
+    TestOptions to;
     bool all = false, dot = false;
     while (a.more()) {
         const std::string x = a.next();
@@ -146,6 +159,17 @@ int run(std::vector<std::string> argv) {
             all = true;
         } else if (x == "--dot") {
             dot = true;
+        } else if (command == "test" && (x == "-l" || x == "--label" || x == "--exclude-label" || x == "--junit")) {
+            auto v = value("value");
+            if (!v) return usageError(x + " needs a value");
+            if (x == "--junit") to.junit = platform::fromUtf8(*v);
+            else (x == "--exclude-label" ? to.excludeLabels : to.labels).push_back(*v);
+        } else if (command == "test" && x == "--no-build") {
+            to.noBuild = true;
+        } else if (command == "test" && x == "--list") {
+            to.list = true;
+        } else if (command == "test" && x == "--") {
+            while (a.more()) to.extraArgs.push_back(a.next());
         } else if (x.starts_with("-")) {
             return usageError(std::format("unknown option '{}' for '{}'", x, command));
         } else {
@@ -153,7 +177,8 @@ int run(std::vector<std::string> argv) {
         }
     }
 
-    if (command != "build" && command != "clean" && command != "doctor" && command != "graph")
+    if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
+        command != "test")
         return usageError(std::format("unknown command '{}'", command));
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
@@ -162,6 +187,10 @@ int run(std::vector<std::string> argv) {
     }
     if (!loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
+    if (command == "test") {
+        to.build = bo;
+        return cmdTest(s, to);
+    }
     if (command == "doctor") return cmdDoctor(s);
     return cmdGraph(s, bo.config, dot);
 }

@@ -23,9 +23,10 @@ struct EnumEntry {
 
 constexpr std::array kTargetTypes{EnumEntry<TargetType>{"executable", TargetType::Executable},
                                   EnumEntry<TargetType>{"static", TargetType::Static},
-                                  EnumEntry<TargetType>{"shared", TargetType::Shared}};
+                                  EnumEntry<TargetType>{"shared", TargetType::Shared},
+                                  EnumEntry<TargetType>{"test", TargetType::Test}};
 // Target types from the format-1 schema that are not implemented yet.
-constexpr std::array<std::string_view, 3> kFutureTargetTypes{"interface", "test", "object"};
+constexpr std::array<std::string_view, 2> kFutureTargetTypes{"interface", "object"};
 
 constexpr std::array kOptimize{EnumEntry<Optimize>{"none", Optimize::None},
                                EnumEntry<Optimize>{"size", Optimize::Size},
@@ -67,7 +68,7 @@ const std::set<std::string, std::less<>> kFutureRootKeys{"workspace", "dependenc
                                                          "pools", "tools", "unstable"};
 const std::set<std::string, std::less<>> kFutureTargetKeys{
     "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude", "host_tool",
-    "generate", "test"};
+    "generate"};
 const std::set<std::string, std::less<>> kFutureConfigKeys{
     "iterator_debug_level", "lto", "link", "unity", "imported_config"};
 const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_sdk", "clang", "gcc",
@@ -157,6 +158,13 @@ private:
         return std::nullopt;
     }
 
+    std::optional<Located<std::int64_t>> getInt(const toml::key& k, const toml::node& n, std::string_view where) {
+        if (auto i = n.as_integer()) return Located<std::int64_t>{i->get(), nodeLoc(n)};
+        error("E0102", std::format("{}.{} must be an integer, found {}", where, k.str(), typeName(n)),
+              nodeLoc(n));
+        return std::nullopt;
+    }
+
     std::optional<Located<bool>> getBool(const toml::key& k, const toml::node& n, std::string_view where) {
         if (auto b = n.as_boolean()) return Located<bool>{b->get(), nodeLoc(n)};
         error("E0102", std::format("{}.{} must be a boolean, found {}", where, k.str(), typeName(n)),
@@ -237,6 +245,7 @@ private:
     // Parses the keys of a target table, or of one [[when]] block (when != nullptr).
     bool parseTargetKeys(const toml::table& t, const std::string& where, Target& target, When* when);
     void parseWhens(const toml::key& key, const toml::node& node, const std::string& where, Target& target);
+    void parseTestTable(const toml::key& key, const toml::node& node, const std::string& where, Target& target);
     bool parseUsageKey(std::string_view name, const toml::key& k, const toml::node& n, std::string_view where,
                        Usage& u);
     void parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where, Usage& u,
@@ -503,7 +512,11 @@ void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m
               target.name.loc);
     if (!parseTargetKeys(t, where, target, nullptr))
         error("E0108", std::format("{} is missing the required key 'type'", where), target.name.loc,
-              "type = \"executable\"   # or \"static\", \"shared\"");
+              "type = \"executable\"   # or \"static\", \"shared\", \"test\"");
+    else if (target.test && target.type.value != TargetType::Test)
+        error("E0109",
+              std::format("[target.{}.test] is only allowed on targets with type = \"test\"", target.name.value),
+              target.test->loc, "set type = \"test\", or remove the [test] table");
     m.targets.push_back(std::move(target));
 }
 
@@ -511,7 +524,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
     static const std::vector<std::string> kKeys{
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface", "when"};
+        "public", "private", "interface", "when", "test"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
@@ -527,7 +540,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
                 error("E0411", std::format("'type' cannot be set in {}; it is the same for every configuration", where), keyLoc(k));
                 continue;
             }
-            static constexpr std::array<std::string_view, 3> future = kFutureTargetTypes;
+            static constexpr std::array<std::string_view, 2> future = kFutureTargetTypes;
             if (auto e = getEnum(k, n, where, kTargetTypes, &future)) target.type = *e;
             haveType = true;
         } else if (s == "sources") {
@@ -550,11 +563,49 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             parseUsageTable(k, n, where, target.interfaceUsage, when);
         } else if (s == "when" && !when) {
             parseWhens(k, n, where, target);
+        } else if (s == "test" && !when) {
+            parseTestTable(k, n, where, target);
+        } else if (s == "test") {
+            error("E0004", std::format("'test' in {} is part of the format but not implemented yet in this "
+                                       "version of cmakeplus", where),
+                  keyLoc(k));
         } else if (!parseUsageKey(s, k, n, where, target.privateUsage)) {
             unknownKey(k, where, when ? kWhenKeys : kKeys, kFutureTargetKeys);
         }
     }
     return haveType;
+}
+
+void Parser::parseTestTable(const toml::key& key, const toml::node& node, const std::string& where,
+                            Target& target) {
+    const toml::table* t = asTable(key, node, where);
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"args", "timeout", "working_dir", "labels"};
+    const std::string sub = std::format("[target.{}.test]", target.name.value);
+    TestSettings ts;
+    ts.loc = keyLoc(key);
+    for (auto [kp, np] : ordered(*t)) {
+        const toml::key& k = *kp;
+        const toml::node& n = *np;
+        const std::string_view s = k.str();
+        if (s == "args") {
+            getStringList(k, n, sub, ts.args);
+        } else if (s == "labels") {
+            getStringList(k, n, sub, ts.labels);
+        } else if (s == "timeout") {
+            ts.timeout = getInt(k, n, sub);
+            if (ts.timeout && ts.timeout->value <= 0) {
+                error("E0103", std::format("{}.timeout must be a positive number of seconds", sub),
+                      ts.timeout->loc, "timeout = 60");
+                ts.timeout.reset();
+            }
+        } else if (s == "working_dir") {
+            ts.workingDir = getString(k, n, sub);
+        } else {
+            unknownKey(k, sub, kKeys, {});
+        }
+    }
+    target.test = std::move(ts);
 }
 
 void Parser::parseWhens(const toml::key& key, const toml::node& node, const std::string& where, Target& target) {
@@ -655,10 +706,12 @@ void Parser::validateReferences(const Manifest& m) {
                     error("E0201",
                           std::format("target '{}' depends on unknown target '{}'", t.name.value, d.value),
                           d.loc, help);
-                } else if (it->second->type.value == TargetType::Executable) {
+                } else if (it->second->type.value == TargetType::Executable ||
+                           it->second->type.value == TargetType::Test) {
                     error("E0203",
-                          std::format("'{}' depends on executable '{}'; only libraries can be linked",
-                                      t.name.value, d.value),
+                          std::format("'{}' depends on {} '{}'; only libraries can be linked", t.name.value,
+                                      it->second->type.value == TargetType::Test ? "test" : "executable",
+                                      d.value),
                           d.loc);
                 } else if (d.value == t.name.value) {
                     error("E2001", std::format("target '{}' depends on itself", t.name.value), d.loc);

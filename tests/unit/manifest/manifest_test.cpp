@@ -91,7 +91,7 @@ type = "bogus"
 
 TEST_CASE("unimplemented schema keys get E0004, not E0101") {
     CHECK(codes("format = 1\n[project]\nname = \"p\"\n[vcpkg]\nbaseline = \"x\"\n") == std::vector<std::string>{"E0004"});
-    CHECK(codes("format = 1\n[project]\nname = \"p\"\n[target.t]\ntype = \"test\"\n") ==
+    CHECK(codes("format = 1\n[project]\nname = \"p\"\n[target.t]\ntype = \"interface\"\n") ==
           std::vector<std::string>{"E0004"});
 }
 
@@ -101,4 +101,56 @@ TEST_CASE("did-you-mean help on unknown keys") {
     REQUIRE(d.items().size() == 1);
     REQUIRE(d.items()[0].help.size() == 1);
     CHECK(d.items()[0].help[0] == "did you mean 'public_deps'?");
+}
+
+TEST_CASE("test targets and their [test] table") {
+    auto m = parseOk(R"(format = 1
+[project]
+name = "p"
+[target.unit]
+type = "test"
+[target.unit.test]
+args = ["-s"]
+timeout = 10
+working_dir = "data"
+labels = ["a", "b"]
+[target.bare]
+type = "test"
+)");
+    REQUIRE(m->targets.size() == 2);
+    CHECK(m->targets[0].type.value == TargetType::Test);
+    REQUIRE(m->targets[0].test);
+    CHECK(m->targets[0].test->timeout->value == 10);
+    CHECK(m->targets[0].test->workingDir->value == "data");
+    CHECK(m->targets[0].test->labels.size() == 2);
+    CHECK_FALSE(m->targets[1].test);
+}
+
+TEST_CASE("test table errors") {
+    CHECK(codes(R"(format = 1
+[project]
+name = "p"
+[target.app]
+type = "executable"
+[target.app.test]
+timeout = 5
+)") == std::vector<std::string>{"E0109"});
+    CHECK(codes(R"(format = 1
+[project]
+name = "p"
+[target.t]
+type = "test"
+[target.t.test]
+timeout = 0
+retries = 3
+)") == std::vector<std::string>{"E0103", "E0101"});
+    CHECK(codes(R"(format = 1
+[project]
+name = "p"
+[target.lib]
+type = "static"
+deps = ["t"]
+[target.t]
+type = "test"
+)") == std::vector<std::string>{"E0203"});
 }

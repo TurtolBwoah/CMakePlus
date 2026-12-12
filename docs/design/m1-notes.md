@@ -29,6 +29,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0106 | `inherits` cycle |
 | E0107 | Unknown config requested on the command line |
 | E0108 | A required key or table is missing |
+| E0109 | `[target.X.test]` on a target whose type is not `test` |
 | E0411 | `type` set inside a `[[when]]` block (a target's kind cannot depend on cfg) |
 | E0311 | A `sources` pattern is absolute or leaves the project directory |
 | E0312 | A matched source file has a type cmakeplus cannot compile yet |
@@ -58,3 +59,13 @@ The format's error table (Doc 10 §10.5) is extended with:
 - `arch` is the host architecture until cross-compilation lands.
 - Lists append in file order; `"=key"` (and `public."=key"`, etc.) replaces. Scalars (`output_name`, `subsystem`) override; two matching blocks with different values give E0420. E0421 (`NAME` vs `NAME=value`) is not checked yet.
 - `when` blocks are applied in `model::buildModel`, so the manifest layer stays config-independent and the graph cache key already covers them through the manifest text and config.
+
+### Test targets and `cmakeplus test` (Doc 4 §4.C.5, Doc 10)
+
+- `type = "test"` builds like an executable (it lands in `out/<cfg>/bin`) and cannot be a dependency (E0203). `cmakeplus build` builds tests too, like CMake's `all`; `cmakeplus test [names]` builds only the selected tests and their dependencies.
+- Defaults chosen here: timeout 1500 s (CTest's default); the working directory is the project root (like Cargo), or `working_dir` relative to it.
+- Tests run in parallel (`-j`, default: hardware threads), each in its own Job Object / process group with the timeout enforced on the whole tree. Output is captured and printed for failures (and for every test with `-v`).
+- On Windows, `PATH` is reduced to `out/<cfg>/bin` and the system directories (Doc 9, S2 finding). Elsewhere the environment is inherited; ELF tests find their `.so` files through `$ORIGIN` rpath.
+- Exit codes: 0 all passed, 4 a test failed or timed out, 1 the build failed, 2 usage or project errors.
+- `[target.X.test]` inside a `[[when]]` block is E0004 for now. Per-case parallelism (Catch2/GoogleTest list integration) and sharding are later work.
+- `runProcess` now has a timeout and no longer waits for grandchildren that keep the output pipe open; on POSIX the capture pipe is created with `O_CLOEXEC` so parallel spawns cannot leak it into each other.
