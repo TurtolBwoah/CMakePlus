@@ -1,0 +1,11 @@
+format = 1
+
+[project]
+name = "x"
+
+[target.tool]
+type = "executable"
+
+[target.game]
+type = "executable"
+deps = ["tool"]

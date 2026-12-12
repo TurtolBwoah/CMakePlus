@@ -1,0 +1,129 @@
+#include "cli.hpp"
+
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/export/export.hpp>
+#include <cmakeplus/model/model.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include <format>
+
+namespace cmakeplus::cli {
+
+namespace fs = std::filesystem;
+
+int cmdClean(Session& s, std::optional<std::string> config, bool all) {
+    std::vector<fs::path> remove;
+    if (all) {
+        remove = {s.root / "out", s.root / ".cmakeplus"};
+    } else {
+        std::string cfg;
+        if (config) {
+            cfg = *config;
+        } else {
+            // The default config is the first declared one; parse the manifest quietly for it.
+            diag::Diagnostics ignored;
+            auto text = platform::readFile(s.root / manifest::kManifestName);
+            auto m = text ? manifest::parse(*text, "cmakeplus.toml", ignored) : std::nullopt;
+            cfg = m ? model::configNames(*m).front() : "debug";
+        }
+        remove = {s.root / "out" / cfg, s.root / ".cmakeplus" / cfg};
+    }
+    for (const auto& p : remove) {
+        std::error_code ec;
+        const auto n = fs::remove_all(p, ec);
+        if (ec) {
+            s.report(diag::makeError("", std::format("cannot remove '{}': {}", platform::toUtf8(p), ec.message())));
+            return kBuildFailed;
+        }
+        if (n > 0) diag::info("removed {}", platform::toUtf8(fs::relative(p, s.root)));
+    }
+    return kOk;
+}
+
+namespace {
+
+std::string probe(const std::string& exe, std::vector<std::string> args) {
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(exe);
+    spec.args = std::move(args);
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r || r->exitCode != 0) return {};
+    std::string out = r->output;
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+    return out;
+}
+
+}  // namespace
+
+int cmdDoctor(Session& s) {
+    auto line = [](std::string_view k, std::string_view v) {
+        diag::write(diag::Stream::Out, std::format("  {:<22} {}\n", k, v));
+    };
+    diag::write(diag::Stream::Out, std::format("cmakeplus {}\n\nproject\n", CMAKEPLUS_VERSION));
+    line("root", platform::toUtf8(s.root));
+    line("name", s.manifest->project.name.value);
+    std::string cfgs;
+    for (const auto& c : model::configNames(*s.manifest)) cfgs += (cfgs.empty() ? "" : ", ") + c;
+    line("configs", cfgs);
+
+    diag::write(diag::Stream::Out, "\ntoolchain\n");
+    toolchain::DiscoveryRequest req;
+    for (const auto& p : s.manifest->toolchain.prefer) req.prefer.push_back(p.value);
+    req.stateDir = s.root / ".cmakeplus";
+    req.refresh = s.global.refreshToolchain;
+    auto tc = toolchain::discover(req);
+    int rc = kOk;
+    if (!tc) {
+        s.report(tc.error());
+        rc = kUsage;
+    } else {
+        line("selected", (*tc)->describe());
+        for (const auto& [k, v] : (*tc)->details()) line(k, v);
+    }
+
+    diag::write(diag::Stream::Out, "\nninja\n");
+    if (auto n = exec::findNinja()) {
+        line("path", *n);
+        line("version", probe(*n, {"--version"}));
+    } else {
+        line("path", "NOT FOUND");
+        rc = kUsage;
+    }
+
+#ifdef _WIN32
+    diag::write(diag::Stream::Out, "\nsystem\n");
+    // Read-only queries: Defender real-time scanning slows builds a lot, and a
+    // Dev Drive avoids most of that (Doc 18).
+    const std::string ps = "powershell.exe";
+    const std::string rtp = probe(ps, {"-NoProfile", "-NonInteractive", "-Command",
+                                       "(Get-MpComputerStatus).RealTimeProtectionEnabled"});
+    line("defender real-time", rtp.empty() ? "unknown" : rtp);
+    const std::string drive = platform::toUtf8(s.root.root_name());
+    const std::string devdrv = probe("fsutil.exe", {"devdrv", "query", drive});
+    line("dev drive", devdrv.find("trusted") != std::string::npos ? "yes (" + drive + ")"
+                      : devdrv.empty()                             ? "unknown"
+                                                                   : "no (" + drive + ")");
+#endif
+    line("cpu threads", std::to_string(platform::hardwareConcurrency()));
+    return rc;
+}
+
+int cmdGraph(Session& s, std::optional<std::string> config, bool dot) {
+    const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
+    auto p = prepare(s, cfg);
+    if (!p) return kUsage;
+    if (dot) {
+        diag::write(diag::Stream::Out, exporter::targetGraphDot(*p->graph));
+        return kOk;
+    }
+    for (auto id : p->graph->topoOrder()) {
+        const auto& a = p->graph->action(id);
+        diag::write(diag::Stream::Out, std::format("{}  {}\n", a.identity.hexPrefix(12), a.description));
+    }
+    return kOk;
+}
+
+}  // namespace cmakeplus::cli

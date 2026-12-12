@@ -1,0 +1,6 @@
+error[E0101]: unknown key 'taget' in the manifest root
+ --> 04-unknown-root-key.toml:6:2
+  |
+6 | [taget.x]
+  |  ^^^^^
+  = help: did you mean 'target'?

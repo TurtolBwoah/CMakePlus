@@ -1,0 +1,6 @@
+error[E0108]: [target.t] is missing the required key 'type'
+ --> 09-missing-type.toml:6:9
+  |
+6 | [target.t]
+  |         ^
+  = help: type = "executable"   # or "static", "shared"

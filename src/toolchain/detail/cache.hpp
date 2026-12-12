@@ -1,0 +1,61 @@
+// Private: the on-disk toolchain discovery cache (Doc 8 §8.1).
+//
+// A record is valid as long as every file it lists still has the recorded size
+// and mtime. That makes re-validation a handful of stats on the no-op path,
+// instead of running vswhere/vcvarsall (seconds) or hashing compilers.
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/fp/hash.hpp>
+#include <cmakeplus/toolchain/toolchain.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace cmakeplus::toolchain::detail {
+
+struct FileStamp {
+    std::string path;
+    std::uint64_t size = 0;
+    std::int64_t mtimeNs = 0;
+};
+
+struct CacheRecord {
+    std::vector<FileStamp> stamps;
+    std::map<std::string, std::string> fields;
+    std::vector<std::pair<std::string, std::string>> env;
+
+    [[nodiscard]] std::string field(const std::string& k) const {
+        auto it = fields.find(k);
+        return it == fields.end() ? std::string() : it->second;
+    }
+};
+
+[[nodiscard]] std::optional<CacheRecord> loadCache(const std::filesystem::path& file);
+[[nodiscard]] diag::Result<void> storeCache(const std::filesystem::path& file, const CacheRecord& rec);
+[[nodiscard]] bool stampsValid(const CacheRecord& rec);
+[[nodiscard]] std::optional<FileStamp> stamp(const std::filesystem::path& p);
+
+// Hash of a set of files' contents plus extra strings, for fingerprints.
+[[nodiscard]] diag::Result<fp::Hash256> fingerprintFiles(const std::vector<std::string>& files,
+                                                         const std::vector<std::pair<std::string, std::string>>& extra);
+
+[[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& req);
+[[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req);
+
+// Parses a captured `set` listing ("KEY=VALUE" lines) into a sorted environment.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> parseSetOutput(std::string_view text);
+// Extracts the /showIncludes prefix from a probe compile's output.
+[[nodiscard]] std::optional<std::string> parseShowIncludesPrefix(std::string_view output,
+                                                                 std::string_view headerName);
+// Extracts "19.44.35207" from the cl.exe banner.
+[[nodiscard]] std::optional<std::string> parseClVersion(std::string_view output);
+// UTF-16LE bytes (as produced by `cmd /u`) to UTF-8.
+[[nodiscard]] std::string utf16leToUtf8(std::string_view bytes);
+
+}  // namespace cmakeplus::toolchain::detail

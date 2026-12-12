@@ -1,0 +1,23 @@
+format = 1
+
+[project]
+name = "diamond"
+
+[target.d]
+type = "static"
+sources = ["d/*.cpp"]
+
+[target.b]
+type = "static"
+sources = ["b/*.cpp"]
+public_deps = ["d"]
+
+[target.c]
+type = "static"
+sources = ["c/*.cpp"]
+public_deps = ["d"]
+
+[target.a]
+type = "executable"
+sources = ["a/*.cpp"]
+deps = ["b", "c"]

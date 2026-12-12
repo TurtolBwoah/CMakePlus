@@ -1,0 +1,383 @@
+#include <cmakeplus/toolchain/toolchain.hpp>
+
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include "detail/cache.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <format>
+
+namespace cmakeplus::toolchain {
+
+namespace detail {
+
+namespace {
+constexpr std::string_view kMagic = "cmakeplus-toolchain-cache 1";
+
+std::string escape(std::string_view s) {
+    std::string out;
+    for (char c : s) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else out += c;
+    }
+    return out;
+}
+
+std::string unescape(std::string_view s) {
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            ++i;
+            switch (s[i]) {
+                case 'n': out += '\n'; break;
+                case 'r': out += '\r'; break;
+                case 't': out += '\t'; break;
+                default: out += s[i]; break;
+            }
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+std::vector<std::string_view> splitTabs(std::string_view line) {
+    std::vector<std::string_view> parts;
+    while (true) {
+        auto t = line.find('\t');
+        parts.push_back(line.substr(0, t));
+        if (t == std::string_view::npos) break;
+        line.remove_prefix(t + 1);
+    }
+    return parts;
+}
+}  // namespace
+
+std::optional<CacheRecord> loadCache(const std::filesystem::path& file) {
+    auto text = platform::readFile(file);
+    if (!text) return std::nullopt;
+    std::string_view rest = *text;
+    auto nextLine = [&]() -> std::optional<std::string_view> {
+        if (rest.empty()) return std::nullopt;
+        auto nl = rest.find('\n');
+        std::string_view line = rest.substr(0, nl);
+        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+        return line;
+    };
+    auto first = nextLine();
+    if (!first || *first != kMagic) return std::nullopt;
+    CacheRecord rec;
+    while (auto line = nextLine()) {
+        auto parts = splitTabs(*line);
+        if (parts.empty() || parts[0].empty()) continue;
+        if (parts[0] == "stamp" && parts.size() == 4) {
+            FileStamp s;
+            s.path = unescape(parts[1]);
+            std::from_chars(parts[2].data(), parts[2].data() + parts[2].size(), s.size);
+            std::from_chars(parts[3].data(), parts[3].data() + parts[3].size(), s.mtimeNs);
+            rec.stamps.push_back(std::move(s));
+        } else if (parts[0] == "field" && parts.size() == 3) {
+            rec.fields[unescape(parts[1])] = unescape(parts[2]);
+        } else if (parts[0] == "env" && parts.size() == 3) {
+            rec.env.emplace_back(unescape(parts[1]), unescape(parts[2]));
+        } else if (parts[0] == "end") {
+            return rec;  // complete record
+        }
+    }
+    return std::nullopt;  // truncated
+}
+
+diag::Result<void> storeCache(const std::filesystem::path& file, const CacheRecord& rec) {
+    std::string out(kMagic);
+    out += '\n';
+    for (const auto& s : rec.stamps)
+        out += std::format("stamp\t{}\t{}\t{}\n", escape(s.path), s.size, s.mtimeNs);
+    for (const auto& [k, v] : rec.fields) out += std::format("field\t{}\t{}\n", escape(k), escape(v));
+    for (const auto& [k, v] : rec.env) out += std::format("env\t{}\t{}\n", escape(k), escape(v));
+    out += "end\n";
+    return platform::atomicWrite(file, out);
+}
+
+std::optional<FileStamp> stamp(const std::filesystem::path& p) {
+    const auto st = platform::statFile(p);
+    if (!st.exists) return std::nullopt;
+    return FileStamp{platform::toUtf8(p), st.size, st.mtimeNs};
+}
+
+bool stampsValid(const CacheRecord& rec) {
+    if (rec.stamps.empty()) return false;
+    return std::ranges::all_of(rec.stamps, [](const FileStamp& s) {
+        auto now = stamp(platform::fromUtf8(s.path));
+        return now && now->size == s.size && now->mtimeNs == s.mtimeNs;
+    });
+}
+
+diag::Result<fp::Hash256> fingerprintFiles(const std::vector<std::string>& files,
+                                           const std::vector<std::pair<std::string, std::string>>& extra) {
+    fp::Hasher h;
+    h.field("kind", "toolchain-fingerprint-v1");
+    for (const auto& f : files) {
+        auto fh = fp::hashFile(platform::fromUtf8(f));
+        if (!fh) return std::unexpected(fh.error());
+        h.field("file", std::filesystem::path(platform::fromUtf8(f)).filename().string());
+        h.field("content", *fh);
+    }
+    for (const auto& [k, v] : extra) h.field(k, v);
+    return h.finish();
+}
+
+std::vector<std::pair<std::string, std::string>> parseSetOutput(std::string_view text) {
+    std::vector<std::pair<std::string, std::string>> env;
+    while (!text.empty()) {
+        auto nl = text.find('\n');
+        std::string_view line = text.substr(0, nl);
+        text = nl == std::string_view::npos ? std::string_view() : text.substr(nl + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        auto eq = line.find('=');
+        if (eq == std::string_view::npos || eq == 0) continue;
+        env.emplace_back(std::string(line.substr(0, eq)), std::string(line.substr(eq + 1)));
+    }
+    std::ranges::sort(env);
+    return env;
+}
+
+std::optional<std::string> parseShowIncludesPrefix(std::string_view output, std::string_view headerName) {
+    while (!output.empty()) {
+        auto nl = output.find('\n');
+        std::string_view line = output.substr(0, nl);
+        output = nl == std::string_view::npos ? std::string_view() : output.substr(nl + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (!line.ends_with(headerName)) continue;
+        // The path starts at a drive letter ("C:\") or a UNC prefix ("\\").
+        for (std::size_t i = 0; i + 2 < line.size(); ++i) {
+            const bool drive = std::isalpha(static_cast<unsigned char>(line[i])) && line[i + 1] == ':' &&
+                               (line[i + 2] == '\\' || line[i + 2] == '/');
+            const bool unc = line[i] == '\\' && line[i + 1] == '\\';
+            if (drive || unc) {
+                std::string prefix(line.substr(0, i));
+                while (!prefix.empty() && prefix.back() == ' ') prefix.pop_back();
+                if (prefix.empty()) return std::nullopt;
+                return prefix;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> parseClVersion(std::string_view output) {
+    // "Microsoft (R) C/C++ Optimizing Compiler Version 19.44.35207 for x64" (localized
+    // banners keep the digits). Find the first token of the form N.N.N.
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(output[i]))) continue;
+        if (i > 0 && (std::isalnum(static_cast<unsigned char>(output[i - 1])) || output[i - 1] == '.'))
+            continue;
+        std::size_t j = i;
+        int dots = 0;
+        while (j < output.size() && (std::isdigit(static_cast<unsigned char>(output[j])) || output[j] == '.')) {
+            if (output[j] == '.') ++dots;
+            ++j;
+        }
+        std::string_view tok = output.substr(i, j - i);
+        while (!tok.empty() && tok.back() == '.') {
+            tok.remove_suffix(1);
+            --dots;
+        }
+        if (dots >= 2) return std::string(tok);
+        i = j;
+    }
+    return std::nullopt;
+}
+
+std::string utf16leToUtf8(std::string_view bytes) {
+    std::size_t start = 0;
+    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
+        static_cast<unsigned char>(bytes[1]) == 0xFE)
+        start = 2;
+    std::string out;
+    auto put = [&](char32_t cp) {
+        if (cp < 0x80) {
+            out += static_cast<char>(cp);
+        } else if (cp < 0x800) {
+            out += static_cast<char>(0xC0 | (cp >> 6));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            out += static_cast<char>(0xE0 | (cp >> 12));
+            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (cp >> 18));
+            out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        }
+    };
+    for (std::size_t i = start; i + 1 < bytes.size(); i += 2) {
+        char32_t u = static_cast<unsigned char>(bytes[i]) | (static_cast<unsigned char>(bytes[i + 1]) << 8);
+        if (u >= 0xD800 && u < 0xDC00 && i + 3 < bytes.size()) {
+            const char32_t lo =
+                static_cast<unsigned char>(bytes[i + 2]) | (static_cast<unsigned char>(bytes[i + 3]) << 8);
+            if (lo >= 0xDC00 && lo < 0xE000) {
+                u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+                i += 2;
+            }
+        }
+        put(u);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- GCC / Clang
+
+namespace {
+
+std::string trim(std::string s) {
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+diag::Result<std::string> runCapture(const std::string& exe, std::vector<std::string> args) {
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(exe);
+    spec.args = std::move(args);
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r) return std::unexpected(r.error());
+    if (r->exitCode != 0)
+        return diag::fail("", std::format("'{}' exited with code {}: {}", exe, r->exitCode, trim(r->output)));
+    return trim(r->output);
+}
+
+std::optional<std::string> resolveTool(const char* envVar, std::string_view fallback) {
+    std::string name(fallback);
+    if (envVar) {
+        if (auto v = platform::getEnv(envVar); v && !v->empty()) name = *v;
+    }
+    auto p = platform::findOnPath(name);
+    if (!p) return std::nullopt;
+    // Not canonicalized: clang decides its driver mode (C vs C++) from the
+    // name it is invoked by, and clang++ is usually a symlink to clang-NN.
+    return platform::toUtf8(std::filesystem::absolute(*p));
+}
+
+}  // namespace
+
+diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req) {
+    const bool clang = family == Family::Clang;
+    const std::filesystem::path cacheFile =
+        req.stateDir / "toolchains" / (clang ? "clang.txt" : "gcc.txt");
+
+    // Compilers named by CC/CXX are honored only if they belong to the requested family.
+    auto cxx = resolveTool(nullptr, clang ? "clang++" : "g++");
+    auto cc = resolveTool(nullptr, clang ? "clang" : "gcc");
+    if (auto envCxx = platform::getEnv("CXX"); envCxx && !envCxx->empty()) {
+        const bool envIsClang = envCxx->find("clang") != std::string::npos;
+        if (envIsClang == clang) cxx = resolveTool("CXX", "");
+    }
+    if (auto envCc = platform::getEnv("CC"); envCc && !envCc->empty()) {
+        const bool envIsClang = envCc->find("clang") != std::string::npos;
+        if (envIsClang == clang) cc = resolveTool("CC", "");
+    }
+    if (!cxx || !cc)
+        return diag::fail("E3001", std::format("{} was not found on PATH", clang ? "clang/clang++" : "gcc/g++"));
+    auto ar = resolveTool("AR", "ar");
+    if (clang) {
+        if (auto llvmAr = resolveTool(nullptr, "llvm-ar")) ar = llvmAr;
+    }
+    if (!ar) return diag::fail("E3001", "'ar' was not found on PATH");
+
+    if (!req.refresh) {
+        if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
+                                             rec->field("cc") == *cc && rec->field("ar") == *ar) {
+            GccInstall gi;
+            gi.family = family;
+            gi.cc = *cc;
+            gi.cxx = *cxx;
+            gi.ar = *ar;
+            gi.version = rec->field("version");
+            gi.targetTriple = rec->field("target");
+            if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
+                gi.fingerprint = *h;
+                return makeGcc(std::move(gi));
+            }
+        }
+    }
+
+    auto version = runCapture(*cxx, {clang ? "-dumpversion" : "-dumpfullversion"});
+    if (!version) return std::unexpected(version.error());
+    auto target = runCapture(*cxx, {"-dumpmachine"});
+    if (!target) return std::unexpected(target.error());
+    auto fph = fingerprintFiles({*cxx, *cc, *ar}, {{"version", *version}, {"target", *target}});
+    if (!fph) return std::unexpected(fph.error());
+
+    CacheRecord rec;
+    for (const auto& f : {*cxx, *cc, *ar})
+        if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
+    rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},
+                  {"target", *target}, {"fingerprint", fph->hex()}};
+    if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+
+    GccInstall gi;
+    gi.family = family;
+    gi.cc = *cc;
+    gi.cxx = *cxx;
+    gi.ar = *ar;
+    gi.version = *version;
+    gi.targetTriple = *target;
+    gi.fingerprint = *fph;
+    return makeGcc(std::move(gi));
+}
+
+}  // namespace detail
+
+Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
+    std::vector<std::string> order = req.prefer;
+    if (order.empty()) {
+#ifdef _WIN32
+        order = {"msvc"};
+#else
+        order = {"gcc", "clang"};
+#endif
+    }
+    std::vector<std::string> failures;
+    for (const auto& name : order) {
+        Result<std::unique_ptr<Toolchain>> r = diag::fail("", "");
+        if (name == "msvc") {
+#ifdef _WIN32
+            r = detail::discoverMsvc(req);
+#else
+            failures.push_back("msvc: only available on Windows");
+            continue;
+#endif
+        } else if (name == "gcc") {
+            r = detail::discoverGcc(Family::Gcc, req);
+        } else if (name == "clang") {
+            r = detail::discoverGcc(Family::Clang, req);
+        } else if (name == "clang-cl") {
+            failures.push_back("clang-cl: not implemented yet (planned for M4)");
+            continue;
+        } else {
+            failures.push_back(std::format("{}: unknown toolchain family", name));
+            continue;
+        }
+        if (r) return r;
+        failures.push_back(std::format("{}: {}", name, r.error().message));
+    }
+    diag::Error e = diag::makeError("E3001", "no usable C++ toolchain found");
+    for (const auto& f : failures) e.notes.push_back(f);
+#ifdef _WIN32
+    e.help.push_back("install Visual Studio 2022 (17.10 or newer) or the Build Tools with the "
+                     "\"Desktop development with C++\" workload");
+#else
+    e.help.push_back("install g++ or clang++");
+#endif
+    return std::unexpected(std::move(e));
+}
+
+}  // namespace cmakeplus::toolchain

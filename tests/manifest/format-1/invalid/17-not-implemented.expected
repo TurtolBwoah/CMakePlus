@@ -1,0 +1,10 @@
+error[E0004]: 'dependencies' in the manifest root is part of the format but not implemented yet in this version of cmakeplus
+ --> 17-not-implemented.toml:6:2
+  |
+6 | [dependencies]
+  |  ^^^^^^^^^^^^
+error[E0004]: 'packages' in [target.t] is part of the format but not implemented yet in this version of cmakeplus
+  --> 17-not-implemented.toml:11:1
+   |
+11 | packages = ["fmt"]
+   | ^^^^^^^^

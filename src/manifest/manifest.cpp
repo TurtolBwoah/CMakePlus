@@ -1,0 +1,632 @@
+#include <cmakeplus/manifest/manifest.hpp>
+
+#include <cmakeplus/platform/fs.hpp>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <map>
+#include <set>
+
+#include <toml.hpp>
+
+namespace cmakeplus::manifest {
+
+namespace {
+
+template <class E>
+struct EnumEntry {
+    std::string_view name;
+    E value;
+};
+
+constexpr std::array kTargetTypes{EnumEntry<TargetType>{"executable", TargetType::Executable},
+                                  EnumEntry<TargetType>{"static", TargetType::Static},
+                                  EnumEntry<TargetType>{"shared", TargetType::Shared}};
+// Target types from the format-1 schema that are not implemented yet.
+constexpr std::array<std::string_view, 3> kFutureTargetTypes{"interface", "test", "object"};
+
+constexpr std::array kOptimize{EnumEntry<Optimize>{"none", Optimize::None},
+                               EnumEntry<Optimize>{"size", Optimize::Size},
+                               EnumEntry<Optimize>{"speed", Optimize::Speed},
+                               EnumEntry<Optimize>{"max", Optimize::Max}};
+constexpr std::array kDebugInfo{EnumEntry<DebugInfo>{"none", DebugInfo::None},
+                                EnumEntry<DebugInfo>{"embedded", DebugInfo::Embedded}};
+constexpr std::array<std::string_view, 2> kFutureDebugInfo{"separate", "edit-and-continue"};
+constexpr std::array kRuntime{EnumEntry<Runtime>{"dynamic", Runtime::Dynamic},
+                              EnumEntry<Runtime>{"dynamic-debug", Runtime::DynamicDebug},
+                              EnumEntry<Runtime>{"static", Runtime::Static},
+                              EnumEntry<Runtime>{"static-debug", Runtime::StaticDebug}};
+constexpr std::array kWarnings{EnumEntry<Warnings>{"off", Warnings::Off},
+                               EnumEntry<Warnings>{"default", Warnings::Default},
+                               EnumEntry<Warnings>{"high", Warnings::High},
+                               EnumEntry<Warnings>{"max", Warnings::Max}};
+constexpr std::array kSubsystem{EnumEntry<Subsystem>{"console", Subsystem::Console},
+                                EnumEntry<Subsystem>{"windows", Subsystem::Windows}};
+constexpr std::array kCxxStd{EnumEntry<CxxStd>{"c++17", CxxStd::Cxx17},
+                             EnumEntry<CxxStd>{"c++20", CxxStd::Cxx20},
+                             EnumEntry<CxxStd>{"c++23", CxxStd::Cxx23},
+                             EnumEntry<CxxStd>{"c++26", CxxStd::Cxx26}};
+constexpr std::array kCStd{EnumEntry<CStd>{"c11", CStd::C11}, EnumEntry<CStd>{"c17", CStd::C17},
+                           EnumEntry<CStd>{"c23", CStd::C23}};
+constexpr std::array kDeterminism{EnumEntry<Determinism>{"off", Determinism::Off},
+                                  EnumEntry<Determinism>{"strict", Determinism::Strict}};
+
+template <class E, std::size_t N>
+std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
+    for (const auto& e : table)
+        if (e.value == v) return e.name;
+    return "?";
+}
+
+// Keys of the format-1 schema (Doc 10 §10.3) that this version does not
+// implement yet. They are recognized so that the user gets E0004 ("not
+// implemented yet") instead of E0101 ("unknown key").
+const std::set<std::string, std::less<>> kFutureRootKeys{"workspace", "dependencies", "vcpkg",
+                                                         "pools", "tools", "unstable"};
+const std::set<std::string, std::less<>> kFutureTargetKeys{
+    "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude", "host_tool",
+    "when", "generate", "test"};
+const std::set<std::string, std::less<>> kFutureConfigKeys{
+    "iterator_debug_level", "lto", "link", "unity", "imported_config"};
+const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_sdk", "clang", "gcc",
+                                                              "file", "env_passthrough"};
+
+class Parser {
+public:
+    Parser(std::string path, diag::Diagnostics& diags) : path_(std::move(path)), diags_(diags) {}
+
+    std::optional<Manifest> run(std::string_view text);
+
+private:
+    SourceLoc loc(const toml::source_region& r, std::size_t length = 0) const {
+        SourceLoc l;
+        l.file = path_;
+        l.line = static_cast<std::uint32_t>(r.begin.line);
+        l.col = static_cast<std::uint32_t>(r.begin.column);
+        l.length = static_cast<std::uint32_t>(length);
+        return l;
+    }
+    SourceLoc keyLoc(const toml::key& k) const { return loc(k.source(), k.str().size()); }
+    SourceLoc nodeLoc(const toml::node& n) const {
+        std::size_t len = 0;
+        const auto& s = n.source();
+        if (s.begin.line == s.end.line && s.end.column > s.begin.column)
+            len = s.end.column - s.begin.column;
+        return loc(s, len);
+    }
+
+    void error(std::string code, std::string msg, SourceLoc l, std::string help = {}) {
+        diag::Error e = diag::makeError(std::move(code), std::move(msg));
+        e.loc = std::move(l);
+        if (!help.empty()) e.help.push_back(std::move(help));
+        diags_.add(std::move(e));
+    }
+
+    static std::string_view typeName(const toml::node& n) {
+        switch (n.type()) {
+            case toml::node_type::table: return "table";
+            case toml::node_type::array: return "array";
+            case toml::node_type::string: return "string";
+            case toml::node_type::integer: return "integer";
+            case toml::node_type::floating_point: return "float";
+            case toml::node_type::boolean: return "boolean";
+            case toml::node_type::date: return "date";
+            case toml::node_type::time: return "time";
+            case toml::node_type::date_time: return "date-time";
+            default: return "nothing";
+        }
+    }
+
+    // Returns entries sorted by their position in the file (toml::table is
+    // ordered by key, but declaration order matters for configs and targets).
+    static std::vector<std::pair<const toml::key*, const toml::node*>> ordered(const toml::table& t) {
+        std::vector<std::pair<const toml::key*, const toml::node*>> v;
+        for (auto&& [k, n] : t) v.emplace_back(&k, &n);
+        std::ranges::sort(v, [](const auto& a, const auto& b) {
+            const auto& sa = a.first->source().begin;
+            const auto& sb = b.first->source().begin;
+            if (sa.line != sb.line) return sa.line < sb.line;
+            return sa.column < sb.column;
+        });
+        return v;
+    }
+
+    void unknownKey(const toml::key& k, std::string_view where, const std::vector<std::string>& known,
+                    const std::set<std::string, std::less<>>& future) {
+        if (future.contains(k.str())) {
+            error("E0004",
+                  std::format("'{}' in {} is part of the format but not implemented yet in this "
+                              "version of cmakeplus",
+                              k.str(), where),
+                  keyLoc(k));
+            return;
+        }
+        if (k.str().starts_with("x-")) return;  // extension keys are ignored (Doc 10 §10.11)
+        std::string help;
+        if (auto s = diag::didYouMean(k.str(), known)) help = std::format("did you mean '{}'?", *s);
+        error("E0101", std::format("unknown key '{}' in {}", k.str(), where), keyLoc(k), help);
+    }
+
+    std::optional<Located<std::string>> getString(const toml::key& k, const toml::node& n,
+                                                  std::string_view where) {
+        if (auto s = n.as_string()) return Located<std::string>{s->get(), nodeLoc(n)};
+        error("E0102", std::format("{}.{} must be a string, found {}", where, k.str(), typeName(n)),
+              nodeLoc(n));
+        return std::nullopt;
+    }
+
+    std::optional<Located<bool>> getBool(const toml::key& k, const toml::node& n, std::string_view where) {
+        if (auto b = n.as_boolean()) return Located<bool>{b->get(), nodeLoc(n)};
+        error("E0102", std::format("{}.{} must be a boolean, found {}", where, k.str(), typeName(n)),
+              nodeLoc(n));
+        return std::nullopt;
+    }
+
+    bool getStringList(const toml::key& k, const toml::node& n, std::string_view where, StringList& out) {
+        const auto* arr = n.as_array();
+        if (!arr) {
+            std::string help;
+            if (n.is_string())
+                help = std::format("{} = [\"{}\"]", k.str(), n.as_string()->get());
+            error("E0102",
+                  std::format("{}.{} must be an array of strings, found {}", where, k.str(), typeName(n)),
+                  nodeLoc(n), help);
+            return false;
+        }
+        bool ok = true;
+        for (const auto& item : *arr) {
+            if (auto s = item.as_string()) {
+                out.push_back({s->get(), nodeLoc(item)});
+            } else {
+                error("E0102",
+                      std::format("{}.{} must be an array of strings, found an element of type {}",
+                                  where, k.str(), typeName(item)),
+                      nodeLoc(item));
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    template <class E, std::size_t N, std::size_t F = 0>
+    std::optional<Located<E>> getEnum(const toml::key& k, const toml::node& n, std::string_view where,
+                                      const std::array<EnumEntry<E>, N>& table,
+                                      const std::array<std::string_view, F>* future = nullptr) {
+        auto s = getString(k, n, where);
+        if (!s) return std::nullopt;
+        for (const auto& e : table)
+            if (e.name == s->value) return Located<E>{e.value, s->loc};
+        if (future && std::ranges::find(*future, s->value) != future->end()) {
+            error("E0004",
+                  std::format("{}.{} = \"{}\" is part of the format but not implemented yet in this "
+                              "version of cmakeplus",
+                              where, k.str(), s->value),
+                  s->loc);
+            return std::nullopt;
+        }
+        std::string list;
+        std::vector<std::string> names;
+        for (const auto& e : table) {
+            if (!list.empty()) list += ", ";
+            list += e.name;
+            names.emplace_back(e.name);
+        }
+        std::string help;
+        if (auto d = diag::didYouMean(s->value, names)) help = std::format("did you mean \"{}\"?", *d);
+        error("E0103",
+              std::format("{}.{} = \"{}\"; expected one of: {}", where, k.str(), s->value, list),
+              s->loc, help);
+        return std::nullopt;
+    }
+
+    const toml::table* asTable(const toml::key& k, const toml::node& n, std::string_view where) {
+        if (auto t = n.as_table()) return t;
+        error("E0102", std::format("{}.{} must be a table, found {}", where, k.str(), typeName(n)),
+              nodeLoc(n));
+        return nullptr;
+    }
+
+    void parseProject(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseConfigs(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseDefaults(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseToolchain(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseTargets(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseTarget(const toml::key& key, const toml::table& t, Manifest& m);
+    bool parseUsageKey(const toml::key& k, const toml::node& n, std::string_view where, Usage& u);
+    void parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where, Usage& u);
+    void validateReferences(const Manifest& m);
+
+    std::string path_;
+    diag::Diagnostics& diags_;
+};
+
+bool validName(std::string_view s, bool allowUpper) {
+    if (s.empty()) return false;
+    return std::ranges::all_of(s, [&](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+               (allowUpper && c >= 'A' && c <= 'Z');
+    });
+}
+
+std::optional<Manifest> Parser::run(std::string_view text) {
+    toml::parse_result result = toml::parse(text, path_);
+    if (!result) {
+        const auto& err = result.error();
+        SourceLoc l = loc(err.source());
+        error("E0005", std::format("invalid TOML: {}", err.description()), l);
+        return std::nullopt;
+    }
+    const toml::table& root = result.table();
+    Manifest m;
+    m.path = path_;
+
+    // format (required, Doc 10 §10.11)
+    const toml::node* fmt = root.get("format");
+    if (!fmt) {
+        error("E0001", "missing required key 'format'", SourceLoc{path_, 1, 1, 0},
+              "add `format = 1` as the first line");
+    } else if (auto i = fmt->as_integer(); !i) {
+        error("E0102", std::format("'format' must be an integer, found {}", typeName(*fmt)),
+              nodeLoc(*fmt), "format = 1");
+    } else if (i->get() < 1 || i->get() > kMaxFormat) {
+        error("E0001",
+              std::format("unsupported format = {} (this cmakeplus supports 1..={})", i->get(),
+                          kMaxFormat),
+              nodeLoc(*fmt), "upgrade cmakeplus, or set format = 1");
+    } else {
+        m.format = i->get();
+    }
+
+    static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
+                                                    "toolchain", "target"};
+    bool haveProject = false;
+    for (auto [kp, np] : ordered(root)) {
+        const toml::key& k = *kp;
+        const toml::node& n = *np;
+        const std::string name(k.str());
+        if (name == "format") continue;
+        if (name == "project") {
+            haveProject = true;
+            parseProject(k, n, m);
+        } else if (name == "configs") {
+            parseConfigs(k, n, m);
+        } else if (name == "defaults") {
+            parseDefaults(k, n, m);
+        } else if (name == "toolchain") {
+            parseToolchain(k, n, m);
+        } else if (name == "target") {
+            parseTargets(k, n, m);
+        } else {
+            unknownKey(k, "the manifest root", kRootKeys, kFutureRootKeys);
+        }
+    }
+    if (!haveProject)
+        error("E0108", "missing required table [project]", SourceLoc{path_, 1, 1, 0},
+              "add a [project] table with name = \"my-project\"");
+
+    validateReferences(m);
+    if (diags_.hasErrors()) return std::nullopt;
+    return m;
+}
+
+void Parser::parseProject(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"name", "version", "languages", "cxx_std", "c_std"};
+    bool haveName = false;
+    for (auto [kp, np] : ordered(*t)) {
+        const toml::key& k = *kp;
+        const toml::node& n = *np;
+        if (k.str() == "name") {
+            if (auto s = getString(k, n, "[project]")) {
+                haveName = true;
+                if (!validName(s->value, false))
+                    error("E0104",
+                          std::format("[project].name = \"{}\" is not a valid name; use lowercase "
+                                      "letters, digits, '_' and '-'",
+                                      s->value),
+                          s->loc);
+                m.project.name = *s;
+            }
+        } else if (k.str() == "version") {
+            m.project.version = getString(k, n, "[project]");
+        } else if (k.str() == "cxx_std") {
+            m.project.cxxStd = getEnum(k, n, "[project]", kCxxStd);
+        } else if (k.str() == "c_std") {
+            m.project.cStd = getEnum(k, n, "[project]", kCStd);
+        } else if (k.str() == "languages") {
+            StringList langs;
+            if (getStringList(k, n, "[project]", langs)) {
+                for (const auto& l : langs)
+                    if (l.value != "c" && l.value != "c++")
+                        error("E0103",
+                              std::format("[project].languages contains \"{}\"; expected \"c\" or \"c++\"",
+                                          l.value),
+                              l.loc);
+            }
+        } else {
+            unknownKey(k, "[project]", kKeys, {});
+        }
+    }
+    if (!haveName)
+        error("E0108", "[project] is missing the required key 'name'", keyLoc(key),
+              "name = \"my-project\"");
+}
+
+void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"inherits", "optimize", "debug_info", "runtime",
+                                                "determinism", "defines"};
+    for (auto [ckp, cnp] : ordered(*t)) {
+        const std::string where = std::format("[configs.{}]", ckp->str());
+        const toml::table* ct = asTable(*ckp, *cnp, "[configs]");
+        if (!ct) continue;
+        Config c;
+        c.name = {std::string(ckp->str()), keyLoc(*ckp)};
+        if (!validName(c.name.value, false))
+            error("E0104",
+                  std::format("config name '{}' is not valid; use lowercase letters, digits, '_' and '-'",
+                              c.name.value),
+                  c.name.loc);
+        for (auto [kp, np] : ordered(*ct)) {
+            const toml::key& k = *kp;
+            const toml::node& n = *np;
+            if (k.str() == "inherits")
+                c.inherits = getString(k, n, where);
+            else if (k.str() == "optimize")
+                c.optimize = getEnum(k, n, where, kOptimize);
+            else if (k.str() == "debug_info")
+                c.debugInfo = getEnum(k, n, where, kDebugInfo, &kFutureDebugInfo);
+            else if (k.str() == "runtime")
+                c.runtime = getEnum(k, n, where, kRuntime);
+            else if (k.str() == "determinism")
+                c.determinism = getEnum(k, n, where, kDeterminism);
+            else if (k.str() == "defines")
+                getStringList(k, n, where, c.defines);
+            else
+                unknownKey(k, where, kKeys, kFutureConfigKeys);
+        }
+        m.configs.push_back(std::move(c));
+    }
+}
+
+void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"warnings", "warnings_as_errors", "exceptions",
+                                                "rtti", "conformance", "utf8"};
+    for (auto [kp, np] : ordered(*t)) {
+        const toml::key& k = *kp;
+        const toml::node& n = *np;
+        auto& d = m.defaults;
+        if (k.str() == "warnings")
+            d.warnings = getEnum(k, n, "[defaults]", kWarnings);
+        else if (k.str() == "warnings_as_errors")
+            d.warningsAsErrors = getBool(k, n, "[defaults]");
+        else if (k.str() == "exceptions")
+            d.exceptions = getBool(k, n, "[defaults]");
+        else if (k.str() == "rtti")
+            d.rtti = getBool(k, n, "[defaults]");
+        else if (k.str() == "conformance")
+            d.conformance = getBool(k, n, "[defaults]");
+        else if (k.str() == "utf8")
+            d.utf8 = getBool(k, n, "[defaults]");
+        else
+            unknownKey(k, "[defaults]", kKeys, {});
+    }
+}
+
+void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"prefer"};
+    for (auto [kp, np] : ordered(*t)) {
+        if (kp->str() == "prefer") {
+            if (getStringList(*kp, *np, "[toolchain]", m.toolchain.prefer)) {
+                for (const auto& p : m.toolchain.prefer) {
+                    if (p.value != "msvc" && p.value != "clang-cl" && p.value != "clang" &&
+                        p.value != "gcc")
+                        error("E0103",
+                              std::format("[toolchain].prefer contains \"{}\"; expected one of: msvc, "
+                                          "clang-cl, clang, gcc",
+                                          p.value),
+                              p.loc);
+                }
+            }
+        } else {
+            unknownKey(*kp, "[toolchain]", kKeys, kFutureToolchainKeys);
+        }
+    }
+}
+
+void Parser::parseTargets(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    for (auto [kp, np] : ordered(*t)) {
+        const toml::table* tt = asTable(*kp, *np, "[target]");
+        if (!tt) continue;
+        parseTarget(*kp, *tt, m);
+    }
+}
+
+bool Parser::parseUsageKey(const toml::key& k, const toml::node& n, std::string_view where, Usage& u) {
+    const std::string s(k.str());
+    if (s == "includes") return getStringList(k, n, where, u.includes), true;
+    if (s == "defines") return getStringList(k, n, where, u.defines), true;
+    if (s == "compile_options") return getStringList(k, n, where, u.compileOptions), true;
+    if (s == "link_options") return getStringList(k, n, where, u.linkOptions), true;
+    if (s == "link_libraries") return getStringList(k, n, where, u.linkLibraries), true;
+    return false;
+}
+
+void Parser::parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where,
+                             Usage& u) {
+    const toml::table* t = asTable(key, node, where);
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"includes", "defines", "compile_options",
+                                                "link_options", "link_libraries"};
+    const std::string sub = std::format("{}.{}", where, key.str());
+    for (auto [kp, np] : ordered(*t)) {
+        if (!parseUsageKey(*kp, *np, sub, u)) unknownKey(*kp, sub, kKeys, {});
+    }
+}
+
+void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m) {
+    const std::string where = std::format("[target.{}]", key.str());
+    static const std::vector<std::string> kKeys{
+        "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
+        "includes", "defines", "compile_options", "link_options", "link_libraries",
+        "public", "private", "interface"};
+    Target target;
+    target.name = {std::string(key.str()), keyLoc(key)};
+    if (!validName(target.name.value, true))
+        error("E0104",
+              std::format("target name '{}' is not valid; use letters, digits, '_' and '-'",
+                          target.name.value),
+              target.name.loc);
+    bool haveType = false;
+    for (auto [kp, np] : ordered(t)) {
+        const toml::key& k = *kp;
+        const toml::node& n = *np;
+        const std::string s(k.str());
+        if (s == "type") {
+            static constexpr std::array<std::string_view, 3> future = kFutureTargetTypes;
+            if (auto e = getEnum(k, n, where, kTargetTypes, &future)) {
+                target.type = *e;
+                haveType = true;
+            } else {
+                haveType = true;  // already reported
+            }
+        } else if (s == "sources") {
+            getStringList(k, n, where, target.sources);
+        } else if (s == "exclude") {
+            getStringList(k, n, where, target.exclude);
+        } else if (s == "deps") {
+            getStringList(k, n, where, target.deps);
+        } else if (s == "public_deps") {
+            getStringList(k, n, where, target.publicDeps);
+        } else if (s == "output_name") {
+            target.outputName = getString(k, n, where);
+        } else if (s == "subsystem") {
+            target.subsystem = getEnum(k, n, where, kSubsystem);
+        } else if (s == "public") {
+            parseUsageTable(k, n, where, target.publicUsage);
+        } else if (s == "private") {
+            parseUsageTable(k, n, where, target.privateUsage);
+        } else if (s == "interface") {
+            parseUsageTable(k, n, where, target.interfaceUsage);
+        } else if (!parseUsageKey(k, n, where, target.privateUsage)) {
+            unknownKey(k, where, kKeys, kFutureTargetKeys);
+        }
+    }
+    if (!haveType)
+        error("E0108", std::format("{} is missing the required key 'type'", where), target.name.loc,
+              "type = \"executable\"   # or \"static\", \"shared\"");
+    m.targets.push_back(std::move(target));
+}
+
+void Parser::validateReferences(const Manifest& m) {
+    // Configs: inherits must name another config (built-in or declared) and not form a cycle.
+    std::vector<std::string> configNames{"debug", "release"};
+    for (const auto& c : m.configs)
+        if (std::ranges::find(configNames, c.name.value) == configNames.end())
+            configNames.push_back(c.name.value);
+    for (const auto& c : m.configs) {
+        if (!c.inherits) continue;
+        if (std::ranges::find(configNames, c.inherits->value) == configNames.end()) {
+            std::string help;
+            if (auto d = diag::didYouMean(c.inherits->value, configNames))
+                help = std::format("did you mean '{}'?", *d);
+            error("E0105",
+                  std::format("[configs.{}] inherits from unknown config '{}'", c.name.value,
+                              c.inherits->value),
+                  c.inherits->loc, help);
+        } else if (c.inherits->value == c.name.value) {
+            error("E0106", std::format("[configs.{}] inherits from itself", c.name.value), c.inherits->loc);
+        }
+    }
+    // Inheritance cycles among declared configs.
+    for (const auto& c : m.configs) {
+        std::set<std::string> seen{c.name.value};
+        std::string chain = c.name.value;
+        const Config* cur = &c;
+        while (cur && cur->inherits) {
+            const std::string& parent = cur->inherits->value;
+            if (parent == cur->name.value) break;  // reported above
+            chain += " -> " + parent;
+            if (!seen.insert(parent).second) {
+                error("E0106",
+                      std::format("[configs.{}] has a cyclic 'inherits' chain: {}", c.name.value, chain),
+                      c.inherits->loc);
+                break;
+            }
+            auto it = std::ranges::find_if(m.configs, [&](const Config& x) { return x.name.value == parent; });
+            cur = it == m.configs.end() ? nullptr : &*it;
+        }
+    }
+
+    // Targets: deps must name local targets that are libraries.
+    std::map<std::string, const Target*, std::less<>> byName;
+    std::vector<std::string> names;
+    for (const auto& t : m.targets) {
+        byName[t.name.value] = &t;
+        names.push_back(t.name.value);
+    }
+    for (const auto& t : m.targets) {
+        auto check = [&](const StringList& list) {
+            for (const auto& d : list) {
+                auto it = byName.find(d.value);
+                if (it == byName.end()) {
+                    std::string help;
+                    if (auto s = diag::didYouMean(d.value, names))
+                        help = std::format("did you mean '{}'?", *s);
+                    error("E0201",
+                          std::format("target '{}' depends on unknown target '{}'", t.name.value, d.value),
+                          d.loc, help);
+                } else if (it->second->type.value == TargetType::Executable) {
+                    error("E0203",
+                          std::format("'{}' depends on executable '{}'; only libraries can be linked",
+                                      t.name.value, d.value),
+                          d.loc);
+                } else if (d.value == t.name.value) {
+                    error("E2001", std::format("target '{}' depends on itself", t.name.value), d.loc);
+                }
+            }
+        };
+        check(t.deps);
+        check(t.publicDeps);
+    }
+}
+
+}  // namespace
+
+std::string_view toString(TargetType v) noexcept { return nameOf(kTargetTypes, v); }
+std::string_view toString(Optimize v) noexcept { return nameOf(kOptimize, v); }
+std::string_view toString(DebugInfo v) noexcept { return nameOf(kDebugInfo, v); }
+std::string_view toString(Runtime v) noexcept { return nameOf(kRuntime, v); }
+std::string_view toString(Warnings v) noexcept { return nameOf(kWarnings, v); }
+std::string_view toString(Subsystem v) noexcept { return nameOf(kSubsystem, v); }
+std::string_view toString(CxxStd v) noexcept { return nameOf(kCxxStd, v); }
+std::string_view toString(CStd v) noexcept { return nameOf(kCStd, v); }
+std::string_view toString(Determinism v) noexcept { return nameOf(kDeterminism, v); }
+
+std::optional<Manifest> parse(std::string_view text, std::string displayPath, diag::Diagnostics& diags) {
+    Parser p(std::move(displayPath), diags);
+    return p.run(text);
+}
+
+std::optional<Manifest> load(const std::filesystem::path& manifestFile, std::string displayPath,
+                             diag::Diagnostics& diags) {
+    auto text = platform::readFile(manifestFile);
+    if (!text) {
+        diags.add(text.error());
+        return std::nullopt;
+    }
+    auto m = parse(*text, std::move(displayPath), diags);
+    if (m) m->dir = std::filesystem::absolute(manifestFile).parent_path();
+    return m;
+}
+
+}  // namespace cmakeplus::manifest

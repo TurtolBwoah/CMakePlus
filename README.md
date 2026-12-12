@@ -1,0 +1,102 @@
+# CMake+
+
+**A simple, fast C++ build system for Windows/MSVC and vcpkg, with Linux to follow.**
+
+> CMake+ is an independent project. It is not affiliated with or endorsed by Kitware, Inc.
+> "CMake" is a trademark of Kitware.
+
+CMake+ replaces `CMakeLists.txt` and the configure step with one declarative file,
+`cmakeplus.toml`:
+
+```toml
+format = 1
+
+[project]
+name = "hello"
+
+[target.hello]
+type = "executable"
+sources = ["src/*.cpp"]
+```
+
+```console
+> cmakeplus build
+building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 10.0.26100.0)
+[1/2] CXX src/main.cpp
+[2/2] LINK out/debug/bin/hello.exe
+```
+
+## Status
+
+**Milestone M1, the walking skeleton (v0.0.x).** This is early software: it builds real
+multi-target MSVC projects, but vcpkg packages, caching, tests and conditionals are not in
+yet. See the [roadmap](docs/assessment/12-roadmap.md) and the
+[M1 checklist](docs/assessment/16-first-milestone-checklist.md).
+
+What works today:
+
+- A `cmakeplus.toml` subset: `[project]`, `[configs.*]` (with `inherits`), `[defaults]`,
+  `[toolchain] prefer`, and `[target.*]` with `type` (`executable`, `static`, `shared`),
+  `sources`/`exclude` globs, `deps`/`public_deps`, `includes`, `defines`, `compile_options`,
+  `link_options`, `link_libraries`, `public`/`private`/`interface` subtables, `output_name`,
+  `subsystem`. Mistakes get precise errors with a source snippet and a "did you mean".
+- MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or
+  the environment of an already open developer prompt.
+- Usage-requirement propagation like modern CMake (public/private/interface), with
+  deterministic link order.
+- Builds run on a pinned, vendored Ninja. `compile_commands.json` is written for clangd.
+- A no-op build skips resolve and plan entirely (one hash check).
+- Editing a DLL's implementation does not relink its consumers when the import library is
+  unchanged (early cutoff).
+- GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
+  is milestone M4).
+
+Not yet: vcpkg (`[dependencies]`, `packages`), `[[when]]` conditionals, generated sources,
+`cmakeplus test`, caching, PCH and unity builds, clang-cl. Using one of these keys gives
+error E0004 ("not implemented yet") rather than being ignored.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `cmakeplus build [-c <config>] [-j N] [-k] [targets...]` | Build (default command). The default config is the first one declared, else `debug`. |
+| `cmakeplus clean [-c <config>] [--all]` | Remove the outputs of one config, or `out/` and `.cmakeplus/` entirely |
+| `cmakeplus doctor` | Show the selected toolchain, Ninja, Defender real-time scanning and Dev Drive status |
+| `cmakeplus graph [--dot]` | Print the planned actions, or the target graph as Graphviz DOT |
+
+Outputs go to `out/<config>/`: executables and DLLs in `bin/`, static and import libraries
+in `lib/`, objects in `obj/<target>/`.
+
+## Building CMake+
+
+CMake+ bootstraps with CMake (stage B0) and has no dependencies besides a C++23 compiler:
+MSVC 19.40+ (Visual Studio 2022 17.10+), GCC 14+, or Clang 18+ with libc++.
+
+```console
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+On Linux: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build`.
+The build produces `cmakeplus` and `ninja` side by side in `build/bin/`.
+
+Try it on the example: `build/bin/Release/cmakeplus -C examples/skeleton build`.
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `src/<module>/` | One static library per module (`diag`, `platform`, `fp`, `manifest`, `toolchain`, `model`, `graph`, `exec`, `export`, `cli`). Layering rules: `tools/layers.toml`, checked by `tools/check_layering.py`. |
+| `third_party/` | Vendored, pinned dependencies: toml++, BLAKE3, Catch2, Ninja |
+| `tests/unit/` | Catch2 tests, one executable per module |
+| `tests/manifest/format-1/` | Manifest conformance corpus with golden diagnostics |
+| `tests/integration/` | End-to-end tests driving the `cmakeplus` binary |
+| `examples/` | Example projects |
+| `docs/assessment/` | The design: architecture, plan and open questions |
+| `docs/design/` | Architecture decision records (ADRs) |
+
+## License
+
+Apache-2.0 (see [LICENSE](LICENSE)). Vendored code keeps its own license in
+`third_party/*/`.

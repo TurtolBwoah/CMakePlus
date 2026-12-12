@@ -1,0 +1,72 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "mkdocs.yml", "requirements-docs.txt"]
+  pull_request:
+    paths-ignore: ["docs/**", "mkdocs.yml", "requirements-docs.txt"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Doc 11 §11.4: B0 build + unit + integration tests on Windows with the
+  # newest VS 2022. cmakeplus discovers MSVC itself (vswhere + vcvarsall
+  # capture), so the tests do not run inside a developer prompt.
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_WERROR=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Doctor
+        run: build\bin\Release\cmakeplus.exe -C examples\skeleton doctor
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cmakeplus-windows-x64
+          path: |
+            build/bin/Release/cmakeplus.exe
+            build/bin/Release/ninja.exe
+
+  # Linux is a full target from M4; until then this job keeps the code
+  # portable and lets CMake+ build itself on GCC and Clang.
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libc++-18-dev libc++abi-18-dev
+      - name: Configure
+        run: |
+          # Clang 18 cannot use libstdc++'s <expected>; build with libc++ (Doc 11 §11.5).
+          if [ "${{ matrix.compiler }}" = clang ]; then
+            export CC=clang-18 CXX=clang++-18 CXXFLAGS=-stdlib=libc++ LDFLAGS=-stdlib=libc++
+          else
+            export CC=gcc-14 CXX=g++-14
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKEPLUS_WERROR=ON
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  layering:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/check_layering.py

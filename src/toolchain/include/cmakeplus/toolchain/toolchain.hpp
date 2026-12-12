@@ -1,0 +1,203 @@
+// Compiler and linker abstraction (Doc 4 §4.A.7, §4.B.3; Doc 8).
+//
+// A Toolchain maps compiler-neutral options to the exact argv of one
+// discovered compiler/linker installation. It never runs anything during a
+// build; it only produces command lines (the executor runs them).
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/fp/hash.hpp>
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace cmakeplus::toolchain {
+
+using diag::Result;
+
+enum class Family : std::uint8_t { Msvc, ClangCl, Clang, Gcc };
+[[nodiscard]] std::string_view toString(Family) noexcept;
+
+enum class Language : std::uint8_t { C, Cxx };
+enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
+enum class CStd : std::uint8_t { C11, C17, C23 };
+enum class Optimize : std::uint8_t { None, Size, Speed, Max };
+enum class DebugInfo : std::uint8_t { None, Embedded };
+enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
+enum class Warnings : std::uint8_t { Off, Default, High, Max };
+enum class Subsystem : std::uint8_t { Console, Windows };
+
+[[nodiscard]] constexpr bool isDebugRuntime(Runtime r) noexcept {
+    return r == Runtime::DynamicDebug || r == Runtime::StaticDebug;
+}
+
+// How a compile reports the headers it read.
+enum class DepsStyle : std::uint8_t {
+    MsvcShowIncludes,  // /showIncludes on stdout; Ninja `deps = msvc`
+    GccDepfile,        // -MD -MF <file>; Ninja `deps = gcc`
+};
+
+// Response files: MSVC tools accept UTF-16LE with a BOM, which keeps non-ASCII
+// paths intact regardless of the ANSI code page (Doc 8 §8.4).
+enum class RspEncoding : std::uint8_t { Utf8, Utf16LeBom };
+
+struct IncludeDir {
+    std::string path;
+    bool external = false;  // /external:I or -isystem: warnings suppressed
+    friend bool operator==(const IncludeDir&, const IncludeDir&) = default;
+};
+
+struct CompileOptions {
+    Language language = Language::Cxx;
+    CxxStd cxxStd = CxxStd::Cxx20;
+    std::optional<CStd> cStd;
+    Optimize optimize = Optimize::None;
+    DebugInfo debugInfo = DebugInfo::Embedded;
+    Runtime runtime = Runtime::DynamicDebug;
+    Warnings warnings = Warnings::Default;
+    bool warningsAsErrors = false;
+    bool exceptions = true;
+    bool rtti = true;
+    bool conformance = true;
+    bool utf8 = true;
+    bool deterministic = false;
+    bool positionIndependent = false;  // POSIX: objects that may end up in a shared library
+    std::vector<std::string> defines;  // "NAME" or "NAME=VALUE", final order
+    std::vector<IncludeDir> includes;  // final search order
+    std::vector<std::string> extraFlags;  // compile_options, appended last
+};
+
+struct CompileRequest {
+    std::string source;
+    std::string object;
+    std::string depfile;  // used by DepsStyle::GccDepfile
+};
+
+struct CompileInvocation {
+    std::vector<std::string> argv;  // argv[0] is the absolute compiler path
+    DepsStyle depsStyle = DepsStyle::GccDepfile;
+};
+
+enum class BinaryKind : std::uint8_t { Executable, SharedLibrary };
+
+struct LinkOptions {
+    BinaryKind kind = BinaryKind::Executable;
+    Optimize optimize = Optimize::None;  // Release-style link opts when != None
+    DebugInfo debugInfo = DebugInfo::Embedded;
+    Runtime runtime = Runtime::DynamicDebug;
+    Subsystem subsystem = Subsystem::Console;
+    bool deterministic = false;
+    bool defaultSystemLibs = true;
+    std::vector<std::string> extraFlags;  // link_options
+};
+
+struct LinkRequest {
+    std::vector<std::string> objects;
+    std::vector<std::string> libraries;  // paths to libraries or bare names ("user32.lib", "m")
+    std::string output;
+    std::string importLib;  // MSVC shared libraries only
+    std::string pdb;        // MSVC only; empty: no PDB
+    std::string soname;     // ELF shared libraries
+};
+
+struct ArchiveRequest {
+    std::vector<std::string> objects;
+    std::string output;
+};
+
+// A tool invocation whose arguments are passed through a response file.
+struct RspInvocation {
+    std::vector<std::string> argv;  // contains "@<rspPath>" where the response file goes
+    std::string rspContent;          // UTF-8; encoded with rspEncoding() when written
+    std::vector<std::string> implicitOutputs;  // e.g. .exp, .ilk
+    bool removeOutputFirst = false;  // ar updates archives in place; start from scratch
+};
+
+struct ToolFingerprint {
+    fp::Hash256 hash;           // covers binaries, version, target, environment
+    std::string version;        // e.g. "19.44.35207" or "13.3.0"
+    std::string targetTriple;   // e.g. "x86_64-pc-windows-msvc"
+};
+
+// File naming conventions of the target platform.
+struct Naming {
+    std::string objectSuffix;      // ".obj" / ".o"
+    std::string executableSuffix;  // ".exe" / ""
+    std::string staticPrefix, staticSuffix;  // "" ".lib" / "lib" ".a"
+    std::string sharedPrefix, sharedSuffix;  // "" ".dll" / "lib" ".so"
+    bool hasImportLibs = false;    // Windows DLLs produce an import library
+    std::string importSuffix;      // ".lib"
+};
+
+class Toolchain {
+public:
+    virtual ~Toolchain() = default;
+
+    [[nodiscard]] virtual Family family() const noexcept = 0;
+    [[nodiscard]] virtual const ToolFingerprint& fingerprint() const noexcept = 0;
+    [[nodiscard]] virtual const Naming& naming() const noexcept = 0;
+    [[nodiscard]] virtual RspEncoding rspEncoding() const noexcept = 0;
+
+    // The complete environment compile and link processes must run with
+    // (the captured vcvars environment for MSVC). Empty: inherit.
+    [[nodiscard]] virtual const std::vector<std::pair<std::string, std::string>>& environment() const noexcept = 0;
+
+    // The localized /showIncludes prefix (MSVC); empty for other families.
+    [[nodiscard]] virtual std::string showIncludesPrefix() const { return {}; }
+
+    // Human-readable one-line description for `doctor` and logs.
+    [[nodiscard]] virtual std::string describe() const = 0;
+    // Extra lines for `cmakeplus doctor`.
+    [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> details() const = 0;
+
+    [[nodiscard]] virtual CompileInvocation compile(const CompileOptions&, const CompileRequest&) const = 0;
+    [[nodiscard]] virtual RspInvocation link(const LinkOptions&, const LinkRequest&,
+                                             const std::string& rspPath) const = 0;
+    [[nodiscard]] virtual RspInvocation archive(const ArchiveRequest&, const std::string& rspPath) const = 0;
+};
+
+struct DiscoveryRequest {
+    std::vector<std::string> prefer;     // manifest [toolchain].prefer, may be empty
+    std::filesystem::path stateDir;      // <project>/.cmakeplus (toolchain cache lives here)
+    bool refresh = false;                // ignore cached discovery results
+};
+
+// Finds and fingerprints the toolchain to use (Doc 8 §8.1). Results are cached
+// in `stateDir/toolchains/` and cheaply re-validated by file stats.
+[[nodiscard]] Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req);
+
+// Factories used by discover() and by tests (which construct toolchains with
+// fixed paths and fingerprints so argv golden tests need no installation).
+struct MsvcInstall {
+    std::string clPath, linkPath, libPath;
+    std::string version;  // cl version, e.g. "19.44.35207"
+    std::string vcToolsVersion;
+    std::string windowsSdkVersion;
+    std::string installationPath;
+    std::string showIncludesPrefix = "Note: including file:";
+    std::vector<std::pair<std::string, std::string>> env;
+    fp::Hash256 fingerprint;
+};
+[[nodiscard]] std::unique_ptr<Toolchain> makeMsvc(MsvcInstall install);
+
+struct GccInstall {
+    Family family = Family::Gcc;  // Gcc or Clang
+    std::string cc, cxx, ar;
+    std::string version;
+    std::string targetTriple;
+    fp::Hash256 fingerprint;
+};
+[[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);
+
+// Serializes a response file in the toolchain's encoding.
+[[nodiscard]] std::string encodeRsp(std::string_view utf8, RspEncoding enc);
+
+// Quotes one response-file argument (MSVC and GCC both use Windows-style
+// quoting with backslash escapes inside @files; GCC also accepts it).
+[[nodiscard]] std::string rspQuote(std::string_view arg, Family family);
+
+}  // namespace cmakeplus::toolchain

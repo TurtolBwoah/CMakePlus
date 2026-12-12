@@ -1,0 +1,70 @@
+#include <cmakeplus/toolchain/toolchain.hpp>
+
+#include <cmakeplus/platform/process.hpp>
+
+namespace cmakeplus::toolchain {
+
+std::string_view toString(Family f) noexcept {
+    switch (f) {
+        case Family::Msvc: return "msvc";
+        case Family::ClangCl: return "clang-cl";
+        case Family::Clang: return "clang";
+        case Family::Gcc: return "gcc";
+    }
+    return "?";
+}
+
+std::string encodeRsp(std::string_view utf8, RspEncoding enc) {
+    if (enc == RspEncoding::Utf8) return std::string(utf8);
+    // UTF-8 -> UTF-16LE with BOM. Invalid sequences become U+FFFD.
+    std::string out = "\xFF\xFE";
+    auto put = [&](char16_t u) {
+        out += static_cast<char>(u & 0xFF);
+        out += static_cast<char>(u >> 8);
+    };
+    std::size_t i = 0;
+    while (i < utf8.size()) {
+        const auto c = static_cast<unsigned char>(utf8[i]);
+        char32_t cp = 0xFFFD;
+        std::size_t len = 1;
+        if (c < 0x80) {
+            cp = c;
+        } else if ((c >> 5) == 0x6 && i + 1 < utf8.size()) {
+            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(utf8[i + 1]) & 0x3F);
+            len = 2;
+        } else if ((c >> 4) == 0xE && i + 2 < utf8.size()) {
+            cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(utf8[i + 2]) & 0x3F);
+            len = 3;
+        } else if ((c >> 3) == 0x1E && i + 3 < utf8.size()) {
+            cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 12) |
+                 ((static_cast<unsigned char>(utf8[i + 2]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(utf8[i + 3]) & 0x3F);
+            len = 4;
+        }
+        i += len;
+        if (cp >= 0x10000) {
+            cp -= 0x10000;
+            put(static_cast<char16_t>(0xD800 + (cp >> 10)));
+            put(static_cast<char16_t>(0xDC00 + (cp & 0x3FF)));
+        } else {
+            put(static_cast<char16_t>(cp));
+        }
+    }
+    return out;
+}
+
+std::string rspQuote(std::string_view arg, Family family) {
+    if (family == Family::Msvc || family == Family::ClangCl) return platform::quoteArgWindows(arg);
+    // GCC/libiberty @file syntax: whitespace separates; '\' escapes any char.
+    if (!arg.empty() && arg.find_first_of(" \t\n\r\"'\\") == std::string_view::npos) return std::string(arg);
+    std::string out = "\"";
+    for (char c : arg) {
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    out += '"';
+    return out;
+}
+
+}  // namespace cmakeplus::toolchain

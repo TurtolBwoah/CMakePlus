@@ -1,0 +1,5 @@
+error[E0103]: [target.t].type = "library"; expected one of: executable, static, shared
+ --> 08-bad-target-type.toml:7:8
+  |
+7 | type = "library"
+  |        ^^^^^^^^^

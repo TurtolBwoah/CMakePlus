@@ -1,0 +1,8 @@
+format = 1
+
+[project]
+name = "hello"
+
+[target.hello]
+type = "executable"
+sources = ["src/*.cpp"]

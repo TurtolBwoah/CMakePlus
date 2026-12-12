@@ -1,0 +1,153 @@
+#include "catch_amalgamated.hpp"
+
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+using namespace cmakeplus::platform;
+namespace fs = std::filesystem;
+
+namespace {
+fs::path tmpDir(const char* name) {
+    fs::path d = fs::path(CMAKEPLUS_TEST_TMP) / name;
+    fs::remove_all(d);
+    fs::create_directories(d);
+    return d;
+}
+}  // namespace
+
+TEST_CASE("quoteArgWindows round-trips CommandLineToArgvW rules") {
+    CHECK(quoteArgWindows("plain") == "plain");
+    CHECK(quoteArgWindows("") == "\"\"");
+    CHECK(quoteArgWindows("a b") == "\"a b\"");
+    CHECK(quoteArgWindows("a\"b") == "\"a\\\"b\"");
+    CHECK(quoteArgWindows("C:\\dir with space\\") == "\"C:\\dir with space\\\\\"");
+    CHECK(quoteArgWindows("C:\\no\\space") == "C:\\no\\space");
+    CHECK(quoteArgWindows("a\\\\\"b") == "\"a\\\\\\\\\\\"b\"");
+}
+
+TEST_CASE("quoteArgPosix") {
+    CHECK(quoteArgPosix("plain/path.o") == "plain/path.o");
+    CHECK(quoteArgPosix("a b") == "'a b'");
+    CHECK(quoteArgPosix("it's") == "'it'\\''s'");
+    CHECK(quoteArgPosix("$ORIGIN") == "'$ORIGIN'");
+}
+
+TEST_CASE("atomicWrite, readFile and writeIfChanged") {
+    const fs::path d = tmpDir("atomic");
+    const fs::path f = d / "sub" / "file.txt";
+    REQUIRE(atomicWrite(f, "hello"));
+    CHECK(readFile(f).value() == "hello");
+    auto first = statFile(f);
+    CHECK(first.exists);
+    CHECK(first.size == 5);
+    // Unchanged content: not rewritten, mtime preserved.
+    REQUIRE(setMtime(f, first.mtimeNs - 10'000'000'000LL));
+    auto older = statFile(f);
+    CHECK(writeIfChanged(f, "hello").value() == false);
+    CHECK(statFile(f).mtimeNs == older.mtimeNs);
+    CHECK(writeIfChanged(f, "world").value() == true);
+    CHECK(readFile(f).value() == "world");
+    // No temp files are left behind.
+    int count = 0;
+    for ([[maybe_unused]] const auto& e : fs::directory_iterator(d / "sub")) ++count;
+    CHECK(count == 1);
+}
+
+TEST_CASE("atomicWrite under concurrent readers never exposes a partial file") {
+    const fs::path f = tmpDir("concurrent") / "data.bin";
+    const std::string a(256 * 1024, 'a'), b(256 * 1024, 'b');
+    REQUIRE(atomicWrite(f, a));
+    std::atomic<bool> stop{false};
+    std::atomic<int> bad{0}, reads{0};
+    std::thread reader([&] {
+        while (!stop) {
+            auto r = readFile(f);
+            if (!r) continue;  // Windows: the file can be briefly unavailable during the replace
+            ++reads;
+            if (*r != a && *r != b) ++bad;
+        }
+    });
+    for (int i = 0; i < 50; ++i) REQUIRE(atomicWrite(f, i % 2 ? a : b));
+    stop = true;
+    reader.join();
+    CHECK(bad == 0);
+    CHECK(reads > 0);
+}
+
+TEST_CASE("runProcess captures output and exit code") {
+    ProcessSpec spec;
+#ifdef _WIN32
+    spec.exe = "cmd.exe";
+    spec.args = {"/d", "/c", "echo hello& exit 3"};
+#else
+    spec.exe = "/bin/sh";
+    spec.args = {"-c", "echo hello; exit 3"};
+#endif
+    spec.captureOutput = true;
+    auto r = runProcess(spec);
+    REQUIRE(r);
+    CHECK(r->exitCode == 3);
+    CHECK(r->output.starts_with("hello"));
+}
+
+TEST_CASE("runProcess passes an explicit environment") {
+    ProcessSpec spec;
+    Environment env = currentEnvironment();
+    env.emplace_back("CMAKEPLUS_TEST_VAR", "value 42");
+    spec.env = env;
+#ifdef _WIN32
+    spec.exe = "cmd.exe";
+    spec.args = {"/d", "/c", "echo %CMAKEPLUS_TEST_VAR%"};
+#else
+    spec.exe = "/bin/sh";
+    spec.args = {"-c", "echo $CMAKEPLUS_TEST_VAR"};
+#endif
+    spec.captureOutput = true;
+    auto r = runProcess(spec);
+    REQUIRE(r);
+    CHECK(r->output.starts_with("value 42"));
+}
+
+TEST_CASE("the process tree is killed when the child exits (Job Object / process group)") {
+    const fs::path marker = tmpDir("tree") / "grandchild-ran.txt";
+    ProcessSpec spec;
+#ifdef _WIN32
+    // `start /b` leaves a grandchild running after cmd exits; it would create
+    // the marker after ~2 seconds unless the job kills it.
+    spec.exe = "cmd.exe";
+    spec.args = {"/d", "/c", "start \"\" /b cmd /d /c \"ping -n 3 127.0.0.1 >nul & echo x> " +
+                                 marker.string() + "\""};
+#else
+    spec.exe = "/bin/sh";
+    spec.args = {"-c", "(sleep 2; echo x > '" + marker.string() + "') >/dev/null 2>&1 &"};
+#endif
+    auto r = runProcess(spec);
+    REQUIRE(r);
+    std::this_thread::sleep_for(std::chrono::milliseconds(3500));
+    CHECK_FALSE(fs::exists(marker));
+}
+
+TEST_CASE("findOnPath and environment access") {
+#ifdef _WIN32
+    CHECK(findOnPath("cmd").has_value());
+    CHECK(getEnv("SystemRoot").has_value());
+#else
+    CHECK(findOnPath("sh").has_value());
+    CHECK(getEnv("PATH").has_value());
+#endif
+    CHECK_FALSE(findOnPath("definitely-not-a-real-program-xyz").has_value());
+    CHECK_FALSE(getEnv("CMAKEPLUS_SURELY_UNSET_VARIABLE").has_value());
+}
+
+TEST_CASE("UTF-8 path conversion round-trips") {
+    const std::string s = "dir/\xC3\xA6\xC3\xB8\xC3\xA5/\xE6\x97\xA5\xE6\x9C\xAC.cpp";
+    CHECK(toUtf8(fromUtf8(s)) == s);
+    const fs::path d = tmpDir("utf8");
+    const fs::path f = d / fromUtf8("\xC3\xA6\xC3\xB8\xC3\xA5.txt");
+    REQUIRE(atomicWrite(f, "x"));
+    CHECK(statFile(f).exists);
+}

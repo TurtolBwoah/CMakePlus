@@ -1,0 +1,6 @@
+error[E0108]: [project] is missing the required key 'name'
+ --> 14-missing-project-name.toml:3:2
+  |
+3 | [project]
+  |  ^^^^^^^
+  = help: name = "my-project"

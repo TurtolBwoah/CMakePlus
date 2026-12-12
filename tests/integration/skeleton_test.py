@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""End-to-end acceptance test for the M1 walking skeleton (Doc 16 §16.10).
+
+Copies examples/skeleton to a scratch directory and drives the real
+cmakeplus binary through:
+
+  A1  clean Debug and Release builds succeed and the program runs
+  A2  a second build does no work
+  A3  a header edit rebuilds exactly the TUs that include it; an
+      implementation-only edit in the DLL does not relink the executable
+      on Windows (import library restat), and does on ELF platforms
+  A4  changing a define in cmakeplus.toml rebuilds only that target
+  +   adding and removing a source file is noticed (glob re-evaluation)
+  +   compile_commands.json is written and lists every source
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+STEP = re.compile(r"^\[\d+/\d+\] (.*)$")
+
+
+class Failure(Exception):
+    pass
+
+
+def check(cond, msg):
+    if not cond:
+        raise Failure(msg)
+
+
+class Project:
+    def __init__(self, cmakeplus, root):
+        self.cmakeplus = cmakeplus
+        self.root = root
+
+    def run(self, *args, expect=0):
+        p = subprocess.run([self.cmakeplus, *args], cwd=self.root, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        out = p.stdout + p.stderr
+        if p.returncode != expect:
+            raise Failure(f"cmakeplus {' '.join(args)} exited {p.returncode}, expected {expect}:\n{out}")
+        return out
+
+    def build(self, *args):
+        out = self.run("build", *args)
+        steps = [m.group(1) for m in (STEP.match(l.strip()) for l in out.splitlines()) if m]
+        return out, steps
+
+    def touch_edit(self, rel, append):
+        path = os.path.join(self.root, rel)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(append)
+        # Make sure the mtime is strictly newer than the outputs of the last
+        # build (never in the future: Ninja would then rebuild forever).
+        time.sleep(0.05)
+        os.utime(path, None)
+
+    def program(self, config):
+        exe = os.path.join(self.root, "out", config, "bin", "app" + EXE)
+        p = subprocess.run([exe], capture_output=True, text=True)
+        check(p.returncode == 0, f"app exited {p.returncode}: {p.stdout}{p.stderr}")
+        return p.stdout.strip()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cmakeplus", required=True)
+    ap.add_argument("--example", required=True)
+    ap.add_argument("--work", required=True)
+    a = ap.parse_args()
+
+    root = os.path.join(a.work, "skeleton")
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.copytree(a.example, root, ignore=shutil.ignore_patterns("out", ".cmakeplus", "compile_commands.json"))
+    p = Project(os.path.abspath(a.cmakeplus), root)
+
+    # A1: clean builds in both configs, and the program runs.
+    for config in ("debug", "release"):
+        out, steps = p.build("-c", config)
+        check(len(steps) == 7, f"A1 {config}: expected 7 steps, got {steps}\n{out}")
+        check(p.program(config) == "skeleton: (3, 4) |5|", f"A1 {config}: wrong output")
+    print("A1 ok: clean debug and release builds run")
+
+    # A2: no-op.
+    out, steps = p.build()
+    check(not steps and "no work to do" in out, f"A2: expected no work, got {steps}\n{out}")
+    print("A2 ok: second build is a no-op")
+
+    # A3a: a header edit rebuilds exactly the TUs that include it.
+    p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "\n// edit\n")
+    out, steps = p.build()
+    compiled = sorted(s.split(" ", 1)[1] for s in steps if s.startswith("CXX "))
+    check(compiled == ["app/src/main.cpp", "mathlib/src/vec.cpp", "render/src/canvas.cpp"],
+          f"A3: header edit compiled {compiled}")
+    print("A3 ok: header edit rebuilt exactly the including TUs")
+
+    # A3b: an implementation-only change inside the DLL.
+    p.touch_edit(os.path.join("render", "src", "format.cpp"), "\n// edit\n")
+    out, steps = p.build()
+    relinked_app = any(s.startswith("LINK") and "bin/app" in s for s in steps)
+    check(any("render/src/format.cpp" in s for s in steps), f"A3b: format.cpp not rebuilt: {steps}")
+    if WINDOWS:
+        check(not relinked_app, f"A3b: app.exe relinked although render.lib is unchanged: {steps}")
+        print("A3 ok: DLL implementation edit did not relink app.exe (import-lib restat)")
+    else:
+        check(relinked_app, f"A3b: expected app to relink against the new .so: {steps}")
+        print("A3 ok: DLL implementation edit relinked the ELF consumer")
+    check(p.program("debug") == "skeleton: (3, 4) |5|", "A3: wrong output after rebuild")
+
+    # A4: changing a define in the manifest rebuilds exactly that target's objects.
+    manifest = os.path.join(root, "cmakeplus.toml")
+    with open(manifest, encoding="utf-8") as f:
+        text = f.read()
+    text = text.replace('defines = ["RENDER_BUILDING"]', 'defines = ["RENDER_BUILDING", "RENDER_EXTRA=1"]')
+    with open(manifest, "w", encoding="utf-8") as f:
+        f.write(text)
+    out, steps = p.build()
+    compiled = sorted(s.split(" ", 1)[1] for s in steps if s.startswith("CXX "))
+    check(compiled == ["render/src/canvas.cpp", "render/src/format.cpp"], f"A4: define change compiled {compiled}")
+    print("A4 ok: a define change rebuilt only the affected target")
+
+    # Globs: a new file is picked up, a removed file is dropped.
+    new = os.path.join(root, "app", "src", "extra.cpp")
+    with open(new, "w", encoding="utf-8") as f:
+        f.write("int extra() { return 1; }\n")
+    out, steps = p.build()
+    check(any("app/src/extra.cpp" in s for s in steps), f"glob: new file not compiled: {steps}")
+    os.remove(new)
+    out, steps = p.build()
+    check(any(s.startswith("LINK") and "bin/app" in s for s in steps), f"glob: removal did not relink: {steps}")
+    out, steps = p.build()
+    check(not steps, f"glob: not a no-op after removal: {steps}")
+    print("ok: added and removed sources are noticed")
+
+    # compile_commands.json
+    with open(os.path.join(root, "compile_commands.json"), encoding="utf-8") as f:
+        cc = json.load(f)
+    files = sorted(os.path.relpath(e["file"], root).replace("\\", "/") for e in cc)
+    check(files == ["app/src/main.cpp", "mathlib/src/vec.cpp", "render/src/canvas.cpp", "render/src/format.cpp"],
+          f"compile_commands.json lists {files}")
+    print("ok: compile_commands.json")
+
+    # Errors are reported with a non-zero exit code and the manifest location.
+    with open(manifest, "a", encoding="utf-8") as f:
+        f.write('\n[target.broken]\ntype = "executable"\ndeps = ["mathlibb"]\n')
+    out = p.run("build", expect=2)
+    check("error[E0201]" in out and "did you mean 'mathlib'?" in out, f"diagnostic missing:\n{out}")
+    print("ok: manifest errors are reported")
+
+    # clean
+    p.run("clean", "--all")
+    check(not os.path.exists(os.path.join(root, "out")), "clean --all left out/")
+    print("all skeleton checks passed")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Failure as e:
+        print(f"FAILED: {e}", file=sys.stderr)
+        sys.exit(1)

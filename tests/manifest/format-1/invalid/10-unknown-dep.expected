@@ -1,0 +1,6 @@
+error[E0201]: target 'game' depends on unknown target 'renderr'
+  --> 10-unknown-dep.toml:11:9
+   |
+11 | deps = ["renderr"]
+   |         ^^^^^^^^^
+   = help: did you mean 'render'?

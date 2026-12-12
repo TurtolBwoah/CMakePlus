@@ -1,0 +1,67 @@
+// Process spawning with whole-tree cleanup (Job Objects on Windows, process
+// groups on POSIX), command-line quoting and environment access.
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace cmakeplus::platform {
+
+using diag::Result;
+
+using EnvVar = std::pair<std::string, std::string>;
+using Environment = std::vector<EnvVar>;  // UTF-8, sorted by name for determinism
+
+struct ProcessSpec {
+    std::filesystem::path exe;           // absolute path, or a name resolved via PATH
+    std::vector<std::string> args;       // argv[1..]; argv[0] is derived from exe
+    std::optional<Environment> env;      // nullopt: inherit the parent's environment
+    std::filesystem::path cwd;           // empty: inherit
+    bool captureOutput = false;          // capture stdout+stderr (merged) into ProcessResult
+};
+
+struct ProcessResult {
+    int exitCode = -1;
+    std::string output;  // merged stdout+stderr when captureOutput was set
+};
+
+// Runs a process to completion inside a fresh Job Object / process group, so
+// that every grandchild is killed if we exit or are cancelled.
+[[nodiscard]] Result<ProcessResult> runProcess(const ProcessSpec& spec);
+
+// Runs an interactive child (e.g. ninja) with inherited stdio. Ctrl+C is
+// forwarded: the first press lets the child shut down gracefully, the second
+// press terminates the whole process tree (Doc 5 §5.9).
+[[nodiscard]] Result<int> runInteractive(const ProcessSpec& spec);
+
+// Environment access (UTF-8).
+[[nodiscard]] std::optional<std::string> getEnv(std::string_view name);
+[[nodiscard]] Environment currentEnvironment();
+
+// Searches PATH (and PATHEXT on Windows) for an executable.
+[[nodiscard]] std::optional<std::filesystem::path> findOnPath(std::string_view name);
+
+// Quotes one argument for a Windows command line so that CommandLineToArgvW
+// (and the MSVC CRT) parse it back unchanged.
+[[nodiscard]] std::string quoteArgWindows(std::string_view arg);
+// Quotes one argument for /bin/sh.
+[[nodiscard]] std::string quoteArgPosix(std::string_view arg);
+// Quotes for the host platform's convention.
+[[nodiscard]] std::string quoteArg(std::string_view arg);
+[[nodiscard]] std::string joinCommandLine(const std::vector<std::string>& argv);
+
+[[nodiscard]] unsigned hardwareConcurrency() noexcept;
+
+// Installs a console log sink for diag: UTF-8 via WriteConsoleW on a Windows
+// console (bytes through WriteFile when redirected); stdio elsewhere. Also
+// enables VT processing where available. Returns true if stderr is a terminal
+// that supports colors.
+bool installConsoleSink();
+
+}  // namespace cmakeplus::platform

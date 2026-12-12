@@ -1,0 +1,4 @@
+* text=auto
+# Golden files and manifests are compared byte for byte.
+tests/** text eol=lf
+*.bat text eol=crlf

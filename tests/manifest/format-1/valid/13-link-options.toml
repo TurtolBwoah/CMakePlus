@@ -1,0 +1,10 @@
+format = 1
+
+[project]
+name = "lo"
+
+[target.t]
+type = "executable"
+sources = ["*.cpp"]
+link_options = ["/STACK:8388608"]
+link_libraries = ["ws2_32.lib"]

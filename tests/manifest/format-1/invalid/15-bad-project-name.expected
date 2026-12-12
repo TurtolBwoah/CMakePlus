@@ -1,0 +1,5 @@
+error[E0104]: [project].name = "My Project" is not a valid name; use lowercase letters, digits, '_' and '-'
+ --> 15-bad-project-name.toml:4:8
+  |
+4 | name = "My Project"
+  |        ^^^^^^^^^^^^

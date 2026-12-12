@@ -1,0 +1,17 @@
+format = 1
+
+[project]
+name = "d"
+cxx_std = "c++23"
+
+[defaults]
+warnings = "high"
+warnings_as_errors = true
+exceptions = true
+rtti = false
+conformance = true
+utf8 = true
+
+[target.t]
+type = "static"
+sources = ["src/*.cpp"]

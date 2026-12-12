@@ -1,0 +1,36 @@
+# Module layering: the single source of truth (Doc 3 §3.3, Doc 11 §11.3).
+#
+# A module may include the public headers (<cmakeplus/<module>/...>) of any
+# module in a strictly lower layer, and of itself. Same-layer and upward
+# includes are errors, as are includes of another module's detail/ headers.
+# tools/check_layering.py enforces this in CI.
+
+[layers]
+diag = 0
+platform = 1
+fp = 2
+manifest = 3
+toolchain = 3
+pkg = 4
+model = 4
+graph = 5
+state = 6
+cache = 6
+sched = 6
+exec = 7
+export = 8
+testrun = 8
+profile = 8
+cli = 9
+
+# Exceptions to the strict layer rule, as "from -> to" pairs.
+[allow]
+pairs = [
+  "model -> pkg",  # Doc 3 §3.3: model may use pkg (pkg -> model is forbidden)
+]
+
+# Only these files may include OS headers directly (everything else goes
+# through `platform`).
+[os_headers]
+headers = ["windows.h", "unistd.h", "spawn.h", "sys/wait.h", "fcntl.h", "poll.h", "sys/types.h"]
+allowed_dirs = ["src/platform/win32", "src/platform/posix"]

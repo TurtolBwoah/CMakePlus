@@ -1,0 +1,5 @@
+error[E2001]: target 'core' depends on itself
+ --> 12-self-dep.toml:8:9
+  |
+8 | deps = ["core"]
+  |         ^^^^^^

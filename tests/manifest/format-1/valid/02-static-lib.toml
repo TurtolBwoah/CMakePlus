@@ -1,0 +1,11 @@
+format = 1
+
+[project]
+name = "lib"
+
+[target.core]
+type = "static"
+sources = ["core/**/*.cpp"]
+
+[target.core.public]
+includes = ["core/include"]

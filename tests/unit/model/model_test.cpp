@@ -1,0 +1,253 @@
+#include "catch_amalgamated.hpp"
+
+#include <cmakeplus/model/model.hpp>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+
+using namespace cmakeplus;
+namespace fs = std::filesystem;
+
+namespace {
+
+// A toolchain with fixed paths; the model only reads naming() from it.
+std::unique_ptr<toolchain::Toolchain> fakeMsvc() {
+    toolchain::MsvcInstall mi;
+    mi.clPath = "cl.exe";
+    mi.linkPath = "link.exe";
+    mi.libPath = "lib.exe";
+    return toolchain::makeMsvc(mi);
+}
+
+struct Project {
+    fs::path root;
+    manifest::Manifest m;
+};
+
+Project makeProject(const char* name, std::string_view toml, std::initializer_list<const char*> files) {
+    Project p;
+    p.root = fs::path(CMAKEPLUS_TEST_TMP) / name;
+    fs::remove_all(p.root);
+    fs::create_directories(p.root);
+    for (const char* f : files) {
+        fs::create_directories((p.root / f).parent_path());
+        std::ofstream(p.root / f) << "// " << f << "\n";
+    }
+    diag::Diagnostics d;
+    auto m = manifest::parse(toml, "cmakeplus.toml", d);
+    for (const auto& e : d.items()) UNSCOPED_INFO(e.message);
+    REQUIRE(m);
+    m->dir = p.root;
+    p.m = std::move(*m);
+    return p;
+}
+
+const model::Target& target(const model::ProjectModel& pm, std::string_view name) {
+    auto it = std::ranges::find_if(pm.targets, [&](const model::Target& t) { return t.name == name; });
+    REQUIRE(it != pm.targets.end());
+    return *it;
+}
+
+std::vector<std::string> names(const model::ProjectModel& pm, const std::vector<model::TargetId>& ids) {
+    std::vector<std::string> v;
+    for (auto id : ids) v.push_back(pm.targets[id.v].name);
+    return v;
+}
+
+}  // namespace
+
+TEST_CASE("configs: defaults, overrides and inheritance") {
+    auto p = makeProject("cfg", R"(format = 1
+[project]
+name = "p"
+[configs.release]
+optimize = "max"
+[configs.profile]
+inherits = "release"
+defines = ["PROFILING"]
+[configs.fast]
+)", {});
+    CHECK(model::configNames(p.m) == std::vector<std::string>{"release", "profile", "fast", "debug"});
+    auto dbg = model::resolveConfig(p.m, "debug").value();
+    CHECK(dbg.optimize == manifest::Optimize::None);
+    CHECK(dbg.runtime == manifest::Runtime::DynamicDebug);
+    auto rel = model::resolveConfig(p.m, "release").value();
+    CHECK(rel.optimize == manifest::Optimize::Max);  // overrides the built-in "speed"
+    CHECK(rel.runtime == manifest::Runtime::Dynamic);
+    CHECK(rel.determinism == manifest::Determinism::Strict);
+    auto prof = model::resolveConfig(p.m, "profile").value();
+    CHECK(prof.optimize == manifest::Optimize::Max);
+    CHECK(prof.defines == std::vector<std::string>{"PROFILING"});
+    auto fast = model::resolveConfig(p.m, "fast").value();
+    CHECK(fast.optimize == manifest::Optimize::None);  // a new config starts from debug defaults
+    auto bad = model::resolveConfig(p.m, "relese");
+    REQUIRE_FALSE(bad);
+    CHECK(bad.error().code == "E0107");
+}
+
+TEST_CASE("usage requirements propagate per Doc 10 §10.4") {
+    auto p = makeProject("prop", R"(format = 1
+[project]
+name = "p"
+[target.base]
+type = "static"
+sources = ["base/*.cpp"]
+defines = ["BASE_PRIVATE"]
+[target.base.public]
+includes = ["base/include"]
+defines = ["BASE_PUBLIC"]
+link_libraries = ["ws2_32.lib"]
+[target.base.interface]
+defines = ["BASE_CONSUMERS"]
+[target.mid]
+type = "static"
+sources = ["mid/*.cpp"]
+deps = ["base"]
+[target.mid.public]
+includes = ["mid/include"]
+[target.top]
+type = "executable"
+sources = ["top/*.cpp"]
+deps = ["mid"]
+)", {"base/b.cpp", "mid/m.cpp", "top/t.cpp"});
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d);
+    REQUIRE(pm);
+    const auto& base = target(*pm, "base");
+    CHECK(base.compile.defines == std::vector<std::string>{"BASE_PRIVATE", "BASE_PUBLIC"});
+    const auto& mid = target(*pm, "mid");
+    // mid sees base's public + interface, but not base's private define.
+    CHECK(mid.compile.defines == std::vector<std::string>{"BASE_PUBLIC", "BASE_CONSUMERS"});
+    const auto& top = target(*pm, "top");
+    // base is a *private* dep of mid: its compile requirements stop at mid...
+    CHECK(top.compile.defines.empty());
+    REQUIRE(top.compile.includes.size() == 1);
+    CHECK(top.compile.includes[0].path.ends_with("mid/include"));
+    // ...but static libraries still need their private deps linked into the exe.
+    CHECK(names(*pm, top.linkDeps) == std::vector<std::string>{"mid", "base"});
+    CHECK(top.linkLibraries == std::vector<std::string>{"ws2_32.lib"});
+    // Dependencies come before dependents in the model.
+    CHECK(pm->targets.front().name == "base");
+    CHECK(pm->targets.back().name == "top");
+}
+
+TEST_CASE("diamond: no duplicates and a stable link order") {
+    auto p = makeProject("diamond", R"(format = 1
+[project]
+name = "p"
+[target.d]
+type = "static"
+sources = ["d.cpp"]
+[target.d.public]
+includes = ["d/include"]
+[target.b]
+type = "static"
+sources = ["b.cpp"]
+public_deps = ["d"]
+[target.c]
+type = "static"
+sources = ["c.cpp"]
+public_deps = ["d"]
+[target.a]
+type = "executable"
+sources = ["a.cpp"]
+deps = ["b", "c"]
+)", {"a.cpp", "b.cpp", "c.cpp", "d.cpp"});
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d);
+    REQUIRE(pm);
+    const auto& a = target(*pm, "a");
+    CHECK(names(*pm, a.linkDeps) == std::vector<std::string>{"b", "c", "d"});
+    CHECK(a.compile.includes.size() == 1);
+    // Idempotent: a second build of the model is identical.
+    auto pm2 = model::buildModel(p.m, *tc, "debug", d);
+    CHECK(names(*pm2, target(*pm2, "a").linkDeps) == names(*pm, a.linkDeps));
+}
+
+TEST_CASE("shared library: private deps are not re-linked by consumers, public ones are") {
+    auto p = makeProject("shared", R"(format = 1
+[project]
+name = "p"
+[target.priv]
+type = "static"
+sources = ["priv.cpp"]
+[target.pub]
+type = "static"
+sources = ["pub.cpp"]
+[target.dll]
+type = "shared"
+sources = ["dll.cpp"]
+deps = ["priv"]
+public_deps = ["pub"]
+[target.app]
+type = "executable"
+sources = ["app.cpp"]
+deps = ["dll"]
+)", {"priv.cpp", "pub.cpp", "dll.cpp", "app.cpp"});
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "release", d);
+    REQUIRE(pm);
+    CHECK(names(*pm, target(*pm, "app").linkDeps) == std::vector<std::string>{"dll", "pub"});
+    CHECK(names(*pm, target(*pm, "dll").linkDeps) == std::vector<std::string>{"pub", "priv"});
+    CHECK(target(*pm, "app").link.optimize == toolchain::Optimize::Speed);
+}
+
+TEST_CASE("cycles are reported in target vocabulary (E2001)") {
+    auto p = makeProject("cycle", R"(format = 1
+[project]
+name = "p"
+[target.core]
+type = "static"
+public_deps = ["render"]
+[target.render]
+type = "static"
+public_deps = ["core"]
+)", {});
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d);
+    REQUIRE_FALSE(pm);
+    CHECK(pm.error().code == "E2001");
+    REQUIRE(pm.error().notes.size() == 1);
+    CHECK(pm.error().notes[0] == "cycle: core -> render -> core");
+}
+
+TEST_CASE("sources: globbing, exclusion, headers ignored, warnings and errors") {
+    auto p = makeProject("sources", R"(format = 1
+[project]
+name = "p"
+[target.t]
+type = "executable"
+sources = ["src/**/*.cpp", "src/**/*.h", "src/*.c", "none/*.cpp"]
+exclude = ["src/platform/**"]
+)", {"src/main.cpp", "src/util.h", "src/x.c", "src/platform/win.cpp", "src/sub/y.cpp"});
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d);
+    REQUIRE(pm);
+    const auto& t = target(*pm, "t");
+    std::vector<std::string> rel;
+    for (const auto& s : t.sources) rel.push_back(s.relPath);
+    CHECK(rel == std::vector<std::string>{"src/main.cpp", "src/sub/y.cpp", "src/x.c"});
+    CHECK(t.sources[2].language == toolchain::Language::C);
+    REQUIRE(d.items().size() == 1);
+    CHECK(d.items()[0].code == "W0301");
+
+    auto bad = makeProject("sources-bad", R"(format = 1
+[project]
+name = "p"
+[target.t]
+type = "executable"
+sources = ["out/**/*.cpp", "../escape/*.cpp"]
+)", {});
+    diag::Diagnostics d2;
+    auto pm2 = model::buildModel(bad.m, *tc, "debug", d2);
+    REQUIRE_FALSE(pm2);
+    REQUIRE(d2.items().size() == 2);
+    CHECK(d2.items()[0].code == "E0310");
+    CHECK(d2.items()[1].code == "E0311");
+}

@@ -1,0 +1,74 @@
+// NinjaExecutor (Doc 4 §4.A.3, Doc 5 §5.13): emits out/<cfg>/build.ninja
+// from the graph and runs the vendored ninja inside a Job Object.
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/graph/graph.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cmakeplus::exec {
+
+using diag::Result;
+
+struct Tools {
+    std::string ninja;  // absolute path to ninja(.exe)
+    std::string self;   // absolute path to cmakeplus(.exe), for internal wrappers
+};
+
+// Finds ninja: next to the cmakeplus executable first (the shipped, pinned
+// copy), then CMAKEPLUS_NINJA, then PATH.
+[[nodiscard]] Result<std::string> findNinja();
+
+// Produces the text of build.ninja. Pure function (golden-tested).
+[[nodiscard]] std::string emitNinja(const graph::Graph& g, const Tools& tools);
+
+struct EmitResult {
+    std::filesystem::path buildNinja;
+    bool changed = false;
+};
+
+// Writes response files and build.ninja (only if its bytes differ, so
+// Ninja's own regeneration logic stays quiet).
+[[nodiscard]] Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools);
+
+// True if every response file the graph needs exists (the no-op path skips
+// writeBuildFiles, so it checks this instead).
+[[nodiscard]] bool responseFilesPresent(const graph::Graph& g);
+
+struct RunOptions {
+    unsigned jobs = 0;          // 0: ninja's default
+    bool keepGoing = false;
+    bool verbose = false;
+    std::vector<std::string> outputs;  // explicit outputs to build; empty: default (all)
+};
+
+// Runs `ninja -f out/<cfg>/build.ninja` from the project root with the
+// toolchain environment. Returns ninja's exit code.
+[[nodiscard]] Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts);
+
+// Runs a ninja tool (`-t <tool> args...`), e.g. cleandead or clean.
+[[nodiscard]] Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,
+                                       const std::vector<std::string>& args = {});
+
+// True if two import libraries (COFF archives) are equal after zeroing the
+// timestamps link.exe writes into member headers, import objects and COFF
+// headers (Doc 5 §5.11 early cutoff on import libraries).
+[[nodiscard]] bool importLibsEquivalent(std::string_view a, std::string_view b);
+
+// Internal wrapper behind `cmakeplus __preserve-mtime <file>... -- <cmd...>`:
+// runs the command and, for each listed file whose new content is equivalent
+// to the old one, restores the old mtime so Ninja's restat prunes consumers.
+[[nodiscard]] Result<int> runPreservingMtime(const std::vector<std::string>& files,
+                                             const std::vector<std::string>& argv);
+
+// Escapes a path for a Ninja build line ('$', ' ', ':').
+[[nodiscard]] std::string ninjaEscapePath(std::string_view s);
+// Escapes a variable value ('$').
+[[nodiscard]] std::string ninjaEscapeValue(std::string_view s);
+
+}  // namespace cmakeplus::exec

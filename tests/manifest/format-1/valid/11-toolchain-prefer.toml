@@ -1,0 +1,11 @@
+format = 1
+
+[project]
+name = "tc"
+
+[toolchain]
+prefer = ["msvc", "clang-cl"]
+
+[target.t]
+type = "executable"
+sources = ["*.cpp"]

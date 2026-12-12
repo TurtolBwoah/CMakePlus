@@ -1,0 +1,468 @@
+#include <cmakeplus/model/model.hpp>
+
+#include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/platform/fs.hpp>
+
+#include <algorithm>
+#include <format>
+#include <map>
+#include <set>
+
+namespace cmakeplus::model {
+
+namespace tc = toolchain;
+namespace mf = manifest;
+
+std::string_view toString(TargetKind k) noexcept {
+    switch (k) {
+        case TargetKind::Executable: return "executable";
+        case TargetKind::StaticLibrary: return "static";
+        case TargetKind::SharedLibrary: return "shared";
+    }
+    return "?";
+}
+
+namespace {
+
+#ifdef _WIN32
+constexpr bool kCaseInsensitive = true;
+#else
+constexpr bool kCaseInsensitive = false;
+#endif
+
+tc::Optimize conv(mf::Optimize v) {
+    switch (v) {
+        case mf::Optimize::None: return tc::Optimize::None;
+        case mf::Optimize::Size: return tc::Optimize::Size;
+        case mf::Optimize::Speed: return tc::Optimize::Speed;
+        case mf::Optimize::Max: return tc::Optimize::Max;
+    }
+    return tc::Optimize::None;
+}
+tc::DebugInfo conv(mf::DebugInfo v) {
+    return v == mf::DebugInfo::None ? tc::DebugInfo::None : tc::DebugInfo::Embedded;
+}
+tc::Runtime conv(mf::Runtime v) {
+    switch (v) {
+        case mf::Runtime::Dynamic: return tc::Runtime::Dynamic;
+        case mf::Runtime::DynamicDebug: return tc::Runtime::DynamicDebug;
+        case mf::Runtime::Static: return tc::Runtime::Static;
+        case mf::Runtime::StaticDebug: return tc::Runtime::StaticDebug;
+    }
+    return tc::Runtime::DynamicDebug;
+}
+tc::Warnings conv(mf::Warnings v) {
+    switch (v) {
+        case mf::Warnings::Off: return tc::Warnings::Off;
+        case mf::Warnings::Default: return tc::Warnings::Default;
+        case mf::Warnings::High: return tc::Warnings::High;
+        case mf::Warnings::Max: return tc::Warnings::Max;
+    }
+    return tc::Warnings::Default;
+}
+tc::CxxStd conv(mf::CxxStd v) {
+    switch (v) {
+        case mf::CxxStd::Cxx17: return tc::CxxStd::Cxx17;
+        case mf::CxxStd::Cxx20: return tc::CxxStd::Cxx20;
+        case mf::CxxStd::Cxx23: return tc::CxxStd::Cxx23;
+        case mf::CxxStd::Cxx26: return tc::CxxStd::Cxx26;
+    }
+    return tc::CxxStd::Cxx20;
+}
+tc::CStd conv(mf::CStd v) {
+    switch (v) {
+        case mf::CStd::C11: return tc::CStd::C11;
+        case mf::CStd::C17: return tc::CStd::C17;
+        case mf::CStd::C23: return tc::CStd::C23;
+    }
+    return tc::CStd::C17;
+}
+
+ResolvedConfig builtin(std::string_view name) {
+    ResolvedConfig c;
+    c.name = std::string(name);
+    if (name == "release") {
+        c.optimize = mf::Optimize::Speed;
+        c.runtime = mf::Runtime::Dynamic;
+        c.determinism = mf::Determinism::Strict;
+    }
+    // "debug" and any new config without `inherits` start from the debug defaults.
+    return c;
+}
+
+std::optional<std::pair<toolchain::Language, bool>> classify(std::string_view path) {
+    // Returns (language, compiled). Headers are allowed in `sources` (for IDEs)
+    // but are not compiled.
+    const auto dot = path.find_last_of('.');
+    if (dot == std::string_view::npos) return std::nullopt;
+    const std::string ext = fp::asciiLower(path.substr(dot));
+    if (ext == ".c") return std::pair{tc::Language::C, true};
+    if (ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++")
+        return std::pair{tc::Language::Cxx, true};
+    if (ext == ".h" || ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".inl" || ext == ".ipp")
+        return std::pair{tc::Language::Cxx, false};
+    return std::nullopt;
+}
+
+// Appends with dedup. keepFirst: includes (search order); otherwise keep last
+// (defines and options: the later, higher-precedence value wins).
+template <class T>
+void dedup(std::vector<T>& v, bool keepFirst) {
+    std::vector<T> out;
+    if (keepFirst) {
+        for (auto& x : v)
+            if (std::ranges::find(out, x) == out.end()) out.push_back(std::move(x));
+    } else {
+        for (std::size_t i = v.size(); i-- > 0;)
+            if (std::ranges::find(out, v[i]) == out.end()) out.push_back(std::move(v[i]));
+        std::ranges::reverse(out);
+    }
+    v = std::move(out);
+}
+
+struct Exported {
+    std::vector<tc::IncludeDir> includes;
+    std::vector<std::string> defines, compileOptions, linkOptions, linkLibraries;
+};
+
+class Builder {
+public:
+    Builder(const mf::Manifest& m, const tc::Toolchain& tc, diag::Diagnostics& d) : m_(m), tc_(tc), diags_(d) {}
+
+    Result<ProjectModel> run(std::string_view configName);
+
+private:
+    std::string absDir(const std::string& rel) const {
+        return fp::joinPath(platform::toUtf8(m_.dir), rel);
+    }
+    void addUsage(const mf::Usage& u, Exported& e) const {
+        for (const auto& i : u.includes) e.includes.push_back({absDir(i.value), false});
+        for (const auto& d : u.defines) e.defines.push_back(d.value);
+        for (const auto& o : u.compileOptions) e.compileOptions.push_back(o.value);
+        for (const auto& o : u.linkOptions) e.linkOptions.push_back(o.value);
+        for (const auto& l : u.linkLibraries) e.linkLibraries.push_back(l.value);
+    }
+    static void append(Exported& into, const Exported& from) {
+        into.includes.insert(into.includes.end(), from.includes.begin(), from.includes.end());
+        into.defines.insert(into.defines.end(), from.defines.begin(), from.defines.end());
+        into.compileOptions.insert(into.compileOptions.end(), from.compileOptions.begin(), from.compileOptions.end());
+        into.linkOptions.insert(into.linkOptions.end(), from.linkOptions.begin(), from.linkOptions.end());
+        into.linkLibraries.insert(into.linkLibraries.end(), from.linkLibraries.begin(), from.linkLibraries.end());
+    }
+
+    const Exported& exported(std::size_t t);
+    std::optional<diag::Error> checkCycles();
+    void expandSources(const mf::Target& t, Target& out, std::set<std::string>& dirs, bool& ok);
+    void collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std::vector<std::string>& libs, int depth);
+
+    const mf::Manifest& m_;
+    const tc::Toolchain& tc_;
+    diag::Diagnostics& diags_;
+    std::map<std::string, std::size_t, std::less<>> index_;
+    std::vector<std::optional<Exported>> exported_;
+};
+
+std::optional<diag::Error> Builder::checkCycles() {
+    // DFS with colors over deps + public_deps; report the first cycle path in
+    // user vocabulary (E2001, Doc 5 §5.5). Self-loops are rejected by the manifest.
+    const auto& ts = m_.targets;
+    std::vector<int> color(ts.size(), 0);
+    std::vector<std::size_t> stack;
+    std::vector<const mf::Located<std::string>*> edges;
+    std::optional<diag::Error> found;
+    auto visit = [&](auto&& self, std::size_t i) -> void {
+        if (found) return;
+        color[i] = 1;
+        stack.push_back(i);
+        for (const auto* list : {&ts[i].publicDeps, &ts[i].deps}) {
+            for (const auto& d : *list) {
+                auto it = index_.find(d.value);
+                if (it == index_.end()) continue;
+                const std::size_t j = it->second;
+                edges.push_back(&d);
+                if (color[j] == 1) {
+                    auto pos = std::ranges::find(stack, j);
+                    std::string chain;
+                    for (auto k = pos; k != stack.end(); ++k) chain += ts[*k].name.value + " -> ";
+                    chain += ts[j].name.value;
+                    diag::Error e = diag::makeError("E2001", "dependency cycle between targets");
+                    e.loc = d.loc;
+                    e.label = std::format("`{}` depends on `{}`", ts[i].name.value, d.value);
+                    e.notes.push_back("cycle: " + chain);
+                    e.help.push_back("move the shared code into a third target");
+                    found = std::move(e);
+                    return;
+                }
+                if (color[j] == 0) self(self, j);
+                if (found) return;
+                edges.pop_back();
+            }
+        }
+        stack.pop_back();
+        color[i] = 2;
+    };
+    for (std::size_t i = 0; i < ts.size() && !found; ++i)
+        if (color[i] == 0) visit(visit, i);
+    return found;
+}
+
+const Exported& Builder::exported(std::size_t t) {
+    if (exported_[t]) return *exported_[t];
+    const auto& mt = m_.targets[t];
+    Exported e;
+    addUsage(mt.publicUsage, e);
+    addUsage(mt.interfaceUsage, e);
+    for (const auto& d : mt.publicDeps) append(e, exported(index_.at(d.value)));
+    exported_[t] = std::move(e);
+    return *exported_[t];
+}
+
+void Builder::collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std::vector<std::string>& libs,
+                               int depth) {
+    // Emits the library itself, then what it propagates: through public deps
+    // always, and through private deps too for static libraries (their code is
+    // not linked yet). Shared libraries already contain their private deps.
+    const auto& mt = m_.targets[t];
+    seq.push_back(t);
+    for (const auto& l : mt.publicUsage.linkLibraries) libs.push_back(l.value);
+    for (const auto& l : mt.interfaceUsage.linkLibraries) libs.push_back(l.value);
+    const bool isStatic = mt.type.value == mf::TargetType::Static;
+    if (isStatic)
+        for (const auto& l : mt.privateUsage.linkLibraries) libs.push_back(l.value);
+    if (depth > 1000) return;  // cycles are rejected earlier; belt and braces
+    for (const auto& d : mt.publicDeps) collectLinkItems(index_.at(d.value), seq, libs, depth + 1);
+    if (isStatic)
+        for (const auto& d : mt.deps) collectLinkItems(index_.at(d.value), seq, libs, depth + 1);
+}
+
+void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::string>& dirs, bool& ok) {
+    GlobOptions gopts;
+    gopts.caseInsensitive = kCaseInsensitive;
+    std::set<std::string> files;
+    for (const auto& pat : t.sources) {
+        const std::string norm = fp::normalizePath(pat.value);
+        if (fp::isAbsolutePath(norm) || norm.starts_with("..")) {
+            diag::Error e = diag::makeError(
+                "E0311", std::format("sources pattern '{}' in [target.{}] must be relative to the project "
+                                     "directory and stay inside it",
+                                     pat.value, t.name.value));
+            e.loc = pat.loc;
+            diags_.add(std::move(e));
+            ok = false;
+            continue;
+        }
+        const std::string first = norm.substr(0, norm.find('/'));
+        if (first == "out" || first == ".cmakeplus") {
+            diag::Error e = diag::makeError(
+                "E0310", std::format("glob '{}' matches build outputs; declare generated files in "
+                                     "[[generate]] instead",
+                                     pat.value));
+            e.loc = pat.loc;
+            diags_.add(std::move(e));
+            ok = false;
+            continue;
+        }
+        auto r = expandGlob(m_.dir, norm, gopts);
+        for (const auto& d : r.directories) dirs.insert(absDir(d));
+        if (r.files.empty()) {
+            diag::Error w = diag::makeWarning(
+                "W0301", std::format("sources glob '{}' in [target.{}] matched no files", pat.value, t.name.value));
+            w.loc = pat.loc;
+            diags_.add(std::move(w));
+        }
+        for (auto& f : r.files) {
+            bool excluded = false;
+            for (const auto& ex : t.exclude)
+                if (globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive)) excluded = true;
+            if (!excluded) files.insert(std::move(f));
+        }
+    }
+    for (const auto& f : files) {
+        auto cls = classify(f);
+        if (!cls) {
+            diag::Error e = diag::makeError(
+                "E0312", std::format("[target.{}]: '{}' has a file type cmakeplus cannot compile yet",
+                                     t.name.value, f));
+            e.help.push_back("supported: .c, .cpp, .cc, .cxx (headers are allowed and ignored); "
+                             "add it to `exclude` or narrow the glob");
+            if (!t.sources.empty()) e.loc = t.sources.front().loc;
+            diags_.add(std::move(e));
+            ok = false;
+            continue;
+        }
+        if (!cls->second) continue;
+        out.sources.push_back(SourceFile{absDir(f), f, cls->first});
+    }
+}
+
+Result<ProjectModel> Builder::run(std::string_view configName) {
+    auto cfg = resolveConfig(m_, configName);
+    if (!cfg) return std::unexpected(cfg.error());
+
+    for (std::size_t i = 0; i < m_.targets.size(); ++i) index_[m_.targets[i].name.value] = i;
+    exported_.assign(m_.targets.size(), std::nullopt);
+    if (auto cyc = checkCycles()) {
+        diags_.add(*cyc);
+        return std::unexpected(*cyc);
+    }
+
+    // Topological order (dependencies first), stable by declaration order.
+    std::vector<std::size_t> order;
+    std::vector<int> state(m_.targets.size(), 0);
+    auto topo = [&](auto&& self, std::size_t i) -> void {
+        if (state[i]) return;
+        state[i] = 1;
+        for (const auto* list : {&m_.targets[i].publicDeps, &m_.targets[i].deps})
+            for (const auto& d : *list) self(self, index_.at(d.value));
+        order.push_back(i);
+    };
+    for (std::size_t i = 0; i < m_.targets.size(); ++i) topo(topo, i);
+    std::vector<TargetId> idOf(m_.targets.size());
+    for (std::size_t k = 0; k < order.size(); ++k) idOf[order[k]] = TargetId{static_cast<std::uint32_t>(k)};
+
+    ProjectModel pm;
+    pm.projectName = m_.project.name.value;
+    pm.root = m_.dir;
+    pm.config = *cfg;
+    std::set<std::string> dirs;
+    bool ok = true;
+
+    const auto& defs = m_.defaults;
+    const bool posix = !tc_.naming().hasImportLibs;
+
+    for (std::size_t k = 0; k < order.size(); ++k) {
+        const std::size_t i = order[k];
+        const auto& mt = m_.targets[i];
+        Target t;
+        t.id = idOf[i];
+        t.name = mt.name.value;
+        t.loc = mt.name.loc;
+        t.kind = mt.type.value == mf::TargetType::Executable ? TargetKind::Executable
+                 : mt.type.value == mf::TargetType::Static   ? TargetKind::StaticLibrary
+                                                             : TargetKind::SharedLibrary;
+        t.outputName = mt.outputName ? mt.outputName->value : mt.name.value;
+        expandSources(mt, t, dirs, ok);
+
+        // Effective usage = own private + own public + exported(deps ∪ public_deps).
+        Exported eff;
+        addUsage(mt.privateUsage, eff);
+        addUsage(mt.publicUsage, eff);
+        for (const auto* list : {&mt.publicDeps, &mt.deps})
+            for (const auto& d : *list) {
+                const std::size_t j = index_.at(d.value);
+                append(eff, exported(j));
+                t.directDeps.push_back(idOf[j]);
+            }
+
+        auto& c = t.compile;
+        c.cxxStd = m_.project.cxxStd ? conv(m_.project.cxxStd->value) : tc::CxxStd::Cxx20;
+        if (m_.project.cStd) c.cStd = conv(m_.project.cStd->value);
+        c.optimize = conv(cfg->optimize);
+        c.debugInfo = conv(cfg->debugInfo);
+        c.runtime = conv(cfg->runtime);
+        c.deterministic = cfg->determinism == mf::Determinism::Strict;
+        c.warnings = defs.warnings ? conv(defs.warnings->value) : tc::Warnings::Default;
+        c.warningsAsErrors = defs.warningsAsErrors && defs.warningsAsErrors->value;
+        c.exceptions = !defs.exceptions || defs.exceptions->value;
+        c.rtti = !defs.rtti || defs.rtti->value;
+        c.conformance = !defs.conformance || defs.conformance->value;
+        c.utf8 = !defs.utf8 || defs.utf8->value;
+        c.positionIndependent = posix && t.kind != TargetKind::Executable;
+        // Precedence (lower first): config defines, then the target's own and propagated ones.
+        c.defines = cfg->defines;
+        c.defines.insert(c.defines.end(), eff.defines.begin(), eff.defines.end());
+        dedup(c.defines, false);
+        c.includes = eff.includes;
+        dedup(c.includes, true);
+        c.extraFlags = eff.compileOptions;
+        dedup(c.extraFlags, false);
+
+        if (t.kind != TargetKind::StaticLibrary) {
+            auto& l = t.link;
+            l.kind = t.kind == TargetKind::SharedLibrary ? tc::BinaryKind::SharedLibrary : tc::BinaryKind::Executable;
+            l.optimize = c.optimize;
+            l.debugInfo = c.debugInfo;
+            l.runtime = c.runtime;
+            l.deterministic = c.deterministic;
+            l.subsystem = mt.subsystem && mt.subsystem->value == mf::Subsystem::Windows ? tc::Subsystem::Windows
+                                                                                       : tc::Subsystem::Console;
+            l.extraFlags = eff.linkOptions;
+            dedup(l.extraFlags, false);
+
+            std::vector<std::size_t> seq;
+            std::vector<std::string> libs;
+            for (const auto& lib : mt.privateUsage.linkLibraries) libs.push_back(lib.value);
+            for (const auto& lib : mt.publicUsage.linkLibraries) libs.push_back(lib.value);
+            for (const auto* list : {&mt.publicDeps, &mt.deps})
+                for (const auto& d : *list) collectLinkItems(index_.at(d.value), seq, libs, 0);
+            // Keep the last occurrence: each library ends up after everything that needs it.
+            std::vector<TargetId> ids;
+            for (auto s : seq) ids.push_back(idOf[s]);
+            dedup(ids, false);
+            t.linkDeps = std::move(ids);
+            dedup(libs, false);
+            t.linkLibraries = std::move(libs);
+        }
+        pm.targets.push_back(std::move(t));
+    }
+    pm.globDirs.assign(dirs.begin(), dirs.end());
+    if (!ok) {
+        for (const auto& e : diags_.items())
+            if (e.severity == diag::Severity::Error) return std::unexpected(e);
+    }
+    return pm;
+}
+
+}  // namespace
+
+std::vector<std::string> configNames(const mf::Manifest& m) {
+    std::vector<std::string> names;
+    for (const auto& c : m.configs) names.push_back(c.name.value);
+    for (const char* b : {"debug", "release"})
+        if (std::ranges::find(names, b) == names.end()) names.emplace_back(b);
+    return names;
+}
+
+Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view name) {
+    const auto names = configNames(m);
+    if (std::ranges::find(names, name) == names.end()) {
+        diag::Error e = diag::makeError("E0107", std::format("unknown config '{}'", name));
+        std::string list;
+        for (const auto& n : names) list += (list.empty() ? "" : ", ") + n;
+        e.notes.push_back("available configs: " + list);
+        if (auto d = diag::didYouMean(name, names)) e.help.push_back(std::format("did you mean '{}'?", *d));
+        return std::unexpected(std::move(e));
+    }
+    // Chain from the root ancestor down to `name` (inheritance cycles were rejected by the manifest).
+    std::vector<const mf::Config*> chain;
+    std::string cur(name);
+    for (int guard = 0; guard < 64; ++guard) {
+        auto it = std::ranges::find_if(m.configs, [&](const mf::Config& c) { return c.name.value == cur; });
+        if (it == m.configs.end()) break;
+        chain.push_back(&*it);
+        if (!it->inherits || it->inherits->value == cur) break;
+        cur = it->inherits->value;
+    }
+    std::ranges::reverse(chain);
+    // The base is the built-in definition of the root of the chain (or debug defaults).
+    ResolvedConfig rc = builtin(chain.empty() ? name : std::string_view(chain.front()->name.value));
+    if (!chain.empty() && chain.front()->inherits) rc = builtin(chain.front()->inherits->value);
+    for (const auto* c : chain) {
+        if (c->optimize) rc.optimize = c->optimize->value;
+        if (c->debugInfo) rc.debugInfo = c->debugInfo->value;
+        if (c->runtime) rc.runtime = c->runtime->value;
+        if (c->determinism) rc.determinism = c->determinism->value;
+        for (const auto& d : c->defines) rc.defines.push_back(d.value);
+    }
+    rc.name = std::string(name);
+    return rc;
+}
+
+Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, std::string_view configName,
+                                diag::Diagnostics& diags) {
+    Builder b(m, tc, diags);
+    return b.run(configName);
+}
+
+}  // namespace cmakeplus::model

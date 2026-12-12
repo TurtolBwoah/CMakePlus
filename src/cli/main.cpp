@@ -1,0 +1,202 @@
+// cmakeplus command-line entry point.
+#include "cli.hpp"
+
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include <charconv>
+#include <chrono>
+#include <exception>
+#include <format>
+
+#ifdef _WIN32
+#include <cwchar>
+#endif
+
+namespace cmakeplus::cli {
+namespace {
+
+constexpr std::string_view kUsageText = R"(cmakeplus - a simple, fast C++ build system
+
+usage: cmakeplus [-C <dir>] [-v] <command> [options]
+
+commands:
+  build [targets...]   build the project (default command)
+      -c, --config <name>    configuration (default: the first declared, else debug)
+      -j, --jobs <n>         parallel jobs (default: ninja's choice)
+      -k, --keep-going       keep building after a failure
+  clean                remove build outputs of one config
+      -c, --config <name>    configuration to clean
+      --all                  remove out/ and .cmakeplus/ entirely
+  graph                print the planned actions
+      --dot                  print the target graph in Graphviz DOT format
+      -c, --config <name>
+  doctor               show the selected toolchain and environment
+  version              print the version
+
+global options:
+  -C <dir>             run as if started in <dir>
+  -v, --verbose        print commands and more detail
+  --log=debug          debug logging
+  --refresh-toolchain  re-run toolchain discovery instead of using the cache
+  -h, --help           show this help
+)";
+
+struct Args {
+    std::vector<std::string> v;
+    std::size_t i = 0;
+    bool more() const { return i < v.size(); }
+    const std::string& peek() const { return v[i]; }
+    std::string next() { return v[i++]; }
+};
+
+int usageError(std::string msg) {
+    diag::write(diag::Stream::Err, std::format("error: {}\n\n{}", msg, kUsageText));
+    return kUsage;
+}
+
+int run(std::vector<std::string> argv) {
+    const bool color = platform::installConsoleSink();
+    Args a{std::move(argv), 0};
+    Session s;
+    s.global.color = color;
+
+    // Internal commands used inside build.ninja; never shown in help.
+    if (a.more() && a.peek() == "__preserve-mtime") {
+        a.next();
+        std::vector<std::string> files, cmd;
+        while (a.more() && a.peek() != "--") files.push_back(a.next());
+        if (a.more()) a.next();
+        while (a.more()) cmd.push_back(a.next());
+        auto r = exec::runPreservingMtime(files, cmd);
+        if (!r) {
+            s.report(r.error());
+            return kInternal;
+        }
+        return *r;
+    }
+
+    // Global options.
+    while (a.more()) {
+        const std::string& x = a.peek();
+        if (x == "-C") {
+            a.next();
+            if (!a.more()) return usageError("-C needs a directory");
+            s.global.directory = platform::fromUtf8(a.next());
+        } else if (x == "-v" || x == "--verbose") {
+            a.next();
+            diag::setLevel(diag::Level::Verbose);
+        } else if (x.starts_with("--log=")) {
+            const std::string lvl = a.next().substr(6);
+            diag::setLevel(lvl.starts_with("trace") ? diag::Level::Trace : diag::Level::Debug);
+        } else if (x == "--refresh-toolchain") {
+            a.next();
+            s.global.refreshToolchain = true;
+        } else if (x == "-h" || x == "--help") {
+            diag::write(diag::Stream::Out, kUsageText);
+            return kOk;
+        } else if (x == "--version") {
+            diag::write(diag::Stream::Out, std::format("cmakeplus {}\n", CMAKEPLUS_VERSION));
+            return kOk;
+        } else {
+            break;
+        }
+    }
+    std::string command = "build";
+    if (a.more() && !a.peek().starts_with("-")) command = a.next();
+
+    if (command == "version") {
+        diag::write(diag::Stream::Out, std::format("cmakeplus {}\n", CMAKEPLUS_VERSION));
+        return kOk;
+    }
+    if (command == "help") {
+        diag::write(diag::Stream::Out, kUsageText);
+        return kOk;
+    }
+
+    BuildOptions bo;
+    bool all = false, dot = false;
+    while (a.more()) {
+        const std::string x = a.next();
+        auto value = [&](std::string_view what) -> std::optional<std::string> {
+            if (!a.more()) return std::nullopt;
+            (void)what;
+            return a.next();
+        };
+        if (x == "-c" || x == "--config") {
+            auto v = value("config");
+            if (!v) return usageError(x + " needs a config name");
+            bo.config = *v;
+        } else if (x.starts_with("--config=")) {
+            bo.config = x.substr(9);
+        } else if (x == "-j" || x == "--jobs" || (x.starts_with("-j") && x.size() > 2)) {
+            std::string n = x.size() > 2 && x[1] == 'j' ? x.substr(2) : value("jobs").value_or("");
+            unsigned j = 0;
+            auto [p, ec] = std::from_chars(n.data(), n.data() + n.size(), j);
+            if (ec != std::errc() || p != n.data() + n.size()) return usageError("-j needs a number");
+            bo.jobs = j;
+        } else if (x == "-k" || x == "--keep-going") {
+            bo.keepGoing = true;
+        } else if (x == "-v" || x == "--verbose") {
+            bo.verbose = true;
+            diag::setLevel(diag::Level::Verbose);
+        } else if (x == "--all") {
+            all = true;
+        } else if (x == "--dot") {
+            dot = true;
+        } else if (x.starts_with("-")) {
+            return usageError(std::format("unknown option '{}' for '{}'", x, command));
+        } else {
+            bo.targets.push_back(x);
+        }
+    }
+
+    if (command != "build" && command != "clean" && command != "doctor" && command != "graph")
+        return usageError(std::format("unknown command '{}'", command));
+    if (command == "clean") {
+        // Cleaning must work even when the manifest is broken.
+        if (!findRoot(s)) return kUsage;
+        return cmdClean(s, bo.config, all);
+    }
+    if (!loadProject(s)) return kUsage;
+    if (command == "build") return cmdBuild(s, bo);
+    if (command == "doctor") return cmdDoctor(s);
+    return cmdGraph(s, bo.config, dot);
+}
+
+void writeCrashReport(const char* what) {
+    diag::write(diag::Stream::Err,
+                std::format("internal error: {}\nThis is a bug in cmakeplus. Please report it.\n", what));
+    if (auto dir = platform::userCacheDir()) {
+        const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+        const auto file = *dir / "crash" / std::format("crash-{}.txt", now);
+        if (platform::atomicWrite(file, std::format("cmakeplus {}\n{}\n", CMAKEPLUS_VERSION, what)))
+            diag::write(diag::Stream::Err, std::format("crash report: {}\n", platform::toUtf8(file)));
+    }
+}
+
+}  // namespace
+}  // namespace cmakeplus::cli
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) {
+        const auto u8 = std::filesystem::path(argv[i]).u8string();  // native separators kept
+        args.emplace_back(u8.begin(), u8.end());
+    }
+#else
+int main(int argc, char** argv) {
+    std::vector<std::string> args(argv + 1, argv + argc);
+#endif
+    try {
+        return cmakeplus::cli::run(std::move(args));
+    } catch (const std::exception& e) {
+        cmakeplus::cli::writeCrashReport(e.what());
+    } catch (...) {
+        cmakeplus::cli::writeCrashReport("unknown exception");
+    }
+    return cmakeplus::cli::kInternal;
+}

@@ -1,0 +1,5 @@
+error[E0103]: [configs.debug].runtime = "debug"; expected one of: dynamic, dynamic-debug, static, static-debug
+ --> 07-bad-runtime.toml:7:11
+  |
+7 | runtime = "debug"
+  |           ^^^^^^^

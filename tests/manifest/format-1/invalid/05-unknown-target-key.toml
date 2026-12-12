@@ -1,0 +1,8 @@
+format = 1
+
+[project]
+name = "x"
+
+[target.game]
+type = "executable"
+include = ["inc"]

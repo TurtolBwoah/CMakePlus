@@ -1,0 +1,11 @@
+# x- prefixed keys are ignored (Doc 10 §10.11).
+format = 1
+
+[project]
+name = "ext"
+x-owner = "team-a"
+
+[target.t]
+type = "executable"
+sources = ["*.cpp"]
+x-notes = "anything"

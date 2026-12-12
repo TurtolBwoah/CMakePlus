@@ -1,0 +1,7 @@
+format = 1
+
+[project]
+name = "x"
+
+[configs.debug]
+debug_info = "separate"

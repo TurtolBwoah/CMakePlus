@@ -1,0 +1,19 @@
+format = 1
+
+[project]
+name = "app"
+
+[target.engine]
+type = "shared"
+sources = ["engine/*.cpp"]
+defines = ["ENGINE_BUILDING"]
+
+[target.engine.public]
+includes = ["engine/include"]
+
+[target.game]
+type = "executable"
+sources = ["game/*.cpp"]
+deps = ["engine"]
+subsystem = "windows"
+output_name = "Game"

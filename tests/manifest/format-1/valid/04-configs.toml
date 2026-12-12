@@ -1,0 +1,22 @@
+format = 1
+
+[project]
+name = "cfg"
+
+[configs.debug]
+optimize = "none"
+debug_info = "embedded"
+runtime = "dynamic-debug"
+
+[configs.release]
+optimize = "speed"
+runtime = "dynamic"
+determinism = "strict"
+
+[configs.profile]
+inherits = "release"
+defines = ["PROFILING=1"]
+
+[target.t]
+type = "executable"
+sources = ["*.cpp"]
