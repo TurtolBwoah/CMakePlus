@@ -46,6 +46,9 @@ What works today:
   per directory), and `[[target.*.generate]]` steps with `[tools]` or in-project `host_tool`
   generators (generated headers and sources, write-if-changed), and vcpkg packages through
   `[dependencies]` and `packages = ["fmt"]`. Mistakes get precise errors with a source snippet and a "did you mean".
+  Editors complete and check the manifest with the JSON Schema in
+  `schemas/cmakeplus-1.schema.json`: put `#:schema <path or URL of that file>` on the
+  first line of `cmakeplus.toml` (Taplo, Even Better TOML in VS Code).
 - vcpkg: cmakeplus writes `vcpkg.json` and a triplet matching the project's compiler and
   runtime, runs `vcpkg install` only when the dependencies changed, and reads each package's
   include dirs, defines and libraries from its CMake config once (cached), so no CMake is

@@ -55,7 +55,7 @@ def main():
         with zipfile.ZipFile(os.path.join(outs[0], zname)) as z:
             names = set(z.namelist())
             for want in (f"bin/cmakeplus{exe}", f"bin/ninja{exe}", "LICENSE", "README.md",
-                         "licenses/ninja.txt", "licenses/blake3.txt", "licenses/tomlplusplus.txt"):
+                         "schemas/cmakeplus-1.schema.json", "licenses/ninja.txt", "licenses/blake3.txt", "licenses/tomlplusplus.txt"):
                 check(f"{root}/{want}" in names, f"zip lacks {want}: {sorted(names)}")
             z.extractall(os.path.join(a.work, "unzipped"))
         with open(os.path.join(outs[0], zname + ".sha256"), encoding="utf-8") as f:

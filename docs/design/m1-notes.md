@@ -342,6 +342,13 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - Test: ctest `integration.package` (layout, reproducibility, `.sha256`, the unzipped cmakeplus uses its own ninja directly and through a symlink, manifest contents).
 - Still open in M6: the MSI/code signing question stays as Doc 17 Q12 decided (zip only); Linux packages beyond the zip (deb/rpm) are not planned.
 
+### JSON Schema of format 1 (Doc 10 §10.1, Doc 11)
+
+- `schemas/cmakeplus-1.schema.json` (draft-07, which Taplo supports): every table, key, type and enum the parser accepts, `x-` extension keys, and `=key` replacement lists in `[[when]]`. Keys reserved for later formats (`modules`, `pools`, `lto`...) are left out, so editors flag them.
+- It is shipped in release zips (`schemas/`).
+- Semantic rules (references, cfg syntax, path checks, E0108 combinations) stay in the parser; the schema is for completion and early feedback only.
+- ctest `manifest.schema`: valid conformance cases and the repository's manifests pass; invalid cases whose errors are only E0101/E0102/E0103 fail; the parser's key lists (`k*Keys` in manifest.cpp) and the schema's property names must be the same set. A new key fails the test until the schema has it.
+
 ### `std_pch = true` (Doc 18 L6, roadmap M5)
 
 - A target with `std_pch = true` gets a precompiled header made of the standard library headers its C++ sources include (`#include <vector>` etc., C++23 list, `<cxxx>` included, `<xxx.h>` not). It uses the `pch` machinery: the generated `cmakeplus_pch.hxx` lists the headers, a `PCH std (<target>)` step builds it, and every C++ compile force-includes it. No source changes. `pch_reuse_from` can name a `std_pch` target.

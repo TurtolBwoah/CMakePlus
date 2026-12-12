@@ -149,6 +149,7 @@ if(CMAKEPLUS_BUILD_NINJA AND TARGET ninja)
   install(FILES third_party/ninja/COPYING DESTINATION licenses RENAME ninja.txt)
 endif()
 install(FILES LICENSE README.md DESTINATION .)
+install(FILES schemas/cmakeplus-1.schema.json DESTINATION schemas)
 install(FILES third_party/blake3/LICENSE DESTINATION licenses RENAME blake3.txt)
 install(FILES third_party/tomlplusplus/LICENSE DESTINATION licenses RENAME tomlplusplus.txt)
 
