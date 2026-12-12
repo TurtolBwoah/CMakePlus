@@ -100,6 +100,9 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 a.stagedOutputs.push_back(fp::joinPath(t.genDir + "/.new", rel));
             }
             a.restat = ga.restat;
+            a.cacheable = ga.cacheable;
+            // Restored from the cache, unchanged outputs keep their mtime too.
+            if (ga.cacheable && ga.restat) a.preserveIfEquivalent = a.outputs;
             b.addAction(std::move(a));
         }
         std::vector<ArtifactId> genHeaders;

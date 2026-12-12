@@ -13,7 +13,7 @@ M1 retrospective.
 | Linux in M4 | A minimal GCC/Clang backend exists now | CMake+ is developed partly on Linux; the backend lets the whole pipeline and the integration test run there. It is not a supported user platform yet. |
 | Machine-global toolchain cache in `%LOCALAPPDATA%` (Doc 8 §8.1) | Per-project cache in `.cmakeplus/toolchains/` only | The per-project cache already removes `vcvarsall` from every build after the first. The shared cache comes with M2's user cache directory. |
 | Bootstrap B1 (`bootstrap.ps1`, Doc 11 §11.2) | Not yet | Not on the M1 checklist; B0 (CMake) is the bootstrap for now. |
-| Fuzz harness for the manifest parser (Doc 16 §16.4) | Not yet | Needs clang-cl/libFuzzer in CI; planned together with the nightly fuzz job (M2). |
+| Fuzz harness for the manifest parser (Doc 16 §16.4) | Done in M2 | `tests/fuzz` (libFuzzer with Clang on Linux; see "M2 progress" and "M6 progress"). Not in CI yet. |
 
 ## Error codes added
 
@@ -127,7 +127,8 @@ The format's error table (Doc 10 §10.5) is extended with:
 - Write-if-changed: `${out:x}` points the tool at a staging path (`gen/<target>/.new/x`); the `cmakeplus __generate` wrapper moves changed files into place and leaves identical ones untouched, and the Ninja rule uses `restat`, so rerunning a generator with the same output rebuilds nothing downstream. `restat = false` always replaces.
 - Include directories on command lines are now relative to the root (like other paths), so GCC/Clang depfiles name generated headers by the same path as the edge that produces them; MSVC's `/showIncludes` paths are made relative by Ninja itself. Without this a changed generated header was only noticed one build late.
 - The no-op key now also covers the cmakeplus binary's mtime, so a rebuilt cmakeplus with the same version string re-plans.
-- Not yet: E2101 (undeclared generated input) validation, caching of `cacheable` steps.
+- `cacheable = true` steps are stored in CMake+'s own cache (`[cache] backend = "cmakeplus"`), keyed by the tool, the arguments and the declared inputs (`${in:}` files, `extra_inputs`, the tool itself). A restore keeps unchanged outputs' mtimes, like the generator wrapper does. With sccache/ccache, or without `cacheable`, steps always run. Test: `features_test.py test_cacheable_generate`.
+- Not yet: E2101 (undeclared generated input) validation.
 
 ### Rebuild oracle and the input pre-pass (Doc 6 §6.4, §6.5.1, §6.8)
 
@@ -170,7 +171,7 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - `/Z7` is already the only MSVC debug-info mode (decision D5), so sccache can cache MSVC objects without extra flags.
 - The resolved launcher path is part of the no-op key: deleting or upgrading it re-plans, and a missing one is E0801.
 - `[cache]` belongs in the workspace root (E0502 in a member).
-- Not yet: a launcher installed earlier on PATH after the last plan is not noticed until something else re-plans; CMake+'s own cache.
+- Not yet: a launcher installed earlier on PATH after the last plan is not noticed until something else re-plans. (CMake+'s own cache came in M5.)
 
 ### Team cache through the launcher: `[cache] remote` (Doc 18 L2, Doc 7 §7.10)
 

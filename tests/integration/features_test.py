@@ -1074,6 +1074,64 @@ def test_own_cache_portable(cmakeplus, work):
     check("cache: 0 hits" in out, f"absolute keys were shared across checkouts:\n{out}")
 
 
+def test_cacheable_generate(cmakeplus, work):
+    """[[generate]] cacheable = true with the own cache: a clean rebuild takes
+    the generated file from the cache instead of running the generator."""
+    root = os.path.join(work, "gen_cache")
+    python = sys.executable.replace("\\", "/")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "gen_cache_store"))
+    def go(*args):
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "gencache"
+            [cache]
+            backend = "cmakeplus"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [[target.app.generate]]
+            name = "version"
+            tool = "python"
+            args = ["${{in:gen.py}}", "${{in:VERSION}}", "${{out:version.h}}"]
+            outputs = ["version.h"]
+            cacheable = true
+        """,
+        "VERSION": "1.0\n",
+        "gen.py": """
+            import sys
+            open("runs.txt", "a").write("run\\n")
+            v = open(sys.argv[1]).read().strip()
+            open(sys.argv[2], "w").write('#pragma once\\n#define V "' + v + '"\\n')
+        """,
+        "src/main.cpp": '#include <cstdio>\n#include "version.h"\nint main() { std::puts(V); }\n',
+    })
+    runs = lambda: open(os.path.join(root, "runs.txt")).read().count("run")
+    time.sleep(0.2)
+    go("build")
+    check(runs() == 1, "the generator did not run once")
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build")
+    check(runs() == 1, f"a clean rebuild ran the cacheable generator again:\n{out}")
+    check(program(root, "debug", "app") == "1.0", "app after a cache hit")
+    time.sleep(0.05)
+    write(root, {"VERSION": "2.0\n"})
+    go("build")
+    check(runs() == 2 and program(root, "debug", "app") == "2.0", "a changed input did not rerun the generator")
+    time.sleep(0.05)
+    write(root, {"VERSION": "1.0\n"})
+    go("build")
+    check(runs() == 2 and program(root, "debug", "app") == "1.0", "the earlier result was not restored from the cache")
+    out = go("explain", "--cache")
+    check("cached (all declared inputs)" in out, out)
+
+
 def test_pch_apply(cmakeplus, work):
     root = os.path.join(work, "pch-apply")
     files = {"cmakeplus.toml": """
@@ -1130,6 +1188,7 @@ def main():
     test_std_pch(a.cmakeplus, a.work)
     test_import_std(a.cmakeplus, a.work)
     test_own_cache_portable(a.cmakeplus, a.work)
+    test_cacheable_generate(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

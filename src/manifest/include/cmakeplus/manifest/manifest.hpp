@@ -118,7 +118,7 @@ struct GenerateStep {
     StringList outputs;         // relative to the target's generated directory
     std::optional<Located<bool>> publicHeaders;  // default false
     std::optional<Located<bool>> restat;         // default true
-    std::optional<Located<bool>> cacheable;      // accepted; no cache yet
+    std::optional<Located<bool>> cacheable;      // deterministic: CMake+'s own cache may store the outputs
 };
 
 // One ${...} placeholder in a generate argument.

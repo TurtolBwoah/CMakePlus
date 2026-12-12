@@ -501,6 +501,7 @@ void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
         GenerateAction ga;
         ga.name = g.name.value;
         ga.restat = !g.restat || g.restat->value;
+        ga.cacheable = g.cacheable && g.cacheable->value;
         auto decl = std::ranges::find_if(m_.tools, [&](const mf::ToolDecl& d) { return d.name.value == g.tool.value; });
         if (decl != m_.tools.end()) {
             for (const auto& name : decl->find) {

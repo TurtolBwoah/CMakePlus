@@ -79,6 +79,7 @@ struct Action {
     bool removeOutputFirst = false;     // delete outputs before running (ar)
     std::vector<ArtifactId> preserveIfEquivalent;  // import libs: keep mtime if content-equivalent
     ActionCache cache = ActionCache::None;         // set by GraphBuilder when GraphMeta::ownCache
+    bool cacheable = false;             // Generate only: the step declared cacheable = true (not serialized)
     fp::Hash256 identity;               // Doc 5 §5.1
 };
 

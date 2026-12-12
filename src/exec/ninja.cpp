@@ -46,18 +46,8 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
         for (const auto& d : a.argv) argv.push_back(rel(g, d));
         return platform::joinCommandLine(argv);
     }
-    if (a.kind == ActionKind::Generate) {
-        // Staged outputs are moved into place, unchanged ones keep their mtime.
-        argv.push_back(tools.self);
-        argv.push_back("__generate");
-        if (!a.restat) argv.push_back("--always");
-        for (std::size_t i = 0; i < a.outputs.size() && i < a.stagedOutputs.size(); ++i) {
-            argv.push_back(rel(g, a.stagedOutputs[i]));
-            argv.push_back(rel(g, g.artifact(a.outputs[i]).path));
-        }
-        argv.push_back("--");
-    } else if (a.cache != graph::ActionCache::None) {
-        // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
+    // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
+    auto appendCacheWrapper = [&] {
         argv = {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")};
         if (!g.meta().cacheRemote.empty()) {
             argv.insert(argv.end(), {"--remote", g.meta().cacheRemote});
@@ -90,6 +80,21 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
             argv.push_back(rel(g, cacheSpecPath(g, a)));
         }
         argv.push_back("--");
+    };
+    if (a.kind == ActionKind::Generate) {
+        // Staged outputs are moved into place, unchanged ones keep their mtime.
+        // A `cacheable` step runs inside the cache wrapper (Doc 7, Doc 10 §10.6).
+        if (a.cache != graph::ActionCache::None) appendCacheWrapper();
+        argv.push_back(tools.self);
+        argv.push_back("__generate");
+        if (!a.restat) argv.push_back("--always");
+        for (std::size_t i = 0; i < a.outputs.size() && i < a.stagedOutputs.size(); ++i) {
+            argv.push_back(rel(g, a.stagedOutputs[i]));
+            argv.push_back(rel(g, g.artifact(a.outputs[i]).path));
+        }
+        argv.push_back("--");
+    } else if (a.cache != graph::ActionCache::None) {
+        appendCacheWrapper();
     } else if (!a.preserveIfEquivalent.empty()) {
         argv.push_back(tools.self);
         argv.push_back("__preserve-mtime");

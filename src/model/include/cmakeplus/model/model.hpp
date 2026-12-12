@@ -55,6 +55,7 @@ struct GenerateAction {
     std::vector<std::string> inputs;   // absolute: ${in:} files and the tool's extra_inputs
     std::vector<std::string> outputs;  // absolute final paths under genDir
     bool restat = true;
+    bool cacheable = false;  // cacheable = true: may be stored in CMake+'s own cache
 };
 
 struct Target {

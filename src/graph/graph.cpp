@@ -164,6 +164,9 @@ ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts)
             if (hasArg("/Zi") || hasArg("/ZI") || hasArg("-Zi") || hasArg("-ZI")) return ActionCache::None;
             return ActionCache::Direct;
         case ActionKind::Archive: return ActionCache::Declared;
+        // A generator the user declared deterministic (Doc 10 §10.6): keyed by its
+        // tool, arguments and declared inputs.
+        case ActionKind::Generate: return a.cacheable ? ActionCache::Declared : ActionCache::None;
         case ActionKind::Link:
             for (auto o : a.implicitOutputs)
                 if (artifacts[o.v].path.ends_with(".ilk")) return ActionCache::None;
