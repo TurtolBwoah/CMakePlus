@@ -387,17 +387,24 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     return p;
 }
 
-void writeTrace(const graph::Graph& g, const fs::path& ninjaLog, std::uint64_t sizeBefore) {
-    // Doc 4 §4.B.6: a Chrome trace of the steps this build ran, next to build.ninja.
+// Writes the Chrome trace of the steps this build ran, next to build.ninja
+// (Doc 4 §4.B.6), and returns those steps' actions (nullopt when the log
+// cannot tell which ran).
+std::optional<std::vector<graph::ActionId>> writeTrace(const graph::Graph& g, const fs::path& ninjaLog,
+                                                       std::uint64_t sizeBefore) {
     const auto st = platform::statFile(ninjaLog);
-    if (!st.exists || st.size <= sizeBefore) return;  // nothing ran
+    if (!st.exists || st.size <= sizeBefore) return std::nullopt;
     auto text = platform::readFile(ninjaLog);
-    if (!text) return;
+    if (!text) return std::nullopt;
     const auto steps = profile::stepsOf(g, profile::lastRun(*text, sizeBefore));
-    if (steps.empty()) return;
+    if (steps.empty()) return std::nullopt;
     const fs::path trace = platform::fromUtf8(g.meta().buildDir) / "trace.json";
     if (auto w = platform::atomicWrite(trace, profile::chromeTrace(g, steps)); !w) diag::debug("{}", w.error().message);
     else diag::verbose("trace: {}", platform::toUtf8(trace));
+    std::vector<graph::ActionId> ran;
+    ran.reserve(steps.size());
+    for (const auto& s : steps) ran.push_back(s.action);
+    return ran;
 }
 
 void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested) {
@@ -464,13 +471,23 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.outputs = std::move(outputs);
     diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
-    if (auto pre = exec::invalidateChangedInputs(*p.graph); !pre) s.report(pre.error());
+    // Phase timings for `--log=debug` (where CMake+'s own time goes around Ninja).
+    auto phase = [t = std::chrono::steady_clock::now()](std::string_view what) mutable {
+        const auto now = std::chrono::steady_clock::now();
+        diag::debug("time: {} {} us", what, std::chrono::duration_cast<std::chrono::microseconds>(now - t).count());
+        t = now;
+    };
+    const auto pre = exec::invalidateChangedInputs(*p.graph);
+    if (!pre) s.report(pre.error());
+    phase("pre-pass");
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
     const auto logBefore = platform::statFile(ninjaLog);
     exec::syncLauncherServer(*p.graph);
     const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
     auto rc = exec::runNinja(*p.graph, tools, ro);
-    writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
+    phase("ninja");
+    const auto ranActions = writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
+    phase("trace");
     if (p.graph->meta().ownCache) reportCache(*p.graph);
     writeFlameGraph(*p.graph, o.flamegraph);
     if (!rc) {
@@ -478,13 +495,21 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         return kInternal;
     }
     if (*rc != 0) return kBuildFailed;
-    // Nothing ran (the log did not grow): the recorded signatures still hold.
+    // Nothing ran (the log did not grow): the recorded signatures still hold,
+    // unless an input changed without anything to redo (a touch): then they
+    // are refreshed so later no-op builds take the fast path again.
     const auto logAfter = platform::statFile(ninjaLog);
     const bool ranSteps = !logBefore.exists || !logAfter.exists || logAfter.size != logBefore.size;
-    if (ranSteps) {
+    if (!ranSteps && pre && pre->changed > 0 && pre->invalidated == 0) {
         if (auto rec = exec::recordInputSignatures(*p.graph, startStamp); !rec) s.report(rec.error());
+    }
+    if (ranSteps) {
+        if (auto rec = exec::recordInputSignatures(*p.graph, startStamp, ranActions ? &*ranActions : nullptr); !rec)
+            s.report(rec.error());
+        phase("signatures");
         // E2101 (Doc 5 §5.4): a compile read a build-folder file it does not wait for.
         const auto bad = exec::undeclaredGeneratedInputs(*p.graph);
+        phase("E2101 check");
         const std::string& root = p.graph->meta().root;
 #ifdef _WIN32
         constexpr bool kWindowsPaths = true;

@@ -11,6 +11,7 @@
 #include <format>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace cmakeplus::exec {
 
@@ -41,10 +42,92 @@ std::string absolute(const graph::Graph& g, std::string_view p) {
 
 std::string key(std::string_view p) { return kCaseInsensitive ? fp::asciiLower(p) : std::string(p); }
 
+// Ninja's deps log: node paths, and per output node the node ids it read.
+struct DepsLog {
+    std::vector<std::string> nodes;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> deps;
+};
+
+DepsLog parseDepsLog(std::string_view d) {
+    DepsLog result;
+    std::vector<std::string>& nodes = result.nodes;
+    constexpr std::string_view kSignature = "# ninjadeps\n";
+    if (!d.starts_with(kSignature) || d.size() < kSignature.size() + 4) return result;
+    if (u32At(d, kSignature.size()) != 4) return result;
+    std::size_t pos = kSignature.size() + 4;
+    while (pos + 4 <= d.size()) {
+        const std::uint32_t header = u32At(d, pos);
+        const bool isDeps = (header >> 31) != 0;
+        const std::uint32_t size = header & 0x7FFFFFFFu;
+        pos += 4;
+        if (size > d.size() - pos || size < 4) break;  // truncated tail: Ninja recovers the same way
+        const std::string_view rec = d.substr(pos, size);
+        pos += size;
+        if (isDeps) {
+            if (size % 4 != 0 || size < 12) break;
+            const std::uint32_t outId = u32At(rec, 0);
+            if (outId >= nodes.size()) break;
+            std::vector<std::uint32_t> list;
+            list.reserve((size - 12) / 4);
+            for (std::size_t off = 12; off + 4 <= size; off += 4) {
+                const std::uint32_t id = u32At(rec, off);
+                if (id >= nodes.size()) return result;
+                list.push_back(id);
+            }
+            result.deps[outId] = std::move(list);  // later records win
+        } else {
+            std::size_t n = size - 4;
+            while (n > 0 && rec[n - 1] == '\0') --n;
+            const std::uint32_t checksum = u32At(rec, size - 4);
+            if (~checksum != nodes.size()) break;
+            nodes.emplace_back(rec.substr(0, n));
+        }
+    }
+    return result;
+}
+
+// The deps log with every node path made absolute once (nodes are unique,
+// and one header shows up in many lists).
+struct Deps {
+    std::vector<std::string> nodes;  // absolute
+    std::vector<std::pair<const std::string*, std::vector<const std::string*>>> entries;
+    [[nodiscard]] auto begin() const { return entries.begin(); }
+    [[nodiscard]] auto end() const { return entries.end(); }
+    [[nodiscard]] bool empty() const { return entries.empty(); }
+};
+
+// The last result is kept while the log file is unchanged: the signature
+// recording and the E2101 check after a build read the same log.
+const Deps& absoluteDeps(const graph::Graph& g) {
+    static std::string cachedFor;
+    static platform::FileSig cachedSig;
+    static Deps cached;
+    const std::string file = g.meta().buildDir + "/.ninja_deps";
+    const auto sig = platform::fileSignature(platform::fromUtf8(file));
+    const std::string id = g.meta().root + "\n" + file;
+    if (id == cachedFor && sig == cachedSig && sig.exists) return cached;
+    cached = Deps{};
+    if (auto bytes = platform::readFile(platform::fromUtf8(file))) {
+        DepsLog log = parseDepsLog(*bytes);
+        cached.nodes.reserve(log.nodes.size());
+        for (const auto& n : log.nodes) cached.nodes.push_back(absolute(g, n));
+        cached.entries.reserve(log.deps.size());
+        for (const auto& [out, ids] : log.deps) {
+            std::vector<const std::string*> list;
+            list.reserve(ids.size());
+            for (auto i : ids) list.push_back(&cached.nodes[i]);
+            cached.entries.emplace_back(&cached.nodes[out], std::move(list));
+        }
+    }
+    cachedFor = id;
+    cachedSig = sig;
+    return cached;
+}
+
 // Every input file of the graph with the actions that read it: declared
 // source inputs plus the discovered dependencies of each action's outputs.
 std::unordered_map<std::string, std::pair<std::string, std::vector<graph::ActionId>>> collectInputs(
-    const graph::Graph& g, const std::map<std::string, std::vector<std::string>>& deps) {
+    const graph::Graph& g, const Deps& deps) {
     std::unordered_map<std::string, std::pair<std::string, std::vector<graph::ActionId>>> inputs;
     auto add = [&](const std::string& path, graph::ActionId a) {
         auto& e = inputs[key(path)];
@@ -64,9 +147,9 @@ std::unordered_map<std::string, std::pair<std::string, std::vector<graph::Action
         for (auto out : a.outputs) producerByPath[key(g.artifact(out).path)] = id;
     }
     for (const auto& [out, list] : deps) {
-        auto it = producerByPath.find(key(absolute(g, out)));
+        auto it = producerByPath.find(key(*out));
         if (it == producerByPath.end()) continue;  // an edge that no longer exists
-        for (const auto& d : list) add(absolute(g, d), it->second);
+        for (const std::string* d : list) add(*d, it->second);
     }
     return inputs;
 }
@@ -78,7 +161,8 @@ std::string dirOf(std::string_view p) {
 
 // The directories a compile searches for quoted includes, in order: the
 // source's own directory, then -I / /I / -isystem / /external:I directories.
-std::vector<std::string> searchChain(const graph::Graph& g, const graph::Action& a) {
+std::vector<std::string> searchChain(const graph::Graph& g, const graph::Action& a,
+                                     std::unordered_map<std::string, std::string>& absMemo) {
     std::vector<std::string> chain;
     if (!a.inputs.empty()) chain.push_back(dirOf(g.artifact(a.inputs.front()).path));
     for (std::size_t i = 1; i < a.argv.size(); ++i) {
@@ -94,7 +178,10 @@ std::vector<std::string> searchChain(const graph::Graph& g, const graph::Action&
                 }
             }
         }
-        if (!dir.empty()) chain.push_back(absolute(g, dir));
+        if (dir.empty()) continue;
+        auto [it, fresh] = absMemo.try_emplace(dir);
+        if (fresh) it->second = absolute(g, dir);
+        chain.push_back(it->second);
     }
     return chain;
 }
@@ -108,20 +195,28 @@ struct Shadow {
     graph::ActionId action;
 };
 
-std::vector<Shadow> shadowCandidates(const graph::Graph& g,
-                                     const std::map<std::string, std::vector<std::string>>& deps) {
+std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps) {
     std::unordered_map<std::string, graph::ActionId> producerByPath;
     const auto actions = g.actions();
     for (std::uint32_t i = 0; i < actions.size(); ++i)
         if (actions[i].kind == graph::ActionKind::Compile)
             for (auto out : actions[i].outputs) producerByPath[key(g.artifact(out).path)] = graph::ActionId{i};
+    // Many candidates share directories (every compile of a target, every
+    // header of a folder): stat each directory once.
+    std::unordered_map<std::string, bool> exists;
+    std::unordered_map<std::string, std::string> absMemo;
+    auto dirExists = [&](const std::string& d) {
+        auto [it, fresh] = exists.try_emplace(d, false);
+        if (fresh) it->second = platform::statFile(platform::fromUtf8(d)).exists;
+        return it->second;
+    };
     std::vector<Shadow> out;
     for (const auto& [o, list] : deps) {
-        auto it = producerByPath.find(key(absolute(g, o)));
+        auto it = producerByPath.find(key(*o));
         if (it == producerByPath.end()) continue;
-        const auto chain = searchChain(g, g.action(it->second));
-        for (const auto& d : list) {
-            const std::string h = absolute(g, d);
+        const auto chain = searchChain(g, g.action(it->second), absMemo);
+        for (const std::string* hp : list) {
+            const std::string& h = *hp;
             for (std::size_t k = 0; k < chain.size(); ++k) {
                 const std::string prefix = chain[k] + "/";
                 if (!key(h).starts_with(key(prefix))) continue;
@@ -129,7 +224,7 @@ std::vector<Shadow> shadowCandidates(const graph::Graph& g,
                 for (std::size_t i = 0; i < k; ++i) {
                     Shadow sh{"", chain[i] + "/" + r, it->second};
                     std::string w = dirOf(sh.candidate);
-                    while (!w.empty() && !platform::statFile(platform::fromUtf8(w)).exists) w = dirOf(w);
+                    while (!w.empty() && !dirExists(w)) w = dirOf(w);
                     if (w.empty()) continue;
                     sh.watched = std::move(w);
                     out.push_back(std::move(sh));
@@ -154,38 +249,13 @@ std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string&
 }
 
 std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view d) {
+    const DepsLog log = parseDepsLog(d);
     std::map<std::string, std::vector<std::string>> result;
-    constexpr std::string_view kSignature = "# ninjadeps\n";
-    if (!d.starts_with(kSignature) || d.size() < kSignature.size() + 4) return result;
-    if (u32At(d, kSignature.size()) != 4) return result;
-    std::vector<std::string> nodes;
-    std::size_t pos = kSignature.size() + 4;
-    while (pos + 4 <= d.size()) {
-        const std::uint32_t header = u32At(d, pos);
-        const bool isDeps = (header >> 31) != 0;
-        const std::uint32_t size = header & 0x7FFFFFFFu;
-        pos += 4;
-        if (size > d.size() - pos || size < 4) break;  // truncated tail: Ninja recovers the same way
-        const std::string_view rec = d.substr(pos, size);
-        pos += size;
-        if (isDeps) {
-            if (size % 4 != 0 || size < 12) break;
-            const std::uint32_t outId = u32At(rec, 0);
-            if (outId >= nodes.size()) break;
-            std::vector<std::string> list;
-            for (std::size_t off = 12; off + 4 <= size; off += 4) {
-                const std::uint32_t id = u32At(rec, off);
-                if (id >= nodes.size()) return result;
-                list.push_back(nodes[id]);
-            }
-            result[nodes[outId]] = std::move(list);  // later records win
-        } else {
-            std::size_t n = size - 4;
-            while (n > 0 && rec[n - 1] == '\0') --n;
-            const std::uint32_t checksum = u32At(rec, size - 4);
-            if (~checksum != nodes.size()) break;
-            nodes.emplace_back(rec.substr(0, n));
-        }
+    for (const auto& [out, ids] : log.deps) {
+        std::vector<std::string> list;
+        list.reserve(ids.size());
+        for (auto id : ids) list.push_back(log.nodes[id]);
+        result[log.nodes[out]] = std::move(list);
     }
     return result;
 }
@@ -212,7 +282,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
         }
         if (!any) return st;
     }
-    const auto inputs = collectInputs(g, readNinjaDeps(g.meta().buildDir + "/.ninja_deps"));
+    const auto inputs = collectInputs(g, absoluteDeps(g));
     std::unordered_map<std::string, graph::ActionId> compileByOutput;
     {
         const auto actions = g.actions();
@@ -304,18 +374,63 @@ std::int64_t buildStartStamp(const graph::Graph& g) {
     return platform::fileSignature(marker).mtimeNs;
 }
 
-Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp) {
-    const auto deps = readNinjaDeps(g.meta().buildDir + "/.ninja_deps");
+Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp,
+                                   const std::vector<graph::ActionId>* ranActions) {
+    const auto& deps = absoluteDeps(g);
     const auto inputs = collectInputs(g, deps);
-    std::vector<const std::string*> paths;
-    for (const auto& [k, v] : inputs) paths.push_back(&v.first);
-    std::ranges::sort(paths, [](const auto* a, const auto* b) { return *a < *b; });
+    std::vector<const std::pair<std::string, std::vector<graph::ActionId>>*> entries;
+    for (const auto& [k, v] : inputs) entries.push_back(&v);
+    std::ranges::sort(entries, [](const auto* a, const auto* b) { return a->first < b->first; });
+    // With the set of actions that ran: an input none of whose readers ran is
+    // unchanged since the last record (a changed input reruns its readers,
+    // through Ninja or the pre-pass), so its line is kept without a stat; an
+    // input some readers did not run (a partial build) keeps its old line if
+    // it changed, so those readers still rebuild next time.
+    std::vector<bool> ran;
+    std::unordered_map<std::string, std::string> previous;  // path -> its F line
+    if (ranActions) {
+        ran.assign(g.actions().size(), false);
+        for (auto a : *ranActions)
+            if (a.v < ran.size()) ran[a.v] = true;
+        if (auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kSigFile);
+            text && std::string_view(*text).starts_with(kSigHeader)) {
+            std::string_view rest = std::string_view(*text).substr(kSigHeader.size());
+            while (!rest.empty()) {
+                const auto nl = rest.find('\n');
+                const std::string_view line = rest.substr(0, nl);
+                rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+                if (!line.starts_with("F\t")) continue;
+                const auto t1 = line.find('\t', 2);
+                if (t1 == std::string_view::npos) continue;
+                previous.emplace(std::string(line.substr(2, t1 - 2)), std::string(line) + "\n");
+            }
+        }
+    }
     std::string out(kSigHeader);
     const std::string buildPrefix = key(g.meta().buildDir + "/");
-    for (const auto* p : paths) {
+    for (const auto* e : entries) {
+        const std::string* p = &e->first;
+        const auto old = previous.find(*p);
+        bool anyRan = !ranActions, allRan = !ranActions;
+        if (ranActions) {
+            allRan = true;
+            for (auto a : e->second) {
+                if (ran[a.v]) anyRan = true;
+                else allRan = false;
+            }
+        }
+        if (!anyRan && old != previous.end()) {
+            out += old->second;
+            continue;
+        }
         const auto sig = platform::fileSignature(platform::fromUtf8(*p));
         const bool changedDuring = startStamp != 0 && sig.exists && !key(*p).starts_with(buildPrefix) &&
                                    std::max(sig.mtimeNs, sig.changeNs) >= startStamp;
+        if (!changedDuring && !allRan && old != previous.end() &&
+            old->second != std::format("F\t{}\t{}\n", *p, sigText(sig))) {
+            out += old->second;
+            continue;
+        }
         if (changedDuring) {
             diag::info("note: {} changed during the build; what reads it is rebuilt next time", *p);
             out += std::format("F\t{}\t{}\t0\t0\t0\t0\n", *p, kRacy);
@@ -327,9 +442,13 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     // sees their candidates.
     const auto shadows = shadowCandidates(g, deps);
     std::set<std::string> dirs;
-    for (const auto& sh : shadows) dirs.insert(sh.watched);
+    {
+        std::unordered_set<std::string_view> seenDirs;
+        for (const auto& sh : shadows)
+            if (seenDirs.insert(sh.watched).second) dirs.insert(sh.watched);
+    }
     for (const auto& d : dirs) out += std::format("D\t{}\t{}\n", d, sigText(platform::fileSignature(platform::fromUtf8(d))));
-    std::set<std::string> seen;
+    std::unordered_set<std::string> seen;
     for (const auto& sh : shadows) {
         const auto& a = g.action(sh.action);
         if (a.outputs.empty()) continue;
@@ -341,7 +460,7 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
 
 std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g) {
     std::vector<UndeclaredInput> result;
-    const auto deps = readNinjaDeps(g.meta().buildDir + "/.ninja_deps");
+    const auto& deps = absoluteDeps(g);
     if (deps.empty()) return result;
     const std::string buildKey = key(g.meta().buildDir + "/");
     std::unordered_map<std::string, graph::ArtifactId> byPath;
@@ -368,12 +487,12 @@ std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g) {
     };
 
     for (const auto& [out, list] : deps) {
-        const auto o = byPath.find(key(absolute(g, out)));
+        const auto o = byPath.find(key(*out));
         if (o == byPath.end()) continue;  // an edge that no longer exists
         const auto reader = g.producerOf(o->second);
         if (!reader.valid()) continue;
-        for (const auto& d : list) {
-            const std::string abs = absolute(g, d);
+        for (const std::string* absp : list) {
+            const std::string& abs = *absp;
             const std::string k = key(abs);
             if (!k.starts_with(buildKey) || planned.contains(k)) continue;
             const auto a = byPath.find(k);

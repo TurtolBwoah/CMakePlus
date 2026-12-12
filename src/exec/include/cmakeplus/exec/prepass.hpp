@@ -54,6 +54,9 @@ struct UndeclaredInput {
 // change time is at or after `startStamp` changed while the build ran
 // (Doc 6 §6.5.3): it is recorded as racy, so the next build reruns its
 // consumers whatever the timestamps say. 0 disables the check.
-[[nodiscard]] Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp = 0);
+// `ranActions`, when given, are the actions this build ran: inputs that only
+// other actions read keep their recorded line without a stat.
+[[nodiscard]] Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp = 0,
+                                                 const std::vector<graph::ActionId>* ranActions = nullptr);
 
 }  // namespace cmakeplus::exec
