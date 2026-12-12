@@ -6,6 +6,7 @@
 #include <charconv>
 #include <format>
 #include <map>
+#include <set>
 #include <unordered_map>
 
 namespace cmakeplus::profile {
@@ -184,6 +185,116 @@ CriticalPath criticalPath(const graph::Graph& g, const std::vector<Step>& steps)
         if (cost[a.v] > 0) cp.chain.push_back(a);
     std::ranges::reverse(cp.chain);
     return cp;
+}
+
+std::vector<std::string> angleIncludes(std::string_view src) {
+    std::vector<std::string> out;
+    bool inBlock = false;
+    while (!src.empty()) {
+        const auto nl = src.find('\n');
+        std::string_view line = src.substr(0, nl);
+        src = nl == std::string_view::npos ? std::string_view{} : src.substr(nl + 1);
+        // Drop block comments (possibly spanning lines) and line comments.
+        std::string text;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            if (inBlock) {
+                if (line.compare(i, 2, "*/") == 0) {
+                    inBlock = false;
+                    ++i;
+                }
+                continue;
+            }
+            if (line.compare(i, 2, "/*") == 0) {
+                inBlock = true;
+                ++i;
+                continue;
+            }
+            if (line.compare(i, 2, "//") == 0) break;
+            text += line[i];
+        }
+        std::string_view t = text;
+        auto skipWs = [&] {
+            while (!t.empty() && (t.front() == ' ' || t.front() == '\t')) t.remove_prefix(1);
+        };
+        skipWs();
+        if (!t.starts_with('#')) continue;
+        t.remove_prefix(1);
+        skipWs();
+        if (!t.starts_with("include")) continue;
+        t.remove_prefix(7);
+        skipWs();
+        if (!t.starts_with('<')) continue;
+        const auto close = t.find('>');
+        if (close == std::string_view::npos || close == 1) continue;
+        out.emplace_back(t.substr(1, close - 1));
+    }
+    return out;
+}
+
+std::vector<PchSuggestion> suggestPch(const graph::Graph& g, const std::map<std::string, std::vector<std::string>>& includes,
+                                      const std::vector<Step>& latest,
+                                      const std::function<bool(std::uint32_t, const std::string&)>& isProjectHeader,
+                                      std::size_t minSources) {
+    std::vector<std::uint64_t> ms(g.actions().size(), 0);
+    for (const auto& st : latest) ms[st.action.v] = st.durationMs();
+    std::vector<PchSuggestion> out(g.targets().size());
+    std::vector<std::map<std::string, std::size_t>> counts(g.targets().size());
+    for (std::size_t i = 0; i < g.targets().size(); ++i) out[i].target = g.targets()[i].name;
+    for (std::uint32_t id = 0; id < g.actions().size(); ++id) {
+        const auto& a = g.actions()[id];
+        if (a.target >= out.size()) continue;
+        auto& sug = out[a.target];
+        if (a.kind == graph::ActionKind::Pch) sug.hasPch = true;
+        if (a.kind != graph::ActionKind::Compile || a.inputs.empty() || a.description.starts_with("CC ")) continue;
+        std::vector<std::string> files;
+        if (a.unity) {
+            for (auto in : a.implicitInputs)
+                if (g.artifact(in).kind == graph::ArtifactKind::Source) files.push_back(g.artifact(in).path);
+        } else {
+            files.push_back(g.artifact(a.inputs.front()).path);
+        }
+        sug.compileMs += ms[id];
+        for (const auto& f : files) {
+            ++sug.sources;
+            const auto it = includes.find(f);
+            if (it == includes.end()) continue;
+            std::set<std::string> seen(it->second.begin(), it->second.end());
+            for (const auto& h : seen) ++counts[a.target][h];
+        }
+    }
+    std::vector<PchSuggestion> result;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        auto& sug = out[i];
+        if (sug.sources < minSources) continue;
+        for (const auto& [h, n] : counts[i])
+            if (n * 2 >= sug.sources && !(isProjectHeader && isProjectHeader(static_cast<std::uint32_t>(i), h)))
+                sug.headers.push_back({h, n});
+        if (sug.headers.empty()) continue;
+        std::ranges::stable_sort(sug.headers, [](const PchCandidate& a, const PchCandidate& b) { return a.users > b.users; });
+        result.push_back(std::move(sug));
+    }
+    std::ranges::stable_sort(result, [](const PchSuggestion& a, const PchSuggestion& b) { return a.compileMs > b.compileMs; });
+    return result;
+}
+
+std::string pchReport(const std::vector<PchSuggestion>& s, std::size_t top) {
+    if (s.empty())
+        return "No PCH candidates: no target has 3 or more C++ files that mostly include the same external <...> headers.\n";
+    std::string o = "PCH candidates: external <...> headers that at least half of a target's C++ files include directly.\n"
+                    "A precompiled header helps most for big, stable headers (the standard library, SDKs, packages).\n";
+    for (std::size_t i = 0; i < std::min(top, s.size()); ++i) {
+        const auto& t = s[i];
+        o += std::format("\n{}: {} C++ file{}{}{}\n", t.target, t.sources, t.sources == 1 ? "" : "s",
+                         t.compileMs ? std::format(", {} of compile time", formatDuration(t.compileMs)) : std::string(),
+                         t.hasPch ? " (already has a pch)" : "");
+        for (const auto& h : t.headers) o += std::format("  {:>3}/{:<3} <{}>\n", h.users, t.sources, h.header);
+        if (!t.hasPch) {
+            o += "  suggested pch.h:\n    #pragma once\n";
+            for (const auto& h : t.headers) o += std::format("    #include <{}>\n", h.header);
+            o += std::format("  then set pch = \"<path to pch.h>\" in [target.{}]\n", t.target);
+        }
+    }
+    return o;
 }
 
 std::string formatDuration(std::uint64_t ms) {

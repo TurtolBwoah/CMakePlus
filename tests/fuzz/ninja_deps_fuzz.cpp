@@ -25,6 +25,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     (void)profile::latestPerOutput(profile::parseNinjaLog(bytes));
     (void)profile::lastRun(bytes, size / 2);
     (void)profile::lastRun(bytes);
+    (void)profile::angleIncludes(bytes);
     (void)toolchain::detail::parseSetOutput(bytes);
     (void)toolchain::detail::parseShowIncludesPrefix(bytes, "probe.h");
     (void)toolchain::detail::parseClVersion(bytes);

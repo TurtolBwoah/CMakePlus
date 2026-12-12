@@ -5,6 +5,7 @@
 #include <cmakeplus/profile/profile.hpp>
 
 #include <filesystem>
+#include <map>
 #include <fstream>
 
 using namespace cmakeplus;
@@ -133,4 +134,48 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
     CHECK(profile::formatDuration(999) == "999 ms");
     CHECK(profile::formatDuration(1234) == "1.23 s");
     CHECK(profile::formatDuration(125'000) == "2m05s");
+}
+
+TEST_CASE("profile: direct <...> includes") {
+    const auto inc = profile::angleIncludes(
+        "#include <vector>\n"
+        "  #  include\t<fmt/core.h> // trailing\n"
+        "#include \"local.h\"\n"
+        "// #include <commented>\n"
+        "/* #include <block>\n"
+        "   #include <still-block> */ #include <after-block>\n"
+        "#include <>\n"
+        "#include <unterminated\n"
+        "#includex <nope>\n"
+        "#define X <y>\n"
+        "#include <map>");
+    CHECK(inc == std::vector<std::string>{"vector", "fmt/core.h", "after-block", "map"});
+    CHECK(profile::angleIncludes("").empty());
+}
+
+TEST_CASE("profile: PCH suggestions per target") {
+    const auto g = smallGraph();
+    std::map<std::string, std::vector<std::string>> inc;
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Compile) continue;
+        const std::string& src = g.artifact(a.inputs.front()).path;
+        if (src.ends_with("/a.cpp")) inc[src] = {"vector", "string", "core/own.h", "vector"};
+        if (src.ends_with("/b.cpp")) inc[src] = {"vector", "map"};
+        if (src.ends_with("/main.cpp")) inc[src] = {"iostream"};
+    }
+    auto own = [](std::uint32_t, const std::string& h) { return h.starts_with("core/"); };
+    const auto s = profile::suggestPch(g, inc, {}, own, 2);
+    REQUIRE(s.size() == 1);  // app has one source: below minSources
+    CHECK(s[0].target == "core");
+    CHECK(s[0].sources == 2);
+    CHECK_FALSE(s[0].hasPch);
+    REQUIRE(s[0].headers.size() == 3);  // vector 2/2, then map and string 1/2; core/own.h is the project's
+    CHECK(s[0].headers[0].header == "vector");
+    CHECK(s[0].headers[0].users == 2);
+    const std::string r = profile::pchReport(s, 10);
+    CHECK(r.find("core: 2 C++ files") != std::string::npos);
+    CHECK(r.find("    #include <vector>\n") != std::string::npos);
+    CHECK(r.find("own.h") == std::string::npos);
+    CHECK(profile::pchReport({}, 10).starts_with("No PCH candidates"));
+    CHECK(profile::suggestPch(g, inc, {}, own, 3).empty());
 }

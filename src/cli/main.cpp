@@ -53,6 +53,7 @@ commands:
                        Chrome trace is out/<config>/trace.json)
       -c, --config <name>
       --top <n>              rows per table (default 10)
+      --pch                  suggest precompiled headers per target
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
   doctor               show the selected toolchain and environment
@@ -180,6 +181,7 @@ int run(std::vector<std::string> argv) {
     TestOptions to;
     bool all = false, dot = false;
     std::size_t top = 10;
+    bool reportPch = false;
     while (a.more()) {
         const std::string x = a.next();
         auto value = [&](std::string_view what) -> std::optional<std::string> {
@@ -206,6 +208,8 @@ int run(std::vector<std::string> argv) {
             diag::setLevel(diag::Level::Verbose);
         } else if (command == "build" && x == "--explain") {
             bo.explain = true;
+        } else if (command == "report" && x == "--pch") {
+            reportPch = true;
         } else if (command == "report" && x == "--top") {
             auto v = value("top");
             unsigned n = 0;
@@ -258,7 +262,7 @@ int run(std::vector<std::string> argv) {
     if (command == "deps") return cmdDeps(s, depsAction);
     if (command == "report") {
         if (!bo.targets.empty()) return usageError("report takes no arguments");
-        return cmdReport(s, bo.config, top);
+        return cmdReport(s, bo.config, top, reportPch);
     }
     if (command == "explain") return cmdExplain(s, bo.config, bo.targets);
     return cmdGraph(s, bo.config, dot);

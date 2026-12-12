@@ -453,6 +453,8 @@ def test_report(cmakeplus, work):
                    "trace.json"):
         check(needle in out, f"report lacks '{needle}':\n{out}")
     run(cmakeplus, root, "report", "--top", "x", expect=2)
+    out = run(cmakeplus, root, "report", "--pch")
+    check("No PCH candidates" in out, f"report --pch on a 2-file project:\n{out}")
     print("ok: report")
 
 

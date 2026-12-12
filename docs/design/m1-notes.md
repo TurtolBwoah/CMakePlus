@@ -178,7 +178,8 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - New module `profile` (layer 8, depends on `graph`), pure functions only: it reads `.ninja_log` (v5–v7), maps records to graph actions (one step per action even with several outputs), assigns trace lanes, computes the critical path and renders the report.
 - After every build that ran steps, `out/<config>/trace.json` is rewritten with the steps of that run (the log is read from its size before the run; if Ninja recompacted it, the trailing records with non-decreasing end times are used). A no-op build keeps the previous trace.
 - `cmakeplus report` uses the newest record of every output, so its "full build" critical path and per-target times are estimates from mixed runs. It says how many of the graph's actions have a timing.
-- Not yet: queue wait and cache hit/miss per action (needs the native executor or our own cache), per-header cost (`-ftime-trace`, `/d1reportTime`), `report --pch` (comes with PCH).
+- `report --pch` (Doc 18 L6 suggest mode): for each target with 3 or more C++ files, the `#include <...>` headers that at least half of them include directly, minus headers found in the target's own `-I`//`/I` folders (project headers change too often). Targets are ranked by their latest compile time, and a ready-to-paste `pch.h` is printed. Deviation: ranking uses include counts, not per-header cost, until the profiler reads `-ftime-trace`/`/d1reportTime`. Not yet: `pch --apply`.
+- Not yet: queue wait and cache hit/miss per action (needs the native executor or our own cache), per-header cost (`-ftime-trace`, `/d1reportTime`).
 
 ### Precompiled headers (Doc 8 §8.6, Doc 6 §6.6)
 

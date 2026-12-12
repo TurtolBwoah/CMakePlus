@@ -92,7 +92,7 @@ int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
 int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args);
-int cmdReport(Session& s, std::optional<std::string> config, std::size_t top);
+int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 
 }  // namespace cmakeplus::cli

@@ -7,6 +7,8 @@
 #include <cmakeplus/graph/graph.hpp>
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,6 +68,39 @@ struct ReportOptions {
 // from the latest timing of every action.
 [[nodiscard]] std::string report(const graph::Graph& g, const std::vector<Step>& lastRun,
                                  const std::vector<Step>& latest, const ReportOptions& o);
+
+// ---- PCH suggestions (Doc 18 L6 suggest mode, `cmakeplus report --pch`)
+
+// The `#include <...>` lines of a C/C++ source, in order. Comments and
+// `#include "..."` are skipped. Pure (fuzzed).
+[[nodiscard]] std::vector<std::string> angleIncludes(std::string_view source);
+
+struct PchCandidate {
+    std::string header;     // as written: "vector", "fmt/core.h"
+    std::size_t users = 0;  // C++ files of the target that include it directly
+};
+
+struct PchSuggestion {
+    std::string target;
+    std::size_t sources = 0;      // C++ files
+    std::uint64_t compileMs = 0;  // latest compile time of those files
+    bool hasPch = false;
+    std::vector<PchCandidate> headers;  // most used first
+};
+
+// For each target with at least `minSources` C++ files: the angle-bracket
+// headers that at least half of them include directly. `includes` maps a
+// source's absolute path to angleIncludes() of its text. Targets are sorted
+// by compile time, slowest first.
+// `isProjectHeader(target, header)` is true for headers the project itself
+// owns (found in a non-system include folder): they change often, so they
+// are never suggested.
+[[nodiscard]] std::vector<PchSuggestion> suggestPch(
+    const graph::Graph& g, const std::map<std::string, std::vector<std::string>>& includes,
+    const std::vector<Step>& latest, const std::function<bool(std::uint32_t, const std::string&)>& isProjectHeader,
+    std::size_t minSources = 3);
+
+[[nodiscard]] std::string pchReport(const std::vector<PchSuggestion>& s, std::size_t top);
 
 // "1.23 s" / "456 ms".
 [[nodiscard]] std::string formatDuration(std::uint64_t ms);
