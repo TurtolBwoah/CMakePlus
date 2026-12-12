@@ -341,3 +341,4 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - `std_pch` with `pch` or `pch_reuse_from` is E0425; inside `[[when]]` it is E0004 like `pch`.
 - `cmakeplus check --std-pch` lists `#define`, `#undef` and `#pragma pack` lines that come before a source's last standard include (e.g. `_USE_MATH_DEFINES` before `<cmath>`, `NOMINMAX`), which the force-included header would bypass. It exits 1 when it finds any. It reads directives only; `#if` is not evaluated.
 - Tests: `tests/unit/model/std_headers_test.cpp`, `features_test.py test_std_pch`, conformance `valid/21` and `invalid/34-std-pch-errors`.
+- Linux GCC 13, Debug, -j4: a generated target of 41 files that each include 10 common standard headers (`<format>`, `<ranges>`, `<map>`...) builds clean in 12.5–13.1 s with `std_pch`, against 16.0–16.8 s without (about 22% less). Compile time that is template instantiation, not parsing, stays.
