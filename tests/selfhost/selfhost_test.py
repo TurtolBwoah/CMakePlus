@@ -17,7 +17,7 @@ import sys
 
 EXE = ".exe" if os.name == "nt" else ""
 COPY = ["cmakeplus.toml", "src", "tests/unit", "tests/manifest",
-        "third_party/blake3", "third_party/catch2", "third_party/tomlplusplus"]
+        "third_party/blake3", "third_party/catch2", "third_party/tomlplusplus", "third_party/zstd"]
 
 
 def run(cmd, cwd):
