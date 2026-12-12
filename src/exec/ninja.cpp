@@ -6,6 +6,8 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <set>
@@ -237,6 +239,48 @@ Result<std::string> findNinja() {
     return diag::fail("E4001", "ninja was not found next to cmakeplus or on PATH");
 }
 
+std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g) {
+    const auto& extra = g.meta().launcherEnv;
+    if (extra.empty()) {
+        if (g.meta().env.empty()) return std::nullopt;
+        return platform::Environment(g.meta().env.begin(), g.meta().env.end());
+    }
+    platform::Environment env = g.meta().env.empty() ? platform::currentEnvironment()
+                                                     : platform::Environment(g.meta().env.begin(), g.meta().env.end());
+    const auto same = [](std::string_view a, std::string_view b) {
+        if constexpr (kWindows)  // environment names are case-insensitive there
+            return std::ranges::equal(a, b, [](char x, char y) {
+                return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+            });
+        return a == b;
+    };
+    for (const auto& [k, v] : extra) {
+        std::erase_if(env, [&](const platform::EnvVar& e) { return same(e.first, k); });
+        env.emplace_back(k, v);
+    }
+    std::ranges::sort(env);
+    return env;
+}
+
+void syncLauncherServer(const graph::Graph& g) {
+    const auto& launcher = g.meta().compilerLauncher;
+    if (launcher.empty() || platform::fromUtf8(launcher).stem() != "sccache") return;
+    std::string stamp;
+    for (const auto& [k, v] : g.meta().launcherEnv) stamp += k + "=" + v + "\n";
+    const fs::path file = platform::fromUtf8(g.meta().buildDir) / "launcher-env.txt";
+    const auto old = platform::readFile(file);
+    if (old ? *old == stamp : stamp.empty()) return;
+    diag::verbose("cache: sccache settings changed; restarting the sccache server");
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(launcher);
+    spec.args = {"--stop-server"};
+    spec.env = ninjaEnvironment(g);
+    spec.captureOutput = true;  // "no server running" is fine
+    spec.timeout = std::chrono::seconds(30);
+    (void)platform::runProcess(spec);
+    if (auto w = platform::atomicWrite(file, stamp); !w) diag::debug("{}", w.error().message);
+}
+
 namespace {
 
 platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
@@ -246,7 +290,7 @@ platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
     spec.args = {"-f", rel(g, g.meta().buildDir + "/build.ninja")};
     // Ninja and therefore every compiler and linker run with the captured
     // toolchain environment (no per-action env wrapper process, see ADR-004).
-    if (!g.meta().env.empty()) spec.env = g.meta().env;
+    spec.env = ninjaEnvironment(g);
     return spec;
 }
 

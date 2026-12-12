@@ -146,6 +146,8 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
     h.field("config", config);
     h.field("toolchain", tc.fingerprint().hash);
     h.field("packages", packagesKey);
+    // [cache] remote: whether this machine writes depends on the environment (CI).
+    h.field("cache-writable", static_cast<std::uint64_t>(model::cacheRemoteWritable(manifest::CacheMode::Auto)));
     if (!compilerLauncher.empty()) {
         // A removed or upgraded [cache] launcher re-plans (and reports E0801 if gone).
         const auto st = platform::statFile(platform::fromUtf8(compilerLauncher));
@@ -422,6 +424,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     if (auto pre = exec::invalidateChangedInputs(*p.graph); !pre) s.report(pre.error());
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
     const auto logBefore = platform::statFile(ninjaLog);
+    exec::syncLauncherServer(*p.graph);
     auto rc = exec::runNinja(*p.graph, tools, ro);
     writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
     if (!rc) {

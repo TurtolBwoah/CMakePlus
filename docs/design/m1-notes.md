@@ -164,7 +164,24 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - `/Z7` is already the only MSVC debug-info mode (decision D5), so sccache can cache MSVC objects without extra flags.
 - The resolved launcher path is part of the no-op key: deleting or upgrading it re-plans, and a missing one is E0801.
 - `[cache]` belongs in the workspace root (E0502 in a member).
-- Not yet: a launcher installed earlier on PATH after the last plan is not noticed until something else re-plans; sccache shared-backend auto-config (Doc 18 §18.7); CMake+'s own cache.
+- Not yet: a launcher installed earlier on PATH after the last plan is not noticed until something else re-plans; CMake+'s own cache.
+
+### Team cache through the launcher: `[cache] remote` (Doc 18 L2, Doc 7 §7.10)
+
+```toml
+[cache]
+backend = "sccache"
+remote = "s3://acme-build-cache/game"   # or gs://, azblob://, redis(s)://, https:// (WebDAV)
+mode = "auto"                           # default; or "read-only", "read-write"
+```
+
+- The URL becomes the launcher's own variables, set on ninja's environment: `SCCACHE_BUCKET` + `SCCACHE_S3_KEY_PREFIX` (s3), `SCCACHE_GCS_BUCKET`/`_KEY_PREFIX` (gs), `SCCACHE_AZURE_BLOB_CONTAINER`/`_KEY_PREFIX` (azblob), `SCCACHE_REDIS_ENDPOINT`, `SCCACHE_WEBDAV_ENDPOINT`, each with its `*_RW_MODE`. ccache takes `http(s)://`, `redis(s)://` and `file://` as `CCACHE_REMOTE_STORAGE` (with ` read-only` appended when reading only).
+- `SCCACHE_BASEDIRS` / `CCACHE_BASEDIR` is the project root, so checkouts at different paths share entries (portable mode proper, Doc 7 §7.6, waits for our own cache and spike S6).
+- `mode = "auto"`: read-write on CI (`CI`, `TF_BUILD` or `JENKINS_URL` set, and not `false`/`0`), read-only elsewhere, as in the trust model. `CMAKEPLUS_CACHE_MODE=read-only|read-write` overrides on one machine. Whether this machine writes is part of the no-op key.
+- Credentials and region stay out of the manifest: sccache reads `AWS_*`, `SCCACHE_REGION`, `SCCACHE_ENDPOINT`, `SCCACHE_AZURE_CONNECTION_STRING` and so on from the user's environment as usual. Variables CMake+ sets win over the user's.
+- The sccache server keeps the storage it started with, so when the variables change (stamp in `out/<cfg>/launcher-env.txt`) CMake+ runs `sccache --stop-server` before building; the first compile starts a server with the new settings. The server is per user, so two projects with different remotes restart it when you alternate between them.
+- Errors: `remote` without a backend, or `mode` without `remote` (E0108); a URL the backend cannot use (E0110).
+- Deviations: no `explain --cache` or hit-rate reporting (use `sccache --show-stats`); `cmakeplus init` does not write the commented `[cache]` section yet (no `init` command yet).
 
 ### `cmakeplus explain` and `build --explain` (Doc 12 M3, Doc 11 §11.6)
 

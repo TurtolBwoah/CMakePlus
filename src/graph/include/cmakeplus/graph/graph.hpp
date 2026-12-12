@@ -102,6 +102,8 @@ struct GraphMeta {
     fp::Hash256 toolchainFingerprint;
     std::vector<std::pair<std::string, std::string>> env;  // compile/link environment (empty: inherit)
     std::string compilerLauncher;  // prefixed to compile commands in build.ninja (sccache); not part of identities
+    // Added to ninja's environment for the launcher ([cache] remote); not part of identities.
+    std::vector<std::pair<std::string, std::string>> launcherEnv;
     // Files cmakeplus writes before running Ninja (write-if-changed): PCH
     // wrapper headers and stubs, unity sources (Doc 6 §6.6). Absolute path, content.
     std::vector<std::pair<std::string, std::string>> files;

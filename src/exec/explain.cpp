@@ -60,7 +60,7 @@ Result<std::string> runCaptured(const graph::Graph& g, const Tools& tools, std::
     spec.cwd = platform::fromUtf8(g.meta().root);
     spec.args = {"-f", fp::relativeTo(g.meta().buildDir + "/build.ninja", g.meta().root, kWindows)};
     spec.args.insert(spec.args.end(), args.begin(), args.end());
-    if (!g.meta().env.empty()) spec.env = g.meta().env;
+    spec.env = ninjaEnvironment(g);
     spec.captureOutput = true;
     auto r = platform::runProcess(spec);
     if (!r) return std::unexpected(r.error());
@@ -212,7 +212,7 @@ Result<CapturedRun> runNinjaCaptured(const graph::Graph& g, const Tools& tools, 
     spec.args = {"-f", fp::relativeTo(g.meta().buildDir + "/build.ninja", g.meta().root, kWindows), "-k", "0"};
     if (jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(jobs)});
     for (const auto& o : outputs) spec.args.push_back(fp::relativeTo(o, g.meta().root, kWindows));
-    if (!g.meta().env.empty()) spec.env = g.meta().env;
+    spec.env = ninjaEnvironment(g);
     spec.captureOutput = true;
     auto r = platform::runProcess(spec);
     if (!r) return std::unexpected(r.error());

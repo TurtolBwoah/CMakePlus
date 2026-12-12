@@ -4,6 +4,7 @@
 
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/graph/graph.hpp>
+#include <cmakeplus/platform/process.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -47,6 +48,16 @@ struct RunOptions {
     bool explain = false;       // -d explain: ninja prints why each step runs
     std::vector<std::string> outputs;  // explicit outputs to build; empty: default (all)
 };
+
+// The environment ninja runs with: the captured toolchain environment (or
+// the inherited one), plus the [cache] launcher's variables. nullopt: inherit.
+[[nodiscard]] std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g);
+
+// The sccache server keeps the storage settings it started with, so when the
+// launcher's variables ([cache] remote) differ from the last build's (stamp in
+// out/<cfg>/launcher-env.txt), stops the server; the first compile starts a
+// new one with the new settings. No-op for other launchers.
+void syncLauncherServer(const graph::Graph& g);
 
 // Runs `ninja -f out/<cfg>/build.ninja` from the project root with the
 // toolchain environment. Returns ninja's exit code.

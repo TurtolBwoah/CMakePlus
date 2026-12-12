@@ -1,0 +1,13 @@
+format = 1
+
+[project]
+name = "bad-remote"
+
+[cache]
+backend = "ccache"
+remote = "s3://bucket/prefix"
+mode = "sometimes"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

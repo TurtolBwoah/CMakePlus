@@ -557,20 +557,53 @@ void Parser::parseManual(const toml::key& key, const toml::node& node, const std
 constexpr std::array kCacheBackends{EnumEntry<CacheBackend>{"none", CacheBackend::None},
                                     EnumEntry<CacheBackend>{"sccache", CacheBackend::Sccache},
                                     EnumEntry<CacheBackend>{"ccache", CacheBackend::Ccache}};
+constexpr std::array kCacheModes{EnumEntry<CacheMode>{"auto", CacheMode::Auto},
+                                 EnumEntry<CacheMode>{"read-only", CacheMode::ReadOnly},
+                                 EnumEntry<CacheMode>{"read-write", CacheMode::ReadWrite}};
+
+// The remote URL schemes each launcher understands.
+bool remoteSchemeOk(CacheBackend b, std::string_view url) {
+    const auto sep = url.find("://");
+    if (sep == std::string_view::npos || sep == 0) return false;
+    const std::string_view scheme = url.substr(0, sep);
+    const std::string_view rest = url.substr(sep + 3);
+    static constexpr std::array kSccache{"s3", "gs", "azblob", "redis", "rediss", "http", "https"};
+    static constexpr std::array kCcache{"redis", "rediss", "http", "https", "file"};
+    const auto has = [&](const auto& list) { return std::ranges::find(list, scheme) != list.end(); };
+    if (b == CacheBackend::Sccache) return has(kSccache) && !rest.empty() && rest.front() != '/';
+    if (b == CacheBackend::Ccache) return has(kCcache) && !rest.empty();
+    return false;
+}
 
 void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& m) {
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
-    static const std::vector<std::string> kKeys{"backend", "program"};
+    static const std::vector<std::string> kKeys{"backend", "program", "remote", "mode"};
     CacheSettings c;
     c.loc = keyLoc(key);
     for (auto [kp, np] : ordered(*t)) {
         if (kp->str() == "backend") c.backend = getEnum(*kp, *np, "[cache]", kCacheBackends);
         else if (kp->str() == "program") c.program = getString(*kp, *np, "[cache]");
+        else if (kp->str() == "remote") c.remote = getString(*kp, *np, "[cache]");
+        else if (kp->str() == "mode") c.mode = getEnum(*kp, *np, "[cache]", kCacheModes);
         else unknownKey(*kp, "[cache]", kKeys, {});
     }
     if (c.program && !c.backend)
         error("E0108", "[cache] sets 'program' but not 'backend'", c.program->loc, "backend = \"sccache\"");
+    if (const auto& r = c.remote) {
+        if (!c.backend || c.backend->value == CacheBackend::None) {
+            error("E0108", "[cache] sets 'remote' but no backend that can use it", r->loc, "backend = \"sccache\"");
+        } else if (!remoteSchemeOk(c.backend->value, r->value)) {
+            error("E0110",
+                  std::format("[cache].remote '{}' is not a URL that {} can use", r->value, toString(c.backend->value)),
+                  r->loc,
+                  c.backend->value == CacheBackend::Sccache
+                      ? "sccache takes s3://bucket/prefix, gs://bucket/prefix, azblob://container/prefix, redis://host, or https://host/path (WebDAV)"
+                      : "ccache takes http(s)://host/path, redis://host, or file:///path");
+        }
+    }
+    if (c.mode && !c.remote)
+        error("E0108", "[cache] sets 'mode' but not 'remote'", c.mode->loc, "remote = \"s3://bucket/prefix\"");
     m.cache = std::move(c);
 }
 
@@ -1266,6 +1299,7 @@ void Parser::validateTargets(const Manifest& m) {
 }  // namespace
 
 std::string_view toString(CacheBackend b) noexcept { return nameOf(kCacheBackends, b); }
+std::string_view toString(CacheMode b) noexcept { return nameOf(kCacheModes, b); }
 
 PackageRef parsePackageRef(std::string_view ref) {
     PackageRef r;

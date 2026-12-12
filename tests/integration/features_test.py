@@ -389,6 +389,71 @@ def test_cache(cmakeplus, work):
     print("ok: [cache]")
 
 
+def test_cache_remote(cmakeplus, work):
+    if WINDOWS:
+        print("skip: [cache] remote (the fake launcher is a shell script)")
+        return
+    root = os.path.join(work, "cache-remote")
+    manifest = """
+        format = 1
+        [project]
+        name = "team"
+        [cache]
+        backend = "sccache"
+        program = "tools/sccache"
+        remote = "s3://team-bucket/game"
+        [target.app]
+        type = "executable"
+        sources = ["src/*.cpp"]
+    """
+    write(root, {
+        "cmakeplus.toml": manifest,
+        # Named sccache so cmakeplus manages the server; records its settings.
+        "tools/sccache": """
+            #!/bin/sh
+            log="$(dirname "$0")/log.txt"
+            if [ "$1" = "--stop-server" ]; then echo "stop" >> "$log"; exit 0; fi
+            echo "compile bucket=$SCCACHE_BUCKET prefix=$SCCACHE_S3_KEY_PREFIX mode=$SCCACHE_S3_RW_MODE base=$SCCACHE_BASEDIRS" >> "$log"
+            exec "$@"
+        """,
+        "src/main.cpp": "int main() { return 0; }\n",
+    })
+    os.chmod(os.path.join(root, "tools", "sccache"), 0o755)
+    log = os.path.join(root, "tools", "log.txt")
+
+    def lines():
+        with open(log, encoding="utf-8") as f:
+            return f.read().splitlines()
+
+    env = dict(os.environ)
+    for v in ("CI", "TF_BUILD", "JENKINS_URL", "CMAKEPLUS_CACHE_MODE"):
+        env.pop(v, None)
+
+    def build(extra=None):
+        e = dict(env, **(extra or {}))
+        p = subprocess.run([cmakeplus, "build"], cwd=root, capture_output=True, text=True, env=e)
+        if p.returncode != 0:
+            raise Failure(f"cache-remote build failed:\n{p.stdout}{p.stderr}")
+
+    build()
+    got = lines()
+    real = os.path.realpath(root)
+    check(got == ["stop", f"compile bucket=team-bucket prefix=game mode=READ_ONLY base={real}"]
+          or got == ["stop", f"compile bucket=team-bucket prefix=game mode=READ_ONLY base={root}"],
+          f"cache-remote: developer build should read only:\n{got}")
+    # Same settings: no server restart, nothing to compile.
+    build()
+    check(len(lines()) == 2, f"cache-remote: no-op build touched the cache:\n{lines()}")
+    # On CI the plan changes (read-write), the server restarts, and the
+    # next compile writes.
+    with open(os.path.join(root, "src", "main.cpp"), "a", encoding="utf-8") as f:
+        f.write("// edit\n")
+    build({"CI": "true"})
+    got = lines()
+    check(got[2] == "stop" and "mode=READ_WRITE" in got[3], f"cache-remote: CI build should write:\n{got}")
+    print("ok: [cache] remote")
+
+
 def test_explain(cmakeplus, work):
     root = os.path.join(work, "explain")
     write(root, {
@@ -645,6 +710,7 @@ def main():
     test_workspace(a.cmakeplus, a.work)
     test_generate(a.cmakeplus, a.work)
     test_cache(a.cmakeplus, a.work)
+    test_cache_remote(a.cmakeplus, a.work)
     test_explain(a.cmakeplus, a.work)
     test_report(a.cmakeplus, a.work)
     test_pch_unity(a.cmakeplus, a.work)

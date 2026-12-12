@@ -427,6 +427,49 @@ sources = ["a.cpp"]
     }
 }
 
+TEST_CASE("cache: remote URLs map to the launcher's environment") {
+    namespace mf = cmakeplus::manifest;
+    const auto settings = [](mf::CacheBackend b, std::string url) {
+        mf::CacheSettings c;
+        c.backend = mf::Located<mf::CacheBackend>{b, {}};
+        c.remote = mf::Located<std::string>{std::move(url), {}};
+        return c;
+    };
+    const std::filesystem::path root = std::filesystem::path("/work") / "game";
+    const std::string base = (root.lexically_normal()).string();
+    using Env = std::vector<std::pair<std::string, std::string>>;
+    CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Sccache, "s3://bucket/team/game/"), root, false) ==
+          Env{{"SCCACHE_BASEDIRS", base},
+              {"SCCACHE_BUCKET", "bucket"},
+              {"SCCACHE_S3_KEY_PREFIX", "team/game"},
+              {"SCCACHE_S3_RW_MODE", "READ_ONLY"}});
+    CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Sccache, "gs://b"), root, true) ==
+          Env{{"SCCACHE_BASEDIRS", base}, {"SCCACHE_GCS_BUCKET", "b"}, {"SCCACHE_GCS_RW_MODE", "READ_WRITE"}});
+    CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Sccache, "azblob://c/p"), root, true) ==
+          Env{{"SCCACHE_AZURE_BLOB_CONTAINER", "c"},
+              {"SCCACHE_AZURE_KEY_PREFIX", "p"},
+              {"SCCACHE_AZURE_RW_MODE", "READ_WRITE"},
+              {"SCCACHE_BASEDIRS", base}});
+    CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Sccache, "rediss://h:6380/0"), root, false) ==
+          Env{{"SCCACHE_BASEDIRS", base},
+              {"SCCACHE_REDIS_ENDPOINT", "rediss://h:6380/0"},
+              {"SCCACHE_REDIS_RW_MODE", "READ_ONLY"}});
+    CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Sccache, "https://dav.example/cache"), root, true) ==
+          Env{{"SCCACHE_BASEDIRS", base},
+              {"SCCACHE_WEBDAV_ENDPOINT", "https://dav.example/cache"},
+              {"SCCACHE_WEBDAV_RW_MODE", "READ_WRITE"}});
+    CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Ccache, "http://cache:8080/c"), root, false) ==
+          Env{{"CCACHE_BASEDIR", base}, {"CCACHE_REMOTE_STORAGE", "http://cache:8080/c read-only"}});
+    CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Ccache, "redis://h"), root, true) ==
+          Env{{"CCACHE_BASEDIR", base}, {"CCACHE_REMOTE_STORAGE", "redis://h"}});
+    mf::CacheSettings local;
+    local.backend = mf::Located<mf::CacheBackend>{mf::CacheBackend::Sccache, {}};
+    CHECK(model::cacheEnvironment(local, root, true).empty());
+    // An explicit mode wins over CI detection.
+    CHECK(model::cacheRemoteWritable(mf::CacheMode::ReadWrite));
+    CHECK_FALSE(model::cacheRemoteWritable(mf::CacheMode::ReadOnly));
+}
+
 TEST_CASE("pch: a missing header is E0314; pch_reuse_from needs the same flags (E0424)") {
     auto tc = fakeMsvc();
     {

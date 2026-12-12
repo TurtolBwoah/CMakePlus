@@ -106,6 +106,8 @@ struct ProjectModel {
     std::vector<std::string> globDirs;  // absolute directories listed while globbing
     fp::Hash256 packagesKey;            // PackageSet::key of the packages used (zero if none)
     std::string compilerLauncher;       // [cache] backend program (absolute), or empty
+    // [cache] remote: environment for the launcher (SCCACHE_* / CCACHE_*), sorted.
+    std::vector<std::pair<std::string, std::string>> launcherEnv;
     // Unity builds: sources being worked on, compiled on their own (Doc 18 L5).
     // Set by the caller (it depends on build state, not on the manifest).
     std::set<std::string> unityIsolated;  // absolute paths
@@ -114,6 +116,17 @@ struct ProjectModel {
 // Config names in default order: the first declared config is the default,
 // then the built-in "debug" and "release" if they were not declared.
 [[nodiscard]] std::vector<std::string> configNames(const manifest::Manifest& m);
+
+// [cache] remote (Doc 18 L2, Doc 7 §7.10): whether this machine writes to the
+// shared cache. mode = "auto" writes on CI (CI, TF_BUILD or JENKINS_URL set)
+// and only reads elsewhere; CMAKEPLUS_CACHE_MODE=read-only|read-write overrides.
+[[nodiscard]] bool cacheRemoteWritable(manifest::CacheMode mode);
+// The environment that points the launcher at `c.remote` (empty without one).
+// `root` is the project root, used as the base directory so that keys do not
+// depend on where the checkout lives.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> cacheEnvironment(const manifest::CacheSettings& c,
+                                                                              const std::filesystem::path& root,
+                                                                              bool writable);
 
 [[nodiscard]] Result<ResolvedConfig> resolveConfig(const manifest::Manifest& m, std::string_view name);
 

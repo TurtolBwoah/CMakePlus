@@ -14,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 6;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files
+constexpr std::uint32_t kVersion = 7;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv
 
 class Writer {
 public:
@@ -120,6 +120,11 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
     w.str(meta_.showIncludesPrefix);
     w.hash(meta_.toolchainFingerprint);
     w.str(meta_.compilerLauncher);
+    w.u32(static_cast<std::uint32_t>(meta_.launcherEnv.size()));
+    for (const auto& [k, v] : meta_.launcherEnv) {
+        w.str(k);
+        w.str(v);
+    }
     w.u32(static_cast<std::uint32_t>(meta_.files.size()));
     for (const auto& [k, v] : meta_.files) {
         w.str(k);
@@ -201,6 +206,12 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     m.showIncludesPrefix = r.str();
     m.toolchainFingerprint = r.hash();
     m.compilerLauncher = r.str();
+    const auto nlenv = r.u32();
+    for (std::uint32_t i = 0; i < nlenv && r.ok(); ++i) {
+        auto k = r.str();
+        auto v = r.str();
+        m.launcherEnv.emplace_back(std::move(k), std::move(v));
+    }
     const auto nfiles = r.u32();
     for (std::uint32_t i = 0; i < nfiles && r.ok(); ++i) {
         auto k = r.str();

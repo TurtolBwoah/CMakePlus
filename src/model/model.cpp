@@ -772,6 +772,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             return std::unexpected(e);
         }
         pm.compilerLauncher = fp::normalizePath(platform::toUtf8(*prog));
+        pm.launcherEnv = cacheEnvironment(c, pm.root, cacheRemoteWritable(c.mode ? c.mode->value : mf::CacheMode::Auto));
     }
     if (!ok) {
         for (const auto& e : diags_.items())
@@ -781,6 +782,65 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
 }
 
 }  // namespace
+
+bool cacheRemoteWritable(mf::CacheMode mode) {
+    if (auto o = platform::getEnv("CMAKEPLUS_CACHE_MODE")) {
+        if (*o == "read-write") return true;
+        if (*o == "read-only") return false;
+    }
+    if (mode != mf::CacheMode::Auto) return mode == mf::CacheMode::ReadWrite;
+    for (const char* v : {"CI", "TF_BUILD", "JENKINS_URL"}) {
+        auto e = platform::getEnv(v);
+        if (e && !e->empty() && *e != "false" && *e != "0") return true;
+    }
+    return false;
+}
+
+std::vector<std::pair<std::string, std::string>> cacheEnvironment(const mf::CacheSettings& c,
+                                                                  const std::filesystem::path& root, bool writable) {
+    std::vector<std::pair<std::string, std::string>> env;
+    if (!c.remote || !c.backend) return env;
+    const std::string& url = c.remote->value;
+    const auto sep = url.find("://");
+    if (sep == std::string::npos) return env;
+    const std::string scheme = url.substr(0, sep);
+    const std::string rest = url.substr(sep + 3);
+    const std::string base = platform::toUtf8(root.lexically_normal());
+    // "bucket/some/prefix" -> {"bucket", "some/prefix"}
+    const auto split = [&]() -> std::pair<std::string, std::string> {
+        const auto slash = rest.find('/');
+        if (slash == std::string::npos) return {rest, ""};
+        std::string prefix = rest.substr(slash + 1);
+        while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
+        return {rest.substr(0, slash), prefix};
+    };
+    if (c.backend->value == mf::CacheBackend::Sccache) {
+        const std::string rw = writable ? "READ_WRITE" : "READ_ONLY";
+        const auto bucket = [&](const char* bucketVar, const char* prefixVar, const char* rwVar) {
+            auto [b, p] = split();
+            env.emplace_back(bucketVar, b);
+            if (!p.empty()) env.emplace_back(prefixVar, p);
+            env.emplace_back(rwVar, rw);
+        };
+        if (scheme == "s3") bucket("SCCACHE_BUCKET", "SCCACHE_S3_KEY_PREFIX", "SCCACHE_S3_RW_MODE");
+        else if (scheme == "gs") bucket("SCCACHE_GCS_BUCKET", "SCCACHE_GCS_KEY_PREFIX", "SCCACHE_GCS_RW_MODE");
+        else if (scheme == "azblob")
+            bucket("SCCACHE_AZURE_BLOB_CONTAINER", "SCCACHE_AZURE_KEY_PREFIX", "SCCACHE_AZURE_RW_MODE");
+        else if (scheme == "redis" || scheme == "rediss") {
+            env.emplace_back("SCCACHE_REDIS_ENDPOINT", url);
+            env.emplace_back("SCCACHE_REDIS_RW_MODE", rw);
+        } else if (scheme == "http" || scheme == "https") {
+            env.emplace_back("SCCACHE_WEBDAV_ENDPOINT", url);
+            env.emplace_back("SCCACHE_WEBDAV_RW_MODE", rw);
+        }
+        env.emplace_back("SCCACHE_BASEDIRS", base);
+    } else if (c.backend->value == mf::CacheBackend::Ccache) {
+        env.emplace_back("CCACHE_REMOTE_STORAGE", writable ? url : url + " read-only");
+        env.emplace_back("CCACHE_BASEDIR", base);
+    }
+    std::ranges::sort(env);
+    return env;
+}
 
 std::vector<std::string> configNames(const mf::Manifest& m) {
     std::vector<std::string> names;

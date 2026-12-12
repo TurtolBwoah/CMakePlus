@@ -34,7 +34,7 @@ type = "executable"
 sources = ["a/*.cpp"]
 deps = ["render"]
 )";
-    if (cache) toml += "[cache]\nbackend = \"sccache\"\nprogram = \"tools/sccache\"\n";
+    if (cache) toml += "[cache]\nbackend = \"sccache\"\nprogram = \"tools/sccache\"\nremote = \"redis://cache.example\"\nmode = \"read-only\"\n";
     auto m = manifest::parse(toml, "cmakeplus.toml", d);
     REQUIRE(m);
     m->dir = root;
@@ -130,7 +130,27 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         CHECK(prefixed == 4);
         // compile_commands.json shows the real compiler, not the launcher.
         CHECK_FALSE(contains(exporter::compileCommandsJson(g), "sccache"));
+        // [cache] remote: ninja runs with the toolchain (or inherited) environment
+        // plus the launcher's variables, which survive graph.bin.
+        const auto env = exec::ninjaEnvironment(g);
+        REQUIRE(env);
+        const auto get = [&](std::string_view k) -> std::string {
+            for (const auto& [n, v] : *env)
+                if (n == k) return v;
+            return "<unset>";
+        };
+        CHECK(get("SCCACHE_REDIS_ENDPOINT") == "redis://cache.example");
+        CHECK(get("SCCACHE_REDIS_RW_MODE") == "READ_ONLY");
+        CHECK(get("SCCACHE_BASEDIRS") != "<unset>");
+        if (g.meta().env.empty()) CHECK(env->size() > 3);  // the inherited environment is kept
+        else CHECK(env->size() == g.meta().env.size() + 3);
+        CHECK(std::ranges::is_sorted(*env));
+        fp::Hash256 key{}, back{};
+        auto g2 = graph::Graph::deserialize(g.serialize(key), back);
+        REQUIRE(g2);
+        CHECK(g2->meta().launcherEnv == g.meta().launcherEnv);
     }
+    CHECK_FALSE(exec::ninjaEnvironment(skeleton(false)));  // nothing to add: inherit
 }
 
 TEST_CASE("target graph DOT") {

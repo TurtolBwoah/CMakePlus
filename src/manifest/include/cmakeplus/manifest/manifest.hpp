@@ -38,6 +38,8 @@ enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Determinism : std::uint8_t { Off, Strict };
 enum class CacheBackend : std::uint8_t { None, Sccache, Ccache };
+// Who may write to a shared [cache] remote (Doc 7 §7.10): auto = CI writes, developers read.
+enum class CacheMode : std::uint8_t { Auto, ReadOnly, ReadWrite };
 
 [[nodiscard]] std::string_view toString(TargetType) noexcept;
 [[nodiscard]] std::string_view toString(Optimize) noexcept;
@@ -49,6 +51,7 @@ enum class CacheBackend : std::uint8_t { None, Sccache, Ccache };
 [[nodiscard]] std::string_view toString(CStd) noexcept;
 [[nodiscard]] std::string_view toString(Determinism) noexcept;
 [[nodiscard]] std::string_view toString(CacheBackend) noexcept;
+[[nodiscard]] std::string_view toString(CacheMode) noexcept;
 
 // Splits a package reference ("pkg:catch2::Catch2WithMain") into the port
 // ("catch2") and a target selector ("Catch2WithMain", empty when only the port
@@ -258,6 +261,10 @@ struct CacheSettings {
     SourceLoc loc;
     std::optional<Located<CacheBackend>> backend;
     std::optional<Located<std::string>> program;  // explicit launcher path (relative to the root)
+    // Shared backend (Doc 18 L2): s3://, gs://, azblob://, redis(s)://, http(s):// (WebDAV)
+    // for sccache; http(s)://, redis(s)://, file:// for ccache.
+    std::optional<Located<std::string>> remote;
+    std::optional<Located<CacheMode>> mode;
 };
 
 struct ToolchainPrefs {
