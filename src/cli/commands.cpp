@@ -169,6 +169,39 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
     return kOk;
 }
 
+int cmdIde(Session& s, const std::vector<std::string>& args) {
+    if (args.size() != 1 || args.front() != "vs") {
+        diag::write(diag::Stream::Err, "usage: cmakeplus ide vs\n");
+        return kUsage;
+    }
+    std::vector<Prepared> prepared;
+    for (const auto& cfg : model::configNames(*s.manifest)) {
+        auto p = prepare(s, cfg);
+        if (!p) return kUsage;
+        prepared.push_back(std::move(*p));
+    }
+    std::vector<const graph::Graph*> graphs;
+    for (const auto& p : prepared) graphs.push_back(&*p.graph);
+    std::string self = "cmakeplus";
+    if (auto exe = platform::executablePath()) self = platform::toUtf8(*exe);
+    const auto files = exporter::visualStudioFiles(graphs, self);
+    const std::pair<fs::path, const std::string*> outputs[] = {
+        {s.root / ".vs" / "tasks.vs.json", &files.tasks},
+        {s.root / ".vs" / "launch.vs.json", &files.launch},
+        {s.root / "CppProperties.json", &files.cppProperties}};
+    for (const auto& [path, text] : outputs) {
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+        if (auto w = platform::writeIfChanged(path, *text); !w) {
+            s.report(w.error());
+            return kInternal;
+        }
+        diag::info("wrote {}", platform::toUtf8(path));
+    }
+    diag::info("open the folder in Visual Studio: Build runs cmakeplus, F5 lists every program and test");
+    return kOk;
+}
+
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot) {
     const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
     auto p = prepare(s, cfg);

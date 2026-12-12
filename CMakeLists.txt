@@ -102,7 +102,7 @@ cmakeplus_module(exec
   DEPS cmakeplus::graph)
 
 cmakeplus_module(export
-  SOURCES compile_commands.cpp dot.cpp
+  SOURCES compile_commands.cpp dot.cpp visual_studio.cpp
   DEPS cmakeplus::graph)
 
 cmakeplus_module(testrun

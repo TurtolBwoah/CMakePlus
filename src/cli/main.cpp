@@ -41,6 +41,8 @@ commands:
   clean                remove build outputs of one config
       -c, --config <name>    configuration to clean
       --all                  remove out/ and .cmakeplus/ entirely
+  ide vs               write Visual Studio Open Folder files (.vs/tasks.vs.json,
+                       .vs/launch.vs.json, CppProperties.json)
   graph                print the planned actions
       --dot                  print the target graph in Graphviz DOT format
       -c, --config <name>
@@ -261,7 +263,8 @@ int run(std::vector<std::string> argv) {
             return usageError("usage: cmakeplus deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch")
+        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
+        command != "ide")
         return usageError(std::format("unknown command '{}'", command));
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
@@ -286,6 +289,7 @@ int run(std::vector<std::string> argv) {
         return cmdReport(s, bo.config, top, reportPch);
     }
     if (command == "explain") return cmdExplain(s, bo.config, bo.targets);
+    if (command == "ide") return cmdIde(s, bo.targets);
     return cmdGraph(s, bo.config, dot);
 }
 

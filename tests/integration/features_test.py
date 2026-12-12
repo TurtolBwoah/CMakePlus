@@ -454,6 +454,20 @@ def test_cache_remote(cmakeplus, work):
     print("ok: [cache] remote")
 
 
+def test_ide_vs(cmakeplus, work):
+    import json
+    root = os.path.join(work, "explain")  # reuses the project of test_explain
+    out = run(cmakeplus, root, "ide", "vs")
+    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            data = json.load(f)
+        check(data, f"ide vs: {rel} is empty")
+    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
+        names = [c["name"] for c in json.load(f)["configurations"]]
+    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
+    print("ok: ide vs")
+
+
 def test_explain(cmakeplus, work):
     root = os.path.join(work, "explain")
     write(root, {
@@ -724,6 +738,7 @@ def main():
     test_cache_remote(a.cmakeplus, a.work)
     test_explain(a.cmakeplus, a.work)
     test_report(a.cmakeplus, a.work)
+    test_ide_vs(a.cmakeplus, a.work)
     test_pch_unity(a.cmakeplus, a.work)
     test_check_unity(a.cmakeplus, a.work)
     test_pch_apply(a.cmakeplus, a.work)

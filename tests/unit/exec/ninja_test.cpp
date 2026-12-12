@@ -156,6 +156,20 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
     CHECK_FALSE(exec::ninjaEnvironment(skeleton(false)));  // nothing to add: inherit
 }
 
+TEST_CASE("Visual Studio Open Folder files") {
+    const auto g = skeleton(true);
+    const auto f = exporter::visualStudioFiles({&g}, "C:/tools/cmakeplus.exe");
+    CHECK(contains(f.tasks, "\"command\": \"C:\\\\tools\\\\cmakeplus.exe\""));
+    CHECK(contains(f.tasks, "\"contextType\": \"build\""));
+    CHECK(contains(f.tasks, "\"contextType\": \"clean\""));
+    CHECK(contains(f.launch, "\"project\": \"out\\\\debug\\\\bin\\\\app.exe\""));
+    CHECK(contains(f.launch, "\"name\": \"app (debug)\""));
+    CHECK_FALSE(contains(f.launch, "render.dll"));  // only programs are launchable
+    CHECK(contains(f.cppProperties, "\"intelliSenseMode\": \"windows-msvc-x64\""));
+    CHECK(contains(f.cppProperties, "\"name\": \"debug\""));
+    CHECK(contains(f.cppProperties, "\"includePath\": ["));
+}
+
 TEST_CASE("target graph DOT") {
     const auto dot = exporter::targetGraphDot(skeleton(true));
     CHECK(contains(dot, "\"app\" -> \"render\";"));

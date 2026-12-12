@@ -61,6 +61,8 @@ What works today:
   the environment of an already open developer prompt.
 - clang-cl on Windows (`[toolchain] prefer = ["clang-cl"]` or `CMAKEPLUS_TOOLCHAIN=clang-cl`),
   with lld-link and llvm-lib when installed, against the same MSVC headers and vcpkg packages.
+- `cmakeplus ide vs` writes Visual Studio "Open Folder" files: Build runs cmakeplus, F5
+  debugs any program or test, IntelliSense gets the include folders and defines.
 - Early cutoff: an edit that leaves an object file unchanged (a comment, say) skips the
   archive and link steps after it.
 - Usage-requirement propagation like modern CMake (public/private/interface), with

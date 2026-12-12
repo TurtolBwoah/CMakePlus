@@ -261,3 +261,9 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - `bench/harness/bench.py` + `scenarios.toml` + `gen_synthetic.py`; results in `bench/results/<version>/`, summary in `bench/README.md`. ctest `bench.smoke` runs it on a tiny project.
 - Deviations: wall clock only (no ETW/Job Object CPU, memory or I/O yet); the CMake build step is `ninja -C` (not `cmake --build`); the synthetic project stands in for the Doc 13 §13.6 projects until they are ported.
 - Found and fixed with it: the no-op path read `.ninja_deps` twice and rewrote `inputs.sig` (with fsync) on every build. Now the pre-pass stats the recorded files first and loads the deps log only when one changed, and signatures are recorded only when `.ninja_log` grew.
+
+### Visual Studio Open Folder files (Doc 4 §4.C.6, Doc 17 Q6, spike S10; roadmap M5, done early)
+
+- `cmakeplus ide vs` writes `.vs/tasks.vs.json` (Build and Clean bound to the first config, plus build/clean/test tasks per config), `.vs/launch.vs.json` (one F5 entry per program and test per config) and `CppProperties.json` (IntelliSense include folders and defines per config: the union over the config's compiles).
+- On request only: `CppProperties.json` lands in the project root, and generating it on every build would surprise people.
+- Not yet: spike S10 itself (VS 2022 on Windows: do F5, breakpoints and IntelliSense work?). Not tried on Windows.
