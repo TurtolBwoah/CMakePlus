@@ -142,7 +142,7 @@ std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const 
             if (platform::statFile(platform::fromUtf8(fp::joinPath(d, h))).exists) return true;
         return false;
     };
-    return profile::suggestPch(g, includes, latest, isProject);
+    return profile::suggestPch(g, includes, latest, isProject, 3, loadTimeTraces(g));
 }
 
 int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch,

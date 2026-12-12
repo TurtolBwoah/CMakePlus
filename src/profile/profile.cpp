@@ -16,6 +16,13 @@ namespace cmakeplus::profile {
 
 namespace {
 
+// "1.2 ms", "456 ms", "1.23 s" for microseconds.
+std::string formatMicros(std::uint64_t us) {
+    if (us < 10'000) return std::format("{:.1f} ms", static_cast<double>(us) / 1000.0);
+    return formatDuration(us / 1000);
+}
+
+
 #ifdef _WIN32
 constexpr bool kWindows = true;
 #else
@@ -271,7 +278,7 @@ std::vector<std::string> angleIncludes(std::string_view src) {
 std::vector<PchSuggestion> suggestPch(const graph::Graph& g, const std::map<std::string, std::vector<std::string>>& includes,
                                       const std::vector<Step>& latest,
                                       const std::function<bool(std::uint32_t, const std::string&)>& isProjectHeader,
-                                      std::size_t minSources) {
+                                      std::size_t minSources, const std::map<std::uint32_t, CompileTrace>& traces) {
     std::vector<std::uint64_t> ms(g.actions().size(), 0);
     for (const auto& st : latest) ms[st.action.v] = st.durationMs();
     std::vector<PchSuggestion> out(g.targets().size());
@@ -307,7 +314,29 @@ std::vector<PchSuggestion> suggestPch(const graph::Graph& g, const std::map<std:
             if (n * 2 >= sug.sources && !(isProjectHeader && isProjectHeader(static_cast<std::uint32_t>(i), h)))
                 sug.headers.push_back({h, n});
         if (sug.headers.empty()) continue;
-        std::ranges::stable_sort(sug.headers, [](const PchCandidate& a, const PchCandidate& b) { return a.users > b.users; });
+        // Measured cost: the outermost include of a file ending in /<header>
+        // in each traced compile of the target.
+        bool measured = false;
+        for (const auto& [id, t] : traces) {
+            if (id >= g.actions().size() || g.actions()[id].target != i) continue;
+            for (auto& c : sug.headers) {
+                const std::string tail = "/" + c.header;
+                for (const auto& inc : t.includes) {
+                    if (!inc.path.ends_with(tail)) continue;
+                    bool nested = false;  // inside another match (a header including itself by another name)
+                    for (auto p = inc.parent; p >= 0 && static_cast<std::size_t>(p) < t.includes.size();
+                         p = t.includes[static_cast<std::size_t>(p)].parent)
+                        nested |= t.includes[static_cast<std::size_t>(p)].path.ends_with(tail);
+                    if (nested) continue;
+                    c.us += inc.us;
+                    measured = true;
+                }
+            }
+        }
+        if (measured)
+            std::ranges::stable_sort(sug.headers, [](const PchCandidate& a, const PchCandidate& b) { return a.us > b.us; });
+        else
+            std::ranges::stable_sort(sug.headers, [](const PchCandidate& a, const PchCandidate& b) { return a.users > b.users; });
         result.push_back(std::move(sug));
     }
     std::ranges::stable_sort(result, [](const PchSuggestion& a, const PchSuggestion& b) { return a.compileMs > b.compileMs; });
@@ -324,7 +353,9 @@ std::string pchReport(const std::vector<PchSuggestion>& s, std::size_t top) {
         o += std::format("\n{}: {} C++ file{}{}{}\n", t.target, t.sources, t.sources == 1 ? "" : "s",
                          t.compileMs ? std::format(", {} of compile time", formatDuration(t.compileMs)) : std::string(),
                          t.hasPch ? " (already has a pch)" : "");
-        for (const auto& h : t.headers) o += std::format("  {:>3}/{:<3} <{}>\n", h.users, t.sources, h.header);
+        for (const auto& h : t.headers)
+            o += std::format("  {:>3}/{:<3} <{}>{}\n", h.users, t.sources, h.header,
+                             h.us ? std::format("  ({} parsing, -ftime-trace)", formatMicros(h.us)) : std::string());
         if (!t.hasPch) {
             o += "  suggested pch.h:\n    #pragma once\n";
             for (const auto& h : t.headers) o += std::format("    #include <{}>\n", h.header);
@@ -440,12 +471,6 @@ constexpr std::string_view kFlameScript = R"JS(
   show(0, total, 0);
 })();
 )JS";
-
-// "1.2 ms", "456 ms", "1.23 s" for microseconds.
-std::string formatMicros(std::uint64_t us) {
-    if (us < 10'000) return std::format("{:.1f} ms", static_cast<double>(us) / 1000.0);
-    return formatDuration(us / 1000);
-}
 
 }  // namespace
 

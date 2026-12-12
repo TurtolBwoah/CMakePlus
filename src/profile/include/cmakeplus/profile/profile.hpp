@@ -144,6 +144,7 @@ struct HeaderCost {
 struct PchCandidate {
     std::string header;     // as written: "vector", "fmt/core.h"
     std::size_t users = 0;  // C++ files of the target that include it directly
+    std::uint64_t us = 0;   // with -ftime-trace: time spent parsing it, summed over the target's compiles
 };
 
 struct PchSuggestion {
@@ -161,10 +162,12 @@ struct PchSuggestion {
 // `isProjectHeader(target, header)` is true for headers the project itself
 // owns (found in a non-system include folder): they change often, so they
 // are never suggested.
+// With -ftime-trace `traces` (keyed by ActionId::v), headers are ranked by
+// measured parse time instead of how many files include them.
 [[nodiscard]] std::vector<PchSuggestion> suggestPch(
     const graph::Graph& g, const std::map<std::string, std::vector<std::string>>& includes,
     const std::vector<Step>& latest, const std::function<bool(std::uint32_t, const std::string&)>& isProjectHeader,
-    std::size_t minSources = 3);
+    std::size_t minSources = 3, const std::map<std::uint32_t, CompileTrace>& traces = {});
 
 [[nodiscard]] std::string pchReport(const std::vector<PchSuggestion>& s, std::size_t top);
 

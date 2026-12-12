@@ -271,4 +271,24 @@ TEST_CASE("profile: PCH suggestions per target") {
     CHECK(r.find("own.h") == std::string::npos);
     CHECK(profile::pchReport({}, 10).starts_with("No PCH candidates"));
     CHECK(profile::suggestPch(g, inc, {}, own, 3).empty());
+
+    // With -ftime-trace: ranked by measured parse time; a header nested in
+    // another match counts once (its outermost include).
+    std::map<std::uint32_t, profile::CompileTrace> traces;
+    for (std::uint32_t id = 0; id < g.actions().size(); ++id) {
+        const auto& a = g.actions()[id];
+        if (a.kind != graph::ActionKind::Compile || !g.artifact(a.inputs.front()).path.ends_with("/a.cpp")) continue;
+        profile::CompileTrace t;
+        t.totalUs = 900'000;
+        t.includes = {{"/usr/include/c++/13/vector", 100'000, -1}, {"/usr/include/c++/13/string", 400'000, -1},
+                      {"/usr/include/c++/13/bits/string", 50'000, 1}, {"/usr/include/c++/13/string", 1'000, 1}};
+        traces[id] = t;
+    }
+    const auto m = profile::suggestPch(g, inc, {}, own, 2, traces);
+    REQUIRE(m.size() == 1);
+    REQUIRE(m[0].headers.size() == 3);
+    CHECK(m[0].headers[0].header == "string");
+    CHECK(m[0].headers[0].us == 400'000);
+    CHECK(m[0].headers[1].header == "vector");
+    CHECK(profile::pchReport(m, 10).find("<string>  (400 ms parsing, -ftime-trace)") != std::string::npos);
 }
