@@ -462,6 +462,32 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const bool ranSteps = !logBefore.exists || !logAfter.exists || logAfter.size != logBefore.size;
     if (ranSteps) {
         if (auto rec = exec::recordInputSignatures(*p.graph); !rec) s.report(rec.error());
+        // E2101 (Doc 5 §5.4): a compile read a build-folder file it does not wait for.
+        const auto bad = exec::undeclaredGeneratedInputs(*p.graph);
+        const std::string& root = p.graph->meta().root;
+#ifdef _WIN32
+        constexpr bool kWindowsPaths = true;
+#else
+        constexpr bool kWindowsPaths = false;
+#endif
+        for (const auto& u : bad) {
+            const std::string in = fp::relativeTo(u.input, root, kWindowsPaths);
+            const std::string out = fp::relativeTo(u.output, root, kWindowsPaths);
+            diag::Error e = diag::makeError("E2101", std::format("undeclared generated input: {} read {}", out, in));
+            if (u.declared) {
+                e.notes.push_back("a step produces it, but this compile is not ordered after that step, so a clean "
+                                  "or parallel build can read it before it exists or while it is written");
+                e.help.push_back("make the target depend on the target that generates it, or set public_headers = true on that [[generate]] step");
+            } else {
+                e.notes.push_back("no step declares it as an output: a generator wrote it as a side effect, or it was copied there by hand");
+                e.help.push_back("list it in the outputs of the [[generate]] step that writes it");
+            }
+            s.report(e);
+            // Rebuilt next time, so the error stays until it is fixed.
+            std::error_code ec;
+            fs::remove(platform::fromUtf8(u.output), ec);
+        }
+        if (!bad.empty()) return kBuildFailed;
     }
     return kOk;
 }

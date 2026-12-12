@@ -60,6 +60,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | W0302 | A `[cache]` remote with MSVC or clang-cl: keys stay absolute, so only checkouts at the same path share entries |
 | E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC, clang-cl, Clang without libc++, no `std.ixx`) |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
+| E2101 | A compile read a generated file under `out/<cfg>/` that no step declares, or whose producer it is not ordered after (checked from the dependency log after the build) |
 | E3001–E3004 | Toolchain discovery failures |
 | E3100 | vcpkg not found (Doc 9 uses E3001, which toolchain discovery already had) |
 | E3101 | `vcpkg install` failed |
@@ -128,7 +129,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 - Include directories on command lines are now relative to the root (like other paths), so GCC/Clang depfiles name generated headers by the same path as the edge that produces them; MSVC's `/showIncludes` paths are made relative by Ninja itself. Without this a changed generated header was only noticed one build late.
 - The no-op key now also covers the cmakeplus binary's mtime, so a rebuilt cmakeplus with the same version string re-plans.
 - `cacheable = true` steps are stored in CMake+'s own cache (`[cache] backend = "cmakeplus"`), keyed by the tool, the arguments and the declared inputs (`${in:}` files, `extra_inputs`, the tool itself). A restore keeps unchanged outputs' mtimes, like the generator wrapper does. With sccache/ccache, or without `cacheable`, steps always run. Test: `features_test.py test_cacheable_generate`.
-- Not yet: E2101 (undeclared generated input) validation.
+- E2101 (Doc 5 §5.4): after every build that ran steps, the dependency log is checked. A compile that read a file under `out/<cfg>/` must be ordered after the step that produces it (through inputs, implicit inputs or order-only edges, transitively). Files cmakeplus writes while planning (unity chunks, PCH wrappers) are exempt. Two cases: nothing declares the file (a generator's side effect), or its producer is not an ancestor (a race: a clean or parallel build can read it too early). The offending objects are deleted, so the error repeats until the manifest is fixed. Test: `features_test.py test_undeclared_generated_input`.
 
 ### Rebuild oracle and the input pre-pass (Doc 6 §6.4, §6.5.1, §6.8)
 

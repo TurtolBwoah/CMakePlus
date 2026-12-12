@@ -33,6 +33,17 @@ struct PrepassStats {
     std::size_t invalidated = 0;  // outputs deleted
 };
 
+// E2101 (Doc 5 §5.4): a compile read a file in the build folder that no step
+// it is ordered after produces. Either nothing declares it (a generator wrote
+// it as a side effect) or its producer may still be running (a race).
+struct UndeclaredInput {
+    std::string output;    // the compile's output (absolute)
+    std::string input;     // the file in the build folder (absolute)
+    bool declared = false; // some step produces it, but not one this compile waits for
+};
+// Checks the dependency log of the last build.
+[[nodiscard]] std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g);
+
 // Before running Ninja.
 [[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g);
 // After a successful build.

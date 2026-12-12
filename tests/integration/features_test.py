@@ -1132,6 +1132,54 @@ def test_cacheable_generate(cmakeplus, work):
     check("cached (all declared inputs)" in out, out)
 
 
+def test_undeclared_generated_input(cmakeplus, work):
+    """E2101 (Doc 5 §5.4): a compile that reads a build-folder file it does not
+    wait for fails the build, every time, until the manifest is fixed."""
+    root = os.path.join(work, "e2101")
+    python = sys.executable.replace("\\", "/")
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "e2101"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [[target.core.generate]]
+            name = "hdr"
+            tool = "python"
+            args = ["${{in:gen.py}}", "${{out:a.h}}"]
+            outputs = ["a.h"]
+            [target.user]
+            type = "static"
+            sources = ["u/*.cpp"]
+            includes = ["out/debug/gen/core"]
+        """,
+        "gen.py": """
+            import os, sys
+            open(sys.argv[1], "w").write("#pragma once\\n#define A 1\\n")
+            gen = os.path.dirname(os.path.dirname(sys.argv[1]))
+            open(os.path.join(gen, "side.h"), "w").write("#pragma once\\n#define SIDE 2\\n")
+        """,
+        "src/c.cpp": '#include "a.h"\nint c() { return A; }\n',
+        "u/u.cpp": "int u() { return 0; }\n",
+    })
+    time.sleep(0.2)
+    run(cmakeplus, root, "build")
+    # core now reads the generator's side output, and user reads core's
+    # generated header without depending on core.
+    time.sleep(0.05)
+    write(root, {"src/c.cpp": '#include "a.h"\n#include "side.h"\nint c() { return A + SIDE; }\n',
+                 "u/u.cpp": '#include "a.h"\nint u() { return A; }\n'})
+    out = run(cmakeplus, root, "build", expect=1)
+    check("E2101" in out and "read out/debug/gen/core/side.h" in out and "no step declares it" in out, out)
+    check("read out/debug/gen/core/a.h" in out and "not ordered after" in out, out)
+    out = run(cmakeplus, root, "build", expect=1)
+    check(out.count("E2101") == 2, f"the error did not persist:\n{out}")
+
+
 def test_pch_apply(cmakeplus, work):
     root = os.path.join(work, "pch-apply")
     files = {"cmakeplus.toml": """
@@ -1189,6 +1237,7 @@ def main():
     test_import_std(a.cmakeplus, a.work)
     test_own_cache_portable(a.cmakeplus, a.work)
     test_cacheable_generate(a.cmakeplus, a.work)
+    test_undeclared_generated_input(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

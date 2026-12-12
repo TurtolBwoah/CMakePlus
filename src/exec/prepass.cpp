@@ -306,4 +306,53 @@ Result<void> recordInputSignatures(const graph::Graph& g) {
     return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out);
 }
 
+std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g) {
+    std::vector<UndeclaredInput> result;
+    const auto deps = readNinjaDeps(g.meta().buildDir + "/.ninja_deps");
+    if (deps.empty()) return result;
+    const std::string buildKey = key(g.meta().buildDir + "/");
+    std::unordered_map<std::string, graph::ArtifactId> byPath;
+    for (std::uint32_t i = 0; i < g.artifacts().size(); ++i) byPath.emplace(key(g.artifacts()[i].path), graph::ArtifactId{i});
+    std::set<std::string> planned;  // written by cmakeplus while planning (unity chunks, PCH wrappers)
+    for (const auto& [path, text] : g.meta().files) planned.insert(key(path));
+
+    // Actions an action waits for, directly or transitively (computed on demand).
+    std::unordered_map<std::uint32_t, std::set<std::uint32_t>> ancestors;
+    auto ancestorsOf = [&](graph::ActionId start) -> const std::set<std::uint32_t>& {
+        auto [it, inserted] = ancestors.try_emplace(start.v);
+        if (!inserted) return it->second;
+        std::vector<graph::ActionId> work{start};
+        while (!work.empty()) {
+            const auto& a = g.action(work.back());
+            work.pop_back();
+            for (const auto* list : {&a.inputs, &a.implicitInputs, &a.orderOnly})
+                for (auto in : *list) {
+                    const auto p = g.producerOf(in);
+                    if (p.valid() && it->second.insert(p.v).second) work.push_back(p);
+                }
+        }
+        return it->second;
+    };
+
+    for (const auto& [out, list] : deps) {
+        const auto o = byPath.find(key(absolute(g, out)));
+        if (o == byPath.end()) continue;  // an edge that no longer exists
+        const auto reader = g.producerOf(o->second);
+        if (!reader.valid()) continue;
+        for (const auto& d : list) {
+            const std::string abs = absolute(g, d);
+            const std::string k = key(abs);
+            if (!k.starts_with(buildKey) || planned.contains(k)) continue;
+            const auto a = byPath.find(k);
+            const auto producer = a == byPath.end() ? graph::ActionId{} : g.producerOf(a->second);
+            if (!producer.valid()) {
+                result.push_back({g.artifact(o->second).path, abs, false});
+            } else if (producer != reader && !ancestorsOf(reader).contains(producer.v)) {
+                result.push_back({g.artifact(o->second).path, abs, true});
+            }
+        }
+    }
+    return result;
+}
+
 }  // namespace cmakeplus::exec
