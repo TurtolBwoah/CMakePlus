@@ -3,8 +3,8 @@ error[E0004]: 'pools' in the manifest root is part of the format but not impleme
   |
 6 | [pools.link]
   |  ^^^^^
-error[E0004]: 'pch' in [target.t] is part of the format but not implemented yet in this version of cmakeplus
-  --> 17-not-implemented.toml:11:1
+error[E0004]: 'lto' in [configs.fast] is part of the format but not implemented yet in this version of cmakeplus
+  --> 17-not-implemented.toml:10:1
    |
-11 | pch = "src/pch.h"
+10 | lto = "thin"
    | ^^^

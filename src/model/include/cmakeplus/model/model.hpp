@@ -29,6 +29,7 @@ struct SourceFile {
     std::string path;     // absolute, normalized, '/'-separated
     std::string relPath;  // relative to the project root (for object naming)
     toolchain::Language language = toolchain::Language::Cxx;
+    bool unityExcluded = false;  // listed in unity_exclude: always compiled on its own
 };
 
 // How `cmakeplus test` runs a test target (from [target.X.test]).
@@ -76,6 +77,13 @@ struct Target {
     // Folders to deploy runtime DLLs from after linking (Windows; package bin
     // folders of the usage variants this target links, Doc 9 §9.6.1).
     std::vector<std::string> runtimeSearchDirs;
+    // Precompiled header (Doc 8 §8.6): the header, and the target that builds
+    // it (this one, or the one named by pch_reuse_from).
+    struct Pch {
+        std::string header;  // absolute
+        TargetId owner;
+    };
+    std::optional<Pch> pch;
 };
 
 struct ResolvedConfig {
@@ -85,6 +93,8 @@ struct ResolvedConfig {
     manifest::Runtime runtime = manifest::Runtime::DynamicDebug;
     manifest::Determinism determinism = manifest::Determinism::Off;
     std::vector<std::string> defines;
+    bool unity = false;          // unity builds (Doc 8 §8.7), off unless the config enables them
+    unsigned unityBatch = 16;    // average sources per unity chunk
 };
 
 struct ProjectModel {

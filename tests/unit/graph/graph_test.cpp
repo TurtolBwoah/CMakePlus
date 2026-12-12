@@ -283,3 +283,181 @@ TEST_CASE("deploy actions follow links that use package DLL folders") {
     REQUIRE(back);
     CHECK(find(*back, "DLLS out/debug/bin/app.exe").argv == d.argv);
 }
+
+namespace {
+
+// core: 6 C++ sources (one unity-excluded), 1 C source and a PCH; tool reuses it.
+model::ProjectModel pchUnityModel(const toolchain::Toolchain& tc, bool unity) {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / (unity ? "pch-unity" : "pch-only");
+    fs::remove_all(root);
+    for (const char* f : {"src/a.cpp", "src/b.cpp", "src/c.cpp", "src/d.cpp", "src/e.cpp", "src/alone.cpp", "src/x.c",
+                          "src/pch.h", "tool/main.cpp"}) {
+        fs::create_directories((root / f).parent_path());
+        std::ofstream(root / f) << "int x;\n";
+    }
+    diag::Diagnostics d;
+    std::string toml = R"(format = 1
+[project]
+name = "pu"
+[target.core]
+type = "executable"
+sources = ["src/*.cpp", "src/*.c"]
+pch = "src/pch.h"
+unity_exclude = ["src/alone.cpp"]
+[target.tool]
+type = "executable"
+sources = ["tool/*.cpp"]
+pch_reuse_from = "core"
+)";
+    if (unity) toml += "[configs.debug]\nunity = { enabled = true, batch = 2 }\n";
+    auto m = manifest::parse(toml, "cmakeplus.toml", d);
+    REQUIRE(m);
+    m->dir = root;
+    auto pm = model::buildModel(*m, tc, "debug", d);
+    for (const auto& e : d.items()) UNSCOPED_INFO(e.message);
+    REQUIRE(pm);
+    return std::move(*pm);
+}
+
+const Action* findAction(const Graph& g, std::string_view prefix) {
+    for (const auto& a : g.actions())
+        if (a.description.starts_with(prefix)) return &a;
+    return nullptr;
+}
+
+bool has(const std::vector<std::string>& v, std::string_view s) { return std::ranges::find(v, s) != v.end(); }
+
+}  // namespace
+
+TEST_CASE("plan: GCC precompiled header, used by C++ only and by pch_reuse_from") {
+    auto tc = fakeGcc();
+    const auto pm = pchUnityModel(*tc, false);
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    const Action* pch = findAction(*g, "PCH src/pch.h");
+    REQUIRE(pch);
+    CHECK(pch->kind == ActionKind::Pch);
+    const std::string wrapper = g->meta().buildDir + "/obj/core/pch/cmakeplus_pch.hxx";
+    CHECK(has(pch->argv, "c++-header"));
+    CHECK(g->artifact(pch->outputs.at(0)).path == wrapper + ".gch");
+    REQUIRE(g->meta().files.size() == 1);
+    CHECK(g->meta().files[0].first == wrapper);
+    CHECK(g->meta().files[0].second.find("#include \"" + pm.root.generic_string() + "/src/pch.h\"") != std::string::npos);
+
+    const Action* cxx = findAction(*g, "CXX src/a.cpp");
+    REQUIRE(cxx);
+    CHECK(has(cxx->argv, "-include"));
+    CHECK(has(cxx->argv, wrapper));
+    CHECK(std::ranges::find(cxx->implicitInputs, pch->outputs[0]) != cxx->implicitInputs.end());
+    const Action* c = findAction(*g, "CC src/x.c");
+    REQUIRE(c);
+    CHECK_FALSE(has(c->argv, "-include"));
+    // tool reuses core's PCH: no second PCH action.
+    const Action* tool = findAction(*g, "CXX tool/main.cpp");
+    REQUIRE(tool);
+    CHECK(has(tool->argv, wrapper));
+    CHECK(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 1);
+}
+
+TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is linked") {
+    auto tc = fakeMsvc();
+    const auto pm = pchUnityModel(*tc, false);
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    const std::string dir = g->meta().buildDir + "/obj/core/pch";
+    const Action* pch = findAction(*g, "PCH src/pch.h");
+    REQUIRE(pch);
+    CHECK(has(pch->argv, "/Yc" + dir + "/cmakeplus_pch.hxx"));
+    CHECK(has(pch->argv, "/Fp" + dir + "/core.pch"));
+    CHECK(has(pch->argv, dir + "/cmakeplus_pch.cxx"));
+    CHECK(g->artifact(pch->outputs.at(0)).path == dir + "/cmakeplus_pch.obj");
+    CHECK(g->artifact(pch->implicitOutputs.at(0)).path == dir + "/core.pch");
+    CHECK(g->meta().files.size() == 2);
+    const Action* cxx = findAction(*g, "CXX src/a.cpp");
+    REQUIRE(cxx);
+    CHECK(has(cxx->argv, "/Yu" + dir + "/cmakeplus_pch.hxx"));
+    CHECK(has(cxx->argv, "/FI" + dir + "/cmakeplus_pch.hxx"));
+    for (const char* link : {"LINK out/debug/bin/core.exe", "LINK out/debug/bin/tool.exe"}) {
+        const Action* l = findAction(*g, link);
+        REQUIRE(l);
+        CHECK(std::ranges::find(l->inputs, pch->outputs[0]) != l->inputs.end());
+    }
+}
+
+TEST_CASE("plan: unity chunks C++ sources, keeps excluded and C files separate") {
+    auto tc = fakeGcc();
+    const auto pm = pchUnityModel(*tc, true);
+    REQUIRE(pm.config.unity);
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    std::size_t unityActions = 0, members = 0;
+    for (const auto& a : g->actions()) {
+        if (a.kind != ActionKind::Compile) continue;
+        if (a.unity) {
+            ++unityActions;
+            for (auto id : a.implicitInputs)
+                if (g->artifact(id).kind == ArtifactKind::Source) ++members;
+            CHECK(a.description.find("(unity, ") != std::string::npos);
+            CHECK(has(a.argv, "-include"));  // unity chunks use the PCH too
+        }
+    }
+    CHECK(findAction(*g, "CXX src/alone.cpp"));
+    CHECK(findAction(*g, "CC src/x.c"));
+    // a..e are 5 files; each either sits in a unity chunk or compiles alone.
+    std::size_t alone = 0;
+    for (const char* f : {"CXX src/a.cpp", "CXX src/b.cpp", "CXX src/c.cpp", "CXX src/d.cpp", "CXX src/e.cpp"})
+        if (const Action* a = findAction(*g, f); a && !a->unity) ++alone;
+    CHECK(members + alone == 5);
+    CHECK(unityActions >= 1);
+    // Unity files are written by cmakeplus and listed with their members.
+    std::size_t unityFiles = 0;
+    for (const auto& [path, content] : g->meta().files)
+        if (path.find("/unity/unity_") != std::string::npos) {
+            ++unityFiles;
+            CHECK(content.find("#include \"") != std::string::npos);
+        }
+    CHECK(unityFiles == unityActions);
+    // Deterministic, and it survives graph.bin.
+    auto g2 = plan(pm, *tc);
+    REQUIRE(g2);
+    CHECK(g2->meta().files == g->meta().files);
+    fp::Hash256 key;
+    auto back = Graph::deserialize(g->serialize(fp::hashBytes("k")), key);
+    REQUIRE(back);
+    CHECK(back->meta().files == g->meta().files);
+    CHECK(std::ranges::count_if(back->actions(), [](const Action& a) { return a.unity; }) ==
+          static_cast<std::ptrdiff_t>(unityActions));
+}
+
+TEST_CASE("unityChunks: bounded, complete, and stable when a file is added") {
+    std::vector<std::string> paths;
+    for (int i = 0; i < 200; ++i) paths.push_back(std::format("src/file{:03}.cpp", i));
+    const auto chunks = unityChunks(paths, 8);
+    std::size_t total = 0;
+    for (auto n : chunks) {
+        CHECK(n >= 1);
+        CHECK(n <= 16);
+        total += n;
+    }
+    CHECK(total == paths.size());
+    CHECK(chunks.size() > 200 / 16);
+    // Adding one file changes at most two chunks (the one it joins, maybe a split).
+    auto more = paths;
+    more.insert(more.begin() + 100, "src/file099b.cpp");
+    const auto after = unityChunks(more, 8);
+    auto groups = [](const std::vector<std::string>& p, const std::vector<std::size_t>& c) {
+        std::vector<std::vector<std::string>> out;
+        std::size_t at = 0;
+        for (auto n : c) {
+            out.emplace_back(p.begin() + static_cast<std::ptrdiff_t>(at), p.begin() + static_cast<std::ptrdiff_t>(at + n));
+            at += n;
+        }
+        return out;
+    };
+    const auto before = groups(paths, chunks), now = groups(more, after);
+    std::size_t changed = 0;
+    for (const auto& gr : now)
+        if (std::ranges::find(before, gr) == before.end()) ++changed;
+    CHECK(changed <= 2);
+    CHECK(unityChunks({}, 8).empty());
+}

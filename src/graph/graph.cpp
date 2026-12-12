@@ -24,6 +24,25 @@ std::string_view toString(ArtifactKind k) noexcept {
     return "?";
 }
 
+std::vector<std::size_t> unityChunks(const std::vector<std::string>& sortedPaths, unsigned batch) {
+    std::vector<std::size_t> out;
+    if (batch < 2) batch = 2;
+    std::size_t cur = 0;
+    for (const auto& p : sortedPaths) {
+        ++cur;
+        // First 8 bytes of the path's hash, so boundaries are the same on every machine.
+        std::uint64_t h = 0;
+        const auto d = fp::hashBytes(p);
+        for (int i = 0; i < 8; ++i) h = (h << 8) | d.bytes[static_cast<std::size_t>(i)];
+        if (h % batch == 0 || cur >= 2 * static_cast<std::size_t>(batch)) {
+            out.push_back(cur);
+            cur = 0;
+        }
+    }
+    if (cur) out.push_back(cur);
+    return out;
+}
+
 std::string_view toString(ActionKind k) noexcept {
     switch (k) {
         case ActionKind::Compile: return "compile";
@@ -33,6 +52,7 @@ std::string_view toString(ActionKind k) noexcept {
         case ActionKind::Stamp: return "stamp";
         case ActionKind::Generate: return "generate";
         case ActionKind::Deploy: return "deploy";
+        case ActionKind::Pch: return "pch";
     }
     return "?";
 }

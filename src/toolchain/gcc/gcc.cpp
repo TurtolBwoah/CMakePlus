@@ -15,7 +15,7 @@ public:
         fp_.hash = install_.fingerprint;
         fp_.version = install_.version;
         fp_.targetTriple = install_.targetTriple;
-        naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, ""};
+        naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false};
     }
 
     Family family() const noexcept override { return install_.family; }
@@ -98,6 +98,15 @@ public:
             }
         }
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
+        if (o.pch && o.language == Language::Cxx) {
+            if (o.pch->mode == PchOptions::Mode::Create) {
+                // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
+                a.insert(a.end(), {"-MD", "-MF", r.depfile, "-x", "c++-header", "-c", r.source, "-o", r.object});
+                return inv;
+            }
+            // GCC and Clang look for <header>.gch first; -Winvalid-pch says why one is not used.
+            a.insert(a.end(), {"-Winvalid-pch", "-include", o.pch->header});
+        }
         a.insert(a.end(), {"-MD", "-MF", r.depfile, "-c", r.source, "-o", r.object});
         return inv;
     }

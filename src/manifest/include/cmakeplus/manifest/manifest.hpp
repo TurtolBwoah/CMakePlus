@@ -78,6 +78,13 @@ struct Project {
     std::optional<Located<CStd>> cStd;
 };
 
+// unity = { enabled = true, batch = 16 } in [configs.X] (Doc 8 §8.7).
+struct UnitySettings {
+    SourceLoc loc;
+    std::optional<Located<bool>> enabled;
+    std::optional<Located<std::int64_t>> batch;  // target files per unity chunk (average)
+};
+
 struct Config {
     Located<std::string> name;
     std::optional<Located<std::string>> inherits;
@@ -86,6 +93,7 @@ struct Config {
     std::optional<Located<Runtime>> runtime;
     std::optional<Located<Determinism>> determinism;
     StringList defines;
+    std::optional<UnitySettings> unity;
 };
 
 struct Defaults {
@@ -152,6 +160,11 @@ struct Target {
     // Package references: "port", "port::Target" or "pkg:port[::Target]" (Doc 10 §10.3).
     StringList packages;        // private
     StringList publicPackages;  // public
+    // Precompiled header (Doc 8 §8.6): a header relative to the target's
+    // manifest, or the PCH of another target with the same compile options.
+    std::optional<Located<std::string>> pch;
+    std::optional<Located<std::string>> pchReuseFrom;
+    StringList unityExclude;  // sources compiled on their own in unity builds
 };
 
 // One [[target.X.when]] block: target keys that apply when `cfg` matches.

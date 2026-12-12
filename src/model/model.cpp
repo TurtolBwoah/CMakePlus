@@ -473,7 +473,10 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
         if (!cls->second) continue;
         // relPath is relative to the workspace root (object names, progress lines).
         std::string rel = t.origin ? t.origin->relDir + "/" + f : f;
-        out.sources.push_back(SourceFile{absDir(t, f), std::move(rel), cls->first});
+        const bool noUnity = std::ranges::any_of(t.unityExclude, [&](const auto& ex) {
+            return globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive);
+        });
+        out.sources.push_back(SourceFile{absDir(t, f), std::move(rel), cls->first, noUnity});
     }
 }
 
@@ -707,7 +710,44 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             t.linkLibraries = std::move(libs);
             if (tc_.naming().hasImportLibs) t.runtimeSearchDirs = binDirs_;
         }
+        if (mt.pch) {
+            const std::string header = absDir(mt, mt.pch->value);
+            if (!platform::statFile(platform::fromUtf8(header)).exists) {
+                diag::Error e = diag::makeError("E0314", std::format("[target.{}] pch '{}' does not exist", t.name, mt.pch->value));
+                e.loc = mt.pch->loc;
+                e.help.push_back("the path is relative to the directory of the manifest that declares the target");
+                diags_.add(std::move(e));
+                ok = false;
+            } else {
+                t.pch = Target::Pch{header, t.id};
+            }
+        }
         pm.targets.push_back(std::move(t));
+    }
+    // pch_reuse_from: the other target's PCH, if the compile flags match (Doc 8 §8.6).
+    for (std::size_t k = 0; k < order.size(); ++k) {
+        const auto& mt = m_.targets[order[k]];
+        if (!mt.pchReuseFrom || mt.pch) continue;
+        auto& t = pm.targets[k];
+        const auto it = index_.find(mt.pchReuseFrom->value);
+        if (it == index_.end()) continue;
+        const auto& owner = *std::ranges::find_if(pm.targets, [&](const Target& x) { return x.id == idOf[it->second]; });
+        if (!owner.pch) continue;  // E0314 or E0423 already reported
+        if (const auto diff = t.compile.differencesFrom(owner.compile); !diff.empty()) {
+            diag::Error e = diag::makeError(
+                "E0424", std::format("target '{}' cannot reuse the precompiled header of '{}': their compile flags differ",
+                                     t.name, owner.name));
+            e.loc = mt.pchReuseFrom->loc;
+            std::string list;
+            for (const auto& x : diff) list += (list.empty() ? "" : ", ") + x;
+            e.notes.push_back("different: " + list);
+            e.notes.push_back("a precompiled header only works with the exact flags, defines and include folders it was built with");
+            e.help.push_back(std::format("give '{}' its own pch, or make the usage of both targets the same", t.name));
+            diags_.add(std::move(e));
+            ok = false;
+            continue;
+        }
+        t.pch = owner.pch;
     }
     pm.globDirs.assign(dirs.begin(), dirs.end());
     if (pkgs_) pm.packagesKey = pkgs_->key;
@@ -780,6 +820,10 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view nam
         if (c->runtime) rc.runtime = c->runtime->value;
         if (c->determinism) rc.determinism = c->determinism->value;
         for (const auto& d : c->defines) rc.defines.push_back(d.value);
+        if (c->unity) {
+            if (c->unity->enabled) rc.unity = c->unity->enabled->value;
+            if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);
+        }
     }
     rc.name = std::string(name);
     return rc;

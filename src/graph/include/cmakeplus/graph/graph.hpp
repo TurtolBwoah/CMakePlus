@@ -37,7 +37,7 @@ enum class ArtifactKind : std::uint8_t {
     Source, Object, DepInfo, StaticLib, ImportLib, SharedLib, Executable, Pdb, Aux, Stamp, Generated
 };
 
-enum class ActionKind : std::uint8_t { Compile, Archive, Link, Copy, Stamp, Generate, Deploy };
+enum class ActionKind : std::uint8_t { Compile, Archive, Link, Copy, Stamp, Generate, Deploy, Pch };
 
 [[nodiscard]] std::string_view toString(ArtifactKind) noexcept;
 [[nodiscard]] std::string_view toString(ActionKind) noexcept;
@@ -70,10 +70,17 @@ struct Action {
     std::vector<ArtifactId> implicitOutputs;
     std::string pool;                   // "" or "link"
     bool restat = false;                // outputs may keep their mtime (early cutoff)
+    bool unity = false;                 // compile of a unity chunk; implicitInputs start with its members
     bool removeOutputFirst = false;     // delete outputs before running (ar)
     std::vector<ArtifactId> preserveIfEquivalent;  // import libs: keep mtime if content-equivalent
     fp::Hash256 identity;               // Doc 5 §5.1
 };
+
+// Unity chunking (Doc 6 §6.6): splits sources sorted by path into chunks of
+// about `batch` files. A chunk ends after a path whose hash is 0 mod batch
+// (content-defined, so adding a file disturbs about one chunk) or when it
+// reaches 2 * batch files. Returns chunk sizes in order.
+[[nodiscard]] std::vector<std::size_t> unityChunks(const std::vector<std::string>& sortedPaths, unsigned batch);
 
 struct TargetInfo {
     std::string name;
@@ -95,6 +102,9 @@ struct GraphMeta {
     fp::Hash256 toolchainFingerprint;
     std::vector<std::pair<std::string, std::string>> env;  // compile/link environment (empty: inherit)
     std::string compilerLauncher;  // prefixed to compile commands in build.ninja (sccache); not part of identities
+    // Files cmakeplus writes before running Ninja (write-if-changed): PCH
+    // wrapper headers and stubs, unity sources (Doc 6 §6.6). Absolute path, content.
+    std::vector<std::pair<std::string, std::string>> files;
 };
 
 class Graph {
@@ -141,6 +151,8 @@ public:
     // Adds an action; its outputs must not already have a producer (E2002 at freeze).
     ActionId addAction(Action a);
     void addTarget(TargetInfo t) { targets_.push_back(std::move(t)); }
+    // A file written before Ninja runs (GraphMeta::files).
+    void addFile(std::string path, std::string content) { meta_.files.emplace_back(std::move(path), std::move(content)); }
 
     // Validates (unique outputs, no cycles), computes identities, indexes.
     [[nodiscard]] Result<Graph> freeze() &&;

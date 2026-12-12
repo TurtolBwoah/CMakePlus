@@ -14,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 5;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher
+constexpr std::uint32_t kVersion = 6;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files
 
 class Writer {
 public:
@@ -120,6 +120,11 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
     w.str(meta_.showIncludesPrefix);
     w.hash(meta_.toolchainFingerprint);
     w.str(meta_.compilerLauncher);
+    w.u32(static_cast<std::uint32_t>(meta_.files.size()));
+    for (const auto& [k, v] : meta_.files) {
+        w.str(k);
+        w.str(v);
+    }
     w.u32(static_cast<std::uint32_t>(meta_.env.size()));
     for (const auto& [k, v] : meta_.env) {
         w.str(k);
@@ -151,7 +156,7 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.strs(a.stagedOutputs);
         w.ids(a.implicitOutputs);
         w.str(a.pool);
-        w.u8(static_cast<std::uint8_t>((a.restat ? 1 : 0) | (a.removeOutputFirst ? 2 : 0)));
+        w.u8(static_cast<std::uint8_t>((a.restat ? 1 : 0) | (a.removeOutputFirst ? 2 : 0) | (a.unity ? 4 : 0)));
         w.ids(a.preserveIfEquivalent);
         w.hash(a.identity);
     }
@@ -196,6 +201,12 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     m.showIncludesPrefix = r.str();
     m.toolchainFingerprint = r.hash();
     m.compilerLauncher = r.str();
+    const auto nfiles = r.u32();
+    for (std::uint32_t i = 0; i < nfiles && r.ok(); ++i) {
+        auto k = r.str();
+        auto v = r.str();
+        m.files.emplace_back(std::move(k), std::move(v));
+    }
     const auto nenv = r.u32();
     for (std::uint32_t i = 0; i < nenv && r.ok(); ++i) {
         auto k = r.str();
@@ -235,6 +246,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
         const auto flags = r.u8();
         a.restat = (flags & 1) != 0;
         a.removeOutputFirst = (flags & 2) != 0;
+        a.unity = (flags & 4) != 0;
         a.preserveIfEquivalent = r.ids(nart);
         a.identity = r.hash();
         g.actions_.push_back(std::move(a));

@@ -16,6 +16,29 @@ std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view triple) 
     return {arch, system};
 }
 
+std::vector<std::string> CompileOptions::differencesFrom(const CompileOptions& o) const {
+    std::vector<std::string> d;
+    auto cmp = [&](bool same, const char* what) {
+        if (!same) d.emplace_back(what);
+    };
+    cmp(cxxStd == o.cxxStd, "C++ standard");
+    cmp(cStd == o.cStd, "C standard");
+    cmp(optimize == o.optimize, "optimization");
+    cmp(debugInfo == o.debugInfo, "debug info");
+    cmp(runtime == o.runtime, "runtime library");
+    cmp(warnings == o.warnings && warningsAsErrors == o.warningsAsErrors, "warnings");
+    cmp(exceptions == o.exceptions, "exceptions");
+    cmp(rtti == o.rtti, "RTTI");
+    cmp(conformance == o.conformance, "conformance mode");
+    cmp(utf8 == o.utf8, "UTF-8 source charset");
+    cmp(deterministic == o.deterministic, "deterministic output");
+    cmp(positionIndependent == o.positionIndependent, "position-independent code (-fPIC: static and shared libraries use it, executables do not)");
+    cmp(defines == o.defines, "defines");
+    cmp(includes == o.includes, "include folders");
+    cmp(extraFlags == o.extraFlags, "compile_options");
+    return d;
+}
+
 std::string_view toString(Family f) noexcept {
     switch (f) {
         case Family::Msvc: return "msvc";

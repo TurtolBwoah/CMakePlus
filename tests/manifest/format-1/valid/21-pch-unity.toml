@@ -1,0 +1,21 @@
+format = 1
+
+[project]
+name = "fast-builds"
+
+# Unity builds in release only (Doc 8 §8.7: off in debug by default).
+[configs.release]
+unity = { enabled = true, batch = 8 }
+
+[target.core]
+type = "static"
+sources = ["core/src/**/*.cpp"]
+pch = "core/src/pch.h"
+unity_exclude = ["core/src/legacy/*.cpp"]
+
+# Same flags as core, so it can use core's precompiled header.
+[target.core_tests]
+type = "test"
+sources = ["core/tests/*.cpp"]
+deps = ["core"]
+pch_reuse_from = "core"

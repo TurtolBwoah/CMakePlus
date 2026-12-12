@@ -9,6 +9,7 @@
   cache  [cache] runs compiles (and only compiles) through the launcher
   explain  `cmakeplus explain` for targets, sources, headers and outputs
   report   the Chrome trace written by each build and `cmakeplus report`
+  pch      precompiled headers (pch, pch_reuse_from) and unity builds
 """
 import argparse
 import os
@@ -455,6 +456,82 @@ def test_report(cmakeplus, work):
     print("ok: report")
 
 
+def test_pch_unity(cmakeplus, work):
+    import json
+    root = os.path.join(work, "pch")
+    files = {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "pch"
+            [configs.fast]
+            inherits = "debug"
+            unity = { enabled = true, batch = 3 }
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp", "src/*.c"]
+            pch = "src/pch.h"
+            unity_exclude = ["src/z_alone.cpp"]
+            [target.extra]
+            type = "static"
+            sources = ["extra/*.cpp"]
+            pch_reuse_from = "core"
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core", "extra"]
+        """,
+        "extra/extra.cpp": "int extra() { return PCH_SEEN; }\n",
+        "src/pch.h": "#pragma once\n#include <string>\n#include <vector>\n#define PCH_SEEN 1\n",
+        # helper1 again: only builds because z_alone.cpp is excluded from unity chunks.
+        "src/z_alone.cpp": "namespace { int helper1() { return 0; } }\nint alone() { return PCH_SEEN + helper1(); }\n",
+        "src/cfile.c": "int cfun(void) { return 2; }\n",
+        "app/main.cpp": 'int sum(); int alone(); int extra(); extern "C" int cfun();\n'
+                        'int main() { return sum() == 28 && alone() == 1 && cfun() == 2 && extra() == 1 ? 0 : 1; }\n',
+    }
+    for i in range(1, 8):
+        files[f"src/f{i}.cpp"] = (f"namespace {{ int helper{i}() {{ return {i}; }} }}\n"
+                                  f"int f{i}() {{ std::vector<int> v{{helper{i}()}}; return v[0]; }}\n")
+    files["src/sum.cpp"] = "".join(f"int f{i}();\n" for i in range(1, 8)) + \
+        "int sum() { return f1() + f2() + f3() + f4() + f5() + f6() + f7(); }\n"
+    write(root, files)
+
+    def steps(out):
+        return [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
+
+    for config in ("debug", "fast"):
+        out = run(cmakeplus, root, "build", "-c", config)
+        check("PCH src/pch.h" in out, f"{config}: no PCH step:\n{out}")
+        check(len([s for s in steps(out) if s.startswith("PCH")]) == 1, f"{config}: extra must reuse core's PCH")
+        check("Winvalid-pch" not in out and "not used because" not in out, f"{config}: PCH not used:\n{out}")
+        p = subprocess.run([os.path.join(root, "out", config, "bin", "app" + EXE)])
+        check(p.returncode == 0, f"{config}: app exited {p.returncode}")
+
+    out = run(cmakeplus, root, "build", "-c", "fast")
+    check("no work to do" in out, f"fast: second build is not a no-op:\n{out}")
+    with open(os.path.join(root, "compile_commands.json"), encoding="utf-8") as f:
+        cc = json.load(f)
+    names = sorted(os.path.basename(e["file"]) for e in cc)
+    check(names == sorted(["cfile.c", "main.cpp", "extra.cpp", "sum.cpp", "z_alone.cpp"] + [f"f{i}.cpp" for i in range(1, 8)]),
+          f"compile_commands.json lists unity members, not chunks: {names}")
+
+    # Editing the PCH header rebuilds the PCH and every C++ compile, not the C file.
+    time.sleep(0.05)
+    with open(os.path.join(root, "src", "pch.h"), "a", encoding="utf-8") as f:
+        f.write("// edited\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    check("PCH src/pch.h" in s and "CC src/cfile.c" not in s, f"after a pch.h edit: {s}")
+    check(any("(unity, " in x for x in s), f"unity chunks did not rebuild: {s}")
+
+    # Adding a source re-chunks locally: most chunks stay as they were.
+    with open(os.path.join(root, "src", "f4b.cpp"), "w", encoding="utf-8") as f:
+        f.write("int f4b() { return 0; }\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    compiles = [x for x in s if x.startswith("CXX")]
+    check(1 <= len(compiles) <= 3, f"adding one file recompiled {compiles}")
+    print("ok: pch and unity")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -469,6 +546,7 @@ def main():
     test_cache(a.cmakeplus, a.work)
     test_explain(a.cmakeplus, a.work)
     test_report(a.cmakeplus, a.work)
+    test_pch_unity(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

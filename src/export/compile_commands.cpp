@@ -31,21 +31,32 @@ std::string jsonEscape(std::string_view s) {
 std::string compileCommandsJson(const graph::Graph& g) {
     std::string o = "[";
     bool first = true;
-    for (const auto& a : g.actions()) {
-        if (a.kind != graph::ActionKind::Compile || a.inputs.empty() || a.outputs.empty()) continue;
+    auto entry = [&](const graph::Action& a, const std::string& file, const std::string& replaces) {
         o += first ? "\n" : ",\n";
         first = false;
         o += "  {\n";
         o += std::format("    \"directory\": \"{}\",\n", jsonEscape(g.meta().root));
-        o += std::format("    \"file\": \"{}\",\n", jsonEscape(g.artifact(a.inputs.front()).path));
+        o += std::format("    \"file\": \"{}\",\n", jsonEscape(file));
         o += "    \"arguments\": [";
         for (std::size_t i = 0; i < a.argv.size(); ++i) {
             if (i) o += ", ";
-            o += "\"" + jsonEscape(a.argv[i]) + "\"";
+            o += "\"" + jsonEscape(a.argv[i] == replaces ? file : a.argv[i]) + "\"";
         }
         o += "],\n";
         o += std::format("    \"output\": \"{}\"\n", jsonEscape(g.artifact(a.outputs.front()).path));
         o += "  }";
+    };
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Compile || a.inputs.empty() || a.outputs.empty()) continue;
+        const std::string& source = g.artifact(a.inputs.front()).path;
+        if (!a.unity) {
+            entry(a, source, {});
+            continue;
+        }
+        // A unity chunk: one entry per member source, compiled as itself, so
+        // editors (clangd) see the files people edit (Doc 8 §8.7).
+        for (auto id : a.implicitInputs)
+            if (g.artifact(id).kind == graph::ArtifactKind::Source) entry(a, g.artifact(id).path, source);
     }
     o += first ? "]\n" : "\n]\n";
     return o;

@@ -51,6 +51,15 @@ struct IncludeDir {
     friend bool operator==(const IncludeDir&, const IncludeDir&) = default;
 };
 
+// Precompiled header use (Doc 8 §8.6). `header` is the force-included
+// header; `file` the .pch (MSVC) or .gch (GCC/Clang find it next to
+// `header`, so `file` is `header` + ".gch").
+struct PchOptions {
+    enum class Mode : std::uint8_t { Create, Use } mode = Mode::Use;
+    std::string header;
+    std::string file;
+};
+
 struct CompileOptions {
     Language language = Language::Cxx;
     CxxStd cxxStd = CxxStd::Cxx20;
@@ -69,6 +78,11 @@ struct CompileOptions {
     std::vector<std::string> defines;  // "NAME" or "NAME=VALUE", final order
     std::vector<IncludeDir> includes;  // final search order
     std::vector<std::string> extraFlags;  // compile_options, appended last
+    std::optional<PchOptions> pch;        // C++ only
+
+    // The settings that differ from `o`, apart from the language and PCH
+    // (pch_reuse_from requires none), e.g. {"defines", "position-independent code (-fPIC)"}.
+    [[nodiscard]] std::vector<std::string> differencesFrom(const CompileOptions& o) const;
 };
 
 struct CompileRequest {
@@ -131,6 +145,8 @@ struct Naming {
     std::string sharedPrefix, sharedSuffix;  // "" ".dll" / "lib" ".so"
     bool hasImportLibs = false;    // Windows DLLs produce an import library
     std::string importSuffix;      // ".lib"
+    std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
+    bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link
 };
 
 // What a package manager needs to build dependencies with the same compiler

@@ -145,7 +145,8 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         const auto& a = g.action(id);
         std::string rule;
         switch (a.kind) {
-            case ActionKind::Compile: rule = "compile"; break;
+            case ActionKind::Compile:
+            case ActionKind::Pch: rule = "compile"; break;
             case ActionKind::Archive: rule = "archive"; break;
             case ActionKind::Link: rule = a.restat ? "link_restat" : "link"; break;
             case ActionKind::Copy: rule = "copy"; break;
@@ -180,6 +181,8 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
 bool responseFilesPresent(const graph::Graph& g) {
     for (const auto& a : g.actions())
         if (!a.rspPath.empty() && !platform::statFile(platform::fromUtf8(a.rspPath)).exists) return false;
+    for (const auto& [path, content] : g.meta().files)
+        if (!platform::statFile(platform::fromUtf8(path)).exists) return false;
     return true;
 }
 
@@ -191,6 +194,14 @@ Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools) {
         if (platform::statFile(p).exists) continue;
         if (auto w = platform::atomicWrite(p, toolchain::encodeRsp(a.rspContent, g.meta().rspEncoding)); !w)
             return std::unexpected(w.error());
+    }
+    // PCH wrappers and unity sources: write-if-changed, so an unchanged file
+    // keeps its mtime and does not rebuild what includes it (Doc 6 §6.6).
+    for (const auto& [path, content] : g.meta().files) {
+        const fs::path p = platform::fromUtf8(path);
+        std::error_code ec;
+        fs::create_directories(p.parent_path(), ec);
+        if (auto w = platform::writeIfChanged(p, content); !w) return std::unexpected(w.error());
     }
     EmitResult r;
     r.buildNinja = platform::fromUtf8(g.meta().buildDir) / "build.ninja";

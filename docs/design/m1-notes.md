@@ -50,6 +50,10 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0411 | `type` set inside a `[[when]]` block (a target's kind cannot depend on cfg) |
 | E0311 | A `sources` pattern is absolute or leaves the project directory |
 | E0312 | A matched source file has a type cmakeplus cannot compile yet |
+| E0314 | The `pch` header does not exist |
+| E0422 | A target sets both `pch` and `pch_reuse_from` |
+| E0423 | `pch_reuse_from` names the target itself or a target without `pch` |
+| E0424 | `pch_reuse_from` between targets whose compile flags differ (the note lists what differs) |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
 | E3001–E3004 | Toolchain discovery failures |
 | E3100 | vcpkg not found (Doc 9 uses E3001, which toolchain discovery already had) |
@@ -176,11 +180,27 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - `cmakeplus report` uses the newest record of every output, so its "full build" critical path and per-target times are estimates from mixed runs. It says how many of the graph's actions have a timing.
 - Not yet: queue wait and cache hit/miss per action (needs the native executor or our own cache), per-header cost (`-ftime-trace`, `/d1reportTime`), `report --pch` (comes with PCH).
 
+### Precompiled headers (Doc 8 §8.6, Doc 6 §6.6)
+
+- `pch = "path"` on a target, relative to its manifest. cmakeplus writes a wrapper `out/<cfg>/obj/<t>/pch/cmakeplus_pch.hxx` that includes the header, builds it once per target in a `PCH` step, and force-includes it into every C++ compile of the target (C files are left alone), so sources need no `#include "pch.h"`.
+- GCC/Clang: the wrapper is compiled with `-x c++-header` to `cmakeplus_pch.hxx.gch`, and users pass `-include <wrapper> -Winvalid-pch` (both compilers look for `<wrapper>.gch` first; clangd ignores a GCC `.gch` with a warning). MSVC: a stub `cmakeplus_pch.cxx` is compiled with `/Yc<wrapper> /Fp<t>.pch /FI<wrapper>`; users get `/Yu<wrapper> /Fp<t>.pch /FI<wrapper>`, and the stub's object is linked into the target and every target that reuses the PCH (it carries the `/Z7` type information). **The MSVC path is not yet tested on Windows.**
+- `pch_reuse_from = "core"` uses core's PCH when all compile settings match; otherwise E0424 lists what differs. On Linux an executable cannot reuse a library's PCH (`-fPIC` differs).
+- `pch`, `pch_reuse_from` and `unity_exclude` are not allowed in `[[when]]` blocks yet (E0004).
+- Not yet: `report --pch` suggestions, `std_pch`, PCH caching. With `[cache] backend = "sccache"`, MSVC compiles that use a PCH are not cached by sccache.
+
+### Unity builds (Doc 8 §8.7, Doc 6 §6.6)
+
+- `unity = { enabled = true, batch = 16 }` in `[configs.X]` (inherited). Off unless a config enables it.
+- C++ sources of each target, sorted by path, are cut into chunks: a chunk ends after a path whose hash is 0 mod `batch`, or at `2 × batch` files. Adding a file changes about one chunk (unit-tested: at most two). A chunk of one file compiles the file itself.
+- Chunk files are `out/<cfg>/obj/<t>/unity/unity_<hash of first member>.cxx`, written write-if-changed before Ninja runs (no generator step), and include members by absolute path. Members are implicit inputs of the chunk's compile.
+- `unity_exclude` globs and C sources always compile on their own. `compile_commands.json` lists each member with the chunk's flags.
+- Not yet: isolating files being edited (Doc 18 L5), `check --unity`, the oracle unity corpus.
+
 ### Validation errors of Doc 10 §10.5: where each is tested (M2 acceptance 5)
 
 | Code | Test |
 |---|---|
-| E0001, E0101, E0102, E0103, E0201, E0202, E0203, E0401, E0402, E0601, E0602, E2001, E0002, E0421 | golden conformance manifests in `tests/manifest/format-1/invalid/` |
+| E0001, E0101, E0102, E0103, E0201, E0202, E0203, E0401, E0402, E0601, E0602, E2001, E0002, E0421, E0422, E0423 | golden conformance manifests in `tests/manifest/format-1/invalid/` |
 | W0301, E0310 | `tests/unit/model/model_test.cpp` (they need the file system) |
 | E0420 | `tests/unit/manifest/cfg_test.cpp` (`applyWhens`) |
 | E0501 | `tests/unit/manifest/workspace_test.cpp` |

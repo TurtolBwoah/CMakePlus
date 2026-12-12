@@ -14,7 +14,7 @@ public:
         fp_.hash = install_.fingerprint;
         fp_.version = install_.version;
         fp_.targetTriple = "x86_64-pc-windows-msvc";
-        naming_ = Naming{".obj", ".exe", "", ".lib", "", ".dll", true, ".lib"};
+        naming_ = Naming{".obj", ".exe", "", ".lib", "", ".dll", true, ".lib", ".pch", true};
     }
 
     Family family() const noexcept override { return Family::Msvc; }
@@ -120,6 +120,14 @@ public:
         }
         if (anyExternal) a.push_back("/external:W0");
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
+        if (o.pch && o.language == Language::Cxx) {
+            // /Yc compiles a stub source that force-includes the header; /Yu
+            // uses the result up to that header (Doc 8 §8.6).
+            const bool create = o.pch->mode == PchOptions::Mode::Create;
+            a.push_back((create ? "/Yc" : "/Yu") + o.pch->header);
+            a.push_back("/Fp" + o.pch->file);
+            a.push_back("/FI" + o.pch->header);
+        }
         a.push_back("/c");
         a.push_back(r.source);
         a.push_back("/Fo" + r.object);

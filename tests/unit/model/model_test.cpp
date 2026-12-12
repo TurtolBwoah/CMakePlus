@@ -426,3 +426,81 @@ sources = ["a.cpp"]
         CHECK(pm.error().loc->line == 9);
     }
 }
+
+TEST_CASE("pch: a missing header is E0314; pch_reuse_from needs the same flags (E0424)") {
+    auto tc = fakeMsvc();
+    {
+        auto p = makeProject("pch-missing", R"(format = 1
+[project]
+name = "p"
+[target.core]
+type = "static"
+sources = ["a.cpp"]
+pch = "pch.h"
+)", {"a.cpp"});
+        diag::Diagnostics d;
+        auto pm = model::buildModel(p.m, *tc, "debug", d);
+        REQUIRE_FALSE(pm);
+        CHECK(pm.error().code == "E0314");
+    }
+    constexpr std::string_view kReuse = R"(format = 1
+[project]
+name = "p"
+[target.core]
+type = "static"
+sources = ["a.cpp"]
+pch = "pch.h"
+[target.app]
+type = "executable"
+sources = ["main.cpp"]
+pch_reuse_from = "core"
+)";
+    {
+        auto p = makeProject("pch-reuse", kReuse, {"a.cpp", "main.cpp", "pch.h"});
+        diag::Diagnostics d;
+        auto pm = model::buildModel(p.m, *tc, "debug", d);
+        REQUIRE(pm);
+        const auto& core = target(*pm, "core");
+        const auto& app = target(*pm, "app");
+        REQUIRE(app.pch);
+        CHECK(app.pch->owner == core.id);
+        CHECK(app.pch->header.ends_with("/pch-reuse/pch.h"));
+    }
+    {
+        auto p = makeProject("pch-mismatch", std::string(kReuse) + "defines = [\"APP_ONLY\"]\n", {"a.cpp", "main.cpp", "pch.h"});
+        diag::Diagnostics d;
+        auto pm = model::buildModel(p.m, *tc, "debug", d);
+        REQUIRE_FALSE(pm);
+        CHECK(pm.error().code == "E0424");
+        REQUIRE(pm.error().loc);
+        CHECK(pm.error().loc->line == 11);
+    }
+}
+
+TEST_CASE("unity: off by default, enabled per config with inheritance; unity_exclude marks sources") {
+    auto p = makeProject("unity-cfg", R"(format = 1
+[project]
+name = "u"
+[configs.release]
+unity = { enabled = true, batch = 4 }
+[configs.dist]
+inherits = "release"
+[target.core]
+type = "static"
+sources = ["*.cpp"]
+unity_exclude = ["b.cpp"]
+)", {"a.cpp", "b.cpp"});
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto dbg = model::buildModel(p.m, *tc, "debug", d);
+    REQUIRE(dbg);
+    CHECK_FALSE(dbg->config.unity);
+    auto dist = model::buildModel(p.m, *tc, "dist", d);
+    REQUIRE(dist);
+    CHECK(dist->config.unity);
+    CHECK(dist->config.unityBatch == 4);
+    const auto& core = target(*dist, "core");
+    REQUIRE(core.sources.size() == 2);
+    CHECK_FALSE(core.sources[0].unityExcluded);
+    CHECK(core.sources[1].unityExcluded);
+}

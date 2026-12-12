@@ -50,6 +50,10 @@ What works today:
   written by hand. `cmakeplus deps` shows what each package contributes. DLLs of DLL
   triplets are copied next to the programs that need them, and a dependency built for
   another runtime is reported before linking instead of as LNK2038.
+- Faster builds: `pch = "src/pch.h"` precompiles a header and force-includes it into the
+  target's C++ files (`pch_reuse_from` shares one between targets with the same flags), and
+  `unity = { enabled = true }` in a config compiles C++ sources in stable chunks
+  (`unity_exclude` opts a file out). `compile_commands.json` still lists every source.
 - `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
   JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or
@@ -63,7 +67,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: CMake+'s own build cache, PCH and unity builds, clang-cl. Using one of these keys gives
+Not yet: CMake+'s own build cache, clang-cl, LTO and link options. Using one of these keys gives
 error E0004 ("not implemented yet") rather than being ignored.
 
 ## Commands

@@ -65,10 +65,9 @@ std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
 // implement yet. They are recognized so that the user gets E0004 ("not
 // implemented yet") instead of E0101 ("unknown key").
 const std::set<std::string, std::less<>> kFutureRootKeys{"pools", "unstable"};
-const std::set<std::string, std::less<>> kFutureTargetKeys{
-    "pch", "pch_reuse_from", "unity_exclude"};
+const std::set<std::string, std::less<>> kFutureTargetKeys{};
 const std::set<std::string, std::less<>> kFutureConfigKeys{
-    "iterator_debug_level", "lto", "link", "unity", "imported_config"};
+    "iterator_debug_level", "lto", "link", "imported_config"};
 const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_sdk", "clang", "gcc",
                                                               "file", "env_passthrough"};
 
@@ -258,6 +257,7 @@ private:
     void parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m);
     void checkDefines(const StringList& defines, std::string_view where);
     void parseCache(const toml::key& key, const toml::node& node, Manifest& m);
+    std::optional<UnitySettings> parseUnity(const toml::key& key, const toml::node& node, const std::string& where);
 
 public:
     void validateReferences(const Manifest& m);
@@ -574,6 +574,30 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
     m.cache = std::move(c);
 }
 
+std::optional<UnitySettings> Parser::parseUnity(const toml::key& key, const toml::node& node, const std::string& where) {
+    const std::string sub = where + ".unity";
+    const toml::table* t = asTable(key, node, where);
+    if (!t) return std::nullopt;
+    static const std::vector<std::string> kKeys{"enabled", "batch"};
+    UnitySettings u;
+    u.loc = keyLoc(key);
+    for (auto [kp, np] : ordered(*t)) {
+        if (kp->str() == "enabled") {
+            u.enabled = getBool(*kp, *np, sub);
+        } else if (kp->str() == "batch") {
+            u.batch = getInt(*kp, *np, sub);
+            if (u.batch && (u.batch->value < 2 || u.batch->value > 1000)) {
+                error("E0103", std::format("{}.batch must be between 2 and 1000", sub), u.batch->loc, "batch = 16");
+                u.batch.reset();
+            }
+        } else {
+            unknownKey(*kp, sub, kKeys, {});
+        }
+    }
+    if (!u.enabled) error("E0108", std::format("{} is missing the required key 'enabled'", sub), u.loc, "unity = { enabled = true }");
+    return u;
+}
+
 void Parser::parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m) {
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
@@ -740,7 +764,7 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"inherits", "optimize", "debug_info", "runtime",
-                                                "determinism", "defines"};
+                                                "determinism", "defines", "unity"};
     for (auto [ckp, cnp] : ordered(*t)) {
         const std::string where = std::format("[configs.{}]", ckp->str());
         const toml::table* ct = asTable(*ckp, *cnp, "[configs]");
@@ -769,6 +793,8 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
                 getStringList(k, n, where, c.defines);
                 checkDefines(c.defines, where);
             }
+            else if (k.str() == "unity")
+                c.unity = parseUnity(k, n, where);
             else
                 unknownKey(k, where, kKeys, kFutureConfigKeys);
         }
@@ -917,7 +943,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
         "public", "private", "interface", "when", "test", "generate", "host_tool",
-        "packages", "public_packages"};
+        "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
@@ -967,7 +993,13 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             parseGenerates(n, where, target);
         } else if (s == "host_tool" && !when) {
             target.hostTool = getBool(k, n, where);
-        } else if ((s == "generate" || s == "host_tool") && when) {
+        } else if (s == "pch" && !when) {
+            target.pch = getString(k, n, where);
+        } else if (s == "pch_reuse_from" && !when) {
+            target.pchReuseFrom = getString(k, n, where);
+        } else if (s == "unity_exclude" && !when) {
+            getStringList(k, n, where, target.unityExclude);
+        } else if ((s == "generate" || s == "host_tool" || s == "pch" || s == "pch_reuse_from" || s == "unity_exclude") && when) {
             error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
                                        "version of cmakeplus", s, where),
                   keyLoc(k));
@@ -1178,6 +1210,24 @@ void Parser::validateTargets(const Manifest& m) {
         };
         checkPkgs(t.packages);
         checkPkgs(t.publicPackages);
+        // Precompiled headers (Doc 8 §8.6).
+        if (t.pch && t.pchReuseFrom)
+            error("E0422", std::format("[target.{}] sets both 'pch' and 'pch_reuse_from'", t.name.value),
+                  t.pchReuseFrom->loc, "keep one: its own header, or another target's precompiled header");
+        if (t.pchReuseFrom && !(t.pch)) {
+            const auto& r = *t.pchReuseFrom;
+            auto it = byName.find(r.value);
+            if (it == byName.end()) {
+                std::string help;
+                if (auto s2 = diag::didYouMean(r.value, names)) help = std::format("did you mean '{}'?", *s2);
+                error("E0201", std::format("target '{}' reuses the PCH of unknown target '{}'", t.name.value, r.value), r.loc, help);
+            } else if (r.value == t.name.value) {
+                error("E0423", std::format("target '{}' cannot reuse its own precompiled header", t.name.value), r.loc);
+            } else if (!it->second->pch) {
+                error("E0423", std::format("target '{}' reuses the precompiled header of '{}', which has no 'pch'", t.name.value, r.value),
+                      r.loc, std::format("set pch = \"...\" in [target.{}]", r.value));
+            }
+        }
         for (const auto& g : t.generates) {
             if (g.tool.value.empty()) continue;
             if (std::ranges::any_of(m.tools, [&](const ToolDecl& d) { return d.name.value == g.tool.value; }))
