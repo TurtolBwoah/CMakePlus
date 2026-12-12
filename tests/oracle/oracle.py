@@ -25,6 +25,7 @@ import argparse
 import filecmp
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -207,6 +208,72 @@ class Oracle:
         self.append(rel, f"\n#define ORACLE_PCH_{self.uid()} 1\n")
         return f"edit {rel}"
 
+    def op_kill_build(self, rng):
+        # Crash injection (Doc 6 §6.8, Doc 5 §5.11): change several sources
+        # so their objects and everything linked from them change, start a
+        # build, kill it and everything it spawned when the k-th action
+        # starts, then let the checked build finish the job.
+        n = self.uid()
+        for rel in ("core/src/math.cpp", "core/src/scale.cpp", "gfx/src/value.cpp", "app/src/main.cpp"):
+            self.append(rel, f"\nint oracle_killed_{n}_{os.path.basename(rel)[:-4]}() {{ return {n}; }}\n")
+        env = dict(os.environ, CMAKEPLUS_CACHE_DIR=self.cache) if self.cache else None
+        p = subprocess.Popen([self.cmakeplus, "build", "--config", self.config], cwd=self.root, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             start_new_session=not WINDOWS)
+        k = rng.randint(1, 6)
+        started = 0
+        for line in iter(p.stdout.readline, b""):
+            if line.startswith(b"["):
+                started += 1
+                if started == k:
+                    break
+        if WINDOWS:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        else:
+            import signal
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        p.stdout.close()
+        p.wait()
+        return f"kill a build at action {k}" + ("" if started == k else f" (it finished after {started})")
+
+    def op_corrupt_log(self, rng):
+        # Damage the tail of a state file, as a crash or full disk can
+        # (Doc 6 §6.8 "log recovery"), together with a source edit.
+        candidates = [os.path.join("out", self.config, n) for n in (".ninja_log", ".ninja_deps", "inputs.sig")]
+        candidates.append(os.path.join(".cmakeplus", self.config, "graph.bin"))
+        candidates = [c for c in candidates if os.path.exists(self.path(c))]
+        if not candidates:
+            return None
+        rel = rng.choice(candidates)
+        size = os.path.getsize(self.path(rel))
+        n = min(size, rng.randint(1, 100))
+        with open(self.path(rel), "r+b") as f:
+            if rng.random() < 0.5:
+                f.truncate(size - n)
+                how = "truncate"
+            else:
+                f.seek(size - n)
+                f.write(bytes(rng.randrange(256) for _ in range(n)))
+                how = "garble"
+        self.append("core/src/math.cpp", f"\nstatic int oracle_after_corrupt_{self.uid()} = 0;\n")
+        return f"{how} the last {n} bytes of {rel.replace(os.sep, '/')}"
+
+    def op_delete_header(self, rng):
+        # Delete a header added by op_add_header_include, with or without
+        # its #include (without: the build must fail, in both builds).
+        extras = sorted(f for f in os.listdir(self.path("core/include/core")) if f.startswith("extra_"))
+        if not extras:
+            return None
+        name = rng.choice(extras)
+        n = name[len("extra_"):-len(".hpp")]
+        os.remove(self.path("core/include/core/" + name))
+        self.replace_in("core/src/scale.cpp",
+                        f'\n#include "core/{name}"\nint core_use_{n}() {{ return CORE_EXTRA_{n}; }}\n', "\n")
+        return f"delete header {name} and its include"
+
     # Operators for gaps the plan schedules but that are not implemented yet;
     # run with --known-gaps to see them fail. (Empty right now.)
     KNOWN_GAPS = []
@@ -214,7 +281,8 @@ class Oracle:
     OPERATORS = ["op_edit_cpp", "op_edit_header", "op_touch", "op_change_behavior", "op_change_define",
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
-                 "op_edit_unity_member", "op_edit_pch_header"]
+                 "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
+                 "op_delete_header"]
 
     # ---- comparison
     def outputs(self, root):
@@ -226,6 +294,11 @@ class Oracle:
                 dirnames[:] = [x for x in dirnames if x != ".new"]
                 for name in filenames:
                     if name.endswith((".d", ".rsp", ".ilk", ".exp")):
+                        continue
+                    # GNU ar's temporary archive (mkstemp "stXXXXXX" next to
+                    # the archive) is left behind when ar is killed; it is
+                    # tool debris, not an output anything reads.
+                    if d == "lib" and re.fullmatch(r"st[A-Za-z0-9]{6}", name):
                         continue
                     full = os.path.join(dirpath, name)
                     files[os.path.relpath(full, base).replace("\\\\", "/")] = full
@@ -294,7 +367,8 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_unity_member", "op_edit_pch_header",
-                 "op_edit_header", "op_change_define"]
+                 "op_edit_header", "op_change_define", "op_kill_build", "op_corrupt_log",
+                 "op_add_header_include", "op_delete_header", "op_kill_build", "op_corrupt_log"]
 
 
 def main():
