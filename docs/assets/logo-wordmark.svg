@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 240" width="760" height="240" role="img" aria-label="CMake+">
+  <title>CMake+</title>
+  <path d="M128.00 28.00 L76.66 116.92 L179.34 116.92Z" fill="#1F6FEB" stroke="#1F6FEB" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M68.00 131.92 L16.66 220.85 L119.34 220.85Z" fill="#E5484D" stroke="#E5484D" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M188.00 131.92 L136.66 220.85 L239.34 220.85Z" fill="#2FB57A" stroke="#2FB57A" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M121.50 131.56h13v18.5h18.5v13h-18.5v18.5h-13v-18.5h-18.5v-13h18.5z" fill="#F5A524" stroke="#F5A524" stroke-width="3" stroke-linejoin="round"/>
+  <text x="290" y="160" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="-2" fill="#1B2330">CMake</text>
+  <path d="M694 86h16v28h28v16h-28v28h-16v-28h-28v-16h28z" fill="#F5A524" stroke="#F5A524" stroke-width="4" stroke-linejoin="round"/>
+</svg>
