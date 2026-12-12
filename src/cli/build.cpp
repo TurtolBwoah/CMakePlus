@@ -203,27 +203,36 @@ bool hasUnity(const graph::Graph& g) {
     return std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
 }
 
-// Files that differ from HEAD, or nullopt when git or a repository is missing.
-std::optional<std::set<std::string>> gitModified(const fs::path& root) {
+// Tracked files that equal HEAD (relative to the project root), or nullopt
+// when git or a repository is missing.
+std::optional<std::set<std::string>> gitUnmodified(const fs::path& root) {
     const auto git = platform::findOnPath("git");
     if (!git) return std::nullopt;
-    platform::ProcessSpec spec;
-    spec.exe = *git;
-    spec.args = {"-C", platform::toUtf8(root), "diff", "--name-only", "-z", "--relative", "HEAD"};
-    spec.captureOutput = true;
-    spec.timeout = std::chrono::milliseconds(10'000);
-    auto r = platform::runProcess(spec);
-    if (!r || r->exitCode != 0) return std::nullopt;
-    std::set<std::string> out;
-    const std::string base = fp::normalizePath(platform::toUtf8(root));
-    std::string_view v = r->output;
-    while (!v.empty()) {
-        const auto z = v.find('\0');
-        if (auto name = v.substr(0, z); !name.empty()) out.insert(fp::joinPath(base, name));
-        if (z == std::string_view::npos) break;
-        v.remove_prefix(z + 1);
-    }
-    return out;
+    auto list = [&](std::vector<std::string> args) -> std::optional<std::set<std::string>> {
+        platform::ProcessSpec spec;
+        spec.exe = *git;
+        spec.args = {"-C", platform::toUtf8(root)};
+        spec.args.insert(spec.args.end(), args.begin(), args.end());
+        spec.captureOutput = true;
+        spec.timeout = std::chrono::milliseconds(10'000);
+        auto r = platform::runProcess(spec);
+        if (!r || r->exitCode != 0) return std::nullopt;
+        std::set<std::string> out;
+        const std::string base = fp::normalizePath(platform::toUtf8(root));
+        std::string_view v = r->output;
+        while (!v.empty()) {
+            const auto z = v.find('\0');
+            if (auto name = v.substr(0, z); !name.empty()) out.insert(fp::joinPath(base, name));
+            if (z == std::string_view::npos) break;
+            v.remove_prefix(z + 1);
+        }
+        return out;
+    };
+    auto tracked = list({"ls-files", "-z"});
+    auto modified = list({"diff", "--name-only", "-z", "--relative", "HEAD"});
+    if (!tracked || !modified) return std::nullopt;
+    for (const auto& m : *modified) tracked->erase(m);
+    return tracked;
 }
 
 void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
@@ -302,11 +311,11 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     if (pm->config.unity) {
         std::set<std::string> edited;
         if (previous && hasUnity(*previous)) edited = editedUnityMembers(*previous);
-        // Files back at their committed state rejoin their chunk; files just
-        // edited stay out (they may be untracked, which git diff does not list).
+        // Tracked files back at their committed state rejoin their chunk;
+        // files just edited and files git does not track stay out.
         if (!isolated.empty())
-            if (auto modified = gitModified(s.root))
-                std::erase_if(isolated, [&](const std::string& f) { return !modified->contains(f) && !edited.contains(f); });
+            if (auto clean = gitUnmodified(s.root))
+                std::erase_if(isolated, [&](const std::string& f) { return clean->contains(f) && !edited.contains(f); });
         isolated.insert(edited.begin(), edited.end());
         pm->unityIsolated = isolated;
     } else {
@@ -347,6 +356,17 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         return std::nullopt;
     }
     if (auto cc = exporter::writeCompileCommands(*g); !cc) s.report(cc.error());
+    // Unity sources and PCH wrappers the new graph no longer writes (Ninja's
+    // cleandead only knows build outputs).
+    if (previous) {
+        std::set<std::string> now;
+        for (const auto& [path, content] : g->meta().files) now.insert(path);
+        for (const auto& [path, content] : previous->meta().files)
+            if (!now.contains(path)) {
+                std::error_code ec;
+                fs::remove(platform::fromUtf8(path), ec);
+            }
+    }
     // Delete outputs that the new graph no longer produces (Doc 16 §16.8).
     if (emitted->changed && fs::exists(platform::fromUtf8(g->meta().buildDir) / ".ninja_log"))
         (void)exec::runNinjaTool(*g, tools, "cleandead");

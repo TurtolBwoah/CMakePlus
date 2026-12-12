@@ -171,13 +171,31 @@ class Oracle:
                    + f"\nint oracle_shadow_marker_{n} = {n};\n")
         return "add a header that shadows gfx/api.hpp for app"
 
+    def op_edit_unity_member(self, rng):
+        # Unity corpus only: a member of a unity chunk changes (first edit
+        # isolates it from its chunk, Doc 18 L5).
+        members = sorted(f for f in os.listdir(self.path("core/src")) if f.startswith("u"))
+        if not members:
+            return None
+        rel = "core/src/" + rng.choice(members)
+        self.append(rel, f"\nint oracle_member_{self.uid()}() {{ return 1; }}\n")
+        return f"edit unity member {rel}"
+
+    def op_edit_pch_header(self, rng):
+        rel = "core/include/core/pch.h"
+        if not os.path.exists(self.path(rel)):
+            return None
+        self.append(rel, f"\n#define ORACLE_PCH_{self.uid()} 1\n")
+        return f"edit {rel}"
+
     # Operators for gaps the plan schedules but that are not implemented yet;
     # run with --known-gaps to see them fail. (Empty right now.)
     KNOWN_GAPS = []
 
     OPERATORS = ["op_edit_cpp", "op_edit_header", "op_touch", "op_change_behavior", "op_change_define",
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
-                 "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header"]
+                 "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
+                 "op_edit_unity_member", "op_edit_pch_header"]
 
     # ---- comparison
     def outputs(self, root):
@@ -210,6 +228,13 @@ class Oracle:
         os.rename(self.root, self.aside)
         try:
             shutil.copytree(self.aside, self.root, ignore=shutil.ignore_patterns("out", ".cmakeplus"))
+            # Unity edit isolation is build state: the clean build uses the
+            # same isolation set (Doc 18 L5).
+            for cfg in ("debug", "release"):
+                iso = os.path.join(self.aside, "out", cfg, "unity-isolated.txt")
+                if os.path.exists(iso):
+                    os.makedirs(os.path.join(self.root, "out", cfg), exist_ok=True)
+                    shutil.copy2(iso, os.path.join(self.root, "out", cfg, "unity-isolated.txt"))
             code, out, _ = self.build(self.root)
             if code != 0:
                 raise Divergence(f"clean build failed after '{desc}':\n{out}")
@@ -217,7 +242,10 @@ class Oracle:
             if set(inc) != set(clean):
                 raise Divergence(f"output sets differ after '{desc}':\n  only incremental: "
                                  f"{sorted(set(inc) - set(clean))}\n  only clean: {sorted(set(clean) - set(inc))}")
-            differing = [k for k in sorted(inc) if not filecmp.cmp(inc[k], clean[k], shallow=False)]
+            # Precompiled headers are not byte-reproducible (GCC and MSVC embed
+            # addresses and paths; Doc 6 §6.6), so only their presence counts.
+            differing = [k for k in sorted(inc)
+                         if not k.endswith((".gch", ".pch")) and not filecmp.cmp(inc[k], clean[k], shallow=False)]
             if differing:
                 raise Divergence(f"stale outputs after '{desc}': {differing}\n  incremental steps: {incremental_steps}")
             if self.run_app(self.aside) != self.run_app(self.root):
@@ -243,6 +271,7 @@ class Oracle:
 DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavior", "op_change_define",
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
+                 "op_edit_unity_member", "op_edit_unity_member", "op_edit_pch_header",
                  "op_edit_header", "op_change_define"]
 
 

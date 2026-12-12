@@ -56,6 +56,11 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small)
+  add_test(NAME oracle.unity
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
+            --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-unity)
 endif()
 
 # Fuzz targets (Doc 12 M2). With Clang and CMAKEPLUS_FUZZ=ON they link

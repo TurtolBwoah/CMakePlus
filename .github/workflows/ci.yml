@@ -110,7 +110,10 @@ jobs:
           cmake --build build --target cmakeplus
       - name: Randomized sequences
         run: |
-          for seed in $(seq $((RANDOM)) $((RANDOM + 49))); do
-            python3 tests/oracle/oracle.py --cmakeplus build/bin/cmakeplus --corpus tests/oracle/small \
-              --work "$RUNNER_TEMP/oracle" --seed "$seed" --steps 40 || exit 1
+          base=$RANDOM
+          for seed in $(seq $base $((base + 49))); do
+            for corpus in small unity; do
+              python3 tests/oracle/oracle.py --cmakeplus build/bin/cmakeplus --corpus tests/oracle/$corpus \
+                --work "$RUNNER_TEMP/oracle" --seed "$seed" --steps 40 || exit 1
+            done
           done
