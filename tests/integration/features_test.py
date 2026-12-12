@@ -7,6 +7,7 @@
   gen    [[generate]] steps: [tools] and host_tool generators, generated
          headers and sources, write-if-changed (restat)
   cache  [cache] runs compiles (and only compiles) through the launcher
+  explain  `cmakeplus explain` for targets, sources, headers and outputs
 """
 import argparse
 import os
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 import xml.etree.ElementTree as ET
 
 WINDOWS = os.name == "nt"
@@ -383,6 +385,55 @@ def test_cache(cmakeplus, work):
     print("ok: [cache]")
 
 
+def test_explain(cmakeplus, work):
+    root = os.path.join(work, "explain")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "explain"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            public.includes = ["src"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "src/core.h": "int core();\n",
+        "src/core.cpp": '#include "core.h"\nint core() { return 7; }\n',
+        "app/main.cpp": '#include "core.h"\nint main() { return core() == 7 ? 0 : 1; }\n',
+    })
+    run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "explain", "app")
+    check("of target app" in out and "up to date" in out, f"explain app after a build:\n{out}")
+    out = run(cmakeplus, root, "explain", "src/core.cpp")
+    check('sources pattern "src/*.cpp" (cmakeplus.toml:6)' in out, f"explain source provenance:\n{out}")
+    out = run(cmakeplus, root, "explain", "src/core.h")
+    check("a header read by 2 compiles" in out, f"explain header:\n{out}")
+    # Paths relative to the current directory work too.
+    out = run(cmakeplus, os.path.join(root, "src"), "explain", "core.cpp")
+    check("of target core" in out, f"explain from a subdirectory:\n{out}")
+
+    # Change the header: both objects, the library and the executable would rebuild.
+    time.sleep(0.05)
+    with open(os.path.join(root, "src", "core.h"), "a", encoding="utf-8") as f:
+        f.write("// changed\n")
+    out = run(cmakeplus, root, "explain", "app")
+    check("out of date; building it runs 4 steps" in out, f"explain after a header change:\n{out}")
+    check("is older than its input src/core.h" in out, f"explain reason:\n{out}")
+    check("CXX src/core.cpp" in out and "CXX app/main.cpp" in out, f"explain steps:\n{out}")
+    # explain builds nothing.
+    out = run(cmakeplus, root, "explain", "app")
+    check("out of date" in out, "explain must not build")
+    out = run(cmakeplus, root, "build", "--explain")
+    check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
+    out = run(cmakeplus, root, "explain", "nope.cpp", expect=2)
+    check("E0010" in out, f"explain unknown path:\n{out}")
+    print("ok: explain")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -395,6 +446,7 @@ def main():
     test_workspace(a.cmakeplus, a.work)
     test_generate(a.cmakeplus, a.work)
     test_cache(a.cmakeplus, a.work)
+    test_explain(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

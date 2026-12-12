@@ -19,7 +19,7 @@ cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
-cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp deploy_test.cpp DEPS cmakeplus::exec cmakeplus::export)
+cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp deploy_test.cpp explain_test.cpp DEPS cmakeplus::exec cmakeplus::export)
 cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
 
 # End-to-end: builds examples/skeleton with the cmakeplus binary and checks

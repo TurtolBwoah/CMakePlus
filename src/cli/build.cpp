@@ -283,6 +283,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.jobs = o.jobs;
     ro.keepGoing = o.keepGoing;
     ro.verbose = o.verbose;
+    ro.explain = o.explain;
     ro.outputs = std::move(outputs);
     diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).

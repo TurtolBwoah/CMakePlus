@@ -29,6 +29,7 @@ struct BuildOptions {
     unsigned jobs = 0;
     bool keepGoing = false;
     bool verbose = false;
+    bool explain = false;  // ninja -d explain
     std::vector<std::string> targets;
 };
 
@@ -90,6 +91,7 @@ int cmdDeps(Session& s, const std::string& action);
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
+int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 
 }  // namespace cmakeplus::cli

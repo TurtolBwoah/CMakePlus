@@ -98,7 +98,7 @@ cmakeplus_module(graph
   DEPS cmakeplus::model)
 
 cmakeplus_module(exec
-  SOURCES ninja.cpp prepass.cpp deploy.cpp
+  SOURCES ninja.cpp prepass.cpp deploy.cpp explain.cpp
   DEPS cmakeplus::graph)
 
 cmakeplus_module(export
@@ -109,7 +109,7 @@ cmakeplus_module(testrun
   SOURCES testrun.cpp
   DEPS cmakeplus::graph)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/test.cpp src/cli/deps.cpp)
+add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp)
 target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun)
 target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
 cmakeplus_warnings(cmakeplus)

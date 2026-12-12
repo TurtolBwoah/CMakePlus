@@ -28,6 +28,7 @@ commands:
       -c, --config <name>    configuration (default: the first declared, else debug)
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
       -k, --keep-going       keep building after a failure
+      --explain              print why each step runs
   test [tests...]      build and run test targets (type = "test")
       -c, --config <name>    configuration
       -j, --jobs <n>         parallel jobs for building and for running tests
@@ -42,6 +43,10 @@ commands:
       --all                  remove out/ and .cmakeplus/ entirely
   graph                print the planned actions
       --dot                  print the target graph in Graphviz DOT format
+      -c, --config <name>
+  explain <file|target> what a file is in the build and why building it
+                       would (or would not) do work; works for sources,
+                       outputs, headers and target names
       -c, --config <name>
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
@@ -193,6 +198,8 @@ int run(std::vector<std::string> argv) {
         } else if (x == "-v" || x == "--verbose") {
             bo.verbose = true;
             diag::setLevel(diag::Level::Verbose);
+        } else if (command == "build" && x == "--explain") {
+            bo.explain = true;
         } else if (x == "--all") {
             all = true;
         } else if (x == "--dot") {
@@ -222,7 +229,7 @@ int run(std::vector<std::string> argv) {
             return usageError("usage: cmakeplus deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps")
+        command != "test" && command != "deps" && command != "explain")
         return usageError(std::format("unknown command '{}'", command));
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
@@ -237,6 +244,7 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "doctor") return cmdDoctor(s);
     if (command == "deps") return cmdDeps(s, depsAction);
+    if (command == "explain") return cmdExplain(s, bo.config, bo.targets);
     return cmdGraph(s, bo.config, dot);
 }
 

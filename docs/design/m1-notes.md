@@ -36,6 +36,8 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0702 | A `[dependencies]` version constraint without a `[vcpkg] baseline` |
 | E0703 | A dependency `platform` cfg that cannot be written as a vcpkg platform expression |
 | E0704 | Configs mix static and dynamic runtimes while using vcpkg dependencies (one triplet) |
+| E0010 | `cmakeplus explain` was given a path that is not part of the build |
+| E4002 | A Ninja query (`-n -d explain`, `-t deps`) failed |
 | E0801 | The `[cache]` launcher program does not exist or the backend is not on PATH |
 | E0503 | A literal workspace member directory has no `cmakeplus.toml` |
 | E0504 | A `default_members` entry is not a member |
@@ -159,6 +161,13 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - The resolved launcher path is part of the no-op key: deleting or upgrading it re-plans, and a missing one is E0801.
 - `[cache]` belongs in the workspace root (E0502 in a member).
 - Not yet: a launcher installed earlier on PATH after the last plan is not noticed until something else re-plans; sccache shared-backend auto-config (Doc 18 §18.7); CMake+'s own cache.
+
+### `cmakeplus explain` and `build --explain` (Doc 12 M3, Doc 11 §11.6)
+
+- `explain <path>` accepts a path relative to the current directory or the project root, or a target name (its main output). It plans like `build` (same no-op fast path) and builds nothing.
+- Sources show their target and the `sources` pattern with file and line (also inside `[[when]]` blocks). Headers are found in the header lists Ninja recorded during the last build. Outputs show their action, declared inputs and the number of recorded headers.
+- The status comes from `ninja -n -d explain` on the relevant outputs, with Ninja's messages rewritten ("X is older than its input Y", "has a different command line than when it was built"). `build --explain` passes `-d explain` through unchanged, which is the "same engine" Doc 11 asks for.
+- Deviation: the "why" is Ninja's, so it covers the mtime and command-line checks. Changes found only by cmakeplus's own pre-pass (an input replaced with an older copy, Doc 6 §6.4) are not reported, because `explain` must not touch files. `explain --cache` waits for cmakeplus's own cache.
 
 ### Validation errors of Doc 10 §10.5: where each is tested (M2 acceptance 5)
 

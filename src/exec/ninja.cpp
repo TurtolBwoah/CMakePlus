@@ -246,6 +246,7 @@ Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions
     if (opts.jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(opts.jobs)});
     if (opts.keepGoing) spec.args.insert(spec.args.end(), {"-k", "0"});
     if (opts.verbose) spec.args.push_back("-v");
+    if (opts.explain) spec.args.insert(spec.args.end(), {"-d", "explain"});
     for (const auto& out : opts.outputs) spec.args.push_back(rel(g, out));
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
     return platform::runInteractive(spec);

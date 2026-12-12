@@ -44,6 +44,7 @@ struct RunOptions {
     unsigned jobs = 0;          // 0: ninja's default
     bool keepGoing = false;
     bool verbose = false;
+    bool explain = false;       // -d explain: ninja prints why each step runs
     std::vector<std::string> outputs;  // explicit outputs to build; empty: default (all)
 };
 
