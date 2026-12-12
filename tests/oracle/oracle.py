@@ -239,6 +239,32 @@ class Oracle:
         p.wait()
         return f"kill a build at action {k}" + ("" if started == k else f" (it finished after {started})")
 
+    def op_modify_during_build(self, rng):
+        # Doc 6 §6.5.3: a source changes after the k-th action of a build
+        # started, so a compile may read the old content and still finish
+        # after the change. The checked build must redo it.
+        n = self.uid()
+        for rel in ("core/src/scale.cpp", "gfx/src/value.cpp", "app/src/main.cpp"):
+            self.append(rel, f"\nint oracle_during_{n}_{os.path.basename(rel)[:-4]}() {{ return {n}; }}\n")
+        env = dict(os.environ, CMAKEPLUS_CACHE_DIR=self.cache) if self.cache else None
+        p = subprocess.Popen([self.cmakeplus, "build", "--config", self.config], cwd=self.root, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        k = rng.randint(1, 3)
+        started = 0
+        rel = rng.choice(["core/src/scale.cpp", "gfx/src/value.cpp", "app/src/main.cpp",
+                          "core/include/core/math.hpp"])
+        for line in iter(p.stdout.readline, b""):
+            if line.startswith(b"["):
+                started += 1
+                if started == k:
+                    # No sleep: the edit must land while the build runs.
+                    with open(self.path(rel), "a", encoding="utf-8", newline="\n") as f:
+                        f.write(f"\nint oracle_racy_{n}_{started}() {{ return {n + 1}; }}\n" if rel.endswith(".cpp")
+                                else f"\ninline int oracle_racy_{n}() {{ return {n + 1}; }}\n")
+        p.stdout.read()
+        p.wait()
+        return f"edit {rel} after action {k} of a running build"
+
     def op_corrupt_log(self, rng):
         # Damage the tail of a state file, as a crash or full disk can
         # (Doc 6 §6.8 "log recovery"), together with a source edit.
@@ -282,7 +308,7 @@ class Oracle:
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
-                 "op_delete_header"]
+                 "op_delete_header", "op_modify_during_build"]
 
     # ---- comparison
     def outputs(self, root):
@@ -368,7 +394,8 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_unity_member", "op_edit_pch_header",
                  "op_edit_header", "op_change_define", "op_kill_build", "op_corrupt_log",
-                 "op_add_header_include", "op_delete_header", "op_kill_build", "op_corrupt_log"]
+                 "op_add_header_include", "op_delete_header", "op_kill_build", "op_corrupt_log",
+                 "op_modify_during_build", "op_modify_during_build", "op_modify_during_build"]
 
 
 def main():

@@ -25,6 +25,8 @@ constexpr bool kCaseInsensitive = false;
 
 constexpr std::string_view kSigFile = "inputs.sig";
 constexpr std::string_view kSigHeader = "cmakeplus-inputs 2\n";
+// The signature field of an input that changed while the build ran.
+constexpr std::string_view kRacy = "R";
 
 std::uint32_t u32At(std::string_view d, std::size_t pos) {
     std::uint32_t v = 0;
@@ -246,7 +248,8 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
             if (it == inputs.end()) continue;
             ++st.inputs;
             const auto now = platform::fileSignature(platform::fromUtf8(it->second.first));
-            if (now == parseSig(f, 2)) continue;
+            const bool racy = f[2] == kRacy;
+            if (!racy && now == parseSig(f, 2)) continue;
             ++st.changed;
             diag::debug("pre-pass: {} changed", it->second.first);
             for (auto a : it->second.second) {
@@ -265,7 +268,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
                     if (!o.exists || o.mtimeNs >= now.mtimeNs) ninjaSees = false;
                     if (!o.exists || o.mtimeNs <= std::max(now.mtimeNs, now.changeNs)) builtSince = false;
                 }
-                if (!ninjaSees && !builtSince) dirty.insert(a.v);
+                if (racy || (!ninjaSees && !builtSince)) dirty.insert(a.v);
             }
         } else if (f.size() == 7 && f[0] == "D") {  // D dir sig...
             if (platform::fileSignature(platform::fromUtf8(std::string(f[1]))) != parseSig(f, 2))
@@ -289,14 +292,33 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     return st;
 }
 
-Result<void> recordInputSignatures(const graph::Graph& g) {
+std::int64_t buildStartStamp(const graph::Graph& g) {
+    const fs::path marker = platform::fromUtf8(g.meta().buildDir) / ".build-start";
+    if (!platform::atomicWrite(marker, "")) return 0;
+    return platform::fileSignature(marker).mtimeNs;
+}
+
+Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp) {
     const auto deps = readNinjaDeps(g.meta().buildDir + "/.ninja_deps");
     const auto inputs = collectInputs(g, deps);
     std::vector<const std::string*> paths;
     for (const auto& [k, v] : inputs) paths.push_back(&v.first);
     std::ranges::sort(paths, [](const auto* a, const auto* b) { return *a < *b; });
     std::string out(kSigHeader);
-    for (const auto* p : paths) out += std::format("F\t{}\t{}\n", *p, sigText(platform::fileSignature(platform::fromUtf8(*p))));
+    const std::string buildPrefix = key(g.meta().buildDir + "/");
+    std::size_t racy = 0;
+    for (const auto* p : paths) {
+        const auto sig = platform::fileSignature(platform::fromUtf8(*p));
+        const bool changedDuring = startStamp != 0 && sig.exists && !key(*p).starts_with(buildPrefix) &&
+                                   std::max(sig.mtimeNs, sig.changeNs) >= startStamp;
+        if (changedDuring) {
+            ++racy;
+            diag::info("note: {} changed during the build; what reads it is rebuilt next time", *p);
+            out += std::format("F\t{}\t{}\t0\t0\t0\t0\n", *p, kRacy);
+        } else {
+            out += std::format("F\t{}\t{}\n", *p, sigText(sig));
+        }
+    }
     // Watched directories first, so the reader knows which changed before it
     // sees their candidates.
     const auto shadows = shadowCandidates(g, deps);

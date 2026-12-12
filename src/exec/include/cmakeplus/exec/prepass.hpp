@@ -8,6 +8,7 @@
 // the outputs of the actions that read it deleted, so Ninja rebuilds them.
 #pragma once
 
+#include <cstdint>
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/graph/graph.hpp>
 
@@ -46,7 +47,13 @@ struct UndeclaredInput {
 
 // Before running Ninja.
 [[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g);
-// After a successful build.
-[[nodiscard]] Result<void> recordInputSignatures(const graph::Graph& g);
+// Just before running Ninja: a file-system timestamp for "now" (the mtime of
+// a marker file, so it has the file system's clock and granularity).
+[[nodiscard]] std::int64_t buildStartStamp(const graph::Graph& g);
+// After a successful build. An input outside the build folder whose mtime or
+// change time is at or after `startStamp` changed while the build ran
+// (Doc 6 §6.5.3): it is recorded as racy, so the next build reruns its
+// consumers whatever the timestamps say. 0 disables the check.
+[[nodiscard]] Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp = 0);
 
 }  // namespace cmakeplus::exec

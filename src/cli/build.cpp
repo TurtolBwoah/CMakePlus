@@ -449,6 +449,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
     const auto logBefore = platform::statFile(ninjaLog);
     exec::syncLauncherServer(*p.graph);
+    const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
     auto rc = exec::runNinja(*p.graph, tools, ro);
     writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
     if (p.graph->meta().ownCache) reportCache(*p.graph);
@@ -461,7 +462,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const auto logAfter = platform::statFile(ninjaLog);
     const bool ranSteps = !logBefore.exists || !logAfter.exists || logAfter.size != logBefore.size;
     if (ranSteps) {
-        if (auto rec = exec::recordInputSignatures(*p.graph); !rec) s.report(rec.error());
+        if (auto rec = exec::recordInputSignatures(*p.graph, startStamp); !rec) s.report(rec.error());
         // E2101 (Doc 5 §5.4): a compile read a build-folder file it does not wait for.
         const auto bad = exec::undeclaredGeneratedInputs(*p.graph);
         const std::string& root = p.graph->meta().root;
