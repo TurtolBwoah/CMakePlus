@@ -10,11 +10,14 @@ python3 bench/harness/bench.py --cmakeplus build/bin/cmakeplus --work /tmp/bench
 python3 bench/harness/bench.py --cmakeplus build/bin/cmakeplus --work /tmp/bench \
     --size 20,50,10 --empty           # 1,001 near-empty TUs: tool overhead only
 python3 bench/harness/bench.py ... --sccache    # adds F-S and B-CNS (sccache on PATH)
+python3 bench/harness/bench.py ... --meson      # adds B-MN: Meson + Ninja (meson on PATH)
 python3 bench/harness/bench.py ... --project path/to/project   # needs cmakeplus.toml + CMakeLists.txt
 ```
 
 - **Tools:** F-N (`cmakeplus build`) and B-CN (`cmake -G Ninja` with matched
-  flags, then `ninja -C`). With `--sccache`, also F-S and B-CNS.
+  flags, then `ninja -C`). With `--sccache`, also F-S and B-CNS. With
+  `--meson`, also B-MN (`meson setup --buildtype=debug`, `warning_level=0`,
+  then `ninja -C`; the synthetic project writes a matching `meson.build`).
 - **Project:** `harness/gen_synthetic.py` writes N static libraries × M TUs × K
   headers plus an executable, as both `cmakeplus.toml` and `CMakeLists.txt`.
   Every TU includes `common/common.h` (scenario 4a). One TU per library
@@ -62,3 +65,35 @@ What this shows so far:
 - **Not measured yet:** Windows/MSVC (the platform the goals are about), sccache
   scenarios (9), configure with vcpkg (10), the large projects of Doc 13 §13.6,
   peak memory and I/O.
+
+## Meson comparison (0.0.1, same container)
+
+Meson 1.12.1 + the same ninja, GCC 13, Debug. Medians in seconds; the raw
+data is in `results/0.0.1-meson/`. The clean-build row for 201 TUs is from the
+first run (3 repetitions), before the fixes below; the other rows are after.
+
+| Scenario | 201 TUs: F-N | B-MN | B-CN | 1,001 empty TUs: F-N | B-MN | B-CN |
+|---|---|---|---|---|---|---|
+| 1 clean | 19.31 | 19.58 | 18.85 | 5.22 | 5.51 | 5.16 |
+| 2 no-op | 0.011 | 0.006 | 0.018 | 0.027 | 0.012 | 0.035 |
+| 3a comment in a leaf source | 0.392 | 0.460 | 0.525 | 0.068 | 0.098 | 0.165 |
+| 3b code in a leaf source | 0.481 | 0.463 | 0.548 | 0.119 | 0.087 | 0.174 |
+| 3c code in the first library | 0.481 | 0.474 | 0.519 | 0.123 | 0.090 | 0.174 |
+| 4b code in a header one TU includes | 0.385 | 0.461 | 0.512 | 0.023 | 0.019 | 0.038 |
+
+- **Clean builds** are the same within noise for all three: the compiler does
+  the work.
+- **Early cutoff** (3a, 4b with real code) is where CMake+ is ahead of both.
+- **Meson is faster at no-op and at single-file code edits on tiny TUs.** Its
+  no-op is Ninja alone (Meson has no globs to re-check), while CMake+ also
+  checks its input signatures (Doc 6 §6.4) and globs: about 1 ms per 100
+  inputs. On a code edit, CMake+ spends about 20 ms of its own (pre-pass,
+  signature recording, trace) plus ~5 ms for the `__preserve-mtime` wrapper.
+  With real compile times the difference disappears (3b/3c at 201 TUs).
+- **Fixed on the way** (found by this comparison): plain binutils `ar` loads
+  every plugin in `bfd-plugins` on each run (LLVMgold: ~14 ms per archive);
+  CMake+ now uses `gcc-ar` / `llvm-ar` like Meson. Signature recording no
+  longer re-stats directories thousands of times and only recomputes shadow
+  candidates for compiles that ran (30 ms → ~17 ms of overhead on 1,001 TUs).
+- The machine is a shared VM; repeated runs moved individual medians by up to
+  20%, so only differences larger than that are meaningful.
