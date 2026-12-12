@@ -253,12 +253,19 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
                 // Ninja reruns an action whose input is newer than its outputs
                 // by itself (and keeps restat working); only the changes it
                 // cannot see need the outputs removed.
+                //
+                // Outputs written after the input's change time (which, unlike
+                // the mtime, cannot be set back) were built from its current
+                // content: an earlier build ran them and was killed before it
+                // recorded signatures. Keep those.
                 bool ninjaSees = now.exists;
+                bool builtSince = now.exists;
                 for (auto out : g.action(a).outputs) {
                     const auto o = platform::fileSignature(platform::fromUtf8(g.artifact(out).path));
                     if (!o.exists || o.mtimeNs >= now.mtimeNs) ninjaSees = false;
+                    if (!o.exists || o.mtimeNs <= std::max(now.mtimeNs, now.changeNs)) builtSince = false;
                 }
-                if (!ninjaSees) dirty.insert(a.v);
+                if (!ninjaSees && !builtSince) dirty.insert(a.v);
             }
         } else if (f.size() == 7 && f[0] == "D") {  // D dir sig...
             if (platform::fileSignature(platform::fromUtf8(std::string(f[1]))) != parseSig(f, 2))
