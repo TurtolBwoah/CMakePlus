@@ -195,7 +195,8 @@ struct Shadow {
     graph::ActionId action;
 };
 
-std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps) {
+// `only`, when given, limits the work to the compiles it marks.
+std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps, const std::vector<bool>* only = nullptr) {
     std::unordered_map<std::string, graph::ActionId> producerByPath;
     const auto actions = g.actions();
     for (std::uint32_t i = 0; i < actions.size(); ++i)
@@ -214,6 +215,7 @@ std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps) {
     for (const auto& [o, list] : deps) {
         auto it = producerByPath.find(key(*o));
         if (it == producerByPath.end()) continue;
+        if (only && !(*only)[it->second.v]) continue;
         const auto chain = searchChain(g, g.action(it->second), absMemo);
         for (const std::string* hp : list) {
             const std::string& h = *hp;
@@ -388,6 +390,7 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     // it changed, so those readers still rebuild next time.
     std::vector<bool> ran;
     std::unordered_map<std::string, std::string> previous;  // path -> its F line
+    std::vector<std::string> previousShadows;                // C lines
     if (ranActions) {
         ran.assign(g.actions().size(), false);
         for (auto a : *ranActions)
@@ -399,6 +402,10 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
                 const auto nl = rest.find('\n');
                 const std::string_view line = rest.substr(0, nl);
                 rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+                if (line.starts_with("C\t")) {
+                    previousShadows.emplace_back(line);
+                    continue;
+                }
                 if (!line.starts_with("F\t")) continue;
                 const auto t1 = line.find('\t', 2);
                 if (t1 == std::string_view::npos) continue;
@@ -444,14 +451,44 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     }
     // Watched directories first, so the reader knows which changed before it
     // sees their candidates.
-    const auto shadows = shadowCandidates(g, deps);
+    // With the set of actions that ran, only their shadow candidates are
+    // recomputed (their dependencies may have changed); the other compiles'
+    // C lines are kept.
+    std::vector<std::string> keptShadows;
+    if (ranActions) {
+        std::unordered_map<std::string_view, graph::ActionId> byFirstOutput;
+        const auto actions = g.actions();
+        for (std::uint32_t i = 0; i < actions.size(); ++i)
+            if (!actions[i].outputs.empty())
+                byFirstOutput.emplace(g.artifact(actions[i].outputs.front()).path, graph::ActionId{i});
+        for (auto& line : previousShadows) {
+            const auto last = line.rfind('\t');
+            if (last == std::string::npos) continue;
+            const auto it = byFirstOutput.find(std::string_view(line).substr(last + 1));
+            if (it == byFirstOutput.end() || ran[it->second.v]) continue;
+            keptShadows.push_back(std::move(line));
+        }
+    }
+    const auto shadows = shadowCandidates(g, deps, ranActions ? &ran : nullptr);
     std::set<std::string> dirs;
     {
         std::unordered_set<std::string_view> seenDirs;
         for (const auto& sh : shadows)
             if (seenDirs.insert(sh.watched).second) dirs.insert(sh.watched);
+        for (const auto& line : keptShadows) {
+            const auto t1 = line.find('\t', 2);
+            if (t1 == std::string::npos) continue;
+            const std::string_view w = std::string_view(line).substr(2, t1 - 2);
+            if (seenDirs.insert(w).second) dirs.insert(std::string(w));
+        }
     }
     for (const auto& d : dirs) out += std::format("D\t{}\t{}\n", d, sigText(platform::fileSignature(platform::fromUtf8(d))));
+    // Kept lines are unique already (they were written deduplicated) and
+    // belong to other compiles than the new ones.
+    for (const auto& line : keptShadows) {
+        out += line;
+        out += '\n';
+    }
     std::unordered_set<std::string> seen;
     for (const auto& sh : shadows) {
         const auto& a = g.action(sh.action);
