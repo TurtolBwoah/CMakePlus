@@ -1,0 +1,32 @@
+format = 1
+
+[project]
+name = "conditional"
+
+[target.core]
+type = "static"
+sources = ["core/**/*.cpp"]
+public.includes = ["core/include"]
+
+[[target.core.when]]
+cfg = "windows"
+exclude = ["core/posix/**"]
+public.link_libraries = ["ws2_32"]
+
+[[target.core.when]]
+cfg = "unix"
+exclude = ["core/win32/**"]
+
+[target.app]
+type = "executable"
+deps = ["core"]
+
+[[target.app.when]]
+cfg = 'all(windows, not(debug_assertions))'
+subsystem = "windows"
+defines = ["APP_GUI"]
+
+[[target.app.when]]
+cfg = 'any(toolchain = "gcc", toolchain = "clang")'
+compile_options = ["-fno-plt"]
+"=defines" = ["APP_POSIX"]

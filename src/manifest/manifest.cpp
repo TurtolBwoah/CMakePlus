@@ -1,5 +1,6 @@
 #include <cmakeplus/manifest/manifest.hpp>
 
+#include <cmakeplus/manifest/cfg.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
@@ -66,7 +67,7 @@ const std::set<std::string, std::less<>> kFutureRootKeys{"workspace", "dependenc
                                                          "pools", "tools", "unstable"};
 const std::set<std::string, std::less<>> kFutureTargetKeys{
     "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude", "host_tool",
-    "when", "generate", "test"};
+    "generate", "test"};
 const std::set<std::string, std::less<>> kFutureConfigKeys{
     "iterator_debug_level", "lto", "link", "unity", "imported_config"};
 const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_sdk", "clang", "gcc",
@@ -233,8 +234,13 @@ private:
     void parseToolchain(const toml::key& key, const toml::node& node, Manifest& m);
     void parseTargets(const toml::key& key, const toml::node& node, Manifest& m);
     void parseTarget(const toml::key& key, const toml::table& t, Manifest& m);
-    bool parseUsageKey(const toml::key& k, const toml::node& n, std::string_view where, Usage& u);
-    void parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where, Usage& u);
+    // Parses the keys of a target table, or of one [[when]] block (when != nullptr).
+    bool parseTargetKeys(const toml::table& t, const std::string& where, Target& target, When* when);
+    void parseWhens(const toml::key& key, const toml::node& node, const std::string& where, Target& target);
+    bool parseUsageKey(std::string_view name, const toml::key& k, const toml::node& n, std::string_view where,
+                       Usage& u);
+    void parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where, Usage& u,
+                         When* when);
     void validateReferences(const Manifest& m);
 
     std::string path_;
@@ -451,34 +457,43 @@ void Parser::parseTargets(const toml::key& key, const toml::node& node, Manifest
     }
 }
 
-bool Parser::parseUsageKey(const toml::key& k, const toml::node& n, std::string_view where, Usage& u) {
-    const std::string s(k.str());
-    if (s == "includes") return getStringList(k, n, where, u.includes), true;
-    if (s == "defines") return getStringList(k, n, where, u.defines), true;
-    if (s == "compile_options") return getStringList(k, n, where, u.compileOptions), true;
-    if (s == "link_options") return getStringList(k, n, where, u.linkOptions), true;
-    if (s == "link_libraries") return getStringList(k, n, where, u.linkLibraries), true;
+bool Parser::parseUsageKey(std::string_view name, const toml::key& k, const toml::node& n,
+                           std::string_view where, Usage& u) {
+    if (name == "includes") return getStringList(k, n, where, u.includes), true;
+    if (name == "defines") return getStringList(k, n, where, u.defines), true;
+    if (name == "compile_options") return getStringList(k, n, where, u.compileOptions), true;
+    if (name == "link_options") return getStringList(k, n, where, u.linkOptions), true;
+    if (name == "link_libraries") return getStringList(k, n, where, u.linkLibraries), true;
     return false;
 }
 
-void Parser::parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where,
-                             Usage& u) {
+namespace {
+// In a [[when]] block, a list key written as "=name" replaces instead of appending.
+std::string_view replaceKey(std::string_view k, When* when, std::string_view prefix) {
+    if (when && k.starts_with('=')) {
+        k.remove_prefix(1);
+        when->replaced.push_back(std::string(prefix) + std::string(k));
+    }
+    return k;
+}
+}  // namespace
+
+void Parser::parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where, Usage& u,
+                             When* when) {
     const toml::table* t = asTable(key, node, where);
     if (!t) return;
     static const std::vector<std::string> kKeys{"includes", "defines", "compile_options",
                                                 "link_options", "link_libraries"};
     const std::string sub = std::format("{}.{}", where, key.str());
+    const std::string prefix = std::string(key.str()) + ".";
     for (auto [kp, np] : ordered(*t)) {
-        if (!parseUsageKey(*kp, *np, sub, u)) unknownKey(*kp, sub, kKeys, {});
+        const std::string_view name = replaceKey(kp->str(), when, prefix);
+        if (!parseUsageKey(name, *kp, *np, sub, u)) unknownKey(*kp, sub, kKeys, {});
     }
 }
 
 void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m) {
     const std::string where = std::format("[target.{}]", key.str());
-    static const std::vector<std::string> kKeys{
-        "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
-        "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface"};
     Target target;
     target.name = {std::string(key.str()), keyLoc(key)};
     if (!validName(target.name.value, true))
@@ -486,19 +501,35 @@ void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m
               std::format("target name '{}' is not valid; use letters, digits, '_' and '-'",
                           target.name.value),
               target.name.loc);
+    if (!parseTargetKeys(t, where, target, nullptr))
+        error("E0108", std::format("{} is missing the required key 'type'", where), target.name.loc,
+              "type = \"executable\"   # or \"static\", \"shared\"");
+    m.targets.push_back(std::move(target));
+}
+
+bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Target& target, When* when) {
+    static const std::vector<std::string> kKeys{
+        "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
+        "includes", "defines", "compile_options", "link_options", "link_libraries",
+        "public", "private", "interface", "when"};
+    static const std::vector<std::string> kWhenKeys{
+        "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
+        "includes", "defines", "compile_options", "link_options", "link_libraries",
+        "public", "private", "interface"};
     bool haveType = false;
     for (auto [kp, np] : ordered(t)) {
         const toml::key& k = *kp;
         const toml::node& n = *np;
-        const std::string s(k.str());
+        const std::string s(replaceKey(k.str(), when, ""));
+        if (when && s == "cfg") continue;  // handled by parseWhens
         if (s == "type") {
-            static constexpr std::array<std::string_view, 3> future = kFutureTargetTypes;
-            if (auto e = getEnum(k, n, where, kTargetTypes, &future)) {
-                target.type = *e;
-                haveType = true;
-            } else {
-                haveType = true;  // already reported
+            if (when) {
+                error("E0411", std::format("'type' cannot be set in {}; it is the same for every configuration", where), keyLoc(k));
+                continue;
             }
+            static constexpr std::array<std::string_view, 3> future = kFutureTargetTypes;
+            if (auto e = getEnum(k, n, where, kTargetTypes, &future)) target.type = *e;
+            haveType = true;
         } else if (s == "sources") {
             getStringList(k, n, where, target.sources);
         } else if (s == "exclude") {
@@ -512,19 +543,58 @@ void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m
         } else if (s == "subsystem") {
             target.subsystem = getEnum(k, n, where, kSubsystem);
         } else if (s == "public") {
-            parseUsageTable(k, n, where, target.publicUsage);
+            parseUsageTable(k, n, where, target.publicUsage, when);
         } else if (s == "private") {
-            parseUsageTable(k, n, where, target.privateUsage);
+            parseUsageTable(k, n, where, target.privateUsage, when);
         } else if (s == "interface") {
-            parseUsageTable(k, n, where, target.interfaceUsage);
-        } else if (!parseUsageKey(k, n, where, target.privateUsage)) {
-            unknownKey(k, where, kKeys, kFutureTargetKeys);
+            parseUsageTable(k, n, where, target.interfaceUsage, when);
+        } else if (s == "when" && !when) {
+            parseWhens(k, n, where, target);
+        } else if (!parseUsageKey(s, k, n, where, target.privateUsage)) {
+            unknownKey(k, where, when ? kWhenKeys : kKeys, kFutureTargetKeys);
         }
     }
-    if (!haveType)
-        error("E0108", std::format("{} is missing the required key 'type'", where), target.name.loc,
-              "type = \"executable\"   # or \"static\", \"shared\"");
-    m.targets.push_back(std::move(target));
+    return haveType;
+}
+
+void Parser::parseWhens(const toml::key& key, const toml::node& node, const std::string& where, Target& target) {
+    const auto* arr = node.as_array();
+    if (!arr) {
+        error("E0102", std::format("{}.when must be an array of tables; write [[target.{}.when]]", where,
+                                   target.name.value),
+              nodeLoc(node));
+        return;
+    }
+    (void)key;
+    for (const auto& item : *arr) {
+        const auto* t = item.as_table();
+        if (!t) {
+            error("E0102", std::format("{}.when must contain tables", where), nodeLoc(item));
+            continue;
+        }
+        When w;
+        const std::string wwhere = std::format("{}.when", where);
+        const toml::node* cfg = t->get("cfg");
+        if (!cfg || !cfg->is_string()) {
+            error(cfg ? "E0102" : "E0108",
+                  cfg ? std::format("{}.cfg must be a string", wwhere)
+                      : std::format("a [[when]] block of {} is missing the required key 'cfg'", where),
+                  cfg ? nodeLoc(*cfg) : nodeLoc(item), "cfg = 'all(windows, config = \"release\")'");
+            continue;
+        }
+        w.cfgText = {cfg->as_string()->get(), nodeLoc(*cfg)};
+        diag::SourceLoc base = w.cfgText.loc;
+        base.col += 1;  // skip the opening quote
+        auto parsed = parseCfg(w.cfgText.value, base);
+        if (!parsed) {
+            diags_.add(parsed.error());
+            continue;
+        }
+        w.cfg = std::move(*parsed);
+        w.overlay.name = target.name;
+        parseTargetKeys(*t, wwhere, w.overlay, &w);
+        target.whens.push_back(std::move(w));
+    }
 }
 
 void Parser::validateReferences(const Manifest& m) {
@@ -597,6 +667,10 @@ void Parser::validateReferences(const Manifest& m) {
         };
         check(t.deps);
         check(t.publicDeps);
+        for (const auto& w : t.whens) {
+            check(w.overlay.deps);
+            check(w.overlay.publicDeps);
+        }
     }
 }
 
@@ -611,6 +685,76 @@ std::string_view toString(Subsystem v) noexcept { return nameOf(kSubsystem, v); 
 std::string_view toString(CxxStd v) noexcept { return nameOf(kCxxStd, v); }
 std::string_view toString(CStd v) noexcept { return nameOf(kCStd, v); }
 std::string_view toString(Determinism v) noexcept { return nameOf(kDeterminism, v); }
+
+namespace {
+void mergeList(StringList& dst, const StringList& src, bool replace) {
+    if (replace) dst.clear();
+    dst.insert(dst.end(), src.begin(), src.end());
+}
+
+bool isReplaced(const When& w, std::string_view key) {
+    return std::ranges::find(w.replaced, key) != w.replaced.end();
+}
+
+void mergeUsage(Usage& dst, const Usage& src, const When& w, std::string_view prefix,
+                std::string_view altPrefix = {}) {
+    auto r = [&](std::string_view k) {
+        return isReplaced(w, std::string(prefix) + std::string(k)) ||
+               (!altPrefix.empty() && isReplaced(w, std::string(altPrefix) + std::string(k)));
+    };
+    mergeList(dst.includes, src.includes, r("includes"));
+    mergeList(dst.defines, src.defines, r("defines"));
+    mergeList(dst.compileOptions, src.compileOptions, r("compile_options"));
+    mergeList(dst.linkOptions, src.linkOptions, r("link_options"));
+    mergeList(dst.linkLibraries, src.linkLibraries, r("link_libraries"));
+}
+
+// Scalar override: the first matching block that sets the key wins the slot;
+// a later matching block with a different value is E0420.
+template <class T, class Show>
+std::optional<diag::Error> mergeScalar(std::optional<Located<T>>& dst, std::optional<SourceLoc>& setBy,
+                                       const std::optional<Located<T>>& src, std::string_view key,
+                                       const std::string& target, Show show) {
+    if (!src) return std::nullopt;
+    if (setBy && dst && !(dst->value == src->value)) {
+        auto e = diag::makeError(
+            "E0420", std::format("two matching [[when]] blocks of [target.{}] set '{}' to different values", target, key));
+        e.withLoc(src->loc).withLabel(std::format("sets '{}'", show(src->value)));
+        e.withNote(std::format("'{}' was already set to '{}' at {}:{}", key, show(dst->value), setBy->file, setBy->line));
+        e.withHelp("make the cfg conditions mutually exclusive");
+        return e;
+    }
+    dst = src;
+    setBy = src->loc;
+    return std::nullopt;
+}
+}  // namespace
+
+diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx) {
+    Target out = t;
+    out.whens.clear();
+    std::optional<SourceLoc> outputNameBy, subsystemBy;
+    for (const When& w : t.whens) {
+        if (!evalCfg(w.cfg, ctx)) continue;
+        const Target& o = w.overlay;
+        mergeList(out.sources, o.sources, isReplaced(w, "sources"));
+        mergeList(out.exclude, o.exclude, isReplaced(w, "exclude"));
+        mergeList(out.deps, o.deps, isReplaced(w, "deps"));
+        mergeList(out.publicDeps, o.publicDeps, isReplaced(w, "public_deps"));
+        // Top-level usage keys and [private] both land in privateUsage, so
+        // "=defines" and "=private.defines" both replace it.
+        mergeUsage(out.privateUsage, o.privateUsage, w, "", "private.");
+        mergeUsage(out.publicUsage, o.publicUsage, w, "public.");
+        mergeUsage(out.interfaceUsage, o.interfaceUsage, w, "interface.");
+        if (auto e = mergeScalar(out.outputName, outputNameBy, o.outputName, "output_name", t.name.value,
+                                 [](const std::string& v) { return v; }))
+            return diag::fail(std::move(*e));
+        if (auto e = mergeScalar(out.subsystem, subsystemBy, o.subsystem, "subsystem", t.name.value,
+                                 [](Subsystem v) { return std::string(toString(v)); }))
+            return diag::fail(std::move(*e));
+    }
+    return out;
+}
 
 std::optional<Manifest> parse(std::string_view text, std::string displayPath, diag::Diagnostics& diags) {
     Parser p(std::move(displayPath), diags);

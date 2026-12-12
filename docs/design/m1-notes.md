@@ -29,6 +29,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0106 | `inherits` cycle |
 | E0107 | Unknown config requested on the command line |
 | E0108 | A required key or table is missing |
+| E0411 | `type` set inside a `[[when]]` block (a target's kind cannot depend on cfg) |
 | E0311 | A `sources` pattern is absolute or leaves the project directory |
 | E0312 | A matched source file has a type cmakeplus cannot compile yet |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
@@ -47,3 +48,13 @@ The format's error table (Doc 10 §10.5) is extended with:
 | A6 clangd in VS Code | Open: manual check |
 | A7 the owner's smallest real project | Open: needs the project (Doc 17 Q17) |
 | A8 CI green, layering green, no TODOs without issue links | CI (`tools/check_layering.py` also rejects bare TODOs) |
+
+## M2 progress
+
+### `[[target.X.when]]` conditionals (Doc 10 §10.3–10.4)
+
+- Implemented: the `cfg` grammar with `all`/`any`/`not`, the flags `windows`, `linux`, `macos`, `unix`, `debug_assertions`, and `os`/`arch`/`config`/`toolchain = "..."`. `env`, `feature` and `compiler_version` give E0004 for now.
+- `debug_assertions` is true when the active config uses a debug runtime (`dynamic-debug` or `static-debug`), which is also when `NDEBUG` is not defined.
+- `arch` is the host architecture until cross-compilation lands.
+- Lists append in file order; `"=key"` (and `public."=key"`, etc.) replaces. Scalars (`output_name`, `subsystem`) override; two matching blocks with different values give E0420. E0421 (`NAME` vs `NAME=value`) is not checked yet.
+- `when` blocks are applied in `model::buildModel`, so the manifest layer stays config-independent and the graph cache key already covers them through the manifest text and config.

@@ -459,9 +459,47 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view nam
     return rc;
 }
 
+mf::CfgContext cfgContext(const ResolvedConfig& cfg, const tc::Toolchain& tc) {
+    mf::CfgContext ctx;
+#if defined(_WIN32)
+    ctx.os = "windows";
+#elif defined(__APPLE__)
+    ctx.os = "macos";
+#else
+    ctx.os = "linux";
+#endif
+#if defined(_M_ARM64) || defined(__aarch64__)
+    ctx.arch = "aarch64";
+#else
+    ctx.arch = "x86_64";
+#endif
+    ctx.config = cfg.name;
+    ctx.toolchain = std::string(tc::toString(tc.family()));
+    ctx.debugAssertions =
+        cfg.runtime == mf::Runtime::DynamicDebug || cfg.runtime == mf::Runtime::StaticDebug;
+    return ctx;
+}
+
 Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, std::string_view configName,
                                 diag::Diagnostics& diags) {
-    Builder b(m, tc, diags);
+    auto cfg = resolveConfig(m, configName);
+    if (!cfg) return std::unexpected(cfg.error());
+    const mf::CfgContext ctx = cfgContext(*cfg, tc);
+    // Apply [[when]] blocks to a copy; the rest of the pipeline sees plain targets.
+    mf::Manifest applied = m;
+    std::optional<diag::Error> firstError;
+    for (auto& t : applied.targets) {
+        if (t.whens.empty()) continue;
+        auto r = mf::applyWhens(t, ctx);
+        if (!r) {
+            if (!firstError) firstError = r.error();
+            diags.add(std::move(r.error()));
+            continue;
+        }
+        t = std::move(*r);
+    }
+    if (firstError) return std::unexpected(std::move(*firstError));
+    Builder b(applied, tc, diags);
     return b.run(configName);
 }
 

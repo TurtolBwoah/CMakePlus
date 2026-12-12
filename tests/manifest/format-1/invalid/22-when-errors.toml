@@ -1,0 +1,26 @@
+format = 1
+
+[project]
+name = "bad-when"
+
+[target.lib]
+type = "static"
+
+[[target.lib.when]]
+cfg = "all(windows"
+
+[[target.lib.when]]
+cfg = "winodws"
+defines = ["X"]
+
+[[target.lib.when]]
+defines = ["NO_CFG"]
+
+[[target.lib.when]]
+cfg = "linux"
+type = "shared"
+deps = ["missing"]
+colour = "red"
+
+[[target.lib.when]]
+cfg = 'env = "CI"'

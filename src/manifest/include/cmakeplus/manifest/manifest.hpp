@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/manifest/cfg.hpp>
 
 #include <filesystem>
 #include <optional>
@@ -81,6 +82,8 @@ struct Defaults {
     std::optional<Located<bool>> utf8;
 };
 
+struct When;
+
 struct Target {
     Located<std::string> name;
     Located<TargetType> type;
@@ -93,7 +96,23 @@ struct Target {
     Usage privateUsage;
     Usage publicUsage;
     Usage interfaceUsage;
+    std::vector<When> whens;  // [[target.X.when]] blocks, in file order
 };
+
+// One [[target.X.when]] block: target keys that apply when `cfg` matches.
+struct When {
+    Located<std::string> cfgText;
+    CfgExpr cfg;
+    Target overlay;  // name copied from the target; type unused
+    // List keys written as "=key" (replace instead of append), e.g. "defines",
+    // "public.includes".
+    std::vector<std::string> replaced;
+};
+
+// Applies the [[when]] blocks of `t` that match `ctx` (Doc 10 §10.4): lists
+// append in file order (or replace for "=key"), scalars override; two
+// matching blocks that set one scalar to different values are E0420.
+[[nodiscard]] diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx);
 
 struct ToolchainPrefs {
     StringList prefer;  // "msvc", "clang-cl", "clang", "gcc"
