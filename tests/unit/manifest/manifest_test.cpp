@@ -90,7 +90,7 @@ type = "bogus"
 }
 
 TEST_CASE("unimplemented schema keys get E0004, not E0101") {
-    CHECK(codes("format = 1\n[project]\nname = \"p\"\n[vcpkg]\nbaseline = \"x\"\n") == std::vector<std::string>{"E0004"});
+    CHECK(codes("format = 1\n[project]\nname = \"p\"\n[pools.x]\ndepth = 1\n") == std::vector<std::string>{"E0004"});
     CHECK(codes("format = 1\n[project]\nname = \"p\"\n[target.t]\ntype = \"interface\"\n") ==
           std::vector<std::string>{"E0004"});
 }

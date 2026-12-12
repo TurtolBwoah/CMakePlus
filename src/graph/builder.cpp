@@ -10,6 +10,11 @@ namespace cmakeplus::graph {
 
 namespace {
 
+bool isRegularFile(const std::string& p) {
+    const auto st = platform::statFile(platform::fromUtf8(p));
+    return st.exists && !st.isDirectory;
+}
+
 #ifdef _WIN32
 constexpr bool kCaseInsensitive = true;
 #else
@@ -182,6 +187,11 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         a.pool = "link";
         a.inputs = objects;
         a.inputs.insert(a.inputs.end(), libInputs.begin(), libInputs.end());
+        // Prebuilt libraries named by absolute path (package link items, Doc 9
+        // §9.6) are inputs too: a rebuilt dependency relinks.
+        for (const auto& lib : t.linkLibraries)
+            if (!lib.starts_with('-') && fp::isAbsolutePath(lib) && isRegularFile(lib))
+                a.inputs.push_back(b.artifact(lib, ArtifactKind::Source));
         const ArtifactId outId = b.artifact(out, shared ? ArtifactKind::SharedLib : ArtifactKind::Executable);
         a.outputs.push_back(outId);
         info.primaryOutput = outId;

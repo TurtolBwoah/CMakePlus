@@ -1,0 +1,33 @@
+format = 1
+
+[project]
+name = "deps"
+
+[vcpkg]
+baseline = "3a3e5a5c2b9f1f2e8d7c6b5a4f3e2d1c0b9a8f70"
+linkage = "static"
+binary_sources = ["default", "files,/srv/vcpkg-cache,read"]
+
+[dependencies]
+fmt = "11.0.2"
+glm = "*"
+imgui = { features = ["glfw-binding", "opengl3-binding"], default_features = false }
+zlib = { release_in_debug = true }
+catch2 = { version = "3.7.1", platform = "any(windows, linux)" }
+weirdlib = { manual = { includes = ["include/weird"], defines = ["WEIRD_STATIC"], libs.debug = ["debug/lib/weirdd.lib"], libs.release = ["lib/weird.lib"] } }
+
+[target.core]
+type = "static"
+sources = ["src/**/*.cpp"]
+public_packages = ["fmt", "glm"]
+packages = ["imgui", "zlib", "weirdlib"]
+
+[target.tests]
+type = "test"
+sources = ["tests/**/*.cpp"]
+deps = ["core"]
+packages = ["catch2::Catch2WithMain"]
+
+[[target.tests.when]]
+cfg = "windows"
+packages = ["pkg:zlib"]

@@ -85,9 +85,13 @@ cmakeplus_module(toolchain
   SOURCES toolchain.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp
   DEPS cmakeplus::fp)
 
+cmakeplus_module(pkg
+  SOURCES json.cpp vcpkg.cpp probe.cpp
+  DEPS cmakeplus::manifest cmakeplus::toolchain)
+
 cmakeplus_module(model
   SOURCES model.cpp glob.cpp
-  DEPS cmakeplus::manifest cmakeplus::toolchain)
+  DEPS cmakeplus::manifest cmakeplus::toolchain cmakeplus::pkg)
 
 cmakeplus_module(graph
   SOURCES graph.cpp builder.cpp serialize.cpp
@@ -105,7 +109,7 @@ cmakeplus_module(testrun
   SOURCES testrun.cpp
   DEPS cmakeplus::graph)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/test.cpp)
+add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/test.cpp src/cli/deps.cpp)
 target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun)
 target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
 cmakeplus_warnings(cmakeplus)

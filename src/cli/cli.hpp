@@ -5,6 +5,7 @@
 #include <cmakeplus/diag/render.hpp>
 #include <cmakeplus/graph/graph.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
+#include <cmakeplus/pkg/probe.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <filesystem>
@@ -78,7 +79,14 @@ struct Prepared {
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
                  std::vector<std::string> outputs);
 
+// Installs [dependencies] with vcpkg (when their inputs changed) and resolves
+// every package reference. An empty set when there are no dependencies;
+// nullopt after reporting an error.
+[[nodiscard]] std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc,
+                                                                 bool force);
+
 int cmdBuild(Session& s, const BuildOptions& o);
+int cmdDeps(Session& s, const std::string& action);
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);

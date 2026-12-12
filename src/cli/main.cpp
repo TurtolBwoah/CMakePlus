@@ -42,6 +42,8 @@ commands:
   graph                print the planned actions
       --dot                  print the target graph in Graphviz DOT format
       -c, --config <name>
+  deps [show|install]  vcpkg dependencies: show resolved usage (default), or
+                       force a 'vcpkg install'
   doctor               show the selected toolchain and environment
   version              print the version
 
@@ -198,8 +200,14 @@ int run(std::vector<std::string> argv) {
         }
     }
 
+    std::string depsAction = "show";
+    if (command == "deps" && !bo.targets.empty()) {
+        depsAction = bo.targets.front();
+        if (bo.targets.size() > 1 || (depsAction != "show" && depsAction != "install"))
+            return usageError("usage: cmakeplus deps [show|install]");
+    }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test")
+        command != "test" && command != "deps")
         return usageError(std::format("unknown command '{}'", command));
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
@@ -213,6 +221,7 @@ int run(std::vector<std::string> argv) {
         return cmdTest(s, to);
     }
     if (command == "doctor") return cmdDoctor(s);
+    if (command == "deps") return cmdDeps(s, depsAction);
     return cmdGraph(s, bo.config, dot);
 }
 

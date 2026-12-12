@@ -251,3 +251,103 @@ sources = ["out/**/*.cpp", "../escape/*.cpp"]
     CHECK(d2.items()[0].code == "E0310");
     CHECK(d2.items()[1].code == "E0311");
 }
+
+namespace {
+pkg::PackageSet fakePackages() {
+    pkg::PackageSet s;
+    auto add = [&](std::string ref, std::string port, std::string inc, std::string def, std::string lib) {
+        pkg::ResolvedRef r;
+        r.ref = std::move(ref);
+        r.port = std::move(port);
+        r.how = "test";
+        r.debug.includes = {inc};
+        r.release.includes = {inc};
+        r.debug.defines = {def};
+        r.release.defines = {def};
+        r.debug.linkItems = {"/inst/debug/lib/" + lib};
+        r.release.linkItems = {"/inst/lib/" + lib};
+        s.refs.push_back(std::move(r));
+    };
+    add("fmt", "fmt", "/inst/include", "FMT_LIB", "fmt.lib");
+    add("zlib", "zlib", "/inst/include/zlib", "ZLIB_LIB", "z.lib");
+    s.key = fp::hashBytes("fake");
+    return s;
+}
+
+constexpr std::string_view kPkgProject = R"(format = 1
+[project]
+name = "p"
+[dependencies]
+fmt = "*"
+zlib = "*"
+[target.core]
+type = "static"
+sources = ["core/*.cpp"]
+public_packages = ["fmt"]
+packages = ["zlib"]
+[target.app]
+type = "executable"
+sources = ["app/*.cpp"]
+deps = ["core"]
+)";
+}  // namespace
+
+TEST_CASE("packages: public usage propagates, link items follow static libraries") {
+    auto p = makeProject("packages", kPkgProject, {"core/c.cpp", "app/a.cpp"});
+    auto tc = fakeMsvc();
+    const auto pkgs = fakePackages();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d, &pkgs);
+    REQUIRE(pm);
+    CHECK(pm->packagesKey == pkgs.key);
+    const auto& core = target(*pm, "core");
+    CHECK(core.compile.defines == std::vector<std::string>{"ZLIB_LIB", "FMT_LIB"});
+    REQUIRE(core.compile.includes.size() == 2);
+    CHECK(core.compile.includes[0].external);
+    const auto& app = target(*pm, "app");
+    // fmt is public: its compile usage reaches app; zlib is private: it does not.
+    CHECK(app.compile.defines == std::vector<std::string>{"FMT_LIB"});
+    REQUIRE(app.compile.includes.size() == 1);
+    CHECK(app.compile.includes[0].path == "/inst/include");
+    CHECK(app.compile.includes[0].external);
+    // Both libraries are linked into the executable (core is static), debug variants.
+    CHECK(app.linkLibraries == std::vector<std::string>{"/inst/debug/lib/fmt.lib", "/inst/debug/lib/z.lib"});
+
+    auto rel = model::buildModel(p.m, *tc, "release", d, &pkgs);
+    REQUIRE(rel);
+    CHECK(target(*rel, "app").linkLibraries ==
+          std::vector<std::string>{"/inst/lib/fmt.lib", "/inst/lib/z.lib"});
+}
+
+TEST_CASE("packages: unresolved references are E3114") {
+    auto p = makeProject("packages-missing", kPkgProject, {"core/c.cpp", "app/a.cpp"});
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d);
+    REQUIRE_FALSE(pm);
+    CHECK(pm.error().code == "E3114");
+}
+
+TEST_CASE("packages: release_in_debug rewrites the debug runtime, or is E0701 when explicit") {
+    std::string toml(kPkgProject);
+    toml.insert(toml.find("[dependencies]"), "[vcpkg]\nrelease_in_debug = true\n");
+    auto p = makeProject("packages-rid", toml, {"core/c.cpp", "app/a.cpp"});
+    auto tc = fakeMsvc();
+    const auto pkgs = [] {
+        auto s = fakePackages();
+        s.releaseOnly = true;
+        return s;
+    }();
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d, &pkgs);
+    REQUIRE(pm);
+    CHECK(pm->config.runtime == manifest::Runtime::Dynamic);
+    CHECK(target(*pm, "app").compile.runtime == toolchain::Runtime::Dynamic);
+    CHECK(target(*pm, "app").linkLibraries.front() == "/inst/lib/fmt.lib");
+
+    std::string explicitDbg = toml + "[configs.debug]\nruntime = \"dynamic-debug\"\n";
+    auto p2 = makeProject("packages-rid2", explicitDbg, {"core/c.cpp", "app/a.cpp"});
+    auto pm2 = model::buildModel(p2.m, *tc, "debug", d, &pkgs);
+    REQUIRE_FALSE(pm2);
+    CHECK(pm2.error().code == "E0701");
+}

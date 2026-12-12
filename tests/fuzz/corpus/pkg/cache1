@@ -1,0 +1,7 @@
+cmakeplus-pkgs 1
+R	fmt	fmt	usage block 1
+T	fmt::fmt
+dI	/i
+dL	/d/fmt.lib
+rL	/r/fmt.lib
+rX	/r/fmt.dll

@@ -29,7 +29,7 @@ building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 1
 ## Status
 
 **Milestone M1 done, M2 in progress (v0.0.x).** This is early software: it builds real
-multi-target MSVC projects, but vcpkg packages and caching are not in yet. See the [roadmap](docs/assessment/12-roadmap.md) and the
+multi-target MSVC projects and consumes vcpkg packages, but caching is not in yet. See the [roadmap](docs/assessment/12-roadmap.md) and the
 [M1 checklist](docs/assessment/16-first-milestone-checklist.md).
 
 What works today:
@@ -41,7 +41,12 @@ What works today:
   `subsystem`, `[[target.*.when]]` conditionals (`cfg = 'all(windows, config = "release")'`)
   `[target.*.test]` and `[workspace] members` (multi-directory projects with one manifest
   per directory), and `[[target.*.generate]]` steps with `[tools]` or in-project `host_tool`
-  generators (generated headers and sources, write-if-changed). Mistakes get precise errors with a source snippet and a "did you mean".
+  generators (generated headers and sources, write-if-changed), and vcpkg packages through
+  `[dependencies]` and `packages = ["fmt"]`. Mistakes get precise errors with a source snippet and a "did you mean".
+- vcpkg: cmakeplus writes `vcpkg.json` and a triplet matching the project's compiler and
+  runtime, runs `vcpkg install` only when the dependencies changed, and reads each package's
+  include dirs, defines and libraries from its CMake config once (cached), so no CMake is
+  written by hand. `cmakeplus deps` shows what each package contributes.
 - `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
   JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or
@@ -55,7 +60,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: vcpkg (`[dependencies]`, `packages`), caching, PCH and unity builds, clang-cl. Using one of these keys gives
+Not yet: caching, PCH and unity builds, clang-cl, DLL deployment for vcpkg DLL triplets. Using one of these keys gives
 error E0004 ("not implemented yet") rather than being ignored.
 
 ## Commands
@@ -65,11 +70,12 @@ error E0004 ("not implemented yet") rather than being ignored.
 | `cmakeplus build [-c <config>] [-j N] [-k] [targets...]` | Build (default command). The default config is the first one declared, else `debug`. |
 | `cmakeplus test [-c <config>] [-j N] [-l <label>] [--junit <file>] [tests...] [-- args]` | Build the selected test targets, run them in parallel and report. Exit code 4 when a test fails. |
 | `cmakeplus clean [-c <config>] [--all]` | Remove the outputs of one config, or `out/` and `.cmakeplus/` entirely |
+| `cmakeplus deps [show\|install]` | Show what each vcpkg package contributes (includes, defines, libraries), or force a `vcpkg install` |
 | `cmakeplus doctor` | Show the selected toolchain, Ninja, Defender real-time scanning and Dev Drive status |
 | `cmakeplus graph [--dot]` | Print the planned actions, or the target graph as Graphviz DOT |
 
 Outputs go to `out/<config>/`: executables and DLLs in `bin/`, static and import libraries
-in `lib/`, objects in `obj/<target>/`.
+in `lib/`, objects in `obj/<target>/`. vcpkg packages are installed to `out/vcpkg_installed/`.
 
 ## Building CMake+
 

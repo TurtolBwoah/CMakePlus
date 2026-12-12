@@ -4,6 +4,7 @@
 
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
+#include <cmakeplus/pkg/probe.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <cstdint>
@@ -89,6 +90,7 @@ struct ProjectModel {
     ResolvedConfig config;
     std::vector<Target> targets;  // dependencies before dependents (stable)
     std::vector<std::string> globDirs;  // absolute directories listed while globbing
+    fp::Hash256 packagesKey;            // PackageSet::key of the packages used (zero if none)
 };
 
 // Config names in default order: the first declared config is the default,
@@ -99,8 +101,11 @@ struct ProjectModel {
 
 // Builds the model for one configuration. Warnings (W0301) go to `diags`;
 // errors are returned (and also added to `diags`, so the caller can render all).
+// `packages` resolves the targets' `packages`/`public_packages` references
+// (Doc 9 §9.6); it may be null when no target uses packages.
 [[nodiscard]] Result<ProjectModel> buildModel(const manifest::Manifest& m, const toolchain::Toolchain& tc,
-                                              std::string_view configName, diag::Diagnostics& diags);
+                                              std::string_view configName, diag::Diagnostics& diags,
+                                              const pkg::PackageSet* packages = nullptr);
 
 [[nodiscard]] std::string_view toString(TargetKind k) noexcept;
 

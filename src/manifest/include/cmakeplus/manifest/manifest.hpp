@@ -48,6 +48,17 @@ enum class Determinism : std::uint8_t { Off, Strict };
 [[nodiscard]] std::string_view toString(CStd) noexcept;
 [[nodiscard]] std::string_view toString(Determinism) noexcept;
 
+// Splits a package reference ("pkg:catch2::Catch2WithMain") into the port
+// ("catch2") and a target selector ("Catch2WithMain", empty when only the port
+// is named). The selector picks the package's CMake target whose name is the
+// selector or ends with "::" + selector (Catch2::Catch2WithMain).
+struct PackageRef {
+    std::string port;
+    std::string target;
+    bool qualified = false;  // written with "pkg:"
+};
+[[nodiscard]] PackageRef parsePackageRef(std::string_view ref);
+
 // Compile and link flags that may be private (top level of a target or the
 // `private` subtable), public or interface (Doc 10 §10.3).
 struct Usage {
@@ -135,7 +146,10 @@ struct Target {
     std::vector<When> whens;
     std::shared_ptr<const TargetOrigin> origin;  // nullptr: declared in the root manifest
     std::vector<GenerateStep> generates;
-    std::optional<Located<bool>> hostTool;  // usable as a generate tool  // [[target.X.when]] blocks, in file order
+    std::optional<Located<bool>> hostTool;  // usable as a generate tool
+    // Package references: "port", "port::Target" or "pkg:port[::Target]" (Doc 10 §10.3).
+    StringList packages;        // private
+    StringList publicPackages;  // public
 };
 
 // One [[target.X.when]] block: target keys that apply when `cfg` matches.
@@ -185,6 +199,44 @@ struct ToolDecl {
     StringList extraInputs;  // files (relative to the root) whose changes rerun the steps
 };
 
+// [dependencies.X] `manual = {...}`: usage written by hand, paths relative to
+// the installed triplet root (Doc 9 §9.6 step 5).
+struct ManualUsage {
+    SourceLoc loc;
+    StringList includes;
+    StringList defines;
+    StringList libs;         // both configurations
+    StringList libsDebug;    // libs.debug
+    StringList libsRelease;  // libs.release
+};
+
+// One entry of [dependencies]: a vcpkg port (Doc 9 §9.3, Doc 10 §10.3).
+struct Dependency {
+    Located<std::string> name;  // port name
+    std::optional<Located<std::string>> version;  // version>= constraint; nullopt for "*"
+    StringList features;
+    std::optional<Located<bool>> defaultFeatures;
+    StringList targets;  // explicit CMake targets to consume
+    std::optional<Located<bool>> releaseInDebug;
+    std::optional<Located<std::string>> platformText;  // cfg expression text
+    std::optional<CfgExpr> platform;
+    std::optional<ManualUsage> manual;
+};
+
+enum class VcpkgManifestMode : std::uint8_t { Generated, User };
+enum class Linkage : std::uint8_t { Static, Dynamic };
+
+// [vcpkg] (Doc 9 §9.3).
+struct VcpkgSettings {
+    SourceLoc loc;
+    std::optional<Located<VcpkgManifestMode>> manifest;
+    std::optional<Located<std::string>> baseline;
+    std::optional<Located<std::string>> root;  // path or "auto"
+    StringList binarySources;
+    std::optional<Located<Linkage>> linkage;
+    std::optional<Located<bool>> releaseInDebug;
+};
+
 struct ToolchainPrefs {
     StringList prefer;  // "msvc", "clang-cl", "clang", "gcc"
 };
@@ -200,6 +252,8 @@ struct Manifest {
     std::vector<Target> targets;  // in declaration order (root first, then members)
     std::optional<WorkspaceDecl> workspace;
     std::vector<ToolDecl> tools;
+    std::vector<Dependency> dependencies;  // in declaration order
+    std::optional<VcpkgSettings> vcpkg;
     // Filled by loadWorkspace:
     std::vector<Member> members;
     std::vector<std::string> listedDirs;  // absolute directories listed while expanding member globs

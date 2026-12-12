@@ -1,0 +1,73 @@
+error[E0103]: [vcpkg].manifest = "owned"; expected one of: generated, user
+ --> 25-dependency-errors.toml:7:12
+  |
+7 | manifest = "owned"
+  |            ^^^^^^^
+error[E0110]: [vcpkg].baseline = "main" is not a 40-character git commit id
+ --> 25-dependency-errors.toml:8:12
+  |
+8 | baseline = "main"
+  |            ^^^^^^
+  = help: use the vcpkg registry commit, e.g. `git -C $VCPKG_ROOT rev-parse HEAD`
+error[E0101]: unknown key 'lnkage' in [vcpkg]
+ --> 25-dependency-errors.toml:9:1
+  |
+9 | lnkage = "static"
+  | ^^^^^^
+  = help: did you mean 'linkage'?
+error[E0104]: 'Fmt' is not a valid vcpkg port name; use lowercase letters, digits and '-'
+  --> 25-dependency-errors.toml:12:1
+   |
+12 | Fmt = "*"
+   | ^^^
+error[E0110]: [dependencies.spdlog] version "^1.14" is not a version; write a vcpkg version such as "1.14.1", or "*"
+  --> 25-dependency-errors.toml:13:10
+   |
+13 | spdlog = "^1.14"
+   |          ^^^^^^^
+   = help: the version is a minimum (vcpkg "version>="); range syntax is not supported
+error[E0102]: [dependencies].glm must be a version string or a table, found integer
+  --> 25-dependency-errors.toml:14:7
+   |
+14 | glm = 3
+   |       ^
+   = help: glm = "*"
+error[E0101]: unknown key 'versoin' in [dependencies.boost-container]
+  --> 25-dependency-errors.toml:16:21
+   |
+16 | boost-container = { versoin = "1.86.0", manual = { includes = ["/usr/include"] } }
+   |                     ^^^^^^^
+   = help: did you mean 'version'?
+error[E0110]: [dependencies.boost-container].manual path '/usr/include' must be relative to the installed triplet directory
+  --> 25-dependency-errors.toml:16:64
+   |
+16 | boost-container = { versoin = "1.86.0", manual = { includes = ["/usr/include"] } }
+   |                                                                ^^^^^^^^^^^^^^
+   = help: e.g. "include" or "debug/lib/foo.lib"
+error[E0204]: target 'core' uses package 'fnt', which is not in [dependencies]
+  --> 25-dependency-errors.toml:20:13
+   |
+20 | packages = ["fnt", "core", "glm::"]
+   |             ^^^^^
+   = help: did you mean 'Fmt'?
+error[E0202]: 'core' is both a target (25-dependency-errors.toml:18) and a package
+  --> 25-dependency-errors.toml:20:20
+   |
+20 | packages = ["fnt", "core", "glm::"]
+   |                    ^^^^^^
+   = help: write 'pkg:core' or rename the target
+error[E0110]: 'glm::' is not a package reference
+  --> 25-dependency-errors.toml:20:28
+   |
+20 | packages = ["fnt", "core", "glm::"]
+   |                            ^^^^^^^
+   = help: write "port" or "port::Target"
+error[E0204]: target 'app' uses package 'zlib', which is not in [dependencies]
+  --> 25-dependency-errors.toml:25:32
+   |
+25 | public_packages = ["pkg:core", "zlib"]
+   |                                ^^^^^^
+   = help: declare it:
+
+    [dependencies]
+    zlib = "*"

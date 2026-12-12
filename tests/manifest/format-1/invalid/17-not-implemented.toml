@@ -3,9 +3,9 @@ format = 1
 [project]
 name = "x"
 
-[dependencies]
-fmt = "11"
+[pools.link]
+depth = 2
 
 [target.t]
 type = "executable"
-packages = ["fmt"]
+pch = "src/pch.h"

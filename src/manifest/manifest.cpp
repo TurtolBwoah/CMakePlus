@@ -64,10 +64,9 @@ std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
 // Keys of the format-1 schema (Doc 10 §10.3) that this version does not
 // implement yet. They are recognized so that the user gets E0004 ("not
 // implemented yet") instead of E0101 ("unknown key").
-const std::set<std::string, std::less<>> kFutureRootKeys{"dependencies", "vcpkg",
-                                                         "pools", "unstable"};
+const std::set<std::string, std::less<>> kFutureRootKeys{"pools", "unstable"};
 const std::set<std::string, std::less<>> kFutureTargetKeys{
-    "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude"};
+    "pch", "pch_reuse_from", "unity_exclude"};
 const std::set<std::string, std::less<>> kFutureConfigKeys{
     "iterator_debug_level", "lto", "link", "unity", "imported_config"};
 const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_sdk", "clang", "gcc",
@@ -253,6 +252,10 @@ private:
     void parseWorkspace(const toml::key& key, const toml::node& node, Manifest& m);
     void parseTools(const toml::key& key, const toml::node& node, Manifest& m);
     void parseGenerates(const toml::node& node, const std::string& where, Target& target);
+    void parseDependencies(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseDependency(const toml::key& key, const toml::node& node, Dependency& d);
+    void parseManual(const toml::key& key, const toml::node& node, const std::string& where, Dependency& d);
+    void parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m);
 
 public:
     void validateReferences(const Manifest& m);
@@ -324,7 +327,8 @@ std::optional<Manifest> Parser::run(std::string_view text) {
     }
 
     static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
-                                                    "toolchain", "target", "workspace", "tools"};
+                                                    "toolchain", "target", "workspace", "tools",
+                                                    "dependencies", "vcpkg"};
     bool haveProject = false;
     for (auto [kp, np] : ordered(root)) {
         const toml::key& k = *kp;
@@ -346,6 +350,10 @@ std::optional<Manifest> Parser::run(std::string_view text) {
             parseWorkspace(k, n, m);
         } else if (name == "tools") {
             parseTools(k, n, m);
+        } else if (name == "dependencies") {
+            parseDependencies(k, n, m);
+        } else if (name == "vcpkg") {
+            parseVcpkg(k, n, m);
         } else {
             unknownKey(k, "the manifest root", kRootKeys, kFutureRootKeys);
         }
@@ -408,6 +416,176 @@ void Parser::parseTools(const toml::key& key, const toml::node& node, Manifest& 
                   "find = [\"python3\", \"python\"]");
         m.tools.push_back(std::move(d));
     }
+}
+
+namespace {
+bool validPortName(std::string_view s) {
+    if (s.empty() || s.front() == '-' || s.back() == '-') return false;
+    return std::ranges::all_of(s, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
+}
+bool validFeatureName(std::string_view s) { return validPortName(s); }
+bool isHex40(std::string_view s) {
+    return s.size() == 40 && std::ranges::all_of(s, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+}  // namespace
+
+void Parser::parseDependencies(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    for (auto [kp, np] : ordered(*t)) {
+        Dependency d;
+        d.name = {std::string(kp->str()), keyLoc(*kp)};
+        if (!validPortName(d.name.value))
+            error("E0104",
+                  std::format("'{}' is not a valid vcpkg port name; use lowercase letters, digits and '-'", d.name.value),
+                  d.name.loc);
+        parseDependency(*kp, *np, d);
+        m.dependencies.push_back(std::move(d));
+    }
+}
+
+void Parser::parseDependency(const toml::key& key, const toml::node& node, Dependency& d) {
+    const std::string where = std::format("[dependencies.{}]", key.str());
+    auto setVersion = [&](const Located<std::string>& v) {
+        if (v.value == "*") return;
+        const bool ok = !v.value.empty() && std::ranges::all_of(v.value, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_' || c == '#';
+        });
+        if (!ok) {
+            error("E0110",
+                  std::format("{} version \"{}\" is not a version; write a vcpkg version such as \"1.14.1\", or \"*\"",
+                              where, v.value),
+                  v.loc, "the version is a minimum (vcpkg \"version>=\"); range syntax is not supported");
+            return;
+        }
+        d.version = v;
+    };
+    if (auto s = node.as_string()) {
+        setVersion({s->get(), nodeLoc(node)});
+        return;
+    }
+    const toml::table* t = node.as_table();
+    if (!t) {
+        error("E0102", std::format("[dependencies].{} must be a version string or a table, found {}", key.str(),
+                                   typeName(node)),
+              nodeLoc(node), std::format("{} = \"*\"", key.str()));
+        return;
+    }
+    static const std::vector<std::string> kKeys{"version", "features", "default_features", "targets",
+                                                "release_in_debug", "platform", "manual"};
+    for (auto [kp, np] : ordered(*t)) {
+        const std::string_view k = kp->str();
+        if (k == "version") {
+            if (auto v = getString(*kp, *np, where)) setVersion(*v);
+        } else if (k == "features") {
+            getStringList(*kp, *np, where, d.features);
+            for (const auto& f : d.features)
+                if (!validFeatureName(f.value))
+                    error("E0104", std::format("'{}' is not a valid vcpkg feature name", f.value), f.loc);
+        } else if (k == "default_features") {
+            d.defaultFeatures = getBool(*kp, *np, where);
+        } else if (k == "targets") {
+            getStringList(*kp, *np, where, d.targets);
+        } else if (k == "release_in_debug") {
+            d.releaseInDebug = getBool(*kp, *np, where);
+        } else if (k == "platform") {
+            if (auto v = getString(*kp, *np, where)) {
+                diag::SourceLoc base = v->loc;
+                base.col += 1;
+                auto e = parseCfg(v->value, base);
+                if (!e) {
+                    diags_.add(e.error());
+                } else {
+                    d.platformText = *v;
+                    d.platform = std::move(*e);
+                }
+            }
+        } else if (k == "manual") {
+            parseManual(*kp, *np, where, d);
+        } else {
+            unknownKey(*kp, where, kKeys, {});
+        }
+    }
+}
+
+void Parser::parseManual(const toml::key& key, const toml::node& node, const std::string& where, Dependency& d) {
+    const toml::table* t = asTable(key, node, where);
+    if (!t) return;
+    ManualUsage mu;
+    mu.loc = keyLoc(key);
+    const std::string sub = where + ".manual";
+    static const std::vector<std::string> kKeys{"includes", "defines", "libs"};
+    for (auto [kp, np] : ordered(*t)) {
+        const std::string_view k = kp->str();
+        if (k == "includes") {
+            getStringList(*kp, *np, sub, mu.includes);
+        } else if (k == "defines") {
+            getStringList(*kp, *np, sub, mu.defines);
+        } else if (k == "libs" && np->is_array()) {
+            getStringList(*kp, *np, sub, mu.libs);
+        } else if (k == "libs") {
+            const toml::table* lt = asTable(*kp, *np, sub);
+            if (!lt) continue;
+            static const std::vector<std::string> kLibKeys{"debug", "release"};
+            for (auto [k2, n2] : ordered(*lt)) {
+                if (k2->str() == "debug") getStringList(*k2, *n2, sub + ".libs", mu.libsDebug);
+                else if (k2->str() == "release") getStringList(*k2, *n2, sub + ".libs", mu.libsRelease);
+                else unknownKey(*k2, sub + ".libs", kLibKeys, {});
+            }
+        } else {
+            unknownKey(*kp, sub, kKeys, {});
+        }
+    }
+    auto checkRel = [&](const StringList& list) {
+        for (const auto& p : list)
+            if (normalizeRel(p.value).empty())
+                error("E0110",
+                      std::format("{} path '{}' must be relative to the installed triplet directory", sub, p.value),
+                      p.loc, "e.g. \"include\" or \"debug/lib/foo.lib\"");
+    };
+    checkRel(mu.includes);
+    checkRel(mu.libs);
+    checkRel(mu.libsDebug);
+    checkRel(mu.libsRelease);
+    d.manual = std::move(mu);
+}
+
+void Parser::parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static constexpr std::array kModes{EnumEntry<VcpkgManifestMode>{"generated", VcpkgManifestMode::Generated},
+                                       EnumEntry<VcpkgManifestMode>{"user", VcpkgManifestMode::User}};
+    static constexpr std::array kLinkage{EnumEntry<Linkage>{"static", Linkage::Static},
+                                         EnumEntry<Linkage>{"dynamic", Linkage::Dynamic}};
+    static const std::vector<std::string> kKeys{"manifest", "baseline", "root", "binary_sources", "linkage",
+                                                "release_in_debug"};
+    VcpkgSettings v;
+    v.loc = keyLoc(key);
+    for (auto [kp, np] : ordered(*t)) {
+        const std::string_view k = kp->str();
+        if (k == "manifest") {
+            v.manifest = getEnum(*kp, *np, "[vcpkg]", kModes);
+        } else if (k == "baseline") {
+            v.baseline = getString(*kp, *np, "[vcpkg]");
+            if (v.baseline && !isHex40(v.baseline->value)) {
+                error("E0110", std::format("[vcpkg].baseline = \"{}\" is not a 40-character git commit id",
+                                           v.baseline->value),
+                      v.baseline->loc, "use the vcpkg registry commit, e.g. `git -C $VCPKG_ROOT rev-parse HEAD`");
+                v.baseline.reset();
+            }
+        } else if (k == "root") {
+            v.root = getString(*kp, *np, "[vcpkg]");
+        } else if (k == "binary_sources") {
+            getStringList(*kp, *np, "[vcpkg]", v.binarySources);
+        } else if (k == "linkage") {
+            v.linkage = getEnum(*kp, *np, "[vcpkg]", kLinkage);
+        } else if (k == "release_in_debug") {
+            v.releaseInDebug = getBool(*kp, *np, "[vcpkg]");
+        } else {
+            unknownKey(*kp, "[vcpkg]", kKeys, {});
+        }
+    }
+    m.vcpkg = std::move(v);
 }
 
 void Parser::parseGenerates(const toml::node& node, const std::string& where, Target& target) {
@@ -689,11 +867,12 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
     static const std::vector<std::string> kKeys{
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface", "when", "test", "generate", "host_tool"};
+        "public", "private", "interface", "when", "test", "generate", "host_tool",
+        "packages", "public_packages"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface"};
+        "public", "private", "interface", "packages", "public_packages"};
     bool haveType = false;
     for (auto [kp, np] : ordered(t)) {
         const toml::key& k = *kp;
@@ -716,6 +895,10 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             getStringList(k, n, where, target.deps);
         } else if (s == "public_deps") {
             getStringList(k, n, where, target.publicDeps);
+        } else if (s == "packages") {
+            getStringList(k, n, where, target.packages);
+        } else if (s == "public_packages") {
+            getStringList(k, n, where, target.publicPackages);
         } else if (s == "output_name") {
             target.outputName = getString(k, n, where);
         } else if (s == "subsystem") {
@@ -822,6 +1005,20 @@ void Parser::parseWhens(const toml::key& key, const toml::node& node, const std:
 }
 
 void Parser::validateReferences(const Manifest& m) {
+    // [dependencies] versions are vcpkg "version>=" constraints, which need a baseline.
+    const bool generatedVcpkg = !m.vcpkg || !m.vcpkg->manifest ||
+                                m.vcpkg->manifest->value == VcpkgManifestMode::Generated;
+    if (generatedVcpkg && !(m.vcpkg && m.vcpkg->baseline)) {
+        for (const auto& d : m.dependencies) {
+            if (!d.version) continue;
+            error("E0702",
+                  std::format("[dependencies].{} has a version constraint, but [vcpkg] has no baseline", d.name.value),
+                  d.version->loc,
+                  "set [vcpkg] baseline = \"<vcpkg registry commit>\", or write \"*\" to use the "
+                  "version of the vcpkg checkout");
+            break;
+        }
+    }
     // Configs: inherits must name another config (built-in or declared) and not form a cycle.
     std::vector<std::string> configNames{"debug", "release"};
     for (const auto& c : m.configs)
@@ -897,6 +1094,38 @@ void Parser::validateTargets(const Manifest& m) {
         };
         check(t.deps);
         check(t.publicDeps);
+        auto checkPkgs = [&](const StringList& list) {
+            for (const auto& r : list) {
+                const PackageRef ref = parsePackageRef(r.value);
+                if (ref.port.empty()) {
+                    error("E0110", std::format("'{}' is not a package reference", r.value), r.loc,
+                          "write \"port\" or \"port::Target\"");
+                    continue;
+                }
+                const auto dep = std::ranges::find_if(m.dependencies,
+                                                      [&](const Dependency& d) { return d.name.value == ref.port; });
+                if (dep == m.dependencies.end()) {
+                    std::vector<std::string> ports;
+                    for (const auto& d : m.dependencies) ports.push_back(d.name.value);
+                    std::string help;
+                    if (auto s2 = diag::didYouMean(ref.port, ports))
+                        help = std::format("did you mean '{}'?", *s2);
+                    else
+                        help = std::format("declare it:\n\n    [dependencies]\n    {} = \"*\"", ref.port);
+                    error("E0204",
+                          std::format("target '{}' uses package '{}', which is not in [dependencies]", t.name.value,
+                                      ref.port),
+                          r.loc, help);
+                } else if (!ref.qualified && ref.target.empty() && byName.contains(ref.port)) {
+                    error("E0202",
+                          std::format("'{}' is both a target ({}:{}) and a package", ref.port,
+                                      byName.at(ref.port)->name.loc.file, byName.at(ref.port)->name.loc.line),
+                          r.loc, std::format("write 'pkg:{}' or rename the target", ref.port));
+                }
+            }
+        };
+        checkPkgs(t.packages);
+        checkPkgs(t.publicPackages);
         for (const auto& g : t.generates) {
             if (g.tool.value.empty()) continue;
             if (std::ranges::any_of(m.tools, [&](const ToolDecl& d) { return d.name.value == g.tool.value; }))
@@ -926,11 +1155,28 @@ void Parser::validateTargets(const Manifest& m) {
         for (const auto& w : t.whens) {
             check(w.overlay.deps);
             check(w.overlay.publicDeps);
+            checkPkgs(w.overlay.packages);
+            checkPkgs(w.overlay.publicPackages);
         }
     }
 }
 
 }  // namespace
+
+PackageRef parsePackageRef(std::string_view ref) {
+    PackageRef r;
+    if (ref.starts_with("pkg:")) {
+        r.qualified = true;
+        ref.remove_prefix(4);
+    }
+    const auto sep = ref.find("::");
+    r.port = std::string(ref.substr(0, sep));
+    if (sep != std::string_view::npos) {
+        r.target = std::string(ref.substr(sep + 2));
+        if (r.target.empty()) r.port.clear();
+    }
+    return r;
+}
 
 std::expected<std::vector<Placeholder>, std::string> findPlaceholders(std::string_view arg) {
     std::vector<Placeholder> out;
@@ -1028,6 +1274,8 @@ diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx) {
         mergeList(out.exclude, o.exclude, isReplaced(w, "exclude"));
         mergeList(out.deps, o.deps, isReplaced(w, "deps"));
         mergeList(out.publicDeps, o.publicDeps, isReplaced(w, "public_deps"));
+        mergeList(out.packages, o.packages, isReplaced(w, "packages"));
+        mergeList(out.publicPackages, o.publicPackages, isReplaced(w, "public_packages"));
         // Top-level usage keys and [private] both land in privateUsage, so
         // "=defines" and "=private.defines" both replace it.
         mergeUsage(out.privateUsage, o.privateUsage, w, "", "private.");

@@ -16,6 +16,7 @@ cmakeplus_test(platform SOURCES platform_test.cpp DEPS cmakeplus::platform)
 cmakeplus_test(fp SOURCES fp_test.cpp DEPS cmakeplus::fp)
 cmakeplus_test(manifest SOURCES manifest_test.cpp conformance_test.cpp cfg_test.cpp workspace_test.cpp DEPS cmakeplus::manifest)
 cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
+cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
 cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp DEPS cmakeplus::exec cmakeplus::export)
@@ -34,6 +35,12 @@ if(Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/features_test.py
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-features)
+  # vcpkg provider with a local overlay port; skipped (77) without VCPKG_ROOT.
+  add_test(NAME integration.vcpkg
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/vcpkg_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-vcpkg)
+  set_tests_properties(integration.vcpkg PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
   # Rebuild oracle (Doc 6 §6.8): the deterministic sequence is the PR gate;
   # run tests/oracle/oracle.py with --seed for randomized sequences.
   add_test(NAME oracle.small
@@ -71,4 +78,5 @@ endfunction()
 
 cmakeplus_fuzz(manifest manifest_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/manifest cmakeplus::manifest)
 cmakeplus_fuzz(cfg cfg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cfg cmakeplus::model)
+cmakeplus_fuzz(pkg pkg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/pkg cmakeplus::pkg)
 cmakeplus_fuzz(ninja_deps ninja_deps_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/deps cmakeplus::exec)

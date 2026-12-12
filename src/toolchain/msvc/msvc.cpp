@@ -2,6 +2,7 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <format>
+#include <tuple>
 
 namespace cmakeplus::toolchain {
 
@@ -28,6 +29,18 @@ public:
     std::string describe() const override {
         return std::format("MSVC {} (toolset {}, Windows SDK {})", install_.version,
                            install_.vcToolsVersion, install_.windowsSdkVersion);
+    }
+
+    PackageBuildInfo packageBuildInfo() const override {
+        PackageBuildInfo p;
+        p.cc = p.cxx = install_.clPath;
+        std::tie(p.arch, p.system) = vcpkgArchAndSystem(fp_.targetTriple);
+        // "14.44.35207" -> "14.44"
+        const auto& v = install_.vcToolsVersion;
+        const auto dot = v.find('.');
+        p.msvcToolsetVersion = dot == std::string::npos ? v : v.substr(0, v.find('.', dot + 1));
+        p.vsInstallPath = install_.installationPath;
+        return p;
     }
 
     std::vector<std::pair<std::string, std::string>> details() const override {

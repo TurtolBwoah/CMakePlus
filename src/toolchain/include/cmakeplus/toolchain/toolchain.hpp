@@ -133,6 +133,16 @@ struct Naming {
     std::string importSuffix;      // ".lib"
 };
 
+// What a package manager needs to build dependencies with the same compiler
+// as the project (Doc 9 §9.5).
+struct PackageBuildInfo {
+    std::string cc, cxx;             // absolute compiler paths (cl.exe for MSVC)
+    std::string arch;                // vcpkg architecture: "x64", "arm64", "x86"
+    std::string system;              // "windows", "linux", "osx"
+    std::string msvcToolsetVersion;  // MSVC only: "14.44"
+    std::string vsInstallPath;       // MSVC only
+};
+
 class Toolchain {
 public:
     virtual ~Toolchain() = default;
@@ -150,6 +160,8 @@ public:
     [[nodiscard]] virtual std::string showIncludesPrefix() const { return {}; }
 
     // Human-readable one-line description for `doctor` and logs.
+    [[nodiscard]] virtual PackageBuildInfo packageBuildInfo() const = 0;
+
     [[nodiscard]] virtual std::string describe() const = 0;
     // Extra lines for `cmakeplus doctor`.
     [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> details() const = 0;
@@ -194,6 +206,10 @@ struct GccInstall {
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);
 
 // Serializes a response file in the toolchain's encoding.
+// vcpkg architecture and system names for a target triple
+// ("x86_64-pc-windows-msvc" -> {"x64", "windows"}).
+[[nodiscard]] std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view targetTriple);
+
 [[nodiscard]] std::string encodeRsp(std::string_view utf8, RspEncoding enc);
 
 // Quotes one response-file argument (MSVC and GCC both use Windows-style

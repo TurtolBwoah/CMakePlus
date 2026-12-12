@@ -130,7 +130,8 @@ struct Exported {
 
 class Builder {
 public:
-    Builder(const mf::Manifest& m, const tc::Toolchain& tc, diag::Diagnostics& d) : m_(m), tc_(tc), diags_(d) {}
+    Builder(const mf::Manifest& m, const tc::Toolchain& tc, diag::Diagnostics& d, const pkg::PackageSet* pkgs)
+        : m_(m), tc_(tc), diags_(d), pkgs_(pkgs) {}
 
     Result<ProjectModel> run(std::string_view configName);
 
@@ -148,6 +149,25 @@ private:
         for (const auto& o : u.compileOptions) e.compileOptions.push_back(o.value);
         for (const auto& o : u.linkOptions) e.linkOptions.push_back(o.value);
         for (const auto& l : u.linkLibraries) e.linkLibraries.push_back(l.value);
+    }
+    // Package usage (Doc 9 §9.6): includes are external, link items go with
+    // the target's link libraries. Unresolved references were reported by
+    // checkPackages.
+    void addPackages(const mf::StringList& refs, Exported& e) const {
+        if (!pkgs_) return;
+        for (const auto& r : refs) {
+            const pkg::PackageUsage* u = pkgs_->usage(r.value, debugRuntime_);
+            if (!u) continue;
+            for (const auto& i : u->includes) e.includes.push_back({i, true});
+            e.defines.insert(e.defines.end(), u->defines.begin(), u->defines.end());
+            e.compileOptions.insert(e.compileOptions.end(), u->compileOptions.begin(), u->compileOptions.end());
+        }
+    }
+    void addPackageLinks(const mf::StringList& refs, std::vector<std::string>& libs) const {
+        if (!pkgs_) return;
+        for (const auto& r : refs)
+            if (const pkg::PackageUsage* u = pkgs_->usage(r.value, debugRuntime_))
+                libs.insert(libs.end(), u->linkItems.begin(), u->linkItems.end());
     }
     static void append(Exported& into, const Exported& from) {
         into.genHeaders.insert(into.genHeaders.end(), from.genHeaders.begin(), from.genHeaders.end());
@@ -181,6 +201,8 @@ private:
     void planGenerates(const mf::Target& mt, Target& t, bool& ok);
     std::string configName_;
     std::optional<diag::Error> checkCycles();
+    std::optional<diag::Error> checkPackages(const ResolvedConfig& cfg) const;
+    std::optional<diag::Error> applyReleaseInDebug(ResolvedConfig& cfg) const;
     void expandSources(const mf::Target& t, Target& out, std::set<std::string>& dirs, bool& ok);
     void collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std::vector<std::string>& libs, int depth);
 
@@ -189,6 +211,8 @@ private:
     diag::Diagnostics& diags_;
     std::map<std::string, std::size_t, std::less<>> index_;
     std::vector<std::optional<Exported>> exported_;
+    const pkg::PackageSet* pkgs_ = nullptr;
+    bool debugRuntime_ = false;
 };
 
 std::optional<diag::Error> Builder::checkCycles() {
@@ -236,12 +260,57 @@ std::optional<diag::Error> Builder::checkCycles() {
     return found;
 }
 
+std::optional<diag::Error> Builder::applyReleaseInDebug(ResolvedConfig& cfg) const {
+    // Global release_in_debug (Doc 9 §9.7): dependencies are built Release
+    // only, so a debug-runtime config is rewritten to the matching release
+    // runtime ("debug (release-runtime)"). Asking for a debug runtime
+    // explicitly is a contradiction (E0701).
+    const bool rid = m_.vcpkg && m_.vcpkg->releaseInDebug && m_.vcpkg->releaseInDebug->value &&
+                     !m_.dependencies.empty();
+    if (!rid) return std::nullopt;
+    if (cfg.runtime != mf::Runtime::DynamicDebug && cfg.runtime != mf::Runtime::StaticDebug) return std::nullopt;
+    std::string cur = cfg.name;
+    for (int guard = 0; guard < 64; ++guard) {
+        auto it = std::ranges::find_if(m_.configs, [&](const mf::Config& c) { return c.name.value == cur; });
+        if (it == m_.configs.end()) break;
+        if (it->runtime) {
+            auto e = diag::makeError(
+                "E0701", std::format("config '{}' sets runtime = \"{}\" but [vcpkg] release_in_debug = true requires "
+                                     "a release runtime",
+                                     cfg.name, mf::toString(it->runtime->value)));
+            e.loc = it->runtime->loc;
+            e.help.push_back(std::format("remove the runtime setting (cmakeplus then uses \"{}\"), or remove "
+                                         "release_in_debug",
+                                         cfg.runtime == mf::Runtime::StaticDebug ? "static" : "dynamic"));
+            return e;
+        }
+        if (!it->inherits) break;
+        cur = it->inherits->value;
+    }
+    cfg.runtime = cfg.runtime == mf::Runtime::StaticDebug ? mf::Runtime::Static : mf::Runtime::Dynamic;
+    return std::nullopt;
+}
+
+std::optional<diag::Error> Builder::checkPackages(const ResolvedConfig&) const {
+    for (const auto& t : m_.targets)
+        for (const auto* list : {&t.packages, &t.publicPackages})
+            for (const auto& r : *list) {
+                if (pkgs_ && pkgs_->find(r.value)) continue;
+                auto e = diag::makeError("E3114", std::format("package '{}' used by target '{}' was not resolved",
+                                                              r.value, t.name.value));
+                e.loc = r.loc;
+                return e;
+            }
+    return std::nullopt;
+}
+
 const Exported& Builder::exported(std::size_t t) {
     if (exported_[t]) return *exported_[t];
     const auto& mt = m_.targets[t];
     Exported e;
     addUsage(mt, mt.publicUsage, e);
     addUsage(mt, mt.interfaceUsage, e);
+    addPackages(mt.publicPackages, e);
     // Published generated headers: the gen dir joins the public includes.
     bool published = false;
     for (const auto& [path, pub] : genHeadersOf(mt))
@@ -263,9 +332,12 @@ void Builder::collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std
     seq.push_back(t);
     for (const auto& l : mt.publicUsage.linkLibraries) libs.push_back(l.value);
     for (const auto& l : mt.interfaceUsage.linkLibraries) libs.push_back(l.value);
+    addPackageLinks(mt.publicPackages, libs);
     const bool isStatic = mt.type.value == mf::TargetType::Static;
-    if (isStatic)
+    if (isStatic) {
         for (const auto& l : mt.privateUsage.linkLibraries) libs.push_back(l.value);
+        addPackageLinks(mt.packages, libs);
+    }
     if (depth > 1000) return;  // cycles are rejected earlier; belt and braces
     for (const auto& d : mt.publicDeps) collectLinkItems(index_.at(d.value), seq, libs, depth + 1);
     if (isStatic)
@@ -420,6 +492,15 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     auto cfg = resolveConfig(m_, configName);
     if (!cfg) return std::unexpected(cfg.error());
     configName_ = std::string(configName);
+    if (auto e = applyReleaseInDebug(*cfg)) {
+        diags_.add(*e);
+        return std::unexpected(*e);
+    }
+    debugRuntime_ = cfg->runtime == mf::Runtime::DynamicDebug || cfg->runtime == mf::Runtime::StaticDebug;
+    if (auto e = checkPackages(*cfg)) {
+        diags_.add(*e);
+        return std::unexpected(*e);
+    }
 
     for (std::size_t i = 0; i < m_.targets.size(); ++i) index_[m_.targets[i].name.value] = i;
     exported_.assign(m_.targets.size(), std::nullopt);
@@ -482,6 +563,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         Exported eff;
         addUsage(mt, mt.privateUsage, eff);
         addUsage(mt, mt.publicUsage, eff);
+        addPackages(mt.packages, eff);
+        addPackages(mt.publicPackages, eff);
         if (!mt.generates.empty()) eff.includes.push_back({t.genDir, false});
         for (const auto& [path, pub] : genHeadersOf(mt)) eff.genHeaders.push_back(path);
         for (const auto* list : {&mt.publicDeps, &mt.deps})
@@ -535,6 +618,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             std::vector<std::string> libs;
             for (const auto& lib : mt.privateUsage.linkLibraries) libs.push_back(lib.value);
             for (const auto& lib : mt.publicUsage.linkLibraries) libs.push_back(lib.value);
+            addPackageLinks(mt.packages, libs);
+            addPackageLinks(mt.publicPackages, libs);
             for (const auto* list : {&mt.publicDeps, &mt.deps})
                 for (const auto& d : *list) collectLinkItems(index_.at(d.value), seq, libs, 0);
             // Keep the last occurrence: each library ends up after everything that needs it.
@@ -548,6 +633,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         pm.targets.push_back(std::move(t));
     }
     pm.globDirs.assign(dirs.begin(), dirs.end());
+    if (pkgs_) pm.packagesKey = pkgs_->key;
     if (!ok) {
         for (const auto& e : diags_.items())
             if (e.severity == diag::Severity::Error) return std::unexpected(e);
@@ -622,7 +708,7 @@ mf::CfgContext cfgContext(const ResolvedConfig& cfg, const tc::Toolchain& tc) {
 }
 
 Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, std::string_view configName,
-                                diag::Diagnostics& diags) {
+                                diag::Diagnostics& diags, const pkg::PackageSet* packages) {
     auto cfg = resolveConfig(m, configName);
     if (!cfg) return std::unexpected(cfg.error());
     const mf::CfgContext ctx = cfgContext(*cfg, tc);
@@ -640,7 +726,7 @@ Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, 
         t = std::move(*r);
     }
     if (firstError) return std::unexpected(std::move(*firstError));
-    Builder b(applied, tc, diags);
+    Builder b(applied, tc, diags, packages);
     return b.run(configName);
 }
 

@@ -4,6 +4,18 @@
 
 namespace cmakeplus::toolchain {
 
+std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view triple) {
+    std::string arch = "x64";
+    if (triple.starts_with("aarch64") || triple.starts_with("arm64")) arch = "arm64";
+    else if (triple.starts_with("i386") || triple.starts_with("i686") || triple.starts_with("x86-")) arch = "x86";
+    std::string system = "linux";
+    if (triple.find("windows") != std::string_view::npos || triple.find("mingw") != std::string_view::npos)
+        system = "windows";
+    else if (triple.find("apple") != std::string_view::npos || triple.find("darwin") != std::string_view::npos)
+        system = "osx";
+    return {arch, system};
+}
+
 std::string_view toString(Family f) noexcept {
     switch (f) {
         case Family::Msvc: return "msvc";

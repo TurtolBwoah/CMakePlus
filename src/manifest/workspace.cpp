@@ -216,6 +216,15 @@ std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& d
             diags.add(errorAt("E0502",
                               std::format("[tools] in a workspace member; declare tools once, in {}", rootDisplay),
                               mm->tools.front().name.loc));
+        if (!mm->dependencies.empty())
+            diags.add(errorAt("E0502",
+                              std::format("[dependencies] in a workspace member; the workspace has one package set, "
+                                          "declared in {}", rootDisplay),
+                              mm->dependencies.front().name.loc));
+        if (mm->vcpkg)
+            diags.add(errorAt("E0502", std::format("[vcpkg] in a workspace member; configure vcpkg once, in {}",
+                                                   rootDisplay),
+                              mm->vcpkg->loc));
         auto origin = std::make_shared<TargetOrigin>();
         origin->relDir = rel;
         origin->dir = root / platform::fromUtf8(rel);

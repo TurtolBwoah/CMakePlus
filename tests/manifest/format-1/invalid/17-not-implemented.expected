@@ -1,10 +1,10 @@
-error[E0004]: 'dependencies' in the manifest root is part of the format but not implemented yet in this version of cmakeplus
+error[E0004]: 'pools' in the manifest root is part of the format but not implemented yet in this version of cmakeplus
  --> 17-not-implemented.toml:6:2
   |
-6 | [dependencies]
-  |  ^^^^^^^^^^^^
-error[E0004]: 'packages' in [target.t] is part of the format but not implemented yet in this version of cmakeplus
+6 | [pools.link]
+  |  ^^^^^
+error[E0004]: 'pch' in [target.t] is part of the format but not implemented yet in this version of cmakeplus
   --> 17-not-implemented.toml:11:1
    |
-11 | packages = ["fmt"]
-   | ^^^^^^^^
+11 | pch = "src/pch.h"
+   | ^^^

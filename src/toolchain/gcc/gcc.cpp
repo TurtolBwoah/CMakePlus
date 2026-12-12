@@ -3,6 +3,7 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <format>
+#include <tuple>
 
 namespace cmakeplus::toolchain {
 
@@ -28,6 +29,14 @@ public:
     std::string describe() const override {
         return std::format("{} {} ({})", install_.family == Family::Clang ? "Clang" : "GCC",
                            install_.version, install_.targetTriple);
+    }
+
+    PackageBuildInfo packageBuildInfo() const override {
+        PackageBuildInfo p;
+        p.cc = install_.cc;
+        p.cxx = install_.cxx;
+        std::tie(p.arch, p.system) = vcpkgArchAndSystem(install_.targetTriple);
+        return p;
     }
 
     std::vector<std::pair<std::string, std::string>> details() const override {
