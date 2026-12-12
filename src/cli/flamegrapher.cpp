@@ -1,5 +1,5 @@
 // `--flamegraph` writes .flamegraph files for Flamegrapher, an external viewer
-// (https://github.com/TurtolBwoah/flamegrapher). Before such a build, make
+// (https://github.com/TurtolBwoah/Flamergrapher). Before such a build, make
 // sure it is installed, installing it in this terminal when the user agrees.
 #include "cli.hpp"
 
@@ -23,7 +23,7 @@ constexpr bool kWindows = true;
 constexpr bool kWindows = false;
 #endif
 
-constexpr std::string_view kScripts = "https://raw.githubusercontent.com/TurtolBwoah/flamegrapher/main/scripts/";
+constexpr std::string_view kScripts = "https://raw.githubusercontent.com/TurtolBwoah/Flamergrapher/main/scripts/";
 
 std::string installCommand() {
     if (kWindows)
