@@ -76,11 +76,41 @@ TEST_CASE("cache: a manifest keeps the 8 most recent dependency sets") {
     CHECK(sets.front().front().path == "h5.h");
 }
 
+TEST_CASE("cache: blob encoding (raw below 4 KiB, zstd above when smaller)") {
+    const std::string small = "tiny";
+    CHECK(cache::encodeBlob(small) == std::string("\0tiny", 5));
+    const std::string big(100000, 'x');
+    const std::string enc = cache::encodeBlob(big);
+    CHECK(enc[0] == '\x01');
+    CHECK(enc.size() < 1000);
+    CHECK(cache::decodeBlob(enc) == big);
+    CHECK(cache::decodeBlob(cache::encodeBlob(small)) == small);
+    CHECK_FALSE(cache::decodeBlob("").has_value());
+    CHECK_FALSE(cache::decodeBlob(std::string_view("\x02" "abc")).has_value());
+    std::string torn = enc;
+    torn.resize(torn.size() / 2);
+    CHECK_FALSE(cache::decodeBlob(torn).has_value());
+    // A stored blob round-trips and is compressed on disk.
+    const auto dir = freshDir("store-zstd");
+    cache::Store store(dir);
+    auto d = store.putBlob(big);
+    REQUIRE(d);
+    CHECK(store.getBlob(*d) == big);
+    CHECK(store.usage().bytes < 1000);
+}
+
 TEST_CASE("cache: gc evicts least recently used results and their blobs") {
     cache::Store store(freshDir("store-gc"));
     std::vector<fp::Hash256> keys;
     for (int i = 0; i < 4; ++i) {
-        const std::string content(10000, static_cast<char>('a' + i));
+        // Incompressible, so blob sizes on disk stay ~10 KB (zstd would
+        // shrink repeated bytes to almost nothing).
+        std::string content(10000, '\0');
+        std::uint32_t x = 2463534242u + static_cast<std::uint32_t>(i);
+        for (auto& c : content) {
+            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+            c = static_cast<char>(x);
+        }
         auto d = store.putBlob(content);
         REQUIRE(d);
         cache::ActionResult r;

@@ -109,7 +109,8 @@ cmakeplus_module(graph
 
 cmakeplus_module(cache
   SOURCES store.cpp remote.cpp
-  DEPS cmakeplus::fp)
+  DEPS cmakeplus::fp
+  PRIVATE_DEPS cmakeplus_third_party_zstd)
 
 cmakeplus_module(exec
   SOURCES ninja.cpp prepass.cpp deploy.cpp explain.cpp cached.cpp
@@ -152,6 +153,7 @@ install(FILES LICENSE README.md DESTINATION .)
 install(FILES schemas/cmakeplus-1.schema.json DESTINATION schemas)
 install(FILES third_party/blake3/LICENSE DESTINATION licenses RENAME blake3.txt)
 install(FILES third_party/tomlplusplus/LICENSE DESTINATION licenses RENAME tomlplusplus.txt)
+install(FILES third_party/zstd/LICENSE DESTINATION licenses RENAME zstd.txt)
 
 # ---------------------------------------------------------------- tests
 if(CMAKEPLUS_BUILD_TESTS)

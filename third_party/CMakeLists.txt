@@ -25,6 +25,18 @@ else()
   target_compile_definitions(cmakeplus_third_party_blake3 PRIVATE BLAKE3_NO_SSE2 BLAKE3_NO_SSE41 BLAKE3_NO_AVX2 BLAKE3_NO_AVX512 BLAKE3_USE_NEON=0)
 endif()
 
+# ---- zstd (BSD-3-Clause): cache blob compression (Doc 7 §7.4)
+set(zs ${CMAKE_CURRENT_SOURCE_DIR}/zstd/lib)
+file(GLOB zstd_sources ${zs}/common/*.c ${zs}/compress/*.c ${zs}/decompress/*.c)
+add_library(cmakeplus_third_party_zstd STATIC ${zstd_sources})
+target_include_directories(cmakeplus_third_party_zstd SYSTEM PUBLIC ${zs})
+target_compile_definitions(cmakeplus_third_party_zstd PRIVATE ZSTD_DISABLE_ASM)
+if(MSVC)
+  target_compile_options(cmakeplus_third_party_zstd PRIVATE /w)
+else()
+  target_compile_options(cmakeplus_third_party_zstd PRIVATE -w)
+endif()
+
 # ---- Catch2 v3 (BSL-1.0), amalgamated
 if(CMAKEPLUS_BUILD_TESTS)
   add_library(cmakeplus_third_party_catch2 STATIC ${CMAKE_CURRENT_SOURCE_DIR}/catch2/catch_amalgamated.cpp)

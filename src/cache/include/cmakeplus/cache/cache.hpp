@@ -24,7 +24,14 @@ namespace cmakeplus::cache {
 
 // Bumped whenever key composition or the entry formats change (Doc 7 §7.4):
 // old entries then simply never match and age out.
-inline constexpr std::string_view kSchema = "cmakeplus-cache-1";
+// 2: blobs carry a codec byte (raw or zstd).
+inline constexpr std::string_view kSchema = "cmakeplus-cache-2";
+
+// Blob file encoding (Doc 7 §7.4): one codec byte, then the content (0x00,
+// raw) or a zstd frame of it (0x01, level 1, used above 4 KiB when smaller).
+// decodeBlob returns nullopt for an unknown codec or a damaged frame.
+[[nodiscard]] std::string encodeBlob(std::string_view content);
+[[nodiscard]] std::optional<std::string> decodeBlob(std::string_view file);
 
 struct OutputEntry {
     std::string path;  // as the action names it (relative to the build's working folder)

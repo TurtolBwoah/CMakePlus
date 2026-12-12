@@ -18,6 +18,11 @@
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     using namespace cmakeplus;
     const std::string_view bytes(reinterpret_cast<const char*>(data), size);
+    // Blob files: any bytes decode or are refused; encode/decode round-trips.
+    if (auto b = cache::decodeBlob(bytes)) {
+        if (cache::decodeBlob(cache::encodeBlob(*b)) != *b) __builtin_trap();
+    }
+    if (cache::decodeBlob(cache::encodeBlob(bytes)) != std::string(bytes)) __builtin_trap();
     if (auto r = cache::decodeActionResult(bytes)) {
         auto again = cache::decodeActionResult(cache::encode(*r));
         if (!again || *again != *r) __builtin_trap();

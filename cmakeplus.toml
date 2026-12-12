@@ -39,6 +39,20 @@ type = "static"
 public.includes = ["third_party/tomlplusplus"]
 public.defines = ["TOML_EXCEPTIONS=0", "TOML_ENABLE_FORMATTERS=0"]
 
+[target.zstd]
+type = "static"
+sources = ["third_party/zstd/lib/common/*.c", "third_party/zstd/lib/compress/*.c", "third_party/zstd/lib/decompress/*.c"]
+public.includes = ["third_party/zstd/lib"]
+defines = ["ZSTD_DISABLE_ASM"]
+
+[[target.zstd.when]]
+cfg = 'toolchain = "msvc"'
+compile_options = ["/w"]
+
+[[target.zstd.when]]
+cfg = 'not(toolchain = "msvc")'
+compile_options = ["-w"]
+
 [target.blake3]
 type = "static"
 sources = ["third_party/blake3/blake3.c", "third_party/blake3/blake3_dispatch.c", "third_party/blake3/blake3_portable.c"]
@@ -182,6 +196,7 @@ type = "static"
 sources = ["src/cache/*.cpp"]
 public.includes = ["src/cache/include"]
 public_deps = ["flags", "fp"]
+deps = ["zstd"]
 
 [target.exec]
 type = "static"

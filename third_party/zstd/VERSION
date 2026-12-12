@@ -1,0 +1,4 @@
+zstd 1.5.6 (https://github.com/facebook/zstd, tag v1.5.6), BSD-3-Clause.
+Only lib/common, lib/compress, lib/decompress and the public headers are
+vendored (no legacy formats, no dictionary builder, no assembly: built
+with ZSTD_DISABLE_ASM, single-threaded).

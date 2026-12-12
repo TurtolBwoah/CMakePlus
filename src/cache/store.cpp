@@ -13,6 +13,9 @@
 #include <sstream>
 #include <system_error>
 
+#define ZSTD_STATIC_LINKING_ONLY  // ZSTD_decompressBound (vendored, statically linked)
+#include <zstd.h>
+
 namespace cmakeplus::cache {
 
 namespace fs = std::filesystem;
@@ -159,6 +162,44 @@ std::optional<std::vector<DepSet>> decodeManifest(std::string_view text) {
     return out;
 }
 
+// ---------------------------------------------------------------- blobs
+
+std::string encodeBlob(std::string_view content) {
+    constexpr std::size_t kMinCompress = 4096;
+    if (content.size() > kMinCompress) {
+        std::string out(1 + ZSTD_compressBound(content.size()), '\0');
+        out[0] = '\x01';
+        const std::size_t n = ZSTD_compress(out.data() + 1, out.size() - 1, content.data(), content.size(), 1);
+        if (!ZSTD_isError(n) && n + 1 < content.size()) {
+            out.resize(n + 1);
+            return out;
+        }
+    }
+    std::string out;
+    out.reserve(content.size() + 1);
+    out += '\0';
+    out += content;
+    return out;
+}
+
+std::optional<std::string> decodeBlob(std::string_view file) {
+    if (file.empty()) return std::nullopt;
+    const std::string_view body = file.substr(1);
+    if (file[0] == '\0') return std::string(body);
+    if (file[0] != '\x01') return std::nullopt;
+    const unsigned long long size = ZSTD_getFrameContentSize(body.data(), body.size());
+    // The frame states its size (ZSTD_compress writes it). A damaged header
+    // can claim anything, so it must also fit what the frame's blocks can
+    // hold before it is allocated.
+    if (size == ZSTD_CONTENTSIZE_UNKNOWN || size == ZSTD_CONTENTSIZE_ERROR) return std::nullopt;
+    const unsigned long long bound = ZSTD_decompressBound(body.data(), body.size());
+    if (bound == ZSTD_CONTENTSIZE_ERROR || size > bound) return std::nullopt;
+    std::string out(static_cast<std::size_t>(size), '\0');
+    const std::size_t n = ZSTD_decompress(out.data(), out.size(), body.data(), body.size());
+    if (ZSTD_isError(n) || n != out.size()) return std::nullopt;
+    return out;
+}
+
 // ---------------------------------------------------------------- Store
 
 Store::Store(fs::path root) : root_(std::move(root)) {}
@@ -173,17 +214,19 @@ diag::Result<fp::Hash256> Store::putBlob(std::string_view content) {
     const fs::path p = pathOf("cas", digest);
     // Content-addressed: an intact existing blob is the same content. A damaged
     // one is replaced (reads would reject it forever otherwise).
-    if (const auto st = platform::statFile(p); st.exists && st.size == content.size())
-        if (auto old = platform::readFile(p); old && *old == content) return digest;
-    if (auto w = platform::atomicWrite(p, content); !w) return std::unexpected(w.error());
+    if (platform::statFile(p).exists)
+        if (auto old = platform::readFile(p))
+            if (auto body = decodeBlob(*old); body && fp::hashBytes(*body) == digest) return digest;
+    if (auto w = platform::atomicWrite(p, encodeBlob(content)); !w) return std::unexpected(w.error());
     return digest;
 }
 
 std::optional<std::string> Store::getBlob(const fp::Hash256& digest) {
     const fs::path p = pathOf("cas", digest);
-    auto text = platform::readFile(p);
-    if (!text) return std::nullopt;
-    if (fp::hashBytes(*text) != digest) {
+    auto file = platform::readFile(p);
+    if (!file) return std::nullopt;
+    auto text = decodeBlob(*file);
+    if (!text || fp::hashBytes(*text) != digest) {
         // Torn or tampered: never serve it (Doc 7 §7.5).
         std::error_code ec;
         fs::remove(p, ec);
