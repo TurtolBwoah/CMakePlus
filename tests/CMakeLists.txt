@@ -61,6 +61,29 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-unity)
+  # M4: the second toolchain on this OS runs the same acceptance checks and
+  # oracle (Linux: Clang next to GCC; Windows: clang-cl next to MSVC).
+  if(WIN32)
+    set(_alt clang-cl)
+    find_program(_alt_compiler clang-cl)
+  else()
+    set(_alt clang)
+    find_program(_alt_compiler clang++)
+  endif()
+  if(_alt_compiler)
+    add_test(NAME integration.skeleton.${_alt}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/skeleton_test.py
+              --cmakeplus $<TARGET_FILE:cmakeplus>
+              --example ${PROJECT_SOURCE_DIR}/examples/skeleton
+              --work ${CMAKE_CURRENT_BINARY_DIR}/integration-${_alt})
+    add_test(NAME oracle.small.${_alt}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+              --cmakeplus $<TARGET_FILE:cmakeplus>
+              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-${_alt})
+    set_tests_properties(integration.skeleton.${_alt} oracle.small.${_alt}
+      PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
+  endif()
 endif()
 
 # Fuzz targets (Doc 12 M2). With Clang and CMAKEPLUS_FUZZ=ON they link
