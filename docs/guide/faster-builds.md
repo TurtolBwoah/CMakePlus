@@ -18,7 +18,7 @@ files, each as wide as its time. Hover a frame for its time, click to zoom.
 
 ```console
 > cmakeplus build --flamegraph
-flame graph: out/debug/flamegraph.svg
+flame graph: out/debug/build.flamegraph (open it with: flamegrapher out/debug/build.flamegraph)
 ```
 
 With Clang or clang-cl, `--time-trace` goes one level deeper: every compile records how long

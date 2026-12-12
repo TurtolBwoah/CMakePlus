@@ -29,8 +29,12 @@ commands:
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
       -k, --keep-going       keep building after a failure
       --explain              print why each step runs
-      --flamegraph[=<file>]  after the build, write a flame graph SVG of
-                             step times (default: out/<config>/flamegraph.svg)
+      --flamegraph[=<file>]  after the build, write a flame graph of step
+                             times for Flamegrapher (default:
+                             out/<config>/build.flamegraph; .svg/.html/.png
+                             names are converted). Offers to install
+                             Flamegrapher first if it is missing
+      --install-flamegrapher with --flamegraph: install it without asking
       --time-trace[=off]     Clang only: trace every compile (-ftime-trace) so
                              `report` and the flame graph show time per header;
                              stays on for this config until --time-trace=off
@@ -71,7 +75,7 @@ commands:
       -c, --config <name>
       --top <n>              rows per table (default 10)
       --pch                  suggest precompiled headers per target
-      --flamegraph[=<file>]  also write the flame graph SVG of step times
+      --flamegraph[=<file>]  also write the flame graph (.flamegraph) of step times
   pch <target>         show the precompiled header suggested for a target
       --apply                write it next to the sources and set pch = ...
   check --unity        compile every unity chunk, and every chunk member on
@@ -295,6 +299,8 @@ int run(std::vector<std::string> argv) {
         } else if ((command == "build" || command == "report") && (x == "--flamegraph" || x.starts_with("--flamegraph="))) {
             bo.flamegraph = x.size() > 12 ? x.substr(13) : std::string();
             if (x.size() > 12 && bo.flamegraph->empty()) return usageError("--flamegraph= needs a file name");
+        } else if ((command == "build" || command == "report") && x == "--install-flamegrapher") {
+            bo.installFlamegrapher = true;
         } else if (command == "build" && (x == "--time-trace" || x == "--time-trace=on" || x == "--time-trace=off")) {
             s.timeTrace = x != "--time-trace=off";
         } else if (command == "pch" && x == "--apply") {
@@ -369,6 +375,9 @@ int run(std::vector<std::string> argv) {
         diag::write(diag::Stream::Out, std::format("{}: {}\n\n{}\n", c->code, c->title, c->text));
         return kOk;
     }
+    // --flamegraph needs the Flamegrapher viewer: offer to install it before building.
+    if (bo.flamegraph && (command == "build" || command == "report"))
+        if (const int rc = ensureFlamegrapher(bo.installFlamegrapher); rc != kOk) return rc;
     if (!loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
     if (command == "test") {

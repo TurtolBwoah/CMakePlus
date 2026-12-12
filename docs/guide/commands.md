@@ -20,7 +20,7 @@ from any folder inside the project. `cmakeplus --help` prints the same list as t
 ## `build`
 
 ```text
-cmakeplus build [-c <config>] [-j N] [-k] [--explain] [--flamegraph[=<file>]] [--time-trace[=off]] [targets...]
+cmakeplus build [-c <config>] [-j N] [-k] [--explain] [--flamegraph[=<file>]] [--install-flamegrapher] [--time-trace[=off]] [targets...]
 ```
 
 Builds the named targets, or every target. It is the default command, so `cmakeplus` alone
@@ -32,7 +32,8 @@ builds.
 | `-j`, `--jobs <n>` | Parallel jobs (default: Ninja's choice) |
 | `-k`, `--keep-going` | Keep building after a failure |
 | `--explain` | Print why each step runs |
-| `--flamegraph[=<file>]` | After the build, write a flame graph SVG of step times (default `out/<config>/flamegraph.svg`) |
+| `--flamegraph[=<file>]` | After the build, write a flame graph of step times as a [Flamegrapher](https://github.com/TurtolBwoah/flamegrapher) file (default `out/<config>/build.flamegraph`; open it with `flamegrapher <file>` or by double-clicking). A `.svg`, `.html`, `.png` or `.json` name is converted with `flamegrapher convert`. If Flamegrapher is not installed, CMake+ asks to install it in the terminal before building, and does not build if you decline; without a terminal it stops with the install command |
+| `--install-flamegrapher` | With `--flamegraph`: install Flamegrapher without asking if it is missing (or set `FLAMEGRAPHER_AUTO_INSTALL=1`) |
 | `--time-trace[=off]` | Clang and clang-cl: trace every compile so `report` and the flame graph show the time per header. Stays on for this configuration until `--time-trace=off`. |
 
 A build with nothing to do checks one hash and stops; it neither reads the sources nor plans
@@ -102,7 +103,7 @@ lists the most expensive headers.
 |---|---|
 | `--top <n>` | Rows per table (default 10) |
 | `--pch` | Suggest a precompiled header per target |
-| `--flamegraph[=<file>]` | Also write the flame graph SVG |
+| `--flamegraph[=<file>]` | Also write the flame graph (`.flamegraph`, see `build`) |
 
 ## `pch`
 

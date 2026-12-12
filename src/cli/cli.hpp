@@ -32,9 +32,13 @@ struct BuildOptions {
     bool keepGoing = false;
     bool verbose = false;
     bool explain = false;  // ninja -d explain
-    // --flamegraph[=<file>]: write a flame graph SVG of step times after the
-    // build (an empty string means out/<config>/flamegraph.svg).
+    // --flamegraph[=<file>]: write a flame graph of step times after the
+    // build for Flamegrapher (an empty string means out/<config>/build.flamegraph;
+    // a .svg/.html/.png/.json name is converted with `flamegrapher convert`).
     std::optional<std::string> flamegraph;
+    // --install-flamegrapher: install Flamegrapher without asking when
+    // --flamegraph needs it and it is missing.
+    bool installFlamegrapher = false;
     std::vector<std::string> targets;
 };
 
@@ -100,10 +104,17 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
                                                                  bool force);
 
 int cmdBuild(Session& s, const BuildOptions& o);
-// Writes the flame graph SVG when `requested` (see BuildOptions::flamegraph).
 // Clang -ftime-trace files of the graph's compiles (empty unless built with --time-trace).
 std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g);
+// Writes the .flamegraph file when `requested` (see BuildOptions::flamegraph).
 void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested);
+// Flamegrapher (the viewer for --flamegraph): its executable on PATH or in
+// its installers' default folders.
+std::optional<std::filesystem::path> findFlamegrapher();
+// Before a --flamegraph build: when Flamegrapher is missing, asks to install
+// it (installs without asking with `install`, or FLAMEGRAPHER_AUTO_INSTALL=1).
+// Returns kOk to go on, kUsage when it is declined or cannot be installed.
+int ensureFlamegrapher(bool install);
 int cmdDeps(Session& s, const std::string& action);
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);

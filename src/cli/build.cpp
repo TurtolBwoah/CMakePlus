@@ -14,6 +14,7 @@
 #include <cmakeplus/profile/profile.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <format>
@@ -474,12 +475,43 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
     }
     auto last = profile::stepsOf(g, profile::lastRun(text));
     if (auto c = platform::readFile(buildDir / "cache-status.txt")) profile::applyCacheStatus(g, last, *c);
-    const fs::path file = requested->empty() ? buildDir / "flamegraph.svg" : platform::fromUtf8(*requested);
-    if (auto w = platform::atomicWrite(file, profile::flameGraphSvg(g, latest, last, loadTimeTraces(g))); !w) {
+    const fs::path file = requested->empty() ? buildDir / "build.flamegraph" : platform::fromUtf8(*requested);
+    std::string ext = platform::toUtf8(file.extension());
+    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // Other formats: write the .flamegraph next to it, then let Flamegrapher convert.
+    const bool convert = ext == ".svg" || ext == ".html" || ext == ".png" || ext == ".json";
+    fs::path data = file;
+    if (convert) data.replace_extension(".flamegraph");
+    const std::string bytes = profile::flameGraphFile(g, latest, last, loadTimeTraces(g));
+    if (bytes.empty()) {
+        diag::info("flame graph: could not encode the .flamegraph file");
+        return;
+    }
+    if (auto w = platform::atomicWrite(data, bytes); !w) {
         diag::info("flame graph: {}", w.error().message);
         return;
     }
-    diag::info("flame graph: {}", platform::toUtf8(file));
+    const auto viewer = findFlamegrapher();
+    if (convert) {
+        if (!viewer) {
+            diag::info("flame graph: {} (install Flamegrapher to convert it to {})", platform::toUtf8(data), ext.substr(1));
+            return;
+        }
+        platform::ProcessSpec spec;
+        spec.exe = *viewer;
+        spec.args = {"convert", platform::toUtf8(data), ext.substr(1), "-o", platform::toUtf8(file)};
+        spec.captureOutput = true;
+        auto r = platform::runProcess(spec);
+        if (!r || r->exitCode != 0) {
+            diag::info("flame graph: {} (flamegrapher convert failed{}{})", platform::toUtf8(data), r ? ": " : "",
+                       r ? r->output : std::string());
+            return;
+        }
+        diag::info("flame graph: {} (data: {})", platform::toUtf8(file), platform::toUtf8(data));
+        return;
+    }
+    diag::info("flame graph: {} (open it with: flamegrapher {})", platform::toUtf8(file),
+               platform::quoteArg(platform::toUtf8(file)));
 }
 
 // One line about CMake+'s own cache after a build, and a garbage collection
