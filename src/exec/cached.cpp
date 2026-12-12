@@ -409,13 +409,22 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
         // File clocks can be coarse (a few ms): treat anything written just
         // before the compile started as possibly written during it.
         const auto recent = start - std::chrono::milliseconds(100);
+        // Generated headers in the build folder were written by steps that
+        // finished before this one started (Ninja orders them; E2101 catches
+        // the rest), so a fresh mtime there is not an edit.
+        std::error_code cwdEc;
+        const std::string cwd = platform::toUtf8(fs::current_path(cwdEc));
+        std::string buildDir;
+        if (!run.log.empty() && !cwdEc)
+            buildDir = fp::joinPath(cwd, platform::toUtf8(platform::fromUtf8(run.log).parent_path())) + '/';
         for (auto& d : deps) {
             if (std::ranges::contains(run.inputs, d)) continue;  // already in K1
             // A header edited while the compiler ran may not match the object.
             std::error_code ec;
             const auto mtime = fs::last_write_time(platform::fromUtf8(d), ec);
             if (ec) return noStore("a dependency disappeared");
-            if (mtime >= recent) return noStore("a dependency changed during the compile");
+            const bool generated = !buildDir.empty() && fp::joinPath(cwd, d).starts_with(buildDir);
+            if (mtime >= recent && !generated) return noStore("a dependency changed during the compile");
             auto entry = cache::describeDep(std::move(d), searchDirs);
             entry.path = map.toPortable(entry.path);
             set.push_back(std::move(entry));

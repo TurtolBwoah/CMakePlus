@@ -70,7 +70,7 @@ function(cmakeplus_warnings target)
 endfunction()
 
 cmakeplus_module(diag
-  SOURCES error.cpp render.cpp log.cpp)
+  SOURCES error.cpp render.cpp log.cpp codes.cpp)
 
 cmakeplus_module(platform
   SOURCES fs_common.cpp quote.cpp http_common.cpp

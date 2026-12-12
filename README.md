@@ -105,6 +105,7 @@ error E0004 ("not implemented yet") rather than being ignored.
 | `cmakeplus pch <target> [--apply]` | Show the suggested precompiled header of a target, or write it next to its sources and set `pch = ...` in the manifest |
 | `cmakeplus check --unity [-c <config>]` | Compile every unity chunk, and every chunk member on its own, in throwaway folders and report code that is not unity-safe (name collisions, missing includes), with a `unity_exclude` suggestion |
 | `cmakeplus explain --cache [-c <config>]` | What CMake+'s own cache stores, why the other steps are not cached, and which machine-specific paths its keys contain |
+| `cmakeplus explain <code>` | What an error or warning code such as `E0101` means and how to fix it (every error ends with a pointer to this) |
 | `cmakeplus check --std-pch [-c <config>]` | List `#define`, `#undef` and `#pragma pack` lines that come before a standard include; with `std_pch = true` they would no longer affect the standard headers |
 | `cmakeplus doctor` | Show the selected toolchain, Ninja, Defender real-time scanning and Dev Drive status |
 | `cmakeplus graph [--dot]` | Print the planned actions, or the target graph as Graphviz DOT |

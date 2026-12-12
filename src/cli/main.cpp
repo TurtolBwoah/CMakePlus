@@ -60,6 +60,7 @@ commands:
       -c, --config <name>
   explain --cache       what CMake+'s own cache stores, and which paths make its
                        keys specific to this machine
+  explain <code>       what an error code such as E0101 means and how to fix it
   explain <file|target> what a file is in the build and why building it
                        would (or would not) do work; works for sources,
                        outputs, headers and target names
@@ -358,6 +359,16 @@ int run(std::vector<std::string> argv) {
         if (!findRoot(s)) return kUsage;
         return cmdClean(s, bo.config, all);
     }
+    // The error index needs no project.
+    if (command == "explain" && bo.targets.size() == 1 && diag::looksLikeCode(bo.targets.front())) {
+        const auto* c = diag::findCode(bo.targets.front());
+        if (!c) {
+            s.report(diag::makeError("", std::format("'{}' is not a cmakeplus error code", bo.targets.front())));
+            return kUsage;
+        }
+        diag::write(diag::Stream::Out, std::format("{}: {}\n\n{}\n", c->code, c->title, c->text));
+        return kOk;
+    }
     if (!loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
     if (command == "test") {
@@ -412,7 +423,11 @@ int main(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
 #endif
     try {
-        return cmakeplus::cli::run(std::move(args));
+        const int rc = cmakeplus::cli::run(std::move(args));
+        if (const auto& code = cmakeplus::cli::firstIndexedCode(); !code.empty())
+            cmakeplus::diag::write(cmakeplus::diag::Stream::Err,
+                                   std::format("\nFor more about this error, run `cmakeplus explain {}`.\n", code));
+        return rc;
     } catch (const std::exception& e) {
         cmakeplus::cli::writeCrashReport(e.what());
     } catch (...) {

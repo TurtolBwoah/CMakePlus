@@ -1,6 +1,7 @@
 // Private to the cli module.
 #pragma once
 
+#include <cmakeplus/diag/codes.hpp>
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/diag/render.hpp>
 #include <cmakeplus/graph/graph.hpp>
@@ -63,6 +64,10 @@ struct Session {
     void report(const diag::Error& e) const;
     void report(const diag::Diagnostics& d) const;
 };
+
+// The code of the first error reported in this run that has an entry in the
+// error index ("" if none); main() ends with a pointer to `cmakeplus explain`.
+std::string& firstIndexedCode();
 
 // Finds the project root (the nearest directory with cmakeplus.toml, starting
 // at -C or the current directory) and loads the manifest. Reports problems.

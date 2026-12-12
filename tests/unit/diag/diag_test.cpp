@@ -1,5 +1,6 @@
 #include "catch_amalgamated.hpp"
 
+#include <cmakeplus/diag/codes.hpp>
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/diag/render.hpp>
 
@@ -50,4 +51,23 @@ TEST_CASE("Diagnostics tracks errors vs warnings") {
     d.add(makeError("E1", "e"));
     CHECK(d.hasErrors());
     CHECK(d.items().size() == 2);
+}
+
+TEST_CASE("diag: error index") {
+    using namespace cmakeplus::diag;
+    const auto all = codeIndex();
+    REQUIRE(all.size() > 50);
+    for (const auto& c : all) {
+        CHECK(looksLikeCode(c.code));
+        CHECK_FALSE(c.title.empty());
+        CHECK_FALSE(c.text.empty());
+        CHECK(findCode(c.code) == &c);
+    }
+    REQUIRE(findCode("e0101"));
+    CHECK(findCode("e0101")->code == "E0101");
+    CHECK(findCode("E9999") == nullptr);
+    CHECK(findCode("E01") == nullptr);
+    CHECK(looksLikeCode("W0301"));
+    CHECK_FALSE(looksLikeCode("E010a"));
+    CHECK_FALSE(looksLikeCode("src/a.cpp"));
 }

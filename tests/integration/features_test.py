@@ -472,7 +472,7 @@ def test_own_cache(cmakeplus, work):
         try:
             out = rebuild_clean()
         finally:
-            del os.environ["CMAKEPLUS_CACHE_VERIFY"]
+            os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
         check("MISMATCH" not in out and "cache: 4 hits" in out, f"own cache: verifier:\n{out}")
 
         stats = run(cmakeplus, root, "cache")
@@ -1215,8 +1215,10 @@ def test_cacheable_generate(cmakeplus, work):
     })
     runs = lambda: open(os.path.join(root, "runs.txt")).read().count("run")
     time.sleep(0.2)
-    go("build")
+    out = go("build")
     check(runs() == 1, "the generator did not run once")
+    # A compile that includes the freshly generated header is stored too.
+    check("cache: 0 hits, 3 stored" in out, out)
     shutil.rmtree(os.path.join(root, "out"))
     out = go("build")
     check(runs() == 1, f"a clean rebuild ran the cacheable generator again:\n{out}")
@@ -1338,7 +1340,7 @@ def test_undeclared_generated_input(cmakeplus, work):
     check("E2101" in out and "read out/debug/gen/core/side.h" in out and "no step declares it" in out, out)
     check("read out/debug/gen/core/a.h" in out and "not ordered after" in out, out)
     out = run(cmakeplus, root, "build", expect=1)
-    check(out.count("E2101") == 2, f"the error did not persist:\n{out}")
+    check(out.count("error[E2101]") == 2, f"the error did not persist:\n{out}")
 
 
 def test_pch_apply(cmakeplus, work):
@@ -1380,6 +1382,10 @@ def main():
     a = ap.parse_args()
     shutil.rmtree(a.work, ignore_errors=True)
     os.makedirs(a.work)
+    # The sampling verifier rebuilds 1% of cache hits by default; tests that
+    # count runs must not depend on it (test_own_cache and the quarantine
+    # test turn it on themselves).
+    os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     test_when(a.cmakeplus, a.work)
     test_tests(a.cmakeplus, a.work)
     test_workspace(a.cmakeplus, a.work)

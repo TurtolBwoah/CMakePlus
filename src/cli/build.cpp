@@ -23,10 +23,17 @@ namespace cmakeplus::cli {
 
 namespace fs = std::filesystem;
 
+std::string& firstIndexedCode() {
+    static std::string code;
+    return code;
+}
+
 void Session::report(const diag::Error& e) const {
     diag::RenderOptions ro;
     ro.color = global.color;
     diag::write(diag::Stream::Err, diag::render(e, &sources, ro));
+    if (firstIndexedCode().empty() && e.severity == diag::Severity::Error && diag::findCode(e.code))
+        firstIndexedCode() = e.code;
 }
 
 void Session::report(const diag::Diagnostics& d) const {

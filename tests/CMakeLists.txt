@@ -63,6 +63,8 @@ if(Python3_FOUND)
             --source ${PROJECT_SOURCE_DIR}
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-clangd)
   set_tests_properties(integration.clangd PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # Every diagnostic code has an entry in the error index (`cmakeplus explain E0101`).
+  add_test(NAME diag.codes COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_codes.py)
   # The JSON Schema of the manifest matches the parser; skipped (77) without jsonschema.
   add_test(NAME manifest.schema
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/manifest/schema_test.py)
