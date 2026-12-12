@@ -53,6 +53,8 @@ commands:
   graph                print the planned actions
       --dot                  print the target graph in Graphviz DOT format
       -c, --config <name>
+  explain --cache       what CMake+'s own cache stores, and which paths make its
+                       keys specific to this machine
   explain <file|target> what a file is in the build and why building it
                        would (or would not) do work; works for sources,
                        outputs, headers and target names
@@ -253,7 +255,7 @@ int run(std::vector<std::string> argv) {
     bool all = false, dot = false;
     std::size_t top = 10;
     bool reportPch = false;
-    bool checkUnity = false, checkStdPch = false;
+    bool checkUnity = false, checkStdPch = false, explainCache = false;
     bool pchApply = false;
     std::optional<std::string> importOutput;
     bool importForce = false;
@@ -293,6 +295,8 @@ int run(std::vector<std::string> argv) {
             importForce = true;
         } else if (command == "check" && x == "--unity") {
             checkUnity = true;
+        } else if (command == "explain" && x == "--cache") {
+            explainCache = true;
         } else if (command == "check" && x == "--std-pch") {
             checkStdPch = true;
         } else if (command == "report" && x == "--pch") {
@@ -361,6 +365,10 @@ int run(std::vector<std::string> argv) {
     if (command == "report") {
         if (!bo.targets.empty()) return usageError("report takes no arguments");
         return cmdReport(s, bo.config, top, reportPch);
+    }
+    if (command == "explain" && explainCache) {
+        if (!bo.targets.empty()) return usageError("usage: cmakeplus explain --cache [-c <config>]");
+        return cmdExplainCache(s, bo.config);
     }
     if (command == "explain") return cmdExplain(s, bo.config, bo.targets);
     if (command == "ide") return cmdIde(s, bo.targets);

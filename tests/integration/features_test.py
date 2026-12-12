@@ -1054,6 +1054,11 @@ def test_own_cache_portable(cmakeplus, work):
     check("CXX src/l1.cpp" in out and "CXX src/l2.cpp" in out, f"a header edit in the second checkout did not rebuild:\n{out}")
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
+    out = go(roots[1], "explain", "--cache")
+    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
+    out = go(roots[1], "explain", "app")
+    check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
 
     # Absolute keys (portable = false): the second checkout shares nothing.
     for root in roots:

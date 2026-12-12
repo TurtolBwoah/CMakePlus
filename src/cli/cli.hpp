@@ -98,6 +98,7 @@ int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<
 int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch);
 int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs);
 int cmdCheckStdPch(Session& s, std::optional<std::string> config);
+int cmdExplainCache(Session& s, std::optional<std::string> config);
 int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std::string>& args, bool apply);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 int cmdIde(Session& s, const std::vector<std::string>& args);
