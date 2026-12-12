@@ -170,6 +170,9 @@ struct Target {
     // Precompiled standard headers (Doc 18 L6): the standard library headers
     // the target's sources include, force-included into every C++ compile.
     std::optional<Located<bool>> stdPch;
+    // `import std;` for this target's C++ sources (Doc 18 L7): cmakeplus builds
+    // the standard library module once per toolchain and flags.
+    std::optional<Located<bool>> importStd;
     StringList unityExclude;  // sources compiled on their own in unity builds
 };
 

@@ -658,6 +658,18 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         const auto& cStd = mt.origin ? mt.origin->cStd : m_.project.cStd;
         c.cxxStd = cxxStd ? conv(cxxStd->value) : tc::CxxStd::Cxx20;
         if (cStd) c.cStd = conv(cStd->value);
+        if (mt.importStd && mt.importStd->value) {
+            if (c.cxxStd < tc::CxxStd::Cxx23) {
+                diag::Error e = diag::makeError(
+                    "E0426", std::format("[target.{}] sets import_std, which needs C++23 or later", t.name));
+                e.loc = mt.importStd->loc;
+                e.help.push_back("set cxx_std = \"c++23\" in [project]");
+                diags_.add(std::move(e));
+                ok = false;
+            } else {
+                t.importStd = true;
+            }
+        }
         const auto& defs = defaultsOf(mt);
         c.optimize = conv(cfg->optimize);
         c.debugInfo = conv(cfg->debugInfo);

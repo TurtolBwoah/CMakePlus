@@ -60,6 +60,14 @@ struct PchOptions {
     std::string file;
 };
 
+// The standard library module (`import std;`, Doc 18 L7). Build compiles the
+// module source to an object and writes the BMI `bmi`; Use makes `import std`
+// read that BMI.
+struct StdModuleOptions {
+    enum class Mode : std::uint8_t { Build, Use } mode = Mode::Use;
+    std::string bmi;
+};
+
 struct CompileOptions {
     Language language = Language::Cxx;
     CxxStd cxxStd = CxxStd::Cxx20;
@@ -79,6 +87,7 @@ struct CompileOptions {
     std::vector<IncludeDir> includes;  // final search order
     std::vector<std::string> extraFlags;  // compile_options, appended last
     std::optional<PchOptions> pch;        // C++ only
+    std::optional<StdModuleOptions> stdModule;  // C++ only
 
     // The settings that differ from `o`, apart from the language and PCH
     // (pch_reuse_from requires none), e.g. {"defines", "position-independent code (-fPIC)"}.
@@ -183,6 +192,13 @@ public:
     [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> details() const = 0;
 
     [[nodiscard]] virtual CompileInvocation compile(const CompileOptions&, const CompileRequest&) const = 0;
+    // The source of the standard library module for these options (libc++'s
+    // std.cppm, MSVC's std.ixx), or why this toolchain cannot provide one.
+    [[nodiscard]] virtual std::expected<std::string, std::string> stdModuleSource(const CompileOptions&) const {
+        return std::unexpected("this toolchain does not support import std");
+    }
+    // File suffix of a module interface (BMI): ".pcm" (Clang) or ".ifc" (MSVC).
+    [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }
     [[nodiscard]] virtual RspInvocation link(const LinkOptions&, const LinkRequest&,
                                              const std::string& rspPath) const = 0;
     [[nodiscard]] virtual RspInvocation archive(const ArchiveRequest&, const std::string& rspPath) const = 0;

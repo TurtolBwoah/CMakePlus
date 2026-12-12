@@ -55,6 +55,8 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0423 | `pch_reuse_from` names the target itself or a target without `pch` |
 | E0424 | `pch_reuse_from` between targets whose compile flags differ (the note lists what differs) |
 | E0425 | A target sets `std_pch = true` together with `pch` or `pch_reuse_from` |
+| E0426 | `import_std = true` with a C++ standard before C++23 |
+| E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC, clang-cl, Clang without libc++, no `std.ixx`) |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
 | E3001–E3004 | Toolchain discovery failures |
 | E3100 | vcpkg not found (Doc 9 uses E3001, which toolchain discovery already had) |
@@ -358,3 +360,13 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - `cmakeplus check --std-pch` lists `#define`, `#undef` and `#pragma pack` lines that come before a source's last standard include (e.g. `_USE_MATH_DEFINES` before `<cmath>`, `NOMINMAX`), which the force-included header would bypass. It exits 1 when it finds any. It reads directives only; `#if` is not evaluated.
 - Tests: `tests/unit/model/std_headers_test.cpp`, `features_test.py test_std_pch`, conformance `valid/21` and `invalid/34-std-pch-errors`.
 - Linux GCC 13, Debug, -j4: a generated target of 41 files that each include 10 common standard headers (`<format>`, `<ranges>`, `<map>`...) builds clean in 12.5–13.1 s with `std_pch`, against 16.0–16.8 s without (about 22% less). Compile time that is template instantiation, not parsing, stays.
+
+### `import_std = true` (Doc 18 L7)
+
+- A target with `import_std = true` may `import std;` in its C++ sources. cmakeplus builds the standard library module itself and passes it to every C++ compile of the target. Needs `cxx_std = "c++23"` or later (E0426).
+- One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux, static libraries (`-fPIC`) and executables get separate modules. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
+- Clang: libc++'s `std.cppm`, found through `clang++ -print-file-name=libc++.modules.json`. The target must use libc++ (`-stdlib=libc++` in `compile_options`; E3005 says so otherwise). One step writes object and BMI (`-fmodule-output=`); importers get `-fmodule-file=std=<bmi>`. Tested on Clang 18.
+- MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. **Not tried on Windows yet.** clang-cl and GCC (GCC 15's `bits/std.cc`) give E3005 for now.
+- The module step is a `Pch`-kind action: never cached (BMIs are path-bound), not in `compile_commands.json`. Importers list the BMI as an input, so a rebuilt module recompiles them, and with the own cache its content is part of their key.
+- Deviation from Doc 18: per project build folder, not shared machine-wide. `std.compat` is not provided. No scan for `import` lines (a target either uses the module or not; user modules need the dyndep work of D7).
+- Tests: `features_test.py test_import_std` (shared module, program output, no-op, an edit does not rebuild the module; skipped without libc++'s module), conformance `valid/21` and `invalid/34`.

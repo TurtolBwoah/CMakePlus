@@ -8,6 +8,11 @@ error[E0004]: 'std_pch' in [target.cond].when is part of the format but not impl
    |
 23 | std_pch = true
    | ^^^^^^^
+error[E0004]: 'import_std' in [target.cond].when is part of the format but not implemented yet in this version of cmakeplus
+  --> 34-std-pch-errors.toml:27:1
+   |
+27 | import_std = true
+   | ^^^^^^^^^^
 error[E0425]: [target.both] sets both 'std_pch' and 'pch'
   --> 34-std-pch-errors.toml:10:11
    |

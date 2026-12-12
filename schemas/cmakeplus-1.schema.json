@@ -496,6 +496,10 @@
           "type": "boolean",
           "description": "Precompile the standard library headers the sources include"
         },
+        "import_std": {
+          "type": "boolean",
+          "description": "Sources may `import std;` (needs cxx_std = \"c++23\"; MSVC, or Clang with libc++)"
+        },
         "unity_exclude": {
           "type": "array",
           "items": {

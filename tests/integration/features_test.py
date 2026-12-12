@@ -935,6 +935,70 @@ def test_std_pch(cmakeplus, work):
     check("E0425" in out, out)
 
 
+def test_import_std(cmakeplus, work):
+    """import_std = true (Doc 18 L7): the std module is built once per flag set
+    and `import std;` works. Linux: Clang with libc++ 17+; Windows: MSVC."""
+    if os.name == "nt":
+        toolchain, flags, link = '["msvc"]', "[]", "[]"
+    else:
+        clang = shutil.which("clang++")
+        if not clang:
+            print("import_std: skipped (no clang++)")
+            return
+        p = subprocess.run([clang, "-stdlib=libc++", "-print-file-name=libc++.modules.json"],
+                           capture_output=True, text=True)
+        if p.returncode != 0 or not os.path.isabs(p.stdout.strip()):
+            print("import_std: skipped (no libc++ std module)")
+            return
+        toolchain, flags, link = '["clang"]', '["-stdlib=libc++"]', '["-stdlib=libc++"]'
+    root = os.path.join(work, "import_std")
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "importstd"
+            cxx_std = "c++23"
+            [toolchain]
+            prefer = {toolchain}
+            [defaults]
+            warnings = "high"
+            warnings_as_errors = true
+            [target.util]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            import_std = true
+            compile_options = {flags}
+            [target.util2]
+            type = "static"
+            sources = ["lib2/*.cpp"]
+            import_std = true
+            compile_options = {flags}
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["util", "util2"]
+            import_std = true
+            compile_options = {flags}
+            link_options = {link}
+        """,
+        "lib/u.cpp": 'import std;\nstd::string greet(int n) { return std::format("hi {}", n); }\n',
+        "lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v); }\n",
+        "src/main.cpp": "import std;\nstd::string greet(int);\nint biggest(const std::vector<int>&);\n"
+                        "int main() { std::vector<int> v{1, 5, 3}; std::println(\"{} {}\", greet(int(v.size())), biggest(v)); }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    std_steps = [l for l in out.splitlines() if "] STD module" in l]
+    # util and util2 share one module; app has its own only if its flags differ (-fPIC on Linux).
+    check(1 <= len(std_steps) <= 2, f"expected the std module once per flag set:\n{out}")
+    check(program(root, "debug", "app") == "hi 3 5", f"app printed {program(root, 'debug', 'app')!r}")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+    time.sleep(0.05)
+    write(root, {"lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v) + 1; }\n"})
+    out = run(cmakeplus, root, "build")
+    check("STD module" not in out and "CXX lib2/v.cpp" in out, f"an edit rebuilt the std module:\n{out}")
+    check(program(root, "debug", "app") == "hi 3 6", "after the edit")
+
+
 def test_pch_apply(cmakeplus, work):
     root = os.path.join(work, "pch-apply")
     files = {"cmakeplus.toml": """
@@ -989,6 +1053,7 @@ def main():
     test_check_unity(a.cmakeplus, a.work)
     test_pch_apply(a.cmakeplus, a.work)
     test_std_pch(a.cmakeplus, a.work)
+    test_import_std(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

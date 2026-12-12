@@ -2,7 +2,12 @@
 // CMake+ can build and test itself on Linux; full Linux support is M4.
 #include <cmakeplus/toolchain/toolchain.hpp>
 
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include <algorithm>
 #include <format>
+#include <optional>
 #include <tuple>
 
 namespace cmakeplus::toolchain {
@@ -98,6 +103,14 @@ public:
             }
         }
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
+        if (o.stdModule && o.language == Language::Cxx) {
+            if (o.stdModule->mode == StdModuleOptions::Mode::Build) {
+                // One step writes the object (module initializer) and the BMI.
+                a.insert(a.end(), {"-Wno-reserved-module-identifier", "-fmodule-output=" + o.stdModule->bmi});
+            } else {
+                a.push_back("-fmodule-file=std=" + o.stdModule->bmi);
+            }
+        }
         if (o.pch && o.language == Language::Cxx) {
             if (o.pch->mode == PchOptions::Mode::Create) {
                 // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
@@ -109,6 +122,44 @@ public:
         }
         a.insert(a.end(), {"-MD", "-MF", r.depfile, "-c", r.source, "-o", r.object});
         return inv;
+    }
+
+    std::expected<std::string, std::string> stdModuleSource(const CompileOptions& o) const override {
+        if (install_.family != Family::Clang)
+            return std::unexpected("GCC builds of import std are not supported yet (GCC 15's bits/std.cc); use Clang with libc++");
+        if (std::ranges::find(o.extraFlags, "-stdlib=libc++") == o.extraFlags.end())
+            return std::unexpected("with Clang, import std needs libc++ (libstdc++ has no std module): add \"-stdlib=libc++\" "
+                                   "to compile_options and link_options");
+        if (!stdModuleJson_) {
+            stdModuleJson_ = std::string();
+            platform::ProcessSpec spec;
+            spec.exe = platform::fromUtf8(install_.cxx);
+            spec.args = {"-stdlib=libc++", "-print-file-name=libc++.modules.json"};
+            spec.captureOutput = true;
+            if (auto r = platform::runProcess(spec); r && r->exitCode == 0) {
+                std::string p = r->output;
+                while (!p.empty() && (p.back() == '\n' || p.back() == '\r')) p.pop_back();
+                stdModuleJson_ = p;
+            }
+        }
+        const std::string& json = *stdModuleJson_;
+        // Clang prints the bare name when it finds no such file.
+        std::optional<std::string> text;
+        if (!json.empty() && json != "libc++.modules.json")
+            if (auto t = platform::readFile(platform::fromUtf8(json))) text = std::move(*t);
+        if (!text)
+            return std::unexpected(std::format("{} has no libc++.modules.json (libc++ 17 or later ships the std module)",
+                                               install_.cxx));
+        // {"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm", ...}
+        const auto at = text->find("\"std\"");
+        const auto key = at == std::string::npos ? at : text->find("\"source-path\"", at);
+        const auto q1 = key == std::string::npos ? key : text->find('"', text->find(':', key) + 1);
+        const auto q2 = q1 == std::string::npos ? q1 : text->find('"', q1 + 1);
+        if (q2 == std::string::npos) return std::unexpected(std::format("{} does not list the std module", json));
+        const std::filesystem::path src =
+            (platform::fromUtf8(json).parent_path() / platform::fromUtf8(text->substr(q1 + 1, q2 - q1 - 1))).lexically_normal();
+        if (!platform::statFile(src).exists) return std::unexpected(std::format("{} names {}, which does not exist", json, platform::toUtf8(src)));
+        return platform::toUtf8(src);
     }
 
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
@@ -149,6 +200,7 @@ public:
 
 private:
     GccInstall install_;
+    mutable std::optional<std::string> stdModuleJson_;  // libc++.modules.json, looked up once
     ToolFingerprint fp_;
     Naming naming_;
     std::vector<std::pair<std::string, std::string>> env_;

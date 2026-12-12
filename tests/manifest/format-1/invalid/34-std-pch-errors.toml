@@ -21,3 +21,7 @@ sources = ["cond/*.cpp"]
 [[target.cond.when]]
 cfg = "windows"
 std_pch = true
+
+[[target.cond.when]]
+cfg = "linux"
+import_std = true

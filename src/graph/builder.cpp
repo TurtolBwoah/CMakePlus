@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <format>
+#include <map>
 
 namespace cmakeplus::graph {
 
@@ -51,6 +52,10 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     const std::string bd = meta.buildDir;
     const auto& nm = tc.naming();
     GraphBuilder b(meta, kCaseInsensitive);
+
+    // The standard library module (Doc 18 L7), one per distinct set of
+    // compile flags: key -> {BMI, object}.
+    std::map<std::string, std::pair<ArtifactId, ArtifactId>> stdModules;
 
     // Per target: the artifact other targets link against.
     std::vector<ArtifactId> linkArtifact(pm.targets.size());
@@ -157,6 +162,56 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             }
         }
 
+        // ---- the std module (import_std): built once per flag set and shared
+        std::optional<toolchain::StdModuleOptions> stdUse;
+        ArtifactId stdBmi, stdObject;
+        if (t.importStd && anyCxx) {
+            toolchain::CompileOptions so = t.compile;
+            so.language = toolchain::Language::Cxx;
+            so.pch.reset();
+            so.includes.clear();  // the std module sees only the standard library
+            so.warnings = toolchain::Warnings::Off;
+            so.warningsAsErrors = false;
+            auto source = tc.stdModuleSource(so);
+            if (!source) {
+                diag::Error e = diag::makeError("E3005", std::format("target '{}' sets import_std, but {}", t.name, source.error()));
+                e.notes.push_back(std::format("toolchain: {}", tc.describe()));
+                return std::unexpected(std::move(e));
+            }
+            // The key is the command line with placeholder paths: same flags, same module.
+            so.stdModule = toolchain::StdModuleOptions{toolchain::StdModuleOptions::Mode::Build, "BMI"};
+            std::string keyText = *source;
+            for (const auto& x : tc.compile(so, toolchain::CompileRequest{*source, "OBJ", "OBJ.d"}).argv) keyText += "\n" + x;
+            const std::string key = fp::hashBytes(keyText).hexPrefix(12);
+            const std::string dir = std::format("{}/std/{}", bd, key);
+            const std::string bmi = dir + "/std" + tc.bmiSuffix();
+            auto it = stdModules.find(key);
+            if (it == stdModules.end()) {
+                const std::string object = dir + "/std" + nm.objectSuffix;
+                so.stdModule->bmi = bmi;
+                toolchain::CompileRequest req{*source, object, object + ".d"};
+                auto inv = tc.compile(so, req);
+                Action a;
+                a.kind = ActionKind::Pch;  // a precompiled interface: path-bound, never cached
+                a.target = t.id.v;
+                a.description = std::format("STD module ({})", key.substr(0, 8));
+                a.argv = std::move(inv.argv);
+                a.depsStyle = inv.depsStyle;
+                a.hasDeps = true;
+                if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
+                a.inputs.push_back(b.artifact(*source, ArtifactKind::Source));
+                const ArtifactId objId = b.artifact(object, ArtifactKind::Object);
+                const ArtifactId bmiId = b.artifact(bmi, ArtifactKind::Aux);
+                a.outputs.push_back(objId);
+                a.implicitOutputs.push_back(bmiId);
+                b.addAction(std::move(a));
+                it = stdModules.emplace(key, std::pair{bmiId, objId}).first;
+            }
+            stdBmi = it->second.first;
+            stdObject = it->second.second;
+            stdUse = toolchain::StdModuleOptions{toolchain::StdModuleOptions::Mode::Use, bmi};
+        }
+
         // ---- compile units: one per source, or unity chunks (Doc 8 §8.7)
         struct Unit {
             std::string path;  // what the compiler compiles
@@ -206,7 +261,10 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                                 fp::hashBytes(rel).hexPrefix(8), stemOf(rel), nm.objectSuffix);
             toolchain::CompileOptions opts = t.compile;
             opts.language = src.language;
-            if (src.language == toolchain::Language::Cxx) opts.pch = pchUse;
+            if (src.language == toolchain::Language::Cxx) {
+                opts.pch = pchUse;
+                opts.stdModule = stdUse;
+            }
             toolchain::CompileRequest req{src.path, obj, obj + ".d"};
             auto inv = tc.compile(opts, req);
             Action a;
@@ -226,6 +284,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             a.inputs.push_back(b.artifact(src.path, ArtifactKind::Source));
             for (const auto& m : src.members) a.implicitInputs.push_back(b.artifact(m, ArtifactKind::Source));
             if (opts.pch) a.implicitInputs.push_back(pchFile);
+            if (opts.stdModule) a.implicitInputs.push_back(stdBmi);
             a.orderOnly = genHeaders;
             const ArtifactId objId = b.artifact(obj, ArtifactKind::Object);
             a.outputs.push_back(objId);
@@ -235,6 +294,11 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             b.addAction(std::move(a));
             objects.push_back(objId);
             objPaths.push_back(obj);
+        }
+        // The std module's object holds its initializer, which importers call.
+        if (stdUse) {
+            objects.push_back(stdObject);
+            objPaths.push_back(b.artifactPath(stdObject));
         }
         // MSVC: the /Yc object carries the PCH's debug types; every user links it.
         if (pchUse && pchObject.valid()) {

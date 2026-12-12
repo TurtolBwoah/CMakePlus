@@ -1,4 +1,5 @@
 // MSVC option mapping (Doc 8 §8.3, §8.4). Pure: produces argv only.
+#include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <format>
@@ -157,6 +158,13 @@ public:
         }
         if (anyExternal) a.push_back("/external:W0");
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
+        if (o.stdModule && o.language == Language::Cxx) {
+            if (o.stdModule->mode == StdModuleOptions::Mode::Build) {
+                a.insert(a.end(), {"/interface", "/ifcOutput", o.stdModule->bmi});
+            } else {
+                a.insert(a.end(), {"/reference", "std=" + o.stdModule->bmi});
+            }
+        }
         if (o.pch && o.language == Language::Cxx) {
             // /Yc compiles a stub source that force-includes the header; /Yu
             // uses the result up to that header (Doc 8 §8.6).
@@ -170,6 +178,19 @@ public:
         a.push_back("/Fo" + r.object);
         return inv;
     }
+
+    std::expected<std::string, std::string> stdModuleSource(const CompileOptions& o) const override {
+        if (clang_) return std::unexpected("clang-cl builds of import std are not supported yet; use MSVC or Clang with libc++");
+        if (o.cxxStd < CxxStd::Cxx23) return std::unexpected("import std needs cxx_std = \"c++23\" or later");
+        for (const auto& [k, v] : install_.env) {
+            if (k != "VCToolsInstallDir") continue;
+            const auto p = platform::fromUtf8(v) / "modules" / "std.ixx";
+            if (platform::statFile(p).exists) return platform::toUtf8(p);
+            return std::unexpected(std::format("{} does not exist (Visual Studio 2022 17.5 or later ships it)", platform::toUtf8(p)));
+        }
+        return std::unexpected("VCToolsInstallDir is not set in the captured MSVC environment");
+    }
+    std::string bmiSuffix() const override { return ".ifc"; }
 
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;

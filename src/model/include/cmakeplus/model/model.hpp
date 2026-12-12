@@ -88,6 +88,7 @@ struct Target {
         std::vector<std::string> stdHeaders;
     };
     std::optional<Pch> pch;
+    bool importStd = false;  // import_std: compiles may `import std;` (Doc 18 L7)
 };
 
 struct ResolvedConfig {

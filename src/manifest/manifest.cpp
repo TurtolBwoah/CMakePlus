@@ -986,7 +986,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
         "public", "private", "interface", "when", "test", "generate", "host_tool",
-        "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "unity_exclude"};
+        "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "import_std", "unity_exclude"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
@@ -1042,10 +1042,12 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             target.pchReuseFrom = getString(k, n, where);
         } else if (s == "std_pch" && !when) {
             target.stdPch = getBool(k, n, where);
+        } else if (s == "import_std" && !when) {
+            target.importStd = getBool(k, n, where);
         } else if (s == "unity_exclude" && !when) {
             getStringList(k, n, where, target.unityExclude);
         } else if ((s == "generate" || s == "host_tool" || s == "pch" || s == "pch_reuse_from" || s == "std_pch" ||
-                    s == "unity_exclude") && when) {
+                    s == "import_std" || s == "unity_exclude") && when) {
             error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
                                        "version of cmakeplus", s, where),
                   keyLoc(k));
