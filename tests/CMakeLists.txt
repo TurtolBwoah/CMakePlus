@@ -42,3 +42,33 @@ if(Python3_FOUND)
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small)
 endif()
+
+# Fuzz targets (Doc 12 M2). With Clang and CMAKEPLUS_FUZZ=ON they link
+# libFuzzer with ASan/UBSan (run e.g. `fuzz_manifest -max_total_time=600
+# tests/manifest/format-1`); otherwise a replay driver runs the seed corpora
+# as ordinary tests.
+option(CMAKEPLUS_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
+function(cmakeplus_fuzz name source corpus)
+  set(T_DEPS ${ARGN})
+  if(CMAKEPLUS_FUZZ)
+    add_executable(fuzz_${name} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/${source})
+    target_compile_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined -g)
+    target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined)
+    if(CMAKE_CXX_FLAGS MATCHES "-stdlib=libc\\+\\+")
+      # The libFuzzer runtime is built against libstdc++: link the driver's
+      # default (libstdc++, after the runtime) and libc++ for our code.
+      target_link_options(fuzz_${name} PRIVATE -stdlib=libstdc++)
+      target_link_libraries(fuzz_${name} PRIVATE ${T_DEPS} c++ c++abi)
+    endif()
+  else()
+    add_executable(fuzz_${name} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/${source}
+                                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/replay_main.cpp)
+    add_test(NAME fuzz.${name}.replay COMMAND fuzz_${name} ${corpus})
+  endif()
+  target_link_libraries(fuzz_${name} PRIVATE ${T_DEPS})
+  cmakeplus_warnings(fuzz_${name})
+endfunction()
+
+cmakeplus_fuzz(manifest manifest_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/manifest cmakeplus::manifest)
+cmakeplus_fuzz(cfg cfg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cfg cmakeplus::model)
+cmakeplus_fuzz(ninja_deps ninja_deps_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/deps cmakeplus::exec)

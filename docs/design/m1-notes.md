@@ -105,3 +105,8 @@ The format's error table (Doc 10 §10.5) is extended with:
 - Pre-pass (exec/prepass): after a successful build, `out/<cfg>/inputs.sig` records size, mtime, change time and file id of every input, including Ninja's discovered header deps (read straight from `.ninja_deps` v4). Before the next build, a changed signature removes the outputs of the actions that read the file, but only when Ninja would not see the change itself (input not newer than the outputs), so restat/early cutoff keeps working.
 - Shadowing headers: for each discovered header found in search directory k (source dir, then -I/-isystem//I), the same relative name in each earlier directory is a candidate; its directory (or nearest existing ancestor) is watched by signature. When a watched directory changes and a candidate now exists, the compile's outputs are removed. MSVC's "directories of open include files" are not modelled; GCC built-in directories are not in the chain.
 - Not yet: the oracle's crash injection, log corruption, environment and toolset operators; racy-window handling (same-tick writes); the shadow/vcpkg/unity corpora.
+
+### Fuzzing (Doc 12 M2)
+
+- `tests/fuzz/`: libFuzzer targets for the manifest parser (+ `applyWhens`), cfg expressions (with a canonical-text round-trip check), generate placeholders, glob matching, the `.ninja_deps` reader and the toolchain-capture parsers. Configure with Clang and `-DCMAKEPLUS_FUZZ=ON` to get ASan/UBSan fuzzers; otherwise each target is built with a replay driver and its seed corpus runs as a ctest (`fuzz.*.replay`).
+- First local run: 150 s per target, about 35 million inputs in total, no crashes, hangs or sanitizer reports.

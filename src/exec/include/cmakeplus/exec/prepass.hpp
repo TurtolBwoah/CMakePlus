@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cmakeplus::exec {
@@ -24,6 +25,7 @@ using diag::Result;
 // both as Ninja wrote them (relative to the build's working directory, or
 // absolute). Returns an empty map for a missing or unreadable log.
 [[nodiscard]] std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file);
+[[nodiscard]] std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view bytes);
 
 struct PrepassStats {
     std::size_t inputs = 0;       // signatures compared

@@ -146,10 +146,13 @@ std::string sigText(const platform::FileSig& s) {
 }  // namespace
 
 std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file) {
-    std::map<std::string, std::vector<std::string>> result;
     auto bytes = platform::readFile(platform::fromUtf8(file));
-    if (!bytes) return result;
-    const std::string_view d = *bytes;
+    if (!bytes) return {};
+    return parseNinjaDeps(*bytes);
+}
+
+std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view d) {
+    std::map<std::string, std::vector<std::string>> result;
     constexpr std::string_view kSignature = "# ninjadeps\n";
     if (!d.starts_with(kSignature) || d.size() < kSignature.size() + 4) return result;
     if (u32At(d, kSignature.size()) != 4) return result;

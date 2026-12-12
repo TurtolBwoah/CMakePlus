@@ -1,0 +1,1 @@
+any(not(debug_assertions), toolchain = "gcc")
