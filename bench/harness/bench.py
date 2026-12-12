@@ -4,6 +4,7 @@
 Tools (Doc 13 §13.2):
   F-N    cmakeplus build
   B-CN   cmake -G Ninja (matched flags), then ninja
+  B-MN   meson setup (matched flags), then ninja      (only with --meson)
   F-S    CMake+ with [cache] backend = "sccache"     (only with --sccache)
   B-CNS  B-CN with CMAKE_CXX_COMPILER_LAUNCHER=sccache (only with --sccache)
 
@@ -102,6 +103,35 @@ class CMakeNinja:
         return cfg + dt, cfg
 
 
+class MesonNinja:
+    """Meson + Ninja. Like CMake, the build step runs ninja directly (Meson's
+    build.ninja re-runs meson itself when a meson.build changes)."""
+
+    def __init__(self, name, root, config, ninja):
+        self.name, self.root, self.config, self.ninja = name, root, config, ninja
+        self.bdir = os.path.join(root, "build-meson")
+        self.env = dict(os.environ, NINJA=ninja)
+
+    def clean(self):
+        shutil.rmtree(self.bdir, ignore_errors=True)
+
+    def configure(self):
+        # Static libraries are PIC by default in Meson (b_staticpic), as in
+        # the CMake tree (CMAKE_POSITION_INDEPENDENT_CODE) and CMake+.
+        cmd = ["meson", "setup", self.bdir, self.root, f"--buildtype={'debug' if self.config == 'debug' else 'release'}"]
+        return run(cmd, self.root, env=self.env)[0]
+
+    def build(self, jobs=None):
+        cfg = 0.0
+        if not os.path.exists(os.path.join(self.bdir, "build.ninja")):
+            cfg = self.configure()
+        cmd = [self.ninja, "-C", self.bdir]
+        if jobs:
+            cmd += ["-j", str(jobs)]
+        dt, _ = run(cmd, self.root, env=self.env)
+        return cfg + dt, cfg
+
+
 EDIT_TEXT = {
     "comment": lambda n: f"\n// benchmark edit {n}\n",
     "code": lambda n: f"\nint benchmark_edit_{n}() {{ return {n}; }}\n",
@@ -138,6 +168,7 @@ def main():
     ap.add_argument("--empty", action="store_true", help="near-empty TUs (tool overhead only)")
     ap.add_argument("--no-cmake", action="store_true", help="CMake+ only")
     ap.add_argument("--sccache", action="store_true", help="also run F-S and B-CNS")
+    ap.add_argument("--meson", action="store_true", help="also run B-MN (meson on PATH; needs a meson.build)")
     ap.add_argument("--out", help="results JSON (default: <work>/results.json)")
     a = ap.parse_args()
 
@@ -171,6 +202,10 @@ def main():
     tools = [CMakePlus("F-N", cmakeplus, copy("F-N"), config)]
     if not a.no_cmake:
         tools.append(CMakeNinja("B-CN", copy("B-CN"), config, ninja))
+    if a.meson:
+        if not shutil.which("meson"):
+            raise SystemExit("--meson: meson is not on PATH")
+        tools.append(MesonNinja("B-MN", copy("B-MN"), config, ninja))
     sccache = shutil.which("sccache")
     if a.sccache:
         if not sccache:
@@ -210,7 +245,7 @@ def main():
                     row["tools"][t.name]["configure_s"] = summarize(configure[t.name])
             results.append(row)
             meds = {k: v["median"] for k, v in row["tools"].items()}
-            ratio = f"  F-N/B-CN = {meds['F-N'] / meds['B-CN']:.2f}" if "B-CN" in meds and meds["B-CN"] else ""
+            ratio = "".join(f"  F-N/{b} = {meds['F-N'] / meds[b]:.2f}" for b in ("B-CN", "B-MN") if meds.get(b))
             print(f"{label:10} " + "  ".join(f"{k} {v:8.3f}s" for k, v in meds.items()) + ratio, flush=True)
 
     meta = {
@@ -218,6 +253,7 @@ def main():
         "machine": {"system": platform.system(), "release": platform.release(), "machine": platform.machine(),
                     "processor": platform.processor(), "cpus": os.cpu_count()},
         "versions": {"cmakeplus": version_of([cmakeplus, "--version"]), "cmake": version_of(["cmake", "--version"]),
+                     "meson": version_of(["meson", "--version"]) if a.meson else "",
                      "ninja": version_of([ninja, "--version"]), "python": platform.python_version(),
                      "compiler": version_of(["cl"] if WINDOWS else [os.environ.get("CXX", "c++"), "--version"])},
         "project": a.project or {"synthetic": spec.get("project", {}), "size": a.size, "empty": a.empty},

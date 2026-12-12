@@ -5,6 +5,7 @@
 #include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <charconv>
 #include <cstring>
 #include <format>
@@ -294,7 +295,12 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
 
 std::int64_t buildStartStamp(const graph::Graph& g) {
     const fs::path marker = platform::fromUtf8(g.meta().buildDir) / ".build-start";
-    if (!platform::atomicWrite(marker, "")) return 0;
+    {
+        // A plain write (no fsync, unlike atomicWrite): this runs on every
+        // build, the no-op build included, and only the timestamp matters.
+        std::ofstream f(marker, std::ios::binary | std::ios::trunc);
+        if (!(f << 'x')) return 0;
+    }
     return platform::fileSignature(marker).mtimeNs;
 }
 
@@ -306,13 +312,11 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     std::ranges::sort(paths, [](const auto* a, const auto* b) { return *a < *b; });
     std::string out(kSigHeader);
     const std::string buildPrefix = key(g.meta().buildDir + "/");
-    std::size_t racy = 0;
     for (const auto* p : paths) {
         const auto sig = platform::fileSignature(platform::fromUtf8(*p));
         const bool changedDuring = startStamp != 0 && sig.exists && !key(*p).starts_with(buildPrefix) &&
                                    std::max(sig.mtimeNs, sig.changeNs) >= startStamp;
         if (changedDuring) {
-            ++racy;
             diag::info("note: {} changed during the build; what reads it is rebuilt next time", *p);
             out += std::format("F\t{}\t{}\t0\t0\t0\t0\n", *p, kRacy);
         } else {

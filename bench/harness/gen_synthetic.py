@@ -8,8 +8,9 @@ links them all. Every TU includes:
   - the first header of the previous library (a dependency chain).
 Each library's last header is included by exactly one TU (scenario 4b).
 
-The same project is written for CMake+ (cmakeplus.toml) and for CMake
-(CMakeLists.txt) with matched flags, so the tools build identical work.
+The same project is written for CMake+ (cmakeplus.toml), CMake
+(CMakeLists.txt) and Meson (meson.build) with matched flags, so the tools
+build identical work. Meson has no globs, so its file lists sources by name.
 `--empty` makes TUs nearly empty to isolate tool overhead from compile time.
 """
 import argparse
@@ -31,6 +32,8 @@ def generate(root, libs, tus, headers, fanout, empty):
     cmake = ["cmake_minimum_required(VERSION 3.25)", "project(synthetic CXX)",
              "set(CMAKE_CXX_STANDARD 20)", "set(CMAKE_CXX_STANDARD_REQUIRED ON)",
              "set(CMAKE_CXX_EXTENSIONS OFF)", ""]
+    meson = ["project('synthetic', 'cpp', default_options: ['cpp_std=c++20', 'warning_level=0'])",
+             "common_inc = include_directories('common')", ""]
     for li in range(libs):
         lib = f"lib{li:03d}"
         for h in range(headers):
@@ -68,6 +71,12 @@ def generate(root, libs, tus, headers, fanout, empty):
         if li > 0:
             cmake.append(f"target_link_libraries({lib} PUBLIC lib{li - 1:03d})")
         cmake.append("")
+        srcs = ", ".join(f"'{lib}/src/s{t}.cpp'" for t in range(tus))
+        dep = f", dependencies: {f'lib{li - 1:03d}_dep'}" if li > 0 else ""
+        meson += [f"{lib} = static_library('{lib}', [{srcs}],",
+                  f"    include_directories: [common_inc, include_directories('{lib}/include')]{dep})",
+                  f"{lib}_dep = declare_dependency(link_with: {lib},",
+                  f"    include_directories: [common_inc, include_directories('{lib}/include')]{dep})", ""]
     decls = "".join(f"int lib{li:03d}_f0();\n" for li in range(libs))
     calls = " + ".join(f"lib{li:03d}_f0()" for li in range(libs)) or "0"
     write(os.path.join(root, "app", "main.cpp"), f"{decls}int main() {{ return ({calls}) == -1; }}\n")
@@ -75,6 +84,9 @@ def generate(root, libs, tus, headers, fanout, empty):
              "deps = [" + ", ".join(f'"lib{li:03d}"' for li in range(libs)) + "]", ""]
     cmake += ["add_executable(app app/main.cpp)",
               "target_link_libraries(app PRIVATE " + " ".join(f"lib{li:03d}" for li in range(libs)) + ")", ""]
+    meson += ["executable('app', 'app/main.cpp', dependencies: ["
+              + ", ".join(f"lib{li:03d}_dep" for li in range(libs)) + "])", ""]
+    write(os.path.join(root, "meson.build"), "\n".join(meson))
     write(os.path.join(root, "cmakeplus.toml"), "\n".join(toml))
     write(os.path.join(root, "CMakeLists.txt"), "\n".join(cmake))
     return {
