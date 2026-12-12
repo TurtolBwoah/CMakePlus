@@ -11,6 +11,7 @@ except vcpkg's own helper ports, which ship with the registry.
   noop      a second build does not run vcpkg and does no work
   change    a changed port reinstalls and relinks
   dynamic   a DLL/shared triplet: DLLs deployed next to the program (Windows)
+  cps       a header-only port with only a .cps file
   errors    E3110 (unknown target selector), E3102 (user vcpkg.json)
   manual    [dependencies.X] manual = {...} without the probe
 """
@@ -141,6 +142,15 @@ def main():
         if WINDOWS:
             check(os.path.exists(os.path.join(root, "out", "debug", "bin", "hello.dll")), "hello.dll deployed")
             check("DLLS" in out, f"expected a deploy step:\n{out}")
+
+        # cps: a package with a .cps file is read without the probe
+        manifest(root, deps='hello = "*"\ngreet = "*"', packages='"hello", "greet"')
+        write(os.path.join(root, "src", "greet_use.cpp"),
+              '#include <greet/greet.h>\nstatic_assert(GREET_VALUE == 7);\nint use_greet() { return greet_value(); }\n')
+        run(cmakeplus, root, "build")
+        show = run(cmakeplus, root, "deps")
+        check("greet (port greet, via cps)" in show and "GREET_VALUE=7" in show, show)
+        os.remove(os.path.join(root, "src", "greet_use.cpp"))
 
         # errors
         manifest(root, packages='"hello::nope"')

@@ -86,7 +86,7 @@ cmakeplus_module(toolchain
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg
-  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp
+  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp
   DEPS cmakeplus::manifest cmakeplus::toolchain)
 
 cmakeplus_module(model

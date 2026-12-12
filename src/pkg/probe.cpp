@@ -1,5 +1,8 @@
 #include <cmakeplus/pkg/probe.hpp>
 
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/pkg/cps.hpp>
 #include <cmakeplus/pkg/json.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
@@ -596,6 +599,28 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
             }
             set.refs.push_back(std::move(r));
             continue;
+        }
+        // A package that ships CPS is read directly (Doc 9 §9.6 step 2).
+        if (auto files = cpsFiles(instRoot, pr.port, req.install.triplet); !files.empty()) {
+            fs::path file = files.front();
+            for (const auto& f : files)
+                if (fp::asciiLower(platform::toUtf8(f.stem())) == pr.port) file = f;
+            std::vector<std::string> comps;
+            if (!pr.target.empty()) comps.push_back(pr.target);
+            else if (dep)
+                for (const auto& t : dep->targets) {
+                    const auto c = t.value.rfind(':');
+                    comps.push_back(c == std::string::npos ? t.value : t.value.substr(c + 1));
+                }
+            auto r = resolveCps(file, comps, req.tool.system == "windows");
+            if (r) {
+                r->ref = ref;
+                r->port = pr.port;
+                set.refs.push_back(std::move(*r));
+                continue;
+            }
+            // Fall back to the probe; CPS coverage is young and files can be wrong.
+            diag::verbose("{}: CPS not usable, using the CMake probe: {}", pr.port, r.error().message);
         }
         RefPlan p;
         p.ref = ref;

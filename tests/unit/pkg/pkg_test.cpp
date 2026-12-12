@@ -1,6 +1,7 @@
 #include "catch_amalgamated.hpp"
 
 #include <cmakeplus/pkg/compat.hpp>
+#include <cmakeplus/pkg/cps.hpp>
 #include <cmakeplus/pkg/json.hpp>
 #include <cmakeplus/pkg/probe.hpp>
 #include <cmakeplus/pkg/vcpkg.hpp>
@@ -430,4 +431,69 @@ TEST_CASE("compat: library info is cached by path, size and mtime") {
     REQUIRE(c);
     CHECK(c->runtimes == std::vector<std::string>{"MD_DynamicRelease"});
     CHECK_FALSE(pkg::libInfo(dir / "missing.lib", cache));
+}
+
+// ---------------------------------------------------------------- CPS (Doc 9 §9.6 step 2)
+
+TEST_CASE("cps: components, configurations, requirements and prefixes") {
+    const fs::path inst = fs::path(CMAKEPLUS_TEST_TMP) / "cps" / "t1";
+    fs::remove_all(inst.parent_path());
+    writeFile(inst / "share" / "cps" / "foo.cps", R"({
+  "cps_version": "0.13.0",
+  "name": "foo",
+  "cps_path": "@prefix@/share/cps",
+  "configurations": ["release", "debug"],
+  "default_components": ["foo"],
+  "components": {
+    "foo": {
+      "type": "archive",
+      "includes": ["@prefix@/include"],
+      "definitions": {"*": {"FOO_STATIC": null, "FOO_LEVEL": "1"}, "cpp": {"FOO_LEVEL": "2"}, "fortran": {"X": null}},
+      "location": "@prefix@/lib/foo.lib",
+      "requires": [":core", "bar:bar"],
+      "configurations": {"Debug": {"location": "@prefix@/debug/lib/food.lib"}}
+    },
+    "core": {"type": "interface", "compile_flags": {"cpp": ["/Zc:__cplusplus"]}, "link_flags": ["/NODEFAULTLIB:x"]},
+    "extra": {"type": "dylib", "location": "@prefix@/bin/extra.dll", "link_location": "@prefix@/lib/extra.lib"},
+    "flag": {"type": "symbolic"}
+  }
+})");
+    writeFile(inst / "share" / "cps" / "bar.cps", R"({
+  "cps_version": "0.13.0", "name": "bar", "prefix": "/opt/bar",
+  "components": {"bar": {"type": "archive", "location": "lib/bar.lib", "includes": {"*": ["@prefix@/include"]}}}
+})");
+    const fs::path cps = inst / "share" / "cps" / "foo.cps";
+    const std::string pre = fs::path(inst).generic_string();
+
+    auto r = pkg::resolveCps(cps, {}, true);
+    REQUIRE(r);
+    CHECK(r->how == "cps");
+    CHECK(r->cmakeTargets == std::vector<std::string>{"foo:foo"});
+    CHECK(r->release.includes == std::vector<std::string>{pre + "/include", "/opt/bar/include"});
+    CHECK(r->release.defines == std::vector<std::string>{"FOO_STATIC", "FOO_LEVEL=2"});
+    CHECK(r->release.compileOptions == std::vector<std::string>{"/Zc:__cplusplus"});
+    // The relative location of a package with a fixed prefix is relative to its .cps file.
+    CHECK(r->release.linkItems == std::vector<std::string>{pre + "/lib/foo.lib", "/NODEFAULTLIB:x",
+                                                           pre + "/share/cps/lib/bar.lib"});
+    CHECK(r->debug.linkItems.front() == pre + "/debug/lib/food.lib");
+
+    auto dll = pkg::resolveCps(cps, {"extra"}, true);
+    REQUIRE(dll);
+    CHECK(dll->release.linkItems == std::vector<std::string>{pre + "/lib/extra.lib"});
+    CHECK(dll->release.runtimeDlls == std::vector<std::string>{pre + "/bin/extra.dll"});
+    CHECK(pkg::resolveCps(cps, {"extra"}, false)->release.runtimeDlls.empty());
+
+    auto missing = pkg::resolveCps(cps, {"nope"}, true);
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().code == "E3120");
+    writeFile(inst / "share" / "cps" / "broken.cps", R"({"name": "broken", "components": {"b": {"type": "archive"}}})");
+    CHECK(pkg::resolveCps(inst / "share" / "cps" / "broken.cps", {}, true).error().code == "E3120");
+    writeFile(inst / "share" / "cps" / "loop.cps", R"({"name": "loop", "prefix": "/x", "components": {
+      "a": {"type": "interface", "requires": [":b"]}, "b": {"type": "interface", "requires": [":a"]}}})");
+    CHECK(pkg::resolveCps(inst / "share" / "cps" / "loop.cps", {}, true));
+
+    // cps files are found through vcpkg's installed-file list.
+    writeFile(inst.parent_path() / "vcpkg" / "info" / "foo_1.0_t1.list", "t1/share/cps/foo.cps\nt1/include/foo.h\n");
+    CHECK(pkg::cpsFiles(inst.parent_path(), "foo", "t1") == std::vector<fs::path>{inst.parent_path() / "t1/share/cps/foo.cps"});
+    CHECK(pkg::cpsFiles(inst.parent_path(), "bar", "t1").empty());
 }
