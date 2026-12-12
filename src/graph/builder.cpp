@@ -216,6 +216,23 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 a.orderOnly.push_back(primary[dep.v]);
         }
         b.addAction(std::move(a));
+        // Copy the package DLLs the image imports next to it (Doc 9 §9.6.1).
+        if (!t.runtimeSearchDirs.empty()) {
+            Action d;
+            d.kind = ActionKind::Deploy;
+            d.target = t.id.v;
+            d.description = std::format("DLLS {}", fp::relativeTo(out, meta.root, kCaseInsensitive));
+            d.argv = t.runtimeSearchDirs;
+            d.inputs.push_back(outId);
+            const std::string stamp = std::format("{}/obj/{}/deploy.stamp", bd, t.name);
+            const ArtifactId stampId = b.artifact(stamp, ArtifactKind::Stamp);
+            d.outputs.push_back(stampId);
+            d.depfile = stamp + ".d";
+            d.hasDeps = true;
+            d.restat = true;
+            info.outputs.push_back(stampId);
+            b.addAction(std::move(d));
+        }
         linkArtifact[t.id.v] = linkAgainst;
         primary[t.id.v] = outId;
         b.addTarget(std::move(info));

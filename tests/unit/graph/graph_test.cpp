@@ -254,3 +254,32 @@ TEST_CASE("property: random DAGs freeze; injected cycles are always reported") {
         }
     }
 }
+
+TEST_CASE("deploy actions follow links that use package DLL folders") {
+    auto tc = fakeMsvc();
+    auto pm = skeletonModel(*tc);
+    for (auto& t : pm.targets)
+        if (t.name == "app") t.runtimeSearchDirs = {"/vcpkg/x64/debug/bin"};
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    const auto& d = find(*g, "DLLS out/debug/bin/app.exe");
+    CHECK(d.kind == ActionKind::Deploy);
+    CHECK(d.restat);
+    CHECK(d.argv == std::vector<std::string>{"/vcpkg/x64/debug/bin"});
+    REQUIRE(d.inputs.size() == 1);
+    CHECK(g->artifact(d.inputs[0]).path.ends_with("bin/app.exe"));
+    REQUIRE(d.outputs.size() == 1);
+    CHECK(g->artifact(d.outputs[0]).path.ends_with("obj/app/deploy.stamp"));
+    CHECK(d.depfile.ends_with("obj/app/deploy.stamp.d"));
+    // Building the target (and so testing it) includes the deployment.
+    bool covered = false;
+    for (const auto& t : g->targets())
+        if (t.name == "app")
+            for (auto o : t.outputs) covered |= o == d.outputs[0];
+    CHECK(covered);
+    // Survives graph.bin.
+    fp::Hash256 key;
+    auto back = Graph::deserialize(g->serialize(fp::hashBytes("k")), key);
+    REQUIRE(back);
+    CHECK(find(*back, "DLLS out/debug/bin/app.exe").argv == d.argv);
+}

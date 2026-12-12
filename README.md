@@ -46,7 +46,9 @@ What works today:
 - vcpkg: cmakeplus writes `vcpkg.json` and a triplet matching the project's compiler and
   runtime, runs `vcpkg install` only when the dependencies changed, and reads each package's
   include dirs, defines and libraries from its CMake config once (cached), so no CMake is
-  written by hand. `cmakeplus deps` shows what each package contributes.
+  written by hand. `cmakeplus deps` shows what each package contributes. DLLs of DLL
+  triplets are copied next to the programs that need them, and a dependency built for
+  another runtime is reported before linking instead of as LNK2038.
 - `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
   JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or
@@ -60,7 +62,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: caching, PCH and unity builds, clang-cl, DLL deployment for vcpkg DLL triplets. Using one of these keys gives
+Not yet: caching, PCH and unity builds, clang-cl. Using one of these keys gives
 error E0004 ("not implemented yet") rather than being ignored.
 
 ## Commands

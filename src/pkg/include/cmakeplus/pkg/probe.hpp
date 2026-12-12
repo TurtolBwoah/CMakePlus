@@ -41,11 +41,14 @@ struct PackageSet {
     fp::Hash256 key;                // changes whenever any usage may have changed
     bool releaseOnly = false;       // [vcpkg] release_in_debug: Debug uses the release usage
     std::vector<std::string> releaseInDebug;  // ports with release_in_debug = true
+    std::string debugBinDir, releaseBinDir;   // the triplet's debug/bin and bin (runtime DLLs)
 
     [[nodiscard]] const ResolvedRef* find(std::string_view ref) const;
     // The usage to use for `ref` in a configuration (debugRuntime: the config
     // uses a debug runtime, so it consumes the Debug variant).
     [[nodiscard]] const PackageUsage* usage(std::string_view ref, bool debugRuntime) const;
+    // The folder the runtime DLLs of that usage variant live in.
+    [[nodiscard]] const std::string& binDir(std::string_view ref, bool debugRuntime) const;
 };
 
 // "pkg:fmt" -> "fmt"; "catch2::Catch2WithMain" stays.

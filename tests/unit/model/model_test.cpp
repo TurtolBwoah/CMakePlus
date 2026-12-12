@@ -3,6 +3,8 @@
 #include <cmakeplus/model/model.hpp>
 
 #include <algorithm>
+#include <cstring>
+#include <format>
 #include <filesystem>
 #include <fstream>
 
@@ -350,4 +352,41 @@ TEST_CASE("packages: release_in_debug rewrites the debug runtime, or is E0701 wh
     auto pm2 = model::buildModel(p2.m, *tc, "debug", d, &pkgs);
     REQUIRE_FALSE(pm2);
     CHECK(pm2.error().code == "E0701");
+}
+
+TEST_CASE("packages: a static library built for another runtime is E3201 before linking") {
+    auto p = makeProject("packages-compat", kPkgProject, {"core/c.cpp", "app/a.cpp"});
+    // A COFF archive with one object compiled /MD (release runtime).
+    auto coff = [] {
+        const std::string drectve = " /FAILIFMISMATCH:\"_ITERATOR_DEBUG_LEVEL=0\" /FAILIFMISMATCH:\"RuntimeLibrary=MD_DynamicRelease\" ";
+        std::string o(60, '\0');
+        const std::uint16_t machine = 0x8664, nsec = 1;
+        std::memcpy(o.data(), &machine, 2);
+        std::memcpy(o.data() + 2, &nsec, 2);
+        std::memcpy(o.data() + 20, ".drectve", 8);
+        const auto size = static_cast<std::uint32_t>(drectve.size()), ptr = std::uint32_t{60};
+        std::memcpy(o.data() + 36, &size, 4);
+        std::memcpy(o.data() + 40, &ptr, 4);
+        o += drectve;
+        std::string a = "!<arch>\n";
+        a += std::format("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "o.obj/", "0", "0", "0", "644", o.size()) + o;
+        if (o.size() & 1) a += '\n';
+        return a;
+    }();
+    const fs::path lib = p.root / "inst" / "fmt.lib";
+    fs::create_directories(lib.parent_path());
+    std::ofstream(lib, std::ios::binary) << coff;
+    auto pkgs = fakePackages();
+    for (auto& r : pkgs.refs) {
+        r.debug.linkItems = {lib.generic_string()};
+        r.release.linkItems = {lib.generic_string()};
+    }
+    auto tc = fakeMsvc();
+    diag::Diagnostics d;
+    auto dbg = model::buildModel(p.m, *tc, "debug", d, &pkgs);
+    REQUIRE_FALSE(dbg);
+    CHECK(dbg.error().code == "E3201");
+    CHECK(dbg.error().message.find("MD_DynamicRelease") != std::string::npos);
+    CHECK(dbg.error().message.find("config 'debug' uses MDd_DynamicDebug") != std::string::npos);
+    CHECK(model::buildModel(p.m, *tc, "release", d, &pkgs));
 }

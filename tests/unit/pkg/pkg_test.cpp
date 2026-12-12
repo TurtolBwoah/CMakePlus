@@ -1,10 +1,13 @@
 #include "catch_amalgamated.hpp"
 
+#include <cmakeplus/pkg/compat.hpp>
 #include <cmakeplus/pkg/json.hpp>
 #include <cmakeplus/pkg/probe.hpp>
 #include <cmakeplus/pkg/vcpkg.hpp>
 
+#include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 
 using namespace cmakeplus;
@@ -323,4 +326,108 @@ TEST_CASE("locating vcpkg: an explicit root without vcpkg is E3100") {
     REQUIRE_FALSE(r);
     CHECK(r.error().code == "E3100");
     CHECK(r.error().loc->line == 5);
+}
+
+// ---------------------------------------------------------------- compatibility (Doc 9 §9.8)
+
+namespace {
+void put16(std::string& b, std::size_t off, std::uint16_t v) { std::memcpy(b.data() + off, &v, 2); }
+void put32(std::string& b, std::size_t off, std::uint32_t v) { std::memcpy(b.data() + off, &v, 4); }
+
+std::string coffObject(std::uint16_t machine, std::string_view drectve) {
+    std::string o(60, '\0');
+    put16(o, 0, machine);
+    put16(o, 2, 2);  // two sections: .text and .drectve
+    std::memcpy(o.data() + 20, ".text\0\0\0", 8);
+    std::memcpy(o.data() + 40 + 0, "", 0);
+    o.resize(100, '\0');
+    std::memcpy(o.data() + 60, ".drectve", 8);
+    put32(o, 60 + 16, static_cast<std::uint32_t>(drectve.size()));
+    put32(o, 60 + 20, 100);
+    o += drectve;
+    return o;
+}
+
+std::string member(std::string_view name, std::string_view data) {
+    std::string h = std::format("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", name, "0", "0", "0", "644", data.size());
+    h += data;
+    if (data.size() & 1) h += '\n';
+    return h;
+}
+
+std::string archive(std::initializer_list<std::string> objects) {
+    std::string a = "!<arch>\n";
+    a += member("/", std::string(4, '\0'));
+    a += member("//", "");
+    int i = 0;
+    for (const auto& o : objects) a += member(std::format("o{}.obj/", i++), o);
+    return a;
+}
+
+constexpr std::string_view kDebugDirectives =
+    "\xEF\xBB\xBF /FAILIFMISMATCH:\"_MSC_VER=1900\" /FAILIFMISMATCH:\"_ITERATOR_DEBUG_LEVEL=2\" "
+    "/FAILIFMISMATCH:\"RuntimeLibrary=MDd_DynamicDebug\" /DEFAULTLIB:\"msvcprtd\" ";
+constexpr std::string_view kReleaseDirectives =
+    " /FAILIFMISMATCH:\"_ITERATOR_DEBUG_LEVEL=0\" /FAILIFMISMATCH:\"RuntimeLibrary=MD_DynamicRelease\" ";
+}  // namespace
+
+TEST_CASE("compat: .drectve directives and COFF archives") {
+    const auto kv = pkg::failIfMismatch(kDebugDirectives);
+    REQUIRE(kv.size() == 3);
+    CHECK(kv[2] == std::pair<std::string, std::string>{"RuntimeLibrary", "MDd_DynamicDebug"});
+    CHECK(pkg::failIfMismatch("/FAILIFMISMATCH:A=1 /FAILIFMISMATCH:\"B=2").size() == 2);
+
+    auto lib = pkg::readLibInfo(archive({coffObject(0x8664, kDebugDirectives), coffObject(0x8664, kDebugDirectives)}));
+    REQUIRE(lib);
+    CHECK(lib->runtimes == std::vector<std::string>{"MDd_DynamicDebug"});
+    CHECK(lib->iteratorDebugLevels == std::vector<std::string>{"2"});
+    CHECK(lib->machines == std::vector<std::uint16_t>{0x8664});
+    CHECK_FALSE(lib->ltcg);
+    CHECK_FALSE(lib->importOnly);
+
+    // Mixed members are all reported; a single object works too.
+    auto mixed = pkg::readLibInfo(archive({coffObject(0x8664, kDebugDirectives), coffObject(0xAA64, kReleaseDirectives)}));
+    REQUIRE(mixed);
+    CHECK(mixed->runtimes == std::vector<std::string>{"MD_DynamicRelease", "MDd_DynamicDebug"});
+    CHECK(mixed->machines == std::vector<std::uint16_t>{0x8664, 0xAA64});
+    CHECK(pkg::readLibInfo(coffObject(0x14C, kReleaseDirectives))->machines == std::vector<std::uint16_t>{0x14C});
+
+    // Import libraries hold short import objects (Sig1 0, Sig2 0xFFFF, version 0).
+    std::string imp(20, '\0');
+    put16(imp, 2, 0xFFFF);
+    put16(imp, 6, 0x8664);
+    CHECK(pkg::readLibInfo(archive({imp, imp}))->importOnly);
+    // LTCG objects: an anonymous header with version 1.
+    std::string il(40, '\0');
+    put16(il, 2, 0xFFFF);
+    put16(il, 4, 1);
+    put16(il, 6, 0x8664);
+    CHECK(pkg::readLibInfo(archive({il}))->ltcg);
+
+    CHECK(pkg::readLibInfo("!<arch>\nshort").error().code == "E3200");
+    CHECK(pkg::readLibInfo("tiny").error().code == "E3200");
+    const std::string good = archive({coffObject(0x8664, kDebugDirectives)});
+    for (std::size_t n = 0; n < good.size(); n += 3) (void)pkg::readLibInfo(std::string_view(good).substr(0, n));
+
+    CHECK(pkg::runtimeLibraryName(false, true) == "MDd_DynamicDebug");
+    CHECK(pkg::runtimeLibraryName(true, false) == "MT_StaticRelease");
+    CHECK(pkg::machineFor("arm64") == 0xAA64);
+}
+
+TEST_CASE("compat: library info is cached by path, size and mtime") {
+    const fs::path dir = fs::path(CMAKEPLUS_TEST_TMP) / "libcache";
+    fs::remove_all(dir);
+    const fs::path lib = dir / "fmtd.lib", cache = dir / "libinfo.txt";
+    writeFile(lib, archive({coffObject(0x8664, kDebugDirectives)}));
+    auto a = pkg::libInfo(lib, cache);
+    REQUIRE(a);
+    REQUIRE(fs::exists(cache));
+    auto b = pkg::libInfo(lib, cache);  // from the cache
+    REQUIRE(b);
+    CHECK(*a == *b);
+    writeFile(lib, archive({coffObject(0x8664, kReleaseDirectives), std::string("x")}));
+    auto c = pkg::libInfo(lib, cache);
+    REQUIRE(c);
+    CHECK(c->runtimes == std::vector<std::string>{"MD_DynamicRelease"});
+    CHECK_FALSE(pkg::libInfo(dir / "missing.lib", cache));
 }

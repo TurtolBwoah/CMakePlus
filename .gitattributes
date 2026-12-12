@@ -3,3 +3,6 @@
 tests/** text eol=lf
 *.bat text eol=crlf
 tests/fuzz/corpus/deps/** -text binary
+tests/unit/exec/pe/*.dll binary
+tests/unit/exec/pe/*.exe binary
+tests/fuzz/corpus/pkg/lib* binary

@@ -1,5 +1,6 @@
 // Fuzz target: the JSON reader, usage-file blocks, File API fragments and the
-// probe cache format (Doc 9 §9.6).
+// probe cache format (Doc 9 §9.6), and the COFF archive reader (§9.8).
+#include <cmakeplus/pkg/compat.hpp>
 #include <cmakeplus/pkg/json.hpp>
 #include <cmakeplus/pkg/probe.hpp>
 
@@ -16,6 +17,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
     (void)pkg::parseUsageBlocks(text);
     (void)pkg::splitFragment(text);
+    (void)pkg::readLibInfo(text);
+    (void)pkg::failIfMismatch(text);
     // The cache format round-trips.
     if (auto s = pkg::deserialize(text)) {
         auto again = pkg::deserialize(pkg::serialize(*s));

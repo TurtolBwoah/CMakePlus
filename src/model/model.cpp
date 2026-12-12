@@ -2,6 +2,7 @@
 
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/pkg/compat.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
@@ -163,11 +164,15 @@ private:
             e.compileOptions.insert(e.compileOptions.end(), u->compileOptions.begin(), u->compileOptions.end());
         }
     }
-    void addPackageLinks(const mf::StringList& refs, std::vector<std::string>& libs) const {
+    void addPackageLinks(const mf::StringList& refs, std::vector<std::string>& libs) {
         if (!pkgs_) return;
         for (const auto& r : refs)
-            if (const pkg::PackageUsage* u = pkgs_->usage(r.value, debugRuntime_))
+            if (const pkg::PackageUsage* u = pkgs_->usage(r.value, debugRuntime_)) {
                 libs.insert(libs.end(), u->linkItems.begin(), u->linkItems.end());
+                if (const auto& bin = pkgs_->binDir(r.value, debugRuntime_);
+                    !bin.empty() && std::ranges::find(binDirs_, bin) == binDirs_.end())
+                    binDirs_.push_back(bin);
+            }
     }
     static void append(Exported& into, const Exported& from) {
         into.genHeaders.insert(into.genHeaders.end(), from.genHeaders.begin(), from.genHeaders.end());
@@ -203,6 +208,7 @@ private:
     std::optional<diag::Error> checkCycles();
     std::optional<diag::Error> checkPackages(const ResolvedConfig& cfg) const;
     std::optional<diag::Error> applyReleaseInDebug(ResolvedConfig& cfg) const;
+    std::optional<diag::Error> checkLibraryCompat(const ResolvedConfig& cfg) const;
     void expandSources(const mf::Target& t, Target& out, std::set<std::string>& dirs, bool& ok);
     void collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std::vector<std::string>& libs, int depth);
 
@@ -213,6 +219,7 @@ private:
     std::vector<std::optional<Exported>> exported_;
     const pkg::PackageSet* pkgs_ = nullptr;
     bool debugRuntime_ = false;
+    std::vector<std::string> binDirs_;  // package bin folders linked by the current target
 };
 
 std::optional<diag::Error> Builder::checkCycles() {
@@ -288,6 +295,70 @@ std::optional<diag::Error> Builder::applyReleaseInDebug(ResolvedConfig& cfg) con
         cur = it->inherits->value;
     }
     cfg.runtime = cfg.runtime == mf::Runtime::StaticDebug ? mf::Runtime::Static : mf::Runtime::Dynamic;
+    return std::nullopt;
+}
+
+std::optional<diag::Error> Builder::checkLibraryCompat(const ResolvedConfig& cfg) const {
+    // Doc 9 §9.8: read what MSVC recorded in each prebuilt static library and
+    // stop before linking when it cannot work (LNK2038 / LNK1112 otherwise).
+    if (!pkgs_ || (tc_.family() != tc::Family::Msvc && tc_.family() != tc::Family::ClangCl)) return std::nullopt;
+    const bool staticCrt = cfg.runtime == mf::Runtime::Static || cfg.runtime == mf::Runtime::StaticDebug;
+    const std::string_view wantRt = pkg::runtimeLibraryName(staticCrt, debugRuntime_);
+    const std::string wantIdl = debugRuntime_ ? "2" : "0";
+    const std::uint16_t wantMachine = pkg::machineFor(tc_.packageBuildInfo().arch);
+    const auto cacheFile = m_.dir / ".cmakeplus" / "libinfo.txt";
+    std::set<std::string> checked;
+    for (const auto& t : m_.targets)
+        for (const auto* list : {&t.packages, &t.publicPackages})
+            for (const auto& r : *list) {
+                const pkg::PackageUsage* u = pkgs_->usage(r.value, debugRuntime_);
+                if (!u) continue;
+                const auto port = mf::parsePackageRef(r.value).port;
+                const bool rid = std::ranges::contains(pkgs_->releaseInDebug, port);
+                for (const auto& lib : u->linkItems) {
+                    if (lib.size() < 5 || fp::asciiLower(lib.substr(lib.size() - 4)) != ".lib" || !checked.insert(lib).second)
+                        continue;
+                    auto info = pkg::libInfo(platform::fromUtf8(lib), cacheFile);
+                    if (!info) {
+                        diags_.add(diag::makeWarning("W3200", info.error().message));
+                        continue;
+                    }
+                    const std::string shown = fp::relativeTo(lib, platform::toUtf8(m_.dir), kCaseInsensitive);
+                    auto fail = [&](std::string code, std::string what, std::string_view built, std::string_view want) {
+                        auto e = diag::makeError(std::move(code),
+                                                 std::format("dependency '{}' ({}) was built with {} {} but config '{}' "
+                                                             "uses {}",
+                                                             port, shown, what, built, cfg.name, want));
+                        e.loc = r.loc;
+                        if (rid)
+                            e.help.push_back(std::format("release_in_debug on '{}' only works for DLL dependencies; "
+                                                         "remove it, or use [vcpkg] linkage = \"dynamic\"",
+                                                         port));
+                        else
+                            e.help.push_back("rebuild the dependency for this configuration (vcpkg: check the triplet), "
+                                             "or change the config's runtime");
+                        return e;
+                    };
+                    for (const auto& rt : info->runtimes)
+                        if (rt != wantRt) return fail("E3201", "runtime", rt, wantRt);
+                    for (const auto& idl : info->iteratorDebugLevels)
+                        if (idl != wantIdl)
+                            return fail("E3202", "_ITERATOR_DEBUG_LEVEL", idl, "_ITERATOR_DEBUG_LEVEL " + wantIdl);
+                    for (const auto m : info->machines)
+                        if (wantMachine && m && m != wantMachine)
+                            return fail("E3204", "machine type", std::format("0x{:x}", m),
+                                        std::format("machine type 0x{:x}", wantMachine));
+                    if (info->ltcg) {
+                        auto w = diag::makeWarning("W3203",
+                                                   std::format("dependency '{}' ({}) contains link-time code generation "
+                                                               "(/GL) objects; the linker restarts with /LTCG and needs "
+                                                               "the same toolset that compiled them",
+                                                               port, shown));
+                        w.loc = r.loc;
+                        diags_.add(std::move(w));
+                    }
+                }
+            }
     return std::nullopt;
 }
 
@@ -501,6 +572,10 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         diags_.add(*e);
         return std::unexpected(*e);
     }
+    if (auto e = checkLibraryCompat(*cfg)) {
+        diags_.add(*e);
+        return std::unexpected(*e);
+    }
 
     for (std::size_t i = 0; i < m_.targets.size(); ++i) index_[m_.targets[i].name.value] = i;
     exported_.assign(m_.targets.size(), std::nullopt);
@@ -616,6 +691,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
 
             std::vector<std::size_t> seq;
             std::vector<std::string> libs;
+            binDirs_.clear();
             for (const auto& lib : mt.privateUsage.linkLibraries) libs.push_back(lib.value);
             for (const auto& lib : mt.publicUsage.linkLibraries) libs.push_back(lib.value);
             addPackageLinks(mt.packages, libs);
@@ -629,6 +705,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             t.linkDeps = std::move(ids);
             dedup(libs, false);
             t.linkLibraries = std::move(libs);
+            if (tc_.naming().hasImportLibs) t.runtimeSearchDirs = binDirs_;
         }
         pm.targets.push_back(std::move(t));
     }

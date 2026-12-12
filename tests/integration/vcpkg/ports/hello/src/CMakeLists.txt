@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(hello CXX)
+# Windows DLL triplets: export everything, so hello.h needs no export macro.
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
 add_library(hello hello.cpp)
 target_include_directories(hello PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}> $<INSTALL_INTERFACE:include>)
 target_compile_definitions(hello PUBLIC HELLO_LIB=1)

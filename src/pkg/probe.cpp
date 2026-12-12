@@ -32,6 +32,12 @@ const PackageUsage* PackageSet::usage(std::string_view ref, bool debugRuntime) c
     return release ? &r->release : &r->debug;
 }
 
+const std::string& PackageSet::binDir(std::string_view ref, bool debugRuntime) const {
+    const ResolvedRef* r = find(ref);
+    const bool release = !r || !debugRuntime || releaseOnly || std::ranges::contains(releaseInDebug, r->port);
+    return release ? releaseBinDir : debugBinDir;
+}
+
 std::string normalizeRef(std::string_view ref) {
     const auto p = manifest::parsePackageRef(ref);
     return p.target.empty() ? p.port : p.port + "::" + p.target;
@@ -563,6 +569,8 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
 
     const fs::path instRoot = installRoot(req.root);
     const fs::path instDir = req.install.installedDir;
+    set.debugBinDir = platform::toUtf8(instDir / "debug" / "bin");
+    set.releaseBinDir = platform::toUtf8(instDir / "bin");
     auto depOf = [&](const std::string& port) -> const manifest::Dependency* {
         for (const auto& d : m.dependencies)
             if (d.name.value == port) return &d;
@@ -745,6 +753,8 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
     k.field("pkgs", serialize(set));
     k.field("release-only", static_cast<std::uint64_t>(set.releaseOnly));
     for (const auto& p : set.releaseInDebug) k.field("rid", p);
+    k.field("bin-debug", set.debugBinDir);
+    k.field("bin-release", set.releaseBinDir);
     set.key = k.finish();
     return set;
 }

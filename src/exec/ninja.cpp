@@ -38,6 +38,12 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
 
 std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     std::vector<std::string> argv;
+    if (a.kind == ActionKind::Deploy) {
+        argv = {tools.self, "__deploy-dlls", rel(g, g.artifact(a.inputs.at(0)).path),
+                rel(g, g.artifact(a.outputs.at(0)).path), rel(g, a.depfile), "--"};
+        for (const auto& d : a.argv) argv.push_back(rel(g, d));
+        return platform::joinCommandLine(argv);
+    }
     if (a.kind == ActionKind::Generate) {
         // Staged outputs are moved into place, unchanged ones keep their mtime.
         argv.push_back(tools.self);
@@ -131,6 +137,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "rule copy\n  command = $cmd\n  description = $desc\n\n";
     o += "rule generate\n  command = $cmd\n  description = $desc\n\n";
     o += "rule generate_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
+    o += "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n\n";
 
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
@@ -142,6 +149,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             case ActionKind::Copy: rule = "copy"; break;
             case ActionKind::Stamp: rule = "phony"; break;
             case ActionKind::Generate: rule = a.restat ? "generate_restat" : "generate"; break;
+            case ActionKind::Deploy: rule = "deploy"; break;
         }
         o += "build" + pathList(g, a.outputs);
         if (!a.implicitOutputs.empty()) o += " |" + pathList(g, a.implicitOutputs);

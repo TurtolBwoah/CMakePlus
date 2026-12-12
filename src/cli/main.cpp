@@ -2,6 +2,7 @@
 #include "cli.hpp"
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
@@ -92,6 +93,20 @@ int run(std::vector<std::string> argv) {
         return *r;
     }
 
+    if (a.more() && a.peek() == "__deploy-dlls") {
+        a.next();
+        std::vector<std::string> fixed, dirs;
+        while (a.more() && a.peek() != "--") fixed.push_back(a.next());
+        if (a.more()) a.next();
+        while (a.more()) dirs.push_back(a.next());
+        if (fixed.size() != 3) return usageError("usage: __deploy-dlls <image> <stamp> <depfile> -- <dirs...>");
+        auto r = exec::deployDlls(fixed[0], dirs, fixed[1], fixed[2]);
+        if (!r) {
+            s.report(r.error());
+            return kBuildFailed;
+        }
+        return kOk;
+    }
     if (a.more() && a.peek() == "__generate") {
         a.next();
         bool always = false;

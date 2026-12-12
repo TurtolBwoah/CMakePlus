@@ -10,6 +10,7 @@ except vcpkg's own helper ports, which ship with the registry.
             the package's include dir, define and library reach the build
   noop      a second build does not run vcpkg and does no work
   change    a changed port reinstalls and relinks
+  dynamic   a DLL/shared triplet: DLLs deployed next to the program (Windows)
   errors    E3110 (unknown target selector), E3102 (user vcpkg.json)
   manual    [dependencies.X] manual = {...} without the probe
 """
@@ -130,6 +131,16 @@ def main():
         out = run(cmakeplus, root, "build")
         check("vcpkg:" in out and "LINK" in out, f"expected reinstall and relink:\n{out}")
         check(program(root, "debug") == (0, "answer 43"), f"after change: {program(root, 'debug')}")
+
+        # dynamic: a DLL triplet (Windows deploys the DLL next to the program,
+        # Linux links with an rpath from the package's CMake config)
+        manifest(root, extra='\n[vcpkg]\nlinkage = "dynamic"\n')
+        out = run(cmakeplus, root, "build")
+        check("vcpkg:" in out, f"a new triplet installs:\n{out}")
+        check(program(root, "debug") == (0, "answer 43"), f"dynamic: {program(root, 'debug')}")
+        if WINDOWS:
+            check(os.path.exists(os.path.join(root, "out", "debug", "bin", "hello.dll")), "hello.dll deployed")
+            check("DLLS" in out, f"expected a deploy step:\n{out}")
 
         # errors
         manifest(root, packages='"hello::nope"')

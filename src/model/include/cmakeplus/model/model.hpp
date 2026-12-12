@@ -73,6 +73,9 @@ struct Target {
     // Generated headers compiles must wait for (order-only): this target's own
     // and those its dependencies publish (public_headers).
     std::vector<std::string> genHeaderDeps;
+    // Folders to deploy runtime DLLs from after linking (Windows; package bin
+    // folders of the usage variants this target links, Doc 9 §9.6.1).
+    std::vector<std::string> runtimeSearchDirs;
 };
 
 struct ResolvedConfig {

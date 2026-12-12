@@ -86,7 +86,7 @@ cmakeplus_module(toolchain
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg
-  SOURCES json.cpp vcpkg.cpp probe.cpp
+  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp
   DEPS cmakeplus::manifest cmakeplus::toolchain)
 
 cmakeplus_module(model
@@ -98,7 +98,7 @@ cmakeplus_module(graph
   DEPS cmakeplus::model)
 
 cmakeplus_module(exec
-  SOURCES ninja.cpp prepass.cpp
+  SOURCES ninja.cpp prepass.cpp deploy.cpp
   DEPS cmakeplus::graph)
 
 cmakeplus_module(export

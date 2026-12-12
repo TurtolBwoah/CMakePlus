@@ -11,7 +11,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-graph::Graph skeleton(bool msvc) {
+graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr) {
     const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / (msvc ? "sk-msvc" : "sk-gcc");
     fs::remove_all(root);
     for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "a/main.cpp", "a/with space.cpp"}) {
@@ -53,6 +53,8 @@ deps = ["render"]
     }
     auto pm = model::buildModel(*m, *tc, "debug", d);
     REQUIRE(pm);
+    for (auto& t : pm->targets)
+        if (t.name == "app" && deployFrom) t.runtimeSearchDirs = {deployFrom};
     auto g = graph::plan(*pm, *tc);
     REQUIRE(g);
     return std::move(*g);
@@ -179,4 +181,14 @@ TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent")
     auto r2 = exec::runPreservingMtime({f.string()}, diff);
     REQUIRE(r2);
     CHECK((fs::last_write_time(f) != old));
+}
+
+TEST_CASE("emitNinja: DLL deployment edges") {
+    const auto g = skeleton(true, "C:/vcpkg/installed/x64/debug/bin");
+    const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
+    CHECK(contains(n, "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n"));
+    CHECK(contains(n, "build out/debug/obj/app/deploy.stamp: deploy out/debug/bin/app.exe\n"));
+    CHECK(contains(n, "__deploy-dlls out/debug/bin/app.exe out/debug/obj/app/deploy.stamp "
+                      "out/debug/obj/app/deploy.stamp.d -- C:/vcpkg/installed/x64/debug/bin"));
+    CHECK(contains(n, "  depfile = out/debug/obj/app/deploy.stamp.d\n"));
 }

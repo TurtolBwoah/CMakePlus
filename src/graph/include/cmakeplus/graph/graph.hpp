@@ -37,7 +37,7 @@ enum class ArtifactKind : std::uint8_t {
     Source, Object, DepInfo, StaticLib, ImportLib, SharedLib, Executable, Pdb, Aux, Stamp, Generated
 };
 
-enum class ActionKind : std::uint8_t { Compile, Archive, Link, Copy, Stamp, Generate };
+enum class ActionKind : std::uint8_t { Compile, Archive, Link, Copy, Stamp, Generate, Deploy };
 
 [[nodiscard]] std::string_view toString(ArtifactKind) noexcept;
 [[nodiscard]] std::string_view toString(ActionKind) noexcept;
@@ -65,6 +65,8 @@ struct Action {
     // Generate only: where the tool writes each output (parallel to outputs);
     // the `__generate` wrapper moves changed files into place.
     std::vector<std::string> stagedOutputs;
+    // Deploy only (runtime DLLs, Doc 9 §9.6.1): inputs[0] is the linked image,
+    // outputs[0] the stamp, argv the folders searched for DLLs.
     std::vector<ArtifactId> implicitOutputs;
     std::string pool;                   // "" or "link"
     bool restat = false;                // outputs may keep their mtime (early cutoff)

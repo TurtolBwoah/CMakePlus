@@ -14,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 3;  // 2: TargetInfo.test, 3: Generate actions
+constexpr std::uint32_t kVersion = 4;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy
 
 class Writer {
 public:

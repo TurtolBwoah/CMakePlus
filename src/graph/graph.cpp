@@ -32,6 +32,7 @@ std::string_view toString(ActionKind k) noexcept {
         case ActionKind::Copy: return "copy";
         case ActionKind::Stamp: return "stamp";
         case ActionKind::Generate: return "generate";
+        case ActionKind::Deploy: return "deploy";
     }
     return "?";
 }

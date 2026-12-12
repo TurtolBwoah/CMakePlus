@@ -56,6 +56,10 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E3112, E3113 | The CMake probe failed; cmake not found |
 | E3114 | A package reference was not resolved (internal) |
 | E3190 | Invalid JSON (vcpkg files, File API replies) |
+| E3200, W3200 | A dependency library is not a readable COFF archive |
+| E3201, E3202, E3204 | A dependency library was built for another runtime, `_ITERATOR_DEBUG_LEVEL` or machine than the config |
+| W3203 | A dependency library contains LTCG (/GL) objects (Doc 9 says E3203; it is a warning because link.exe restarts with /LTCG on its own) |
+| E4101 | A file scanned for DLL imports is not a valid PE image |
 | E4001 | Ninja not found |
 
 ## Acceptance status (Doc 16 §16.10)
@@ -122,7 +126,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 
 - `tests/fuzz/`: libFuzzer targets for the manifest parser (+ `applyWhens`), cfg expressions (with a canonical-text round-trip check), generate placeholders, glob matching, the `.ninja_deps` reader and the toolchain-capture parsers. Configure with Clang and `-DCMAKEPLUS_FUZZ=ON` to get ASan/UBSan fuzzers; otherwise each target is built with a replay driver and its seed corpus runs as a ctest (`fuzz.*.replay`).
 - First local run: 150 s per target, about 35 million inputs in total, no crashes, hangs or sanitizer reports.
-- `pkg_fuzz`: the JSON reader, usage-file blocks, File API fragments and the probe cache format (round-trip check). 120 s, 8.6 million inputs, no findings.
+- `pkg_fuzz`: the JSON reader, usage-file blocks, File API fragments, the probe cache format (round-trip check) and the COFF archive reader; `ninja_deps_fuzz` also feeds the PE import reader. About 15 million inputs in total, no findings.
 
 ### vcpkg provider (Doc 9)
 
@@ -133,4 +137,6 @@ The format's error table (Doc 10 §10.5) is extended with:
 - `cmakeplus deps` prints the resolved usage per reference; `cmakeplus deps install` forces a `vcpkg install`.
 - Verified on Linux with a local overlay port (`tests/integration/vcpkg_test.py`, needs `VCPKG_ROOT`): install, reuse across configs, 8 ms no-op, port change reinstalls and relinks, E3110, E3102, manual. Real registry ports could not be installed here (port downloads are blocked in this environment).
 - Deviations: version strings are passed to vcpkg as `version>=` verbatim, and vcpkg requires an exact version from its database, so `fmt = "11"` must be written `fmt = "11.0.2"` (vcpkg says "no version database entry"). Triplet names use `msvc1444` instead of `v14.44`. The probe cache is per project, not yet shared under the user cache dir. vcpkg output is captured (not condensed live progress). Resolve errors exit with 2.
-- Not yet (Windows work): runtime DLL deployment by import scan (§9.6.1; the probe's DLL list is already recorded), `.lib` compatibility checks (§9.8), `deps why`/`deps update`, `cmakeplus deps bootstrap`, CPS reading, retrying the probe without a failing package, the hermetic PATH for tests using the triplet's `bin`.
+- Runtime DLLs (§9.6.1): on Windows, every executable or DLL that links package libraries gets a `DLLS` action after its link. `cmakeplus __deploy-dlls` reads the PE import and delay-load tables natively, finds each DLL (case-insensitively) in the package `bin` folder of the usage variant in use, copies it next to the image unless an identical copy is there, and repeats for the copied DLLs. Its stamp is restat, and its depfile names the source DLLs, so a reinstalled DLL is copied again. On Linux, dynamic triplets work through the rpath CMake reports in the link fragments.
+- Compatibility (§9.8): while planning an MSVC or clang-cl config, each package `.lib` is read (COFF archive members, normal and /bigobj objects) for `/FAILIFMISMATCH` RuntimeLibrary and `_ITERATOR_DEBUG_LEVEL` and the machine type; a mismatch with the config stops before linking. Results are cached in `.cmakeplus/libinfo.txt` by path, size and mtime. Not yet: the `@comp.id` toolset-version check.
+- Not yet (Windows work): `deps why`/`deps update`, `cmakeplus deps bootstrap`, CPS reading, retrying the probe without a failing package, the hermetic PATH for tests using the triplet's `bin`.
