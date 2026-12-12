@@ -31,9 +31,9 @@ struct BuildOptions {
     bool keepGoing = false;
     bool verbose = false;
     bool explain = false;  // ninja -d explain
-    // --heatmap[=<file>]: write a heatmap SVG of step times after the build
-    // (an empty string means out/<config>/heatmap.svg).
-    std::optional<std::string> heatmap;
+    // --flamegraph[=<file>]: write a flame graph SVG of step times after the
+    // build (an empty string means out/<config>/flamegraph.svg).
+    std::optional<std::string> flamegraph;
     std::vector<std::string> targets;
 };
 
@@ -91,8 +91,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
                                                                  bool force);
 
 int cmdBuild(Session& s, const BuildOptions& o);
-// Writes the heatmap SVG when `requested` (see BuildOptions::heatmap).
-void writeHeatmap(const graph::Graph& g, const std::optional<std::string>& requested);
+// Writes the flame graph SVG when `requested` (see BuildOptions::flamegraph).
+void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested);
 int cmdDeps(Session& s, const std::string& action);
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
@@ -101,7 +101,7 @@ int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<
 // PCH candidates per target (report --pch, pch --apply).
 [[nodiscard]] std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const std::vector<profile::Step>& latest);
 int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch,
-              const std::optional<std::string>& heatmap = std::nullopt);
+              const std::optional<std::string>& flamegraph = std::nullopt);
 int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs);
 int cmdCheckStdPch(Session& s, std::optional<std::string> config);
 int cmdExplainCache(Session& s, std::optional<std::string> config);

@@ -400,23 +400,23 @@ void writeTrace(const graph::Graph& g, const fs::path& ninjaLog, std::uint64_t s
     else diag::verbose("trace: {}", platform::toUtf8(trace));
 }
 
-void writeHeatmap(const graph::Graph& g, const std::optional<std::string>& requested) {
+void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested) {
     if (!requested) return;
     const fs::path buildDir = platform::fromUtf8(g.meta().buildDir);
     std::string text;
     if (auto t = platform::readFile(buildDir / ".ninja_log")) text = std::move(*t);
     const auto latest = profile::stepsOf(g, profile::latestPerOutput(profile::parseNinjaLog(text)));
     if (latest.empty()) {
-        diag::info("heatmap: no step timings yet (build first)");
+        diag::info("flame graph: no step timings yet (build first)");
         return;
     }
     const auto last = profile::stepsOf(g, profile::lastRun(text));
-    const fs::path file = requested->empty() ? buildDir / "heatmap.svg" : platform::fromUtf8(*requested);
-    if (auto w = platform::atomicWrite(file, profile::heatmapSvg(g, latest, last)); !w) {
-        diag::info("heatmap: {}", w.error().message);
+    const fs::path file = requested->empty() ? buildDir / "flamegraph.svg" : platform::fromUtf8(*requested);
+    if (auto w = platform::atomicWrite(file, profile::flameGraphSvg(g, latest, last)); !w) {
+        diag::info("flame graph: {}", w.error().message);
         return;
     }
-    diag::info("heatmap: {}", platform::toUtf8(file));
+    diag::info("flame graph: {}", platform::toUtf8(file));
 }
 
 // One line about CMake+'s own cache after a build, and a garbage collection
@@ -472,7 +472,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     auto rc = exec::runNinja(*p.graph, tools, ro);
     writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0);
     if (p.graph->meta().ownCache) reportCache(*p.graph);
-    writeHeatmap(*p.graph, o.heatmap);
+    writeFlameGraph(*p.graph, o.flamegraph);
     if (!rc) {
         s.report(rc.error());
         return kInternal;

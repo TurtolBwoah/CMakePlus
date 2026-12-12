@@ -131,22 +131,19 @@ TEST_CASE("profile: steps, lanes, critical path, trace and report") {
     CHECK(r.find("420 ms  core  (400 ms compile, 20 ms other)") != std::string::npos);
     CHECK(profile::report(g, {}, {}, {}).starts_with("No timings yet"));
 
-    // Heatmap: one cell per step with a tooltip; the slowest step is darkest
-    // (bin 6), the fastest lightest (bin 0); outlines only for a partial run.
-    const std::string svg = profile::heatmapSvg(g, steps, steps);
+    // Flame graph: a root frame for all steps, a frame per target, then the
+    // source's folders and file; widths are milliseconds of step time.
+    const std::string svg = profile::flameGraphSvg(g, steps, steps);
     CHECK(svg.starts_with("<?xml"));
     CHECK(svg.ends_with("</svg>\n"));
-    CHECK(svg.find("<title>CXX src/b.cpp: 300 ms</title>") != std::string::npos);
-    CHECK(svg.find("class=\"b6\" x=") != std::string::npos);
-    CHECK(svg.find("class=\"b0\" x=") != std::string::npos);
-    CHECK(svg.find(" ran\"") == std::string::npos);
-    std::size_t cells = 0;
-    for (auto at = svg.find("<rect class=\"b"); at != std::string::npos; at = svg.find("<rect class=\"b", at + 1)) ++cells;
-    CHECK(cells == steps.size() + 8);  // plus 7 legend swatches and the background
+    CHECK(svg.find("data-total=\"550\"") != std::string::npos);
+    CHECK(svg.find("data-n=\"all steps\" data-x=\"0\" data-w=\"550\" data-d=\"0\"") != std::string::npos);
+    CHECK(svg.find("data-n=\"core\" data-x=\"0\" data-w=\"420\" data-d=\"1\"") != std::string::npos);
+    CHECK(svg.find("data-n=\"b.cpp\"") != std::string::npos);
+    CHECK(svg.find("b.cpp: 300 ms, 54.5% | CXX src/b.cpp | ran in the last build") != std::string::npos);
+    CHECK(svg.find("<script") != std::string::npos);
     const std::vector<profile::Step> one(steps.begin(), steps.begin() + 1);
-    const std::string partial = profile::heatmapSvg(g, steps, one);
-    CHECK(partial.find(" ran\"") != std::string::npos);
-    CHECK(partial.find("(ran in the last build)") != std::string::npos);
+    CHECK(profile::flameGraphSvg(g, steps, one).find("up to date in the last build") != std::string::npos);
 
     CHECK(profile::formatDuration(999) == "999 ms");
     CHECK(profile::formatDuration(1234) == "1.23 s");

@@ -319,148 +319,194 @@ std::string xmlEscape(std::string_view s) {
     return o;
 }
 
-// Sequential blue ramp (light to dark) for a light surface, and the same
-// ramp reversed for a dark surface, so short steps recede toward the
-// surface in both.
-constexpr std::array<std::string_view, 7> kRampLight = {"#cce3fd", "#9dc8f7", "#6aabf1", "#338ced",
-                                                        "#2370cd", "#1757ac", "#0e3d7e"};
-constexpr std::array<std::string_view, 7> kRampDark = {"#0f4a96", "#1757ac", "#2370cd", "#338ced",
-                                                       "#6aabf1", "#9dc8f7", "#cce3fd"};
+struct FlameNode {
+    std::string name;
+    std::string detail;  // leaves: the step's description
+    std::uint64_t ms = 0;
+    std::size_t steps = 0;
+    bool ran = false;  // a step under it ran in the last build
+    std::map<std::string, std::size_t> kids;
+};
+
+// The flame graph path of a step: target, then the source path's folders and
+// file for compiles, or one frame ("LINK app") for other steps.
+std::vector<std::string> flamePath(const graph::Graph& g, const graph::Action& a) {
+    std::vector<std::string> path;
+    path.push_back(a.target < g.targets().size() ? g.targets()[a.target].name : std::string("(project)"));
+    const auto sp = a.description.find(' ');
+    const std::string kind = sp == std::string::npos ? a.description : a.description.substr(0, sp);
+    const std::string rest = sp == std::string::npos ? std::string() : a.description.substr(sp + 1);
+    if (a.kind == graph::ActionKind::Compile && !rest.empty()) {
+        std::size_t start = 0;
+        while (start < rest.size()) {
+            const auto slash = rest.find('/', start);
+            path.push_back(rest.substr(start, slash == std::string::npos ? std::string::npos : slash - start));
+            if (slash == std::string::npos) break;
+            start = slash + 1;
+        }
+    } else {
+        const auto slash = rest.find_last_of('/');
+        path.push_back(rest.empty() ? kind : kind + " " + (slash == std::string::npos ? rest : rest.substr(slash + 1)));
+    }
+    return path;
+}
+
+// Brendan Gregg's "hot" palette, keyed by the frame name so colors are stable
+// between builds.
+std::string flameColor(std::string_view name) {
+    std::uint32_t h = 2166136261u;
+    for (char c : name) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
+    const unsigned r = 205 + (h & 0xFF) * 50 / 255;
+    const unsigned gr = ((h >> 8) & 0xFF) * 230 / 255;
+    const unsigned b = ((h >> 16) & 0xFF) * 55 / 255;
+    return std::format("rgb({},{},{})", r, gr, b);
+}
+
+constexpr std::string_view kFlameScript = R"JS(
+(function () {
+  var svg = document.documentElement, W = +svg.getAttribute('data-width'), PAD = 10;
+  var frames = Array.prototype.slice.call(document.querySelectorAll('g.f'));
+  var details = document.getElementById('details'), reset = document.getElementById('reset');
+  var total = +svg.getAttribute('data-total');
+  function fit(g, w) {
+    var t = g.querySelector('text'), name = g.getAttribute('data-n'), n = Math.floor((w - 6) / 7);
+    t.textContent = n < 3 ? '' : (name.length <= n ? name : name.substring(0, n - 2) + '..');
+  }
+  function show(x0, x1, depth) {
+    var scale = (W - 2 * PAD) / (x1 - x0);
+    frames.forEach(function (g) {
+      var x = +g.getAttribute('data-x'), w = +g.getAttribute('data-w'), d = +g.getAttribute('data-d');
+      var r = g.querySelector('rect');
+      var visible = d < depth ? (x <= x0 && x + w >= x1) : (x >= x0 && x + w <= x1);
+      if (!visible) { g.style.display = 'none'; return; }
+      g.style.display = '';
+      var px = d < depth ? PAD : PAD + (x - x0) * scale, pw = d < depth ? W - 2 * PAD : w * scale;
+      r.setAttribute('x', px); r.setAttribute('width', Math.max(0, pw - 1));
+      g.querySelector('text').setAttribute('x', px + 3);
+      g.style.opacity = d < depth ? 0.6 : 1;
+      fit(g, pw);
+    });
+  }
+  frames.forEach(function (g) {
+    g.addEventListener('mouseover', function () { details.textContent = g.getAttribute('data-info'); });
+    g.addEventListener('mouseout', function () { details.textContent = ' '; });
+    g.addEventListener('click', function () {
+      var x = +g.getAttribute('data-x'), w = +g.getAttribute('data-w');
+      show(x, x + w, +g.getAttribute('data-d'));
+      reset.style.display = '';
+    });
+  });
+  reset.addEventListener('click', function () { show(0, total, 0); reset.style.display = 'none'; });
+  show(0, total, 0);
+})();
+)JS";
 
 }  // namespace
 
-std::string heatmapSvg(const graph::Graph& g, const std::vector<Step>& latest, const std::vector<Step>& lastRun,
-                       std::size_t top) {
-    constexpr int kWidth = 1100, kLabel = 220, kCell = 18, kGap = 2, kPad = 20;
-    constexpr int kCols = (kWidth - kLabel - kPad) / (kCell + kGap);
-    constexpr std::size_t kBins = kRampLight.size();
-
+std::string flameGraphSvg(const graph::Graph& g, const std::vector<Step>& latest, const std::vector<Step>& lastRun) {
+    constexpr int kWidth = 1200, kPad = 10, kFrame = 17, kTop = 50, kBottom = 34;
     std::set<std::uint32_t> ran;
     for (const auto& s : lastRun) ran.insert(s.action.v);
-    struct Group {
-        std::string name;
-        std::uint64_t totalMs = 0;
-        std::vector<const Step*> steps;
-    };
-    std::map<std::string, Group> byName;
-    std::uint64_t maxMs = 1, minMs = UINT64_MAX, totalMs = 0;
+
+    std::vector<FlameNode> nodes(1);
+    nodes[0].name = "all";
+    std::size_t maxDepth = 0;
     for (const auto& s : latest) {
         const auto& a = g.action(s.action);
-        const std::string name = a.target < g.targets().size() ? g.targets()[a.target].name : std::string("(project)");
-        auto& grp = byName[name];
-        grp.name = name;
-        grp.totalMs += s.durationMs();
-        grp.steps.push_back(&s);
-        maxMs = std::max(maxMs, s.durationMs());
-        minMs = std::min(minMs, std::max<std::uint64_t>(1, s.durationMs()));
-        totalMs += s.durationMs();
-    }
-    std::vector<Group*> groups;
-    for (auto& [_, grp] : byName) {
-        std::ranges::stable_sort(grp.steps, [](const Step* a, const Step* b) { return a->durationMs() > b->durationMs(); });
-        groups.push_back(&grp);
-    }
-    std::ranges::stable_sort(groups, [](const Group* a, const Group* b) { return a->totalMs > b->totalMs; });
-
-    // Log scale from the shortest to the longest step, in kBins equal steps.
-    minMs = std::min(minMs, maxMs);
-    const double logMin = std::log(static_cast<double>(minMs));
-    const double span = std::log(static_cast<double>(maxMs)) - logMin;
-    auto binOf = [&](std::uint64_t ms) -> std::size_t {
-        if (span <= 0) return kBins - 1;
-        const double f = (std::log(static_cast<double>(std::max<std::uint64_t>(1, ms))) - logMin) / span;
-        return std::min(kBins - 1, static_cast<std::size_t>(std::max(0.0, f) * static_cast<double>(kBins)));
-    };
-    auto binLow = [&](std::size_t i) {
-        return static_cast<std::uint64_t>(std::exp(logMin + span * static_cast<double>(i) / static_cast<double>(kBins)));
-    };
-    // Outlines only say something when part of the build ran.
-    const bool outline = !ran.empty() && ran.size() < latest.size();
-
-    std::vector<const Step*> slowest;
-    for (const auto& s : latest) slowest.push_back(&s);
-    std::ranges::stable_sort(slowest, [](const Step* a, const Step* b) { return a->durationMs() > b->durationMs(); });
-    if (slowest.size() > top) slowest.resize(top);
-
-    std::string body;
-    int y = 96;
-    for (const Group* grp : groups) {
-        const int rows = std::max<int>(1, static_cast<int>((grp->steps.size() + kCols - 1) / kCols));
-        body += std::format("<text class=\"ink\" x=\"{}\" y=\"{}\" font-weight=\"600\">{}</text>\n", kPad, y + 13,
-                            xmlEscape(grp->name));
-        body += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\" text-anchor=\"end\">{}<title>{} step{}</title></text>\n",
-                            kLabel - 12, y + 13, formatDuration(grp->totalMs), grp->steps.size(),
-                            grp->steps.size() == 1 ? "" : "s");
-        for (std::size_t i = 0; i < grp->steps.size(); ++i) {
-            const Step& s = *grp->steps[i];
-            const int cx = kLabel + static_cast<int>(i % kCols) * (kCell + kGap);
-            const int cy = y + static_cast<int>(i / kCols) * (kCell + kGap);
-            const bool fresh = outline && ran.contains(s.action.v);
-            body += std::format("<rect class=\"b{}{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\">"
-                                "<title>{}: {}{}</title></rect>\n",
-                                binOf(s.durationMs()), fresh ? " ran" : "", cx, cy, kCell, kCell,
-                                xmlEscape(g.action(s.action).description), formatDuration(s.durationMs()),
-                                fresh ? " (ran in the last build)" : "");
+        const auto path = flamePath(g, a);
+        const bool fresh = ran.contains(s.action.v);
+        std::size_t at = 0;
+        nodes[0].ms += s.durationMs();
+        ++nodes[0].steps;
+        nodes[0].ran |= fresh;
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            auto it = nodes[at].kids.find(path[i]);
+            if (it == nodes[at].kids.end()) {
+                it = nodes[at].kids.emplace(path[i], nodes.size()).first;
+                nodes.emplace_back().name = path[i];
+            }
+            at = it->second;
+            nodes[at].ms += s.durationMs();
+            ++nodes[at].steps;
+            nodes[at].ran |= fresh;
         }
-        y += rows * (kCell + kGap) + 4;
+        // A step whose path ends at an existing folder frame keeps both; the
+        // last step's description wins for the tooltip.
+        nodes[at].detail = a.description;
+        maxDepth = std::max(maxDepth, path.size());
     }
+    const std::uint64_t total = std::max<std::uint64_t>(1, nodes[0].ms);
+    const int height = kTop + static_cast<int>(maxDepth + 1) * kFrame + kBottom;
+    const double scale = static_cast<double>(kWidth - 2 * kPad) / static_cast<double>(total);
 
-    // Legend: the bins with their lower bounds, and the outline meaning.
-    std::string legend;
-    const int ly = 52;
-    legend += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\">step time</text>\n", kPad, ly + 13);
-    for (std::size_t i = 0; i < kBins; ++i) {
-        const int lx = kLabel + static_cast<int>(i) * 80;
-        legend += std::format("<rect class=\"b{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\"/>\n", i, lx, ly,
-                              kCell, kCell);
-        legend += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\">{}{}</text>\n", lx + kCell + 4, ly + 13,
-                              i == 0 ? "" : "\xE2\x89\xA5", formatDuration(binLow(i)));
+    std::string frames;
+    // Depth-first; children widest first.
+    struct Item {
+        std::size_t node;
+        std::uint64_t x;
+        std::size_t depth;
+    };
+    std::vector<Item> stack{{0, 0, 0}};
+    while (!stack.empty()) {
+        const Item it = stack.back();
+        stack.pop_back();
+        const FlameNode& n = nodes[it.node];
+        const double px = kPad + static_cast<double>(it.x) * scale;
+        const double pw = static_cast<double>(n.ms) * scale;
+        const int y = height - kBottom - static_cast<int>(it.depth + 1) * kFrame;
+        const double pct = 100.0 * static_cast<double>(n.ms) / static_cast<double>(total);
+        std::string info = std::format("{}: {}, {:.1f}%", it.node == 0 ? "all steps" : n.name, formatDuration(n.ms), pct);
+        if (n.steps > 1 || n.detail.empty()) info += std::format(" ({} step{})", n.steps, n.steps == 1 ? "" : "s");
+        if (!n.detail.empty() && n.kids.empty()) info += std::format(" | {}", n.detail);
+        if (!lastRun.empty()) info += n.ran ? " | ran in the last build" : " | up to date in the last build";
+        const std::string label = it.node == 0 ? std::string("all steps") : n.name;
+        const std::size_t fitChars = pw > 6 ? static_cast<std::size_t>((pw - 6) / 7) : 0;
+        std::string shown;
+        if (fitChars >= 3) shown = label.size() <= fitChars ? label : label.substr(0, fitChars - 2) + "..";
+        frames += std::format(
+            "<g class=\"f\" data-n=\"{0}\" data-x=\"{1}\" data-w=\"{2}\" data-d=\"{3}\" data-info=\"{4}\">"
+            "<title>{4}</title><rect x=\"{5:.2f}\" y=\"{6}\" width=\"{7:.2f}\" height=\"{8}\" rx=\"2\" fill=\"{9}\"/>"
+            "<text x=\"{10:.2f}\" y=\"{11}\">{12}</text></g>\n",
+            xmlEscape(label), it.x, n.ms, it.depth, xmlEscape(info), px, y, std::max(0.0, pw - 1), kFrame - 1,
+            it.node == 0 ? std::string("rgb(240,72,60)") : flameColor(n.name), px + 3, y + kFrame - 5, xmlEscape(shown));
+        std::vector<std::size_t> kids;
+        for (const auto& [_, k] : n.kids) kids.push_back(k);
+        std::ranges::stable_sort(kids, [&](std::size_t a, std::size_t b) { return nodes[a].ms > nodes[b].ms; });
+        // Children start at the parent's left edge, widest first; pushed in
+        // reverse so the widest is drawn first.
+        std::vector<Item> next;
+        std::uint64_t x = it.x;
+        for (auto k : kids) {
+            next.push_back({k, x, it.depth + 1});
+            x += nodes[k].ms;
+        }
+        for (auto r = next.rbegin(); r != next.rend(); ++r) stack.push_back(*r);
     }
-    const int ox = kLabel + static_cast<int>(kBins) * 80 + 8;
-    if (outline) legend += std::format("<rect class=\"b0 ran\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\"/>\n", ox, ly, kCell,
-                          kCell);
-    if (outline)
-        legend += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\">ran in the last build</text>\n", ox + kCell + 4,
-                              ly + 13);
-
-    std::string list;
-    y += 10;
-    list += std::format("<text class=\"ink\" x=\"{}\" y=\"{}\" font-weight=\"600\">Slowest steps</text>\n", kPad, y + 13);
-    y += 22;
-    for (const Step* s : slowest) {
-        const auto& a = g.action(s->action);
-        const std::string target = a.target < g.targets().size() ? g.targets()[a.target].name : std::string("(project)");
-        list += std::format("<text class=\"ink\" x=\"{}\" y=\"{}\" text-anchor=\"end\">{}</text>"
-                            "<text class=\"ink\" x=\"{}\" y=\"{}\">{} <tspan class=\"ink2\">[{}]</tspan></text>\n",
-                            kPad + 70, y + 13, formatDuration(s->durationMs()), kPad + 82, y + 13,
-                            xmlEscape(a.description), xmlEscape(target));
-        y += 18;
-    }
-    const int height = y + kPad;
-
-    std::string style = "  svg { font: 12px system-ui, -apple-system, 'Segoe UI', sans-serif; }\n"
-                        "  .bg { fill: #ffffff; } .ink { fill: #191919; } .ink2 { fill: #666666; }\n"
-                        "  .ran { stroke: #191919; stroke-width: 2; }\n";
-    for (std::size_t i = 0; i < kBins; ++i) style += std::format("  .b{} {{ fill: {}; }}\n", i, kRampLight[i]);
-    style += "  @media (prefers-color-scheme: dark) {\n"
-             "    .bg { fill: #191919; } .ink { fill: #efefef; } .ink2 { fill: #9c9c9c; }\n"
-             "    .ran { stroke: #efefef; }\n";
-    for (std::size_t i = 0; i < kBins; ++i) style += std::format("    .b{} {{ fill: {}; }}\n", i, kRampDark[i]);
-    style += "  }\n";
 
     std::string out = std::format(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}\" height=\"{1}\" viewBox=\"0 0 {0} {1}\">\n"
-        "<style>\n{2}</style>\n<rect class=\"bg\" width=\"100%\" height=\"100%\"/>\n"
-        "<text class=\"ink\" x=\"{3}\" y=\"28\" font-size=\"16\" font-weight=\"600\">Build heatmap: {4} ({5})</text>\n"
-        "<text class=\"ink2\" x=\"{3}\" y=\"44\">{6} step{7}, {8} of step time in total; latest time of each step, "
-        "{9} ran in the last build. Hover a cell for its step.</text>\n",
-        kWidth, height, style, kPad, xmlEscape(g.meta().projectName), xmlEscape(g.meta().config), latest.size(),
-        latest.size() == 1 ? "" : "s", formatDuration(totalMs), ran.size());
-    out += legend;
-    out += body;
-    out += list;
-    out += "</svg>\n";
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}\" height=\"{1}\" viewBox=\"0 0 {0} {1}\" "
+        "data-width=\"{0}\" data-total=\"{2}\">\n"
+        "<defs><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">"
+        "<stop offset=\"5%\" stop-color=\"#eeeeee\"/><stop offset=\"95%\" stop-color=\"#eeeeb0\"/></linearGradient></defs>\n"
+        "<style>\n"
+        "  text {{ font: 12px Verdana, 'DejaVu Sans', sans-serif; fill: #000; }}\n"
+        "  g.f {{ cursor: pointer; }} g.f:hover rect {{ stroke: #000; stroke-width: 0.5; }}\n"
+        "  g.f text {{ pointer-events: none; }}\n"
+        "  #reset {{ cursor: pointer; }}\n"
+        "</style>\n"
+        "<rect width=\"100%\" height=\"100%\" fill=\"url(#bg)\"/>\n"
+        "<text x=\"{3}\" y=\"24\" text-anchor=\"middle\" font-size=\"17\" style=\"font-size:17px\">Build flame graph: {4} ({5})</text>\n"
+        "<text x=\"{3}\" y=\"40\" text-anchor=\"middle\" fill=\"#555\" style=\"fill:#555\">width = time of each step (latest run), "
+        "{6} steps, {7} in total. Click a frame to zoom.</text>\n"
+        "<text id=\"reset\" x=\"{8}\" y=\"24\" style=\"display:none\">Reset zoom</text>\n"
+        "<text id=\"details\" x=\"{8}\" y=\"{9}\"> </text>\n",
+        kWidth, height, total, kWidth / 2, xmlEscape(g.meta().projectName), xmlEscape(g.meta().config), latest.size(),
+        formatDuration(nodes[0].ms), kPad, height - 12);
+    out += frames;
+    out += "<script type=\"text/ecmascript\"><![CDATA[";
+    out += kFlameScript;
+    out += "]]></script>\n</svg>\n";
     return out;
 }
 

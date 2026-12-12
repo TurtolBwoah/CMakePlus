@@ -29,8 +29,8 @@ commands:
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
       -k, --keep-going       keep building after a failure
       --explain              print why each step runs
-      --heatmap[=<file>]     after the build, write a heatmap SVG of step
-                             times (default: out/<config>/heatmap.svg)
+      --flamegraph[=<file>]  after the build, write a flame graph SVG of
+                             step times (default: out/<config>/flamegraph.svg)
   test [tests...]      build and run test targets (type = "test")
       -c, --config <name>    configuration
       -j, --jobs <n>         parallel jobs for building and for running tests
@@ -67,7 +67,7 @@ commands:
       -c, --config <name>
       --top <n>              rows per table (default 10)
       --pch                  suggest precompiled headers per target
-      --heatmap[=<file>]     also write the heatmap SVG of step times
+      --flamegraph[=<file>]  also write the flame graph SVG of step times
   pch <target>         show the precompiled header suggested for a target
       --apply                write it next to the sources and set pch = ...
   check --unity        compile every unity chunk, and every chunk member on
@@ -288,9 +288,9 @@ int run(std::vector<std::string> argv) {
             diag::setLevel(diag::Level::Verbose);
         } else if (command == "build" && x == "--explain") {
             bo.explain = true;
-        } else if ((command == "build" || command == "report") && (x == "--heatmap" || x.starts_with("--heatmap="))) {
-            bo.heatmap = x.size() > 9 ? x.substr(10) : std::string();
-            if (x.size() > 9 && bo.heatmap->empty()) return usageError("--heatmap= needs a file name");
+        } else if ((command == "build" || command == "report") && (x == "--flamegraph" || x.starts_with("--flamegraph="))) {
+            bo.flamegraph = x.size() > 12 ? x.substr(13) : std::string();
+            if (x.size() > 12 && bo.flamegraph->empty()) return usageError("--flamegraph= needs a file name");
         } else if (command == "pch" && x == "--apply") {
             pchApply = true;
         } else if (command == "import" && (x == "-o" || x == "--output")) {
@@ -370,7 +370,7 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "report") {
         if (!bo.targets.empty()) return usageError("report takes no arguments");
-        return cmdReport(s, bo.config, top, reportPch, bo.heatmap);
+        return cmdReport(s, bo.config, top, reportPch, bo.flamegraph);
     }
     if (command == "explain" && explainCache) {
         if (!bo.targets.empty()) return usageError("usage: cmakeplus explain --cache [-c <config>]");
