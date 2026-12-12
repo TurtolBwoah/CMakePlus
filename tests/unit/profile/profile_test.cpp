@@ -318,3 +318,29 @@ TEST_CASE("profile: PCH suggestions per target") {
     CHECK(m[0].headers[1].header == "vector");
     CHECK(profile::pchReport(m, 10).find("<string>  (400 ms parsing, -ftime-trace)") != std::string::npos);
 }
+
+TEST_CASE("profile: -ftime-trace with async Source events (Clang 20+)") {
+    // Includes as "b"/"e" pairs sharing one id; the detail is on the begin.
+    const std::string json = R"({"traceEvents":[
+      {"pid":1,"tid":1,"ph":"X","ts":10,"dur":9000,"name":"ExecuteCompiler"},
+      {"pid":1,"tid":1,"ph":"X","ts":8000,"dur":500,"name":"Backend"},
+      {"pid":1,"tid":1,"ph":"b","id":0,"cat":"Source","ts":100,"name":"Source","args":{"detail":"/usr/include/c++/v1/vector"}},
+      {"pid":1,"tid":1,"ph":"b","id":0,"cat":"Source","ts":200,"name":"Source","args":{"detail":"/usr/include/c++/v1/__config"}},
+      {"pid":1,"tid":1,"ph":"e","id":0,"cat":"Source","ts":3200,"name":"Source"},
+      {"pid":1,"tid":1,"ph":"e","id":0,"cat":"Source","ts":5100,"name":"Source"},
+      {"pid":1,"tid":1,"ph":"b","id":0,"cat":"Source","ts":5100,"name":"Source","args":{"detail":"/p/src/a.h"}},
+      {"pid":1,"tid":1,"ph":"e","id":0,"cat":"Source","ts":5600,"name":"Source"}
+    ]})";
+    const auto t = profile::parseTimeTrace(json);
+    REQUIRE(t);
+    CHECK(t->totalUs == 9000);
+    CHECK(t->backendUs == 500);
+    REQUIRE(t->includes.size() == 3);
+    CHECK(t->includes[0].path == "/usr/include/c++/v1/vector");
+    CHECK(t->includes[0].us == 5000);
+    CHECK(t->includes[0].parent == -1);
+    CHECK(t->includes[1].us == 3000);
+    CHECK(t->includes[1].parent == 0);
+    CHECK(t->includes[2].path == "/p/src/a.h");
+    CHECK(t->includes[2].parent == -1);
+}

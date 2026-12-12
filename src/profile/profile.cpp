@@ -645,9 +645,28 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
     };
     CompileTrace t;
     std::vector<Span> sources;
+    // Clang 20+ writes "Source" as async begin/end pairs ("b"/"e", the detail
+    // on the begin) instead of complete events.
+    struct Mark {
+        std::uint64_t ts;
+        bool end;
+        std::string id, path;
+    };
+    std::vector<Mark> marks;
     bool any = false;
     for (const auto& e : events->items()) {
-        if (!e.isObject() || e.str("ph") != "X") continue;
+        if (!e.isObject()) continue;
+        if (const auto ph = e.str("ph"); (ph == "b" || ph == "e") && e.str("name") == "Source") {
+            const auto* id = e.get("id");
+            std::string key = !id ? std::string()
+                              : id->kind == pkg::json::Value::Kind::Number ? std::format("{}", id->number)
+                                                                           : std::string(id->string);
+            const auto* args = e.get("args");
+            const std::string_view detail = args ? args->str("detail") : std::string_view();
+            marks.push_back({num(e, "ts"), ph == "e", std::move(key), detail.empty() ? std::string() : fp::normalizePath(detail)});
+            continue;
+        }
+        if (e.str("ph") != "X") continue;
         const auto name = e.str("name");
         if (name.starts_with("Total ")) continue;  // per-name sums on their own rows
         const auto dur = num(e, "dur");
@@ -665,6 +684,19 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
         }
     }
     if (!any) return std::nullopt;
+    // Pair async begins and ends per id in time order (an end first on a tie).
+    std::ranges::stable_sort(marks, [](const Mark& a, const Mark& b) { return a.ts != b.ts ? a.ts < b.ts : a.end > b.end; });
+    std::map<std::string, std::vector<const Mark*>> begun;
+    for (const auto& m : marks) {
+        auto& stack = begun[m.id];
+        if (!m.end) {
+            stack.push_back(&m);
+        } else if (!stack.empty()) {
+            const Mark* b = stack.back();
+            stack.pop_back();
+            if (!b->path.empty()) sources.push_back({b->ts, m.ts - std::min(m.ts, b->ts), b->path});
+        }
+    }
     // Nest by time: an include is inside the one that was open when it started.
     std::ranges::stable_sort(sources, [](const Span& a, const Span& b) { return a.ts != b.ts ? a.ts < b.ts : a.dur > b.dur; });
     std::vector<std::size_t> open;
