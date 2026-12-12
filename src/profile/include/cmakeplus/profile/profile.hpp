@@ -69,6 +69,16 @@ struct ReportOptions {
 [[nodiscard]] std::string report(const graph::Graph& g, const std::vector<Step>& lastRun,
                                  const std::vector<Step>& latest, const ReportOptions& o);
 
+// ---- Heatmap (`cmakeplus build --heatmap`, `cmakeplus report --heatmap`)
+
+// A standalone SVG: one row of cells per target, one cell per step, colored
+// by the step's latest duration on a log scale (one sequential hue, light to
+// dark; a dark variant follows prefers-color-scheme). Steps in `lastRun` are
+// outlined. Each cell has a tooltip, and the slowest steps are listed in
+// text below the grid. Pure.
+[[nodiscard]] std::string heatmapSvg(const graph::Graph& g, const std::vector<Step>& latest,
+                                     const std::vector<Step>& lastRun, std::size_t top = 10);
+
 // ---- PCH suggestions (Doc 18 L6 suggest mode, `cmakeplus report --pch`)
 
 // The `#include <...>` lines of a C/C++ source, in order. Comments and

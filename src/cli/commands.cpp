@@ -145,7 +145,8 @@ std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const 
     return profile::suggestPch(g, includes, latest, isProject);
 }
 
-int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch) {
+int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch,
+              const std::optional<std::string>& heatmap) {
     const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
     auto p = prepare(s, cfg);
     if (!p) return kUsage;
@@ -155,6 +156,7 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
     if (auto t = platform::readFile(buildDir / ".ninja_log")) text = std::move(*t);
     const auto last = profile::stepsOf(g, profile::lastRun(text));
     const auto latest = profile::stepsOf(g, profile::latestPerOutput(profile::parseNinjaLog(text)));
+    writeHeatmap(g, heatmap);
     if (pch) {
         diag::write(diag::Stream::Out, profile::pchReport(pchSuggestions(g, latest), top));
         return kOk;

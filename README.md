@@ -96,12 +96,12 @@ error E0004 ("not implemented yet") rather than being ignored.
 
 | Command | What it does |
 |---|---|
-| `cmakeplus build [-c <config>] [-j N] [-k] [--explain] [targets...]` | Build (default command). The default config is the first one declared, else `debug`. `--explain` prints why each step runs. |
+| `cmakeplus build [-c <config>] [-j N] [-k] [--explain] [--heatmap[=<file>]] [targets...]` | Build (default command). The default config is the first one declared, else `debug`. `--explain` prints why each step runs. `--heatmap` writes an SVG after the build (default `out/<config>/heatmap.svg`): one row per target, one cell per step colored by its latest time, with the slowest steps listed below; hover a cell for its file. |
 | `cmakeplus test [-c <config>] [-j N] [-l <label>] [--junit <file>] [tests...] [-- args]` | Build the selected test targets, run them in parallel and report. Exit code 4 when a test fails. |
 | `cmakeplus clean [-c <config>] [--all]` | Remove the outputs of one config, or `out/` and `.cmakeplus/` entirely |
 | `cmakeplus deps [show\|install]` | Show what each vcpkg package contributes (includes, defines, libraries), or force a `vcpkg install` |
 | `cmakeplus explain [-c <config>] <file or target>` | What a file is in the build (source and the `sources` pattern that listed it, header and the compiles that read it, output and its action) and whether building it would do work, with the reasons. Builds nothing. |
-| `cmakeplus report [-c <config>] [--top N] [--pch]` | Where the build time goes: the last build's wall time and parallelism, the slowest compiles and links, time per target, and the critical path of a full build. Every build that runs steps also writes a Chrome trace to `out/<config>/trace.json` (open it in [Perfetto](https://ui.perfetto.dev)). `--pch` suggests a precompiled header per target. |
+| `cmakeplus report [-c <config>] [--top N] [--pch] [--heatmap[=<file>]]` | Where the build time goes: the last build's wall time and parallelism, the slowest compiles and links, time per target, and the critical path of a full build. Every build that runs steps also writes a Chrome trace to `out/<config>/trace.json` (open it in [Perfetto](https://ui.perfetto.dev)). `--pch` suggests a precompiled header per target. |
 | `cmakeplus pch <target> [--apply]` | Show the suggested precompiled header of a target, or write it next to its sources and set `pch = ...` in the manifest |
 | `cmakeplus check --unity [-c <config>]` | Compile every unity chunk, and every chunk member on its own, in throwaway folders and report code that is not unity-safe (name collisions, missing includes), with a `unity_exclude` suggestion |
 | `cmakeplus explain --cache [-c <config>]` | What CMake+'s own cache stores, why the other steps are not cached, and which machine-specific paths its keys contain |

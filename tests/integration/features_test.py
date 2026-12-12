@@ -734,6 +734,17 @@ def test_report(cmakeplus, work):
     run(cmakeplus, root, "report", "--top", "x", expect=2)
     out = run(cmakeplus, root, "report", "--pch")
     check("No PCH candidates" in out, f"report --pch on a 2-file project:\n{out}")
+    # Heatmap SVG: after a build, or from report, at the default or a given path.
+    svg = os.path.join(root, "out", "debug", "heatmap.svg")
+    out = run(cmakeplus, root, "build", "--heatmap")
+    check("heatmap:" in out and os.path.exists(svg), f"build --heatmap:\n{out}")
+    import xml.etree.ElementTree as ET
+    titles = [t.text for t in ET.parse(svg).getroot().iter("{http://www.w3.org/2000/svg}title")]
+    check(any(t and t.startswith("CXX src/core.cpp: ") for t in titles), f"heatmap tooltips: {titles}")
+    other = os.path.join(work, "heat.svg")
+    run(cmakeplus, root, "report", f"--heatmap={other}")
+    check(os.path.exists(other), "report --heatmap=<file> wrote nothing")
+    run(cmakeplus, root, "build", "--heatmap=", expect=2)
     print("ok: report")
 
 

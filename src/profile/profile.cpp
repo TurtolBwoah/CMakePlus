@@ -3,7 +3,9 @@
 #include <cmakeplus/fp/path.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <cmath>
 #include <format>
 #include <map>
 #include <set>
@@ -295,6 +297,171 @@ std::string pchReport(const std::vector<PchSuggestion>& s, std::size_t top) {
         }
     }
     return o;
+}
+
+namespace {
+
+std::string xmlEscape(std::string_view s) {
+    std::string o;
+    o.reserve(s.size());
+    for (char c : s) {
+        switch (c) {
+            case '&': o += "&amp;"; break;
+            case '<': o += "&lt;"; break;
+            case '>': o += "&gt;"; break;
+            case '"': o += "&quot;"; break;
+            default:
+                // XML 1.0 forbids most control characters, even escaped.
+                if (static_cast<unsigned char>(c) < 0x20 && c != '\t' && c != '\n') o += '?';
+                else o += c;
+        }
+    }
+    return o;
+}
+
+// Sequential blue ramp (light to dark) for a light surface, and the same
+// ramp reversed for a dark surface, so short steps recede toward the
+// surface in both.
+constexpr std::array<std::string_view, 7> kRampLight = {"#cce3fd", "#9dc8f7", "#6aabf1", "#338ced",
+                                                        "#2370cd", "#1757ac", "#0e3d7e"};
+constexpr std::array<std::string_view, 7> kRampDark = {"#0f4a96", "#1757ac", "#2370cd", "#338ced",
+                                                       "#6aabf1", "#9dc8f7", "#cce3fd"};
+
+}  // namespace
+
+std::string heatmapSvg(const graph::Graph& g, const std::vector<Step>& latest, const std::vector<Step>& lastRun,
+                       std::size_t top) {
+    constexpr int kWidth = 1100, kLabel = 220, kCell = 18, kGap = 2, kPad = 20;
+    constexpr int kCols = (kWidth - kLabel - kPad) / (kCell + kGap);
+    constexpr std::size_t kBins = kRampLight.size();
+
+    std::set<std::uint32_t> ran;
+    for (const auto& s : lastRun) ran.insert(s.action.v);
+    struct Group {
+        std::string name;
+        std::uint64_t totalMs = 0;
+        std::vector<const Step*> steps;
+    };
+    std::map<std::string, Group> byName;
+    std::uint64_t maxMs = 1, minMs = UINT64_MAX, totalMs = 0;
+    for (const auto& s : latest) {
+        const auto& a = g.action(s.action);
+        const std::string name = a.target < g.targets().size() ? g.targets()[a.target].name : std::string("(project)");
+        auto& grp = byName[name];
+        grp.name = name;
+        grp.totalMs += s.durationMs();
+        grp.steps.push_back(&s);
+        maxMs = std::max(maxMs, s.durationMs());
+        minMs = std::min(minMs, std::max<std::uint64_t>(1, s.durationMs()));
+        totalMs += s.durationMs();
+    }
+    std::vector<Group*> groups;
+    for (auto& [_, grp] : byName) {
+        std::ranges::stable_sort(grp.steps, [](const Step* a, const Step* b) { return a->durationMs() > b->durationMs(); });
+        groups.push_back(&grp);
+    }
+    std::ranges::stable_sort(groups, [](const Group* a, const Group* b) { return a->totalMs > b->totalMs; });
+
+    // Log scale from the shortest to the longest step, in kBins equal steps.
+    minMs = std::min(minMs, maxMs);
+    const double logMin = std::log(static_cast<double>(minMs));
+    const double span = std::log(static_cast<double>(maxMs)) - logMin;
+    auto binOf = [&](std::uint64_t ms) -> std::size_t {
+        if (span <= 0) return kBins - 1;
+        const double f = (std::log(static_cast<double>(std::max<std::uint64_t>(1, ms))) - logMin) / span;
+        return std::min(kBins - 1, static_cast<std::size_t>(std::max(0.0, f) * static_cast<double>(kBins)));
+    };
+    auto binLow = [&](std::size_t i) {
+        return static_cast<std::uint64_t>(std::exp(logMin + span * static_cast<double>(i) / static_cast<double>(kBins)));
+    };
+    // Outlines only say something when part of the build ran.
+    const bool outline = !ran.empty() && ran.size() < latest.size();
+
+    std::vector<const Step*> slowest;
+    for (const auto& s : latest) slowest.push_back(&s);
+    std::ranges::stable_sort(slowest, [](const Step* a, const Step* b) { return a->durationMs() > b->durationMs(); });
+    if (slowest.size() > top) slowest.resize(top);
+
+    std::string body;
+    int y = 96;
+    for (const Group* grp : groups) {
+        const int rows = std::max<int>(1, static_cast<int>((grp->steps.size() + kCols - 1) / kCols));
+        body += std::format("<text class=\"ink\" x=\"{}\" y=\"{}\" font-weight=\"600\">{}</text>\n", kPad, y + 13,
+                            xmlEscape(grp->name));
+        body += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\" text-anchor=\"end\">{}<title>{} step{}</title></text>\n",
+                            kLabel - 12, y + 13, formatDuration(grp->totalMs), grp->steps.size(),
+                            grp->steps.size() == 1 ? "" : "s");
+        for (std::size_t i = 0; i < grp->steps.size(); ++i) {
+            const Step& s = *grp->steps[i];
+            const int cx = kLabel + static_cast<int>(i % kCols) * (kCell + kGap);
+            const int cy = y + static_cast<int>(i / kCols) * (kCell + kGap);
+            const bool fresh = outline && ran.contains(s.action.v);
+            body += std::format("<rect class=\"b{}{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\">"
+                                "<title>{}: {}{}</title></rect>\n",
+                                binOf(s.durationMs()), fresh ? " ran" : "", cx, cy, kCell, kCell,
+                                xmlEscape(g.action(s.action).description), formatDuration(s.durationMs()),
+                                fresh ? " (ran in the last build)" : "");
+        }
+        y += rows * (kCell + kGap) + 4;
+    }
+
+    // Legend: the bins with their lower bounds, and the outline meaning.
+    std::string legend;
+    const int ly = 52;
+    legend += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\">step time</text>\n", kPad, ly + 13);
+    for (std::size_t i = 0; i < kBins; ++i) {
+        const int lx = kLabel + static_cast<int>(i) * 80;
+        legend += std::format("<rect class=\"b{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\"/>\n", i, lx, ly,
+                              kCell, kCell);
+        legend += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\">{}{}</text>\n", lx + kCell + 4, ly + 13,
+                              i == 0 ? "" : "\xE2\x89\xA5", formatDuration(binLow(i)));
+    }
+    const int ox = kLabel + static_cast<int>(kBins) * 80 + 8;
+    if (outline) legend += std::format("<rect class=\"b0 ran\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\"/>\n", ox, ly, kCell,
+                          kCell);
+    if (outline)
+        legend += std::format("<text class=\"ink2\" x=\"{}\" y=\"{}\">ran in the last build</text>\n", ox + kCell + 4,
+                              ly + 13);
+
+    std::string list;
+    y += 10;
+    list += std::format("<text class=\"ink\" x=\"{}\" y=\"{}\" font-weight=\"600\">Slowest steps</text>\n", kPad, y + 13);
+    y += 22;
+    for (const Step* s : slowest) {
+        const auto& a = g.action(s->action);
+        const std::string target = a.target < g.targets().size() ? g.targets()[a.target].name : std::string("(project)");
+        list += std::format("<text class=\"ink\" x=\"{}\" y=\"{}\" text-anchor=\"end\">{}</text>"
+                            "<text class=\"ink\" x=\"{}\" y=\"{}\">{} <tspan class=\"ink2\">[{}]</tspan></text>\n",
+                            kPad + 70, y + 13, formatDuration(s->durationMs()), kPad + 82, y + 13,
+                            xmlEscape(a.description), xmlEscape(target));
+        y += 18;
+    }
+    const int height = y + kPad;
+
+    std::string style = "  svg { font: 12px system-ui, -apple-system, 'Segoe UI', sans-serif; }\n"
+                        "  .bg { fill: #ffffff; } .ink { fill: #191919; } .ink2 { fill: #666666; }\n"
+                        "  .ran { stroke: #191919; stroke-width: 2; }\n";
+    for (std::size_t i = 0; i < kBins; ++i) style += std::format("  .b{} {{ fill: {}; }}\n", i, kRampLight[i]);
+    style += "  @media (prefers-color-scheme: dark) {\n"
+             "    .bg { fill: #191919; } .ink { fill: #efefef; } .ink2 { fill: #9c9c9c; }\n"
+             "    .ran { stroke: #efefef; }\n";
+    for (std::size_t i = 0; i < kBins; ++i) style += std::format("    .b{} {{ fill: {}; }}\n", i, kRampDark[i]);
+    style += "  }\n";
+
+    std::string out = std::format(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}\" height=\"{1}\" viewBox=\"0 0 {0} {1}\">\n"
+        "<style>\n{2}</style>\n<rect class=\"bg\" width=\"100%\" height=\"100%\"/>\n"
+        "<text class=\"ink\" x=\"{3}\" y=\"28\" font-size=\"16\" font-weight=\"600\">Build heatmap: {4} ({5})</text>\n"
+        "<text class=\"ink2\" x=\"{3}\" y=\"44\">{6} step{7}, {8} of step time in total; latest time of each step, "
+        "{9} ran in the last build. Hover a cell for its step.</text>\n",
+        kWidth, height, style, kPad, xmlEscape(g.meta().projectName), xmlEscape(g.meta().config), latest.size(),
+        latest.size() == 1 ? "" : "s", formatDuration(totalMs), ran.size());
+    out += legend;
+    out += body;
+    out += list;
+    out += "</svg>\n";
+    return out;
 }
 
 std::string formatDuration(std::uint64_t ms) {
