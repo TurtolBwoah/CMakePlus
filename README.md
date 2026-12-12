@@ -102,6 +102,17 @@ The build produces `cmakeplus` and `ninja` side by side in `build/bin/`.
 
 Try it on the example: `build/bin/Release/cmakeplus -C examples/skeleton build`.
 
+CMake+ also builds itself from the `cmakeplus.toml` in the repository root (stage B2):
+
+```console
+build/bin/cmakeplus build -c release   # out/release/bin/cmakeplus
+build/bin/cmakeplus test -c release    # the unit tests
+```
+
+`ctest -L slow` runs the self-hosting check: the CMake-built binary builds CMake+ (stage 2),
+stage 2 rebuilds it (stage 3), both pass the unit tests, and the two binaries must be
+bitwise identical.
+
 ## Repository layout
 
 | Path | Content |

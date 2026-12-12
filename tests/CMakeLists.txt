@@ -36,6 +36,13 @@ if(Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/features_test.py
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-features)
+  # Stage B2 self-hosting (Doc 11 §11.2): slow, so it has its own label.
+  add_test(NAME selfhost
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/selfhost/selfhost_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --source ${PROJECT_SOURCE_DIR}
+            --work ${CMAKE_CURRENT_BINARY_DIR}/selfhost)
+  set_tests_properties(selfhost PROPERTIES TIMEOUT 3600 LABELS slow)
   # vcpkg provider with a local overlay port; skipped (77) without VCPKG_ROOT.
   add_test(NAME integration.vcpkg
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/vcpkg_test.py

@@ -197,6 +197,13 @@ program = "tools/sccache.exe"  # optional; otherwise the backend is looked up on
 - Edit isolation (Doc 18 L5): before each build, unity members modified after their chunk's object was written leave the chunk and compile on their own (the chunk recompiles once), so the next edit of that file recompiles only it. The set is stored in `out/<cfg>/unity-isolated.txt` (reset by `clean`) and is part of the no-op key. When cmakeplus re-plans and git is available, files equal to `HEAD` rejoin their chunk (`git diff --name-only HEAD`). Without git they stay isolated until `clean`. Deviation: "modified in the git working tree" only takes effect for files edited since the last build or at a re-plan, so the no-op path never runs git.
 - Not yet: `check --unity`, the oracle unity corpus.
 
+### Self-hosting, stage B2 (Doc 11 §11.2)
+
+- `cmakeplus.toml` at the repository root mirrors `CMakeLists.txt`: one static library per module with `public.includes = ["src/<m>/include"]` and `public_deps` along the allowed layering edges, BLAKE3 split into one target per SIMD file (per-file flags do not exist in the format, so `-mavx2` etc. live on separate targets), toml++ as a source-less static target that only carries includes and defines, a source-less `flags` target that gives every module the warning flags, and one `type = "test"` target per unit-test suite.
+- The tests find fixtures through `CMAKEPLUS_SOURCE_DIR`/`CMAKEPLUS_TEST_TMP`. The manifest has no path variables, so they are defined as expressions (`std::filesystem::current_path()`, `std::filesystem::absolute("out/test-tmp/<m>")`), which works because `cmakeplus test` runs tests in the manifest directory.
+- Ninja is not built in B2; cmakeplus uses the B0 ninja, `CMAKEPLUS_NINJA` or PATH.
+- `tests/selfhost/selfhost_test.py` (ctest `selfhost`, label `slow`, about 2.5 minutes on 4 cores): stage 2 built by the B0 binary, stage 3 built by stage 2 after `clean`, unit tests pass on both, no warnings, binaries bitwise identical. Verified on Linux with GCC 13 (release config: `determinism = "strict"`). Not yet verified with MSVC.
+
 ### Validation errors of Doc 10 §10.5: where each is tested (M2 acceptance 5)
 
 | Code | Test |

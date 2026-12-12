@@ -1,0 +1,300 @@
+# Self-hosting build of CMake+ (stage B2, Doc 11 §11.2): the same modules as
+# CMakeLists.txt (stage B0), built by cmakeplus itself.
+#
+#   cmakeplus build -c release        # out/release/bin/cmakeplus
+#   cmakeplus test                    # the unit tests
+#
+# Ninja is not built here: cmakeplus finds the one next to itself (from the B0
+# build), CMAKEPLUS_NINJA, or ninja on PATH. Each module is a static library
+# whose public include folder is its own include/; modules see only the
+# modules they list in public_deps, as tools/layers.toml requires.
+format = 1
+
+[project]
+name = "cmakeplus"
+version = "0.0.1"
+cxx_std = "c++23"
+c_std = "c11"
+
+[defaults]
+warnings = "high"
+
+# Warning flags of CMakeLists.txt (cmakeplus_warnings) for every module.
+[target.flags]
+type = "static"
+
+[[target.flags.when]]
+cfg = 'toolchain = "msvc"'
+public.compile_options = ["/we4834", "/utf-8"]
+
+[[target.flags.when]]
+cfg = 'not(toolchain = "msvc")'
+public.compile_options = ["-Wpedantic", "-Werror=unused-result"]
+
+# ---- third party (Doc 11 §11.5), compiled without warnings
+
+# toml++ is header-only; manifest compiles it without exceptions.
+[target.tomlplusplus]
+type = "static"
+public.includes = ["third_party/tomlplusplus"]
+public.defines = ["TOML_EXCEPTIONS=0", "TOML_ENABLE_FORMATTERS=0"]
+
+[target.blake3]
+type = "static"
+sources = ["third_party/blake3/blake3.c", "third_party/blake3/blake3_dispatch.c", "third_party/blake3/blake3_portable.c"]
+public.includes = ["third_party/blake3"]
+
+[[target.blake3.when]]
+cfg = 'arch = "x86_64"'
+public_deps = ["blake3_sse2", "blake3_sse41", "blake3_avx2", "blake3_avx512"]
+
+[[target.blake3.when]]
+cfg = 'not(arch = "x86_64")'
+defines = ["BLAKE3_NO_SSE2", "BLAKE3_NO_SSE41", "BLAKE3_NO_AVX2", "BLAKE3_NO_AVX512", "BLAKE3_USE_NEON=0"]
+
+[[target.blake3.when]]
+cfg = 'toolchain = "msvc"'
+compile_options = ["/w"]
+
+[[target.blake3.when]]
+cfg = 'not(toolchain = "msvc")'
+compile_options = ["-w"]
+
+[target.blake3_sse2]
+type = "static"
+sources = ["third_party/blake3/blake3_sse2.c"]
+
+[[target.blake3_sse2.when]]
+cfg = 'not(toolchain = "msvc")'
+compile_options = ["-msse2", "-w"]
+
+[[target.blake3_sse2.when]]
+cfg = 'toolchain = "msvc"'
+compile_options = ["/w"]
+
+[target.blake3_sse41]
+type = "static"
+sources = ["third_party/blake3/blake3_sse41.c"]
+
+[[target.blake3_sse41.when]]
+cfg = 'not(toolchain = "msvc")'
+compile_options = ["-msse4.1", "-w"]
+
+[[target.blake3_sse41.when]]
+cfg = 'toolchain = "msvc"'
+compile_options = ["/w"]
+
+[target.blake3_avx2]
+type = "static"
+sources = ["third_party/blake3/blake3_avx2.c"]
+
+[[target.blake3_avx2.when]]
+cfg = 'not(toolchain = "msvc")'
+compile_options = ["-mavx2", "-w"]
+
+[[target.blake3_avx2.when]]
+cfg = 'toolchain = "msvc"'
+compile_options = ["/arch:AVX2", "/w"]
+
+[target.blake3_avx512]
+type = "static"
+sources = ["third_party/blake3/blake3_avx512.c"]
+
+[[target.blake3_avx512.when]]
+cfg = 'not(toolchain = "msvc")'
+compile_options = ["-mavx512f", "-mavx512vl", "-w"]
+
+[[target.blake3_avx512.when]]
+cfg = 'toolchain = "msvc"'
+compile_options = ["/arch:AVX512", "/w"]
+
+[target.catch2]
+type = "static"
+sources = ["third_party/catch2/catch_amalgamated.cpp"]
+public.includes = ["third_party/catch2"]
+
+[[target.catch2.when]]
+cfg = 'not(toolchain = "msvc")'
+compile_options = ["-w"]
+
+# ---- modules (CMakeLists.txt, Doc 3 §3.3)
+
+[target.diag]
+type = "static"
+sources = ["src/diag/*.cpp"]
+public.includes = ["src/diag/include"]
+public_deps = ["flags"]
+
+[target.platform]
+type = "static"
+sources = ["src/platform/*.cpp"]
+public.includes = ["src/platform/include"]
+public_deps = ["flags", "diag"]
+
+[[target.platform.when]]
+cfg = "windows"
+sources = ["src/platform/win32/*.cpp"]
+
+[[target.platform.when]]
+cfg = "unix"
+sources = ["src/platform/posix/*.cpp"]
+
+[target.fp]
+type = "static"
+sources = ["src/fp/*.cpp"]
+public.includes = ["src/fp/include"]
+public_deps = ["flags", "platform"]
+deps = ["blake3"]
+
+[target.manifest]
+type = "static"
+sources = ["src/manifest/*.cpp"]
+public.includes = ["src/manifest/include"]
+public_deps = ["flags", "fp"]
+deps = ["tomlplusplus"]
+
+[target.toolchain]
+type = "static"
+sources = ["src/toolchain/**/*.cpp"]
+public.includes = ["src/toolchain/include"]
+public_deps = ["flags", "fp"]
+
+[target.pkg]
+type = "static"
+sources = ["src/pkg/*.cpp"]
+public.includes = ["src/pkg/include"]
+public_deps = ["flags", "manifest", "toolchain"]
+
+[target.model]
+type = "static"
+sources = ["src/model/*.cpp"]
+public.includes = ["src/model/include"]
+public_deps = ["flags", "manifest", "toolchain", "pkg"]
+
+[target.graph]
+type = "static"
+sources = ["src/graph/*.cpp"]
+public.includes = ["src/graph/include"]
+public_deps = ["flags", "model"]
+
+[target.exec]
+type = "static"
+sources = ["src/exec/*.cpp"]
+public.includes = ["src/exec/include"]
+public_deps = ["flags", "graph"]
+
+[target.export]
+type = "static"
+sources = ["src/export/*.cpp"]
+public.includes = ["src/export/include"]
+public_deps = ["flags", "graph"]
+
+[target.testrun]
+type = "static"
+sources = ["src/testrun/*.cpp"]
+public.includes = ["src/testrun/include"]
+public_deps = ["flags", "graph"]
+
+[target.profile]
+type = "static"
+sources = ["src/profile/*.cpp"]
+public.includes = ["src/profile/include"]
+public_deps = ["flags", "graph"]
+
+# ---- the program
+[target.cmakeplus]
+type = "executable"
+sources = ["src/cli/*.cpp"]
+deps = ["exec", "export", "testrun", "profile"]
+defines = ['CMAKEPLUS_VERSION="0.0.1"']
+
+# ---- unit tests (`cmakeplus test`); they run in this directory, so the
+# fixture paths below are relative to it.
+
+[target.test_diag]
+type = "test"
+sources = ["tests/unit/diag/*.cpp"]
+deps = ["catch2", "diag"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/diag")']
+[target.test_diag.test]
+labels = ["unit"]
+
+[target.test_platform]
+type = "test"
+sources = ["tests/unit/platform/*.cpp"]
+deps = ["catch2", "platform"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/platform")']
+[target.test_platform.test]
+labels = ["unit"]
+
+[target.test_fp]
+type = "test"
+sources = ["tests/unit/fp/*.cpp"]
+deps = ["catch2", "fp"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/fp")']
+[target.test_fp.test]
+labels = ["unit"]
+
+[target.test_manifest]
+type = "test"
+sources = ["tests/unit/manifest/*.cpp"]
+deps = ["catch2", "manifest"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/manifest")']
+[target.test_manifest.test]
+labels = ["unit"]
+
+[target.test_toolchain]
+type = "test"
+sources = ["tests/unit/toolchain/*.cpp"]
+deps = ["catch2", "toolchain"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/toolchain")']
+[target.test_toolchain.test]
+labels = ["unit"]
+
+[target.test_pkg]
+type = "test"
+sources = ["tests/unit/pkg/*.cpp"]
+deps = ["catch2", "pkg"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/pkg")']
+[target.test_pkg.test]
+labels = ["unit"]
+
+[target.test_model]
+type = "test"
+sources = ["tests/unit/model/*.cpp"]
+deps = ["catch2", "model"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/model")']
+[target.test_model.test]
+labels = ["unit"]
+
+[target.test_graph]
+type = "test"
+sources = ["tests/unit/graph/*.cpp"]
+deps = ["catch2", "graph"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/graph")']
+[target.test_graph.test]
+labels = ["unit"]
+
+[target.test_exec]
+type = "test"
+sources = ["tests/unit/exec/*.cpp"]
+deps = ["catch2", "exec", "export"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/exec")']
+[target.test_exec.test]
+labels = ["unit"]
+
+[target.test_testrun]
+type = "test"
+sources = ["tests/unit/testrun/*.cpp"]
+deps = ["catch2", "testrun"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/testrun")']
+[target.test_testrun.test]
+labels = ["unit"]
+
+[target.test_profile]
+type = "test"
+sources = ["tests/unit/profile/*.cpp"]
+deps = ["catch2", "profile"]
+defines = ['CMAKEPLUS_SOURCE_DIR=std::filesystem::current_path()', 'CMAKEPLUS_TEST_TMP=std::filesystem::absolute("out/test-tmp/profile")']
+[target.test_profile.test]
+labels = ["unit"]
