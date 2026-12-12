@@ -65,10 +65,9 @@ std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
 // implement yet. They are recognized so that the user gets E0004 ("not
 // implemented yet") instead of E0101 ("unknown key").
 const std::set<std::string, std::less<>> kFutureRootKeys{"dependencies", "vcpkg",
-                                                         "pools", "tools", "unstable"};
+                                                         "pools", "unstable"};
 const std::set<std::string, std::less<>> kFutureTargetKeys{
-    "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude", "host_tool",
-    "generate"};
+    "packages", "public_packages", "pch", "pch_reuse_from", "unity_exclude"};
 const std::set<std::string, std::less<>> kFutureConfigKeys{
     "iterator_debug_level", "lto", "link", "unity", "imported_config"};
 const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_sdk", "clang", "gcc",
@@ -252,6 +251,8 @@ private:
     void parseUsageTable(const toml::key& key, const toml::node& node, std::string_view where, Usage& u,
                          When* when);
     void parseWorkspace(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseTools(const toml::key& key, const toml::node& node, Manifest& m);
+    void parseGenerates(const toml::node& node, const std::string& where, Target& target);
 
 public:
     void validateReferences(const Manifest& m);
@@ -262,6 +263,28 @@ private:
     diag::Diagnostics& diags_;
     ParseOptions opts_;
 };
+
+// Normalized relative path that stays inside its base, or "" if it is absolute or escapes.
+std::string normalizeRel(std::string_view p) {
+    std::string n;
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    if (p.empty() || p.front() == '/' || p.front() == '\\' || (p.size() > 1 && p[1] == ':')) return {};
+    while (start <= p.size()) {
+        auto end = p.find_first_of("/\\", start);
+        if (end == std::string_view::npos) end = p.size();
+        const std::string_view seg = p.substr(start, end - start);
+        if (seg == "..") {
+            if (parts.empty()) return {};
+            parts.pop_back();
+        } else if (!seg.empty() && seg != ".") {
+            parts.emplace_back(seg);
+        }
+        start = end + 1;
+    }
+    for (const auto& s : parts) n += (n.empty() ? "" : "/") + s;
+    return n;
+}
 
 bool validName(std::string_view s, bool allowUpper) {
     if (s.empty()) return false;
@@ -301,7 +324,7 @@ std::optional<Manifest> Parser::run(std::string_view text) {
     }
 
     static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
-                                                    "toolchain", "target", "workspace"};
+                                                    "toolchain", "target", "workspace", "tools"};
     bool haveProject = false;
     for (auto [kp, np] : ordered(root)) {
         const toml::key& k = *kp;
@@ -321,6 +344,8 @@ std::optional<Manifest> Parser::run(std::string_view text) {
             parseTargets(k, n, m);
         } else if (name == "workspace") {
             parseWorkspace(k, n, m);
+        } else if (name == "tools") {
+            parseTools(k, n, m);
         } else {
             unknownKey(k, "the manifest root", kRootKeys, kFutureRootKeys);
         }
@@ -354,6 +379,115 @@ void Parser::parseWorkspace(const toml::key& key, const toml::node& node, Manife
     if (!haveMembers)
         error("E0108", "[workspace] is missing the required key 'members'", w.loc, "members = [\"libs/*\", \"app\"]");
     m.workspace = std::move(w);
+}
+
+void Parser::parseTools(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"find", "extra_inputs"};
+    for (auto [kp, np] : ordered(*t)) {
+        const std::string where = std::format("[tools.{}]", kp->str());
+        const toml::table* tt = asTable(*kp, *np, "[tools]");
+        if (!tt) continue;
+        ToolDecl d;
+        d.name = {std::string(kp->str()), keyLoc(*kp)};
+        if (!validName(d.name.value, true))
+            error("E0104", std::format("tool name '{}' is not valid; use letters, digits, '_' and '-'", d.name.value),
+                  d.name.loc);
+        for (auto [k2, n2] : ordered(*tt)) {
+            if (k2->str() == "find") getStringList(*k2, *n2, where, d.find);
+            else if (k2->str() == "extra_inputs") getStringList(*k2, *n2, where, d.extraInputs);
+            else if (k2->str() == "version")
+                error("E0004", std::format("'version' in {} is part of the format but not implemented yet in this "
+                                           "version of cmakeplus", where),
+                      keyLoc(*k2));
+            else unknownKey(*k2, where, kKeys, {});
+        }
+        if (d.find.empty())
+            error("E0108", std::format("{} is missing the required key 'find'", where), d.name.loc,
+                  "find = [\"python3\", \"python\"]");
+        m.tools.push_back(std::move(d));
+    }
+}
+
+void Parser::parseGenerates(const toml::node& node, const std::string& where, Target& target) {
+    const auto* arr = node.as_array();
+    if (!arr) {
+        error("E0102", std::format("{}.generate must be an array of tables; write [[target.{}.generate]]", where,
+                                   target.name.value),
+              nodeLoc(node));
+        return;
+    }
+    static const std::vector<std::string> kKeys{"name", "tool", "args", "outputs", "public_headers", "restat",
+                                                "cacheable"};
+    const std::string gwhere = std::format("{}.generate", where);
+    for (const auto& item : *arr) {
+        const auto* t = item.as_table();
+        if (!t) {
+            error("E0102", std::format("{} must contain tables", gwhere), nodeLoc(item));
+            continue;
+        }
+        GenerateStep g;
+        bool haveName = false, haveTool = false, haveOutputs = false;
+        for (auto [kp, np] : ordered(*t)) {
+            const std::string_view k = kp->str();
+            if (k == "name") {
+                if (auto v = getString(*kp, *np, gwhere)) g.name = *v, haveName = true;
+            } else if (k == "tool") {
+                if (auto v = getString(*kp, *np, gwhere)) g.tool = *v, haveTool = true;
+            } else if (k == "args") {
+                getStringList(*kp, *np, gwhere, g.args);
+            } else if (k == "outputs") {
+                haveOutputs = getStringList(*kp, *np, gwhere, g.outputs);
+            } else if (k == "public_headers") {
+                g.publicHeaders = getBool(*kp, *np, gwhere);
+            } else if (k == "restat") {
+                g.restat = getBool(*kp, *np, gwhere);
+            } else if (k == "cacheable") {
+                g.cacheable = getBool(*kp, *np, gwhere);
+            } else if (k == "pool") {
+                error("E0004", std::format("'pool' in {} is part of the format but not implemented yet in this "
+                                           "version of cmakeplus", gwhere),
+                      keyLoc(*kp));
+            } else {
+                unknownKey(*kp, gwhere, kKeys, {});
+            }
+        }
+        const SourceLoc at = nodeLoc(item);
+        if (!haveName) error("E0108", std::format("a generate step of [target.{}] is missing the required key 'name'", target.name.value), at, "name = \"version_header\"");
+        if (!haveTool) error("E0108", std::format("a generate step of [target.{}] is missing the required key 'tool'", target.name.value), at, "tool = \"python\"");
+        if (!haveOutputs || g.outputs.empty())
+            error("E0108", std::format("a generate step of [target.{}] needs at least one entry in 'outputs'", target.name.value), at, "outputs = [\"version.h\"]");
+        if (haveName && !validName(g.name.value, true))
+            error("E0104", std::format("generate step name '{}' is not valid; use letters, digits, '_' and '-'", g.name.value), g.name.loc);
+        for (const auto& o : target.generates)
+            if (haveName && o.name.value == g.name.value)
+                error("E0604", std::format("[target.{}] has two generate steps named '{}'", target.name.value, g.name.value), g.name.loc);
+        // Outputs stay inside the generated directory.
+        for (const auto& o : g.outputs) {
+            const std::string norm = normalizeRel(o.value);
+            if (norm.empty())
+                error("E0601", std::format("generate step '{}' writes '{}'; outputs must be relative to the generated directory", g.name.value, o.value), o.loc);
+        }
+        // Placeholders: known kinds, and ${out:x} must be a declared output.
+        for (const auto& a : g.args) {
+            auto ph = findPlaceholders(a.value);
+            if (!ph) {
+                error("E0601", std::format("generate step '{}': {}", g.name.value, ph.error()), a.loc,
+                      "placeholders: ${in:path}, ${out:path}, ${gen_dir}, ${config}");
+                continue;
+            }
+            for (const auto& p : *ph) {
+                if (p.kind == Placeholder::Kind::Out &&
+                    std::ranges::none_of(g.outputs, [&](const auto& o) { return normalizeRel(o.value) == normalizeRel(p.value) && !normalizeRel(p.value).empty(); }))
+                    error("E0601", std::format("generate step '{}' uses ${{out:{}}}, which is not in its outputs", g.name.value, p.value), a.loc,
+                          std::format("add \"{}\" to outputs", p.value));
+                if (p.kind == Placeholder::Kind::In && (normalizeRel(p.value).empty()))
+                    error("E0601", std::format("generate step '{}': input '{}' must be relative to the manifest directory and stay inside it", g.name.value, p.value), a.loc);
+            }
+        }
+        target.generates.push_back(std::move(g));
+    }
 }
 
 void Parser::parseProject(const toml::key& key, const toml::node& node, Manifest& m) {
@@ -555,7 +689,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
     static const std::vector<std::string> kKeys{
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface", "when", "test"};
+        "public", "private", "interface", "when", "test", "generate", "host_tool"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
@@ -594,6 +728,14 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             parseUsageTable(k, n, where, target.interfaceUsage, when);
         } else if (s == "when" && !when) {
             parseWhens(k, n, where, target);
+        } else if (s == "generate" && !when) {
+            parseGenerates(n, where, target);
+        } else if (s == "host_tool" && !when) {
+            target.hostTool = getBool(k, n, where);
+        } else if ((s == "generate" || s == "host_tool") && when) {
+            error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
+                                       "version of cmakeplus", s, where),
+                  keyLoc(k));
         } else if (s == "test" && !when) {
             parseTestTable(k, n, where, target);
         } else if (s == "test") {
@@ -755,6 +897,32 @@ void Parser::validateTargets(const Manifest& m) {
         };
         check(t.deps);
         check(t.publicDeps);
+        for (const auto& g : t.generates) {
+            if (g.tool.value.empty()) continue;
+            if (std::ranges::any_of(m.tools, [&](const ToolDecl& d) { return d.name.value == g.tool.value; }))
+                continue;
+            auto it = byName.find(g.tool.value);
+            if (it != byName.end() && it->second->type.value == TargetType::Executable &&
+                it->second->hostTool && it->second->hostTool->value)
+                continue;
+            std::string help;
+            if (it != byName.end() && it->second->type.value == TargetType::Executable) {
+                help = std::format("set host_tool = true in [target.{}] to run it as a generator", g.tool.value);
+            } else {
+                std::vector<std::string> candidates;
+                for (const auto& d : m.tools) candidates.push_back(d.name.value);
+                if (auto d = diag::didYouMean(g.tool.value, candidates))
+                    help = std::format("did you mean '{}'?", *d);
+                else
+                    help = std::format("declare it:\n\n    [tools.{}]\n    find = [\"{}\"]", g.tool.value, g.tool.value);
+            }
+            error("E0602",
+                  std::format("tool '{}' is not a host_tool target and not in [tools]", g.tool.value), g.tool.loc,
+                  help);
+        }
+        if (t.hostTool && t.hostTool->value && t.type.value != TargetType::Executable)
+            error("E0605", std::format("host_tool = true on [target.{}], which is not an executable", t.name.value),
+                  t.hostTool->loc);
         for (const auto& w : t.whens) {
             check(w.overlay.deps);
             check(w.overlay.publicDeps);
@@ -763,6 +931,37 @@ void Parser::validateTargets(const Manifest& m) {
 }
 
 }  // namespace
+
+std::expected<std::vector<Placeholder>, std::string> findPlaceholders(std::string_view arg) {
+    std::vector<Placeholder> out;
+    std::size_t pos = 0;
+    while ((pos = arg.find("${", pos)) != std::string_view::npos) {
+        const auto close = arg.find('}', pos);
+        if (close == std::string_view::npos) return std::unexpected(std::format("unterminated placeholder in '{}'", arg));
+        const std::string_view body = arg.substr(pos + 2, close - pos - 2);
+        Placeholder p;
+        p.begin = pos;
+        p.end = close + 1;
+        if (body.starts_with("in:")) {
+            p.kind = Placeholder::Kind::In;
+            p.value = std::string(body.substr(3));
+        } else if (body.starts_with("out:")) {
+            p.kind = Placeholder::Kind::Out;
+            p.value = std::string(body.substr(4));
+        } else if (body == "gen_dir") {
+            p.kind = Placeholder::Kind::GenDir;
+        } else if (body == "config") {
+            p.kind = Placeholder::Kind::Config;
+        } else {
+            return std::unexpected(std::format("unknown placeholder '${{{}}}'", body));
+        }
+        if ((p.kind == Placeholder::Kind::In || p.kind == Placeholder::Kind::Out) && p.value.empty())
+            return std::unexpected(std::format("placeholder '${{{}}}' needs a path", body));
+        out.push_back(std::move(p));
+        pos = close + 1;
+    }
+    return out;
+}
 
 std::string_view toString(TargetType v) noexcept { return nameOf(kTargetTypes, v); }
 std::string_view toString(Optimize v) noexcept { return nameOf(kOptimize, v); }

@@ -14,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 2;  // 2: TargetInfo.test
+constexpr std::uint32_t kVersion = 3;  // 2: TargetInfo.test, 3: Generate actions
 
 class Writer {
 public:
@@ -147,6 +147,7 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.ids(a.implicitInputs);
         w.ids(a.orderOnly);
         w.ids(a.outputs);
+        w.strs(a.stagedOutputs);
         w.ids(a.implicitOutputs);
         w.str(a.pool);
         w.u8(static_cast<std::uint8_t>((a.restat ? 1 : 0) | (a.removeOutputFirst ? 2 : 0)));
@@ -226,6 +227,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
         a.implicitInputs = r.ids(nart);
         a.orderOnly = r.ids(nart);
         a.outputs = r.ids(nart);
+        a.stagedOutputs = r.strs();
         a.implicitOutputs = r.ids(nart);
         a.pool = r.str();
         const auto flags = r.u8();

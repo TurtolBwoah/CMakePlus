@@ -4,6 +4,8 @@
   when   [[target.X.when]] blocks apply per configuration
   test   `cmakeplus test`: build + run, filters, timeouts, JUnit, exit codes
   ws     workspaces: members, cross-member deps, running inside a member
+  gen    [[generate]] steps: [tools] and host_tool generators, generated
+         headers and sources, write-if-changed (restat)
 """
 import argparse
 import os
@@ -244,6 +246,95 @@ def test_workspace(cmakeplus, work):
     print("ok: workspaces")
 
 
+def steps_of(out):
+    return [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
+
+
+def test_generate(cmakeplus, work):
+    root = os.path.join(work, "gen")
+    python = sys.executable.replace("\\", "/")
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "gen"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.embed]
+            type = "executable"
+            host_tool = true
+            sources = ["tools/embed.cpp"]
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [[target.core.generate]]
+            name = "version"
+            tool = "python"
+            args = ["${{in:scripts/gen_version.py}}", "${{in:VERSION}}", "${{out:version.h}}"]
+            outputs = ["version.h"]
+            public_headers = true
+            [[target.core.generate]]
+            name = "table"
+            tool = "embed"
+            args = ["${{out:table.cpp}}", "${{config}}"]
+            outputs = ["table.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "VERSION": "1.0\n",
+        "scripts/gen_version.py": """
+            import sys
+            v = open(sys.argv[1]).read().strip()
+            open(sys.argv[2], "w").write('#pragma once\\n#define CORE_VERSION "' + v + '"\\n')
+        """,
+        "tools/embed.cpp": """
+            #include <fstream>
+            int main(int, char** argv) {
+                std::ofstream(argv[1]) << "const char* table_config() { return \\"" << argv[2] << "\\"; }\\n";
+            }
+        """,
+        "src/core.cpp": '#include "version.h"\nconst char* core_version() { return CORE_VERSION; }\n',
+        "app/main.cpp": """
+            #include <cstdio>
+            #include "version.h"
+            const char* table_config();
+            int main() { std::printf("%s %s\\n", CORE_VERSION, table_config()); }
+        """,
+    })
+    # The tool is found on PATH: put this Python's directory first.
+    env_path = os.path.dirname(python) + os.pathsep + os.environ.get("PATH", "")
+    def build():
+        p = subprocess.run([cmakeplus, "build"], cwd=root, capture_output=True, text=True,
+                           env={**os.environ, "PATH": env_path})
+        out = p.stdout + p.stderr
+        check(p.returncode == 0, f"gen build failed:\n{out}")
+        return steps_of(out)
+
+    steps = build()
+    check("GEN core/version" in steps and "GEN core/table" in steps, f"generators did not run: {steps}")
+    check(any(s.startswith("CXX") and "gen/core/table.cpp" in s for s in steps), f"generated source not compiled: {steps}")
+    check(program(root, "debug", "app") == "1.0 debug", "gen: wrong program output")
+    check(build() == [], "gen: second build is not a no-op")
+
+    # Rerunning a generator with identical output rebuilds nothing downstream.
+    script = os.path.join(root, "scripts", "gen_version.py")
+    with open(script, "a", encoding="utf-8") as f:
+        f.write("# comment\n")
+    steps = build()
+    check(steps == ["GEN core/version"], f"unchanged generated header caused rebuilds: {steps}")
+
+    # A changed input regenerates and rebuilds the includers in the same build.
+    with open(os.path.join(root, "VERSION"), "w", encoding="utf-8") as f:
+        f.write("2.0\n")
+    steps = build()
+    compiled = sorted(s for s in steps if s.startswith("CXX"))
+    check(compiled == ["CXX app/main.cpp", "CXX src/core.cpp"], f"header change rebuilt {compiled}")
+    check(program(root, "debug", "app") == "2.0 debug", "gen: output after regeneration")
+    print("ok: [[generate]]")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -254,6 +345,7 @@ def main():
     test_when(a.cmakeplus, a.work)
     test_tests(a.cmakeplus, a.work)
     test_workspace(a.cmakeplus, a.work)
+    test_generate(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

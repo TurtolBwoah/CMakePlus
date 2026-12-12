@@ -58,6 +58,33 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         info.kind = t.kind;
         info.test = t.test;
 
+        // ---- generate (Doc 10 §10.6, Doc 5 §5.4)
+        for (const auto& ga : t.generates) {
+            Action a;
+            a.kind = ActionKind::Generate;
+            a.target = t.id.v;
+            a.description = std::format("GEN {}/{}", t.name, ga.name);
+            if (ga.toolTarget) {
+                const ArtifactId exe = primary[ga.toolTarget->v];
+                a.argv.push_back(b.artifactPath(exe));
+                a.implicitInputs.push_back(exe);
+            } else {
+                a.argv.push_back(ga.tool);
+                a.implicitInputs.push_back(b.artifact(ga.tool, ArtifactKind::Source));
+            }
+            a.argv.insert(a.argv.end(), ga.args.begin(), ga.args.end());
+            for (const auto& in : ga.inputs) a.inputs.push_back(b.artifact(in, ArtifactKind::Source));
+            for (const auto& out : ga.outputs) {
+                a.outputs.push_back(b.artifact(out, ArtifactKind::Generated));
+                const std::string rel = fp::relativeTo(out, t.genDir, kCaseInsensitive);
+                a.stagedOutputs.push_back(fp::joinPath(t.genDir + "/.new", rel));
+            }
+            a.restat = ga.restat;
+            b.addAction(std::move(a));
+        }
+        std::vector<ArtifactId> genHeaders;
+        for (const auto& h : t.genHeaderDeps) genHeaders.push_back(b.artifact(h, ArtifactKind::Generated));
+
         // ---- compile
         std::vector<ArtifactId> objects;
         std::vector<std::string> objPaths;
@@ -79,6 +106,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             a.hasDeps = true;
             if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
             a.inputs.push_back(b.artifact(src.path, ArtifactKind::Source));
+            a.orderOnly = genHeaders;
             const ArtifactId objId = b.artifact(obj, ArtifactKind::Object);
             a.outputs.push_back(objId);
             b.addAction(std::move(a));

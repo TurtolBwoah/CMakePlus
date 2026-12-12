@@ -38,7 +38,17 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
 
 std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     std::vector<std::string> argv;
-    if (!a.preserveIfEquivalent.empty()) {
+    if (a.kind == ActionKind::Generate) {
+        // Staged outputs are moved into place, unchanged ones keep their mtime.
+        argv.push_back(tools.self);
+        argv.push_back("__generate");
+        if (!a.restat) argv.push_back("--always");
+        for (std::size_t i = 0; i < a.outputs.size() && i < a.stagedOutputs.size(); ++i) {
+            argv.push_back(rel(g, a.stagedOutputs[i]));
+            argv.push_back(rel(g, g.artifact(a.outputs[i]).path));
+        }
+        argv.push_back("--");
+    } else if (!a.preserveIfEquivalent.empty()) {
         argv.push_back(tools.self);
         argv.push_back("__preserve-mtime");
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
@@ -52,7 +62,9 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
     for (std::size_t i = toolIndex + 1; i < argv.size(); ++i) {
         auto& x = argv[i];
         if (fp::isAbsolutePath(x)) x = rel(g, x);
-        for (const char* prefix : {"/Fo", "/OUT:", "/IMPLIB:", "/PDB:", "@"}) {
+        // Include directories too: header deps then name generated headers by the
+        // same relative path as the build edges that produce them.
+        for (const char* prefix : {"/Fo", "/OUT:", "/IMPLIB:", "/PDB:", "@", "-I", "/I", "/external:I"}) {
             const std::string_view p(prefix);
             if (x.starts_with(p) && fp::isAbsolutePath(std::string_view(x).substr(p.size())))
                 x = std::string(p) + rel(g, x.substr(p.size()));
@@ -117,6 +129,8 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "rule link\n  command = $cmd\n  description = $desc\n\n";
     o += "rule link_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
     o += "rule copy\n  command = $cmd\n  description = $desc\n\n";
+    o += "rule generate\n  command = $cmd\n  description = $desc\n\n";
+    o += "rule generate_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
 
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
@@ -127,6 +141,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             case ActionKind::Link: rule = a.restat ? "link_restat" : "link"; break;
             case ActionKind::Copy: rule = "copy"; break;
             case ActionKind::Stamp: rule = "phony"; break;
+            case ActionKind::Generate: rule = a.restat ? "generate_restat" : "generate"; break;
         }
         o += "build" + pathList(g, a.outputs);
         if (!a.implicitOutputs.empty()) o += " |" + pathList(g, a.implicitOutputs);
@@ -286,6 +301,50 @@ bool importLibsEquivalent(std::string_view a, std::string_view b) {
     auto na = normalizeArchive(a);
     auto nb = normalizeArchive(b);
     return na && nb && *na == *nb;
+}
+
+Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs, bool always,
+                         const std::vector<std::string>& argv) {
+    if (argv.empty()) return diag::fail("", "__generate: no command given");
+    std::error_code ec;
+    for (const auto& [staged, final] : outputs) {
+        const fs::path sp = platform::fromUtf8(staged);
+        fs::remove(sp, ec);
+        fs::create_directories(sp.parent_path(), ec);
+        fs::create_directories(platform::fromUtf8(final).parent_path(), ec);
+    }
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(argv.front());
+    spec.args.assign(argv.begin() + 1, argv.end());
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r) return std::unexpected(r.error());
+    diag::write(diag::Stream::Out, r->output);
+    if (r->exitCode != 0) return r->exitCode;
+    int rc = 0;
+    for (const auto& [staged, final] : outputs) {
+        const fs::path sp = platform::fromUtf8(staged), fpath = platform::fromUtf8(final);
+        if (platform::statFile(sp).exists) {
+            auto now = platform::readFile(sp);
+            auto old = platform::statFile(fpath).exists ? platform::readFile(fpath) : decltype(now){};
+            if (!always && now && old && *now == *old) {
+                fs::remove(sp, ec);  // unchanged: keep the old file and its mtime (restat)
+                continue;
+            }
+            fs::rename(sp, fpath, ec);
+            if (ec) {
+                diag::write(diag::Stream::Err, std::format("error: cannot move '{}' to '{}': {}\n", staged, final, ec.message()));
+                rc = 1;
+            }
+        } else if (platform::statFile(fpath).exists) {
+            // Written directly (e.g. through ${gen_dir}): nothing to move.
+        } else {
+            diag::write(diag::Stream::Err,
+                        std::format("error[E0606]: the generator did not produce '{}'\n", final));
+            rc = 1;
+        }
+    }
+    return rc;
 }
 
 Result<int> runPreservingMtime(const std::vector<std::string>& files, const std::vector<std::string>& argv) {

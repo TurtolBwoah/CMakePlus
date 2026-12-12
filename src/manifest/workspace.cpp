@@ -212,6 +212,10 @@ std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& d
                                           rootDisplay),
                               mm->toolchain.prefer.front().loc));
 
+        if (!mm->tools.empty())
+            diags.add(errorAt("E0502",
+                              std::format("[tools] in a workspace member; declare tools once, in {}", rootDisplay),
+                              mm->tools.front().name.loc));
         auto origin = std::make_shared<TargetOrigin>();
         origin->relDir = rel;
         origin->dir = root / platform::fromUtf8(rel);

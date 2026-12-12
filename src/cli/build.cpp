@@ -129,6 +129,15 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
                       const std::vector<std::string>& globDirs) {
     fp::Hasher h;
     h.field("cmakeplus", versionString());
+    // The binary itself, so a rebuilt cmakeplus (same version string) re-plans.
+    if (auto dir = platform::executableDir()) {
+#ifdef _WIN32
+        const auto st = platform::statFile(*dir / "cmakeplus.exe");
+#else
+        const auto st = platform::statFile(*dir / "cmakeplus");
+#endif
+        h.field("self", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
+    }
     h.field("manifest", s.manifestText);
     h.field("config", config);
     h.field("toolchain", tc.fingerprint().hash);

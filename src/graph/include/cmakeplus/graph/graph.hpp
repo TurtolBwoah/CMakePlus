@@ -34,10 +34,10 @@ struct ActionId {
 };
 
 enum class ArtifactKind : std::uint8_t {
-    Source, Object, DepInfo, StaticLib, ImportLib, SharedLib, Executable, Pdb, Aux, Stamp
+    Source, Object, DepInfo, StaticLib, ImportLib, SharedLib, Executable, Pdb, Aux, Stamp, Generated
 };
 
-enum class ActionKind : std::uint8_t { Compile, Archive, Link, Copy, Stamp };
+enum class ActionKind : std::uint8_t { Compile, Archive, Link, Copy, Stamp, Generate };
 
 [[nodiscard]] std::string_view toString(ArtifactKind) noexcept;
 [[nodiscard]] std::string_view toString(ActionKind) noexcept;
@@ -62,6 +62,9 @@ struct Action {
     std::vector<ArtifactId> implicitInputs;
     std::vector<ArtifactId> orderOnly;
     std::vector<ArtifactId> outputs;
+    // Generate only: where the tool writes each output (parallel to outputs);
+    // the `__generate` wrapper moves changed files into place.
+    std::vector<std::string> stagedOutputs;
     std::vector<ArtifactId> implicitOutputs;
     std::string pool;                   // "" or "link"
     bool restat = false;                // outputs may keep their mtime (early cutoff)
@@ -131,6 +134,7 @@ public:
 
     // Returns the existing artifact for an equal (normalized) path.
     ArtifactId artifact(std::string_view path, ArtifactKind kind);
+    [[nodiscard]] const std::string& artifactPath(ArtifactId id) const { return artifacts_.at(id.v).path; }
     // Adds an action; its outputs must not already have a producer (E2002 at freeze).
     ActionId addAction(Action a);
     void addTarget(TargetInfo t) { targets_.push_back(std::move(t)); }

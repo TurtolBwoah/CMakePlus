@@ -1,0 +1,30 @@
+format = 1
+
+[project]
+name = "bad-gen"
+
+[tools.python]
+find = ["python3"]
+version = ">=3.10"
+
+[target.helper]
+type = "executable"
+
+[target.core]
+type = "static"
+host_tool = true
+
+[[target.core.generate]]
+name = "a"
+tool = "pyhton"
+args = ["${out:missing.h}", "${input:x}"]
+outputs = ["../escape.h"]
+
+[[target.core.generate]]
+name = "b"
+tool = "helper"
+outputs = ["b.h"]
+pool = "big"
+
+[[target.core.generate]]
+tool = "python"

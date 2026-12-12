@@ -3,6 +3,7 @@
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/glob.hpp>
 #include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
@@ -122,6 +123,7 @@ void dedup(std::vector<T>& v, bool keepFirst) {
 }
 
 struct Exported {
+    std::vector<std::string> genHeaders;
     std::vector<tc::IncludeDir> includes;
     std::vector<std::string> defines, compileOptions, linkOptions, linkLibraries;
 };
@@ -148,6 +150,7 @@ private:
         for (const auto& l : u.linkLibraries) e.linkLibraries.push_back(l.value);
     }
     static void append(Exported& into, const Exported& from) {
+        into.genHeaders.insert(into.genHeaders.end(), from.genHeaders.begin(), from.genHeaders.end());
         into.includes.insert(into.includes.end(), from.includes.begin(), from.includes.end());
         into.defines.insert(into.defines.end(), from.defines.begin(), from.defines.end());
         into.compileOptions.insert(into.compileOptions.end(), from.compileOptions.begin(), from.compileOptions.end());
@@ -156,6 +159,27 @@ private:
     }
 
     const Exported& exported(std::size_t t);
+    // Targets `t` needs built first: deps, public deps and host tools it runs.
+    std::vector<const mf::Located<std::string>*> edgesOf(const mf::Target& t) const {
+        std::vector<const mf::Located<std::string>*> v;
+        for (const auto& d : t.publicDeps) v.push_back(&d);
+        for (const auto& d : t.deps) v.push_back(&d);
+        for (const auto& g : t.generates)
+            if (isToolTarget(g.tool.value)) v.push_back(&g.tool);
+        return v;
+    }
+    bool isToolTarget(const std::string& name) const {
+        return index_.contains(name) &&
+               std::ranges::none_of(m_.tools, [&](const mf::ToolDecl& d) { return d.name.value == name; });
+    }
+    std::string genDirOf(const std::string& target) const {
+        return fp::joinPath(platform::toUtf8(m_.dir), std::format("out/{}/gen/{}", configName_, target));
+    }
+    // Generated outputs of `t` that are headers (not compiled), and whether
+    // each is visible to dependents (public_headers).
+    std::vector<std::pair<std::string, bool>> genHeadersOf(const mf::Target& t) const;
+    void planGenerates(const mf::Target& mt, Target& t, bool& ok);
+    std::string configName_;
     std::optional<diag::Error> checkCycles();
     void expandSources(const mf::Target& t, Target& out, std::set<std::string>& dirs, bool& ok);
     void collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std::vector<std::string>& libs, int depth);
@@ -179,8 +203,9 @@ std::optional<diag::Error> Builder::checkCycles() {
         if (found) return;
         color[i] = 1;
         stack.push_back(i);
-        for (const auto* list : {&ts[i].publicDeps, &ts[i].deps}) {
-            for (const auto& d : *list) {
+        {
+            for (const auto* dp : edgesOf(ts[i])) {
+                const auto& d = *dp;
                 auto it = index_.find(d.value);
                 if (it == index_.end()) continue;
                 const std::size_t j = it->second;
@@ -217,6 +242,13 @@ const Exported& Builder::exported(std::size_t t) {
     Exported e;
     addUsage(mt, mt.publicUsage, e);
     addUsage(mt, mt.interfaceUsage, e);
+    // Published generated headers: the gen dir joins the public includes.
+    bool published = false;
+    for (const auto& [path, pub] : genHeadersOf(mt))
+        if (pub) e.genHeaders.push_back(path), published = true;
+    for (const auto& g : mt.generates)
+        if (g.publicHeaders && g.publicHeaders->value) published = true;
+    if (published) e.includes.push_back({genDirOf(mt.name.value), false});
     for (const auto& d : mt.publicDeps) append(e, exported(index_.at(d.value)));
     exported_[t] = std::move(e);
     return *exported_[t];
@@ -302,9 +334,92 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
     }
 }
 
+std::vector<std::pair<std::string, bool>> Builder::genHeadersOf(const mf::Target& t) const {
+    std::vector<std::pair<std::string, bool>> v;
+    const std::string dir = genDirOf(t.name.value);
+    for (const auto& g : t.generates) {
+        const bool pub = g.publicHeaders && g.publicHeaders->value;
+        for (const auto& o : g.outputs) {
+            auto cls = classify(o.value);
+            if (cls && cls->second) continue;  // compiled, not included
+            v.emplace_back(fp::joinPath(dir, o.value), pub);
+        }
+    }
+    return v;
+}
+
+void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
+    t.genDir = genDirOf(mt.name.value);
+    for (const auto& g : mt.generates) {
+        GenerateAction ga;
+        ga.name = g.name.value;
+        ga.restat = !g.restat || g.restat->value;
+        auto decl = std::ranges::find_if(m_.tools, [&](const mf::ToolDecl& d) { return d.name.value == g.tool.value; });
+        if (decl != m_.tools.end()) {
+            for (const auto& name : decl->find) {
+                if (auto p = platform::findOnPath(name.value)) {
+                    ga.tool = fp::normalizePath(platform::toUtf8(*p));
+                    break;
+                }
+            }
+            if (ga.tool.empty()) {
+                std::string names;
+                for (const auto& n : decl->find) names += (names.empty() ? "" : ", ") + n.value;
+                diag::Error e = diag::makeError(
+                    "E0603", std::format("tool '{}' was not found on PATH (searched: {})", g.tool.value, names));
+                e.loc = decl->name.loc;
+                e.help.push_back("install it, or add its directory to PATH");
+                diags_.add(std::move(e));
+                ok = false;
+                continue;
+            }
+            for (const auto& x : decl->extraInputs) ga.inputs.push_back(fp::joinPath(platform::toUtf8(m_.dir), x.value));
+        }
+        // host_tool targets: argv[0] is filled in by the planner from the target's output.
+        for (const auto& o : g.outputs) ga.outputs.push_back(fp::joinPath(t.genDir, o.value));
+        for (const auto& a : g.args) {
+            auto ph = mf::findPlaceholders(a.value);
+            if (!ph) continue;  // rejected by the manifest
+            std::string out;
+            std::size_t last = 0;
+            for (const auto& p : *ph) {
+                out.append(a.value, last, p.begin - last);
+                switch (p.kind) {
+                    case mf::Placeholder::Kind::In: {
+                        const std::string in = absDir(mt, p.value);
+                        ga.inputs.push_back(in);
+                        out += platform::toUtf8(platform::fromUtf8(in).make_preferred());
+                        break;
+                    }
+                    case mf::Placeholder::Kind::Out:
+                        out += platform::toUtf8(platform::fromUtf8(fp::joinPath(t.genDir + "/.new", p.value)).make_preferred());
+                        break;
+                    case mf::Placeholder::Kind::GenDir:
+                        out += platform::toUtf8(platform::fromUtf8(t.genDir).make_preferred());
+                        break;
+                    case mf::Placeholder::Kind::Config: out += configName_; break;
+                }
+                last = p.end;
+            }
+            out.append(a.value, last);
+            ga.args.push_back(std::move(out));
+        }
+        // Generated sources are compiled as part of the target.
+        for (const auto& o : g.outputs) {
+            auto cls = classify(o.value);
+            if (cls && cls->second)
+                t.sources.push_back(SourceFile{fp::joinPath(t.genDir, o.value),
+                                               std::format("out/{}/gen/{}/{}", configName_, mt.name.value, o.value),
+                                               cls->first});
+        }
+        t.generates.push_back(std::move(ga));
+    }
+}
+
 Result<ProjectModel> Builder::run(std::string_view configName) {
     auto cfg = resolveConfig(m_, configName);
     if (!cfg) return std::unexpected(cfg.error());
+    configName_ = std::string(configName);
 
     for (std::size_t i = 0; i < m_.targets.size(); ++i) index_[m_.targets[i].name.value] = i;
     exported_.assign(m_.targets.size(), std::nullopt);
@@ -319,8 +434,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     auto topo = [&](auto&& self, std::size_t i) -> void {
         if (state[i]) return;
         state[i] = 1;
-        for (const auto* list : {&m_.targets[i].publicDeps, &m_.targets[i].deps})
-            for (const auto& d : *list) self(self, index_.at(d.value));
+        for (const auto* d : edgesOf(m_.targets[i])) self(self, index_.at(d->value));
         order.push_back(i);
     };
     for (std::size_t i = 0; i < m_.targets.size(); ++i) topo(topo, i);
@@ -359,11 +473,17 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         }
         t.outputName = mt.outputName ? mt.outputName->value : mt.name.value;
         expandSources(mt, t, dirs, ok);
+        planGenerates(mt, t, ok);
+        for (std::size_t g = 0; g < t.generates.size() && g < mt.generates.size(); ++g)
+            if (isToolTarget(mt.generates[g].tool.value))
+                t.generates[g].toolTarget = idOf[index_.at(mt.generates[g].tool.value)];
 
         // Effective usage = own private + own public + exported(deps ∪ public_deps).
         Exported eff;
         addUsage(mt, mt.privateUsage, eff);
         addUsage(mt, mt.publicUsage, eff);
+        if (!mt.generates.empty()) eff.includes.push_back({t.genDir, false});
+        for (const auto& [path, pub] : genHeadersOf(mt)) eff.genHeaders.push_back(path);
         for (const auto* list : {&mt.publicDeps, &mt.deps})
             for (const auto& d : *list) {
                 const std::size_t j = index_.at(d.value);
@@ -394,6 +514,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         dedup(c.defines, false);
         c.includes = eff.includes;
         dedup(c.includes, true);
+        t.genHeaderDeps = eff.genHeaders;
+        dedup(t.genHeaderDeps, true);
         c.extraFlags = eff.compileOptions;
         dedup(c.extraFlags, false);
 

@@ -90,6 +90,27 @@ int run(std::vector<std::string> argv) {
         return *r;
     }
 
+    if (a.more() && a.peek() == "__generate") {
+        a.next();
+        bool always = false;
+        if (a.more() && a.peek() == "--always") always = (a.next(), true);
+        std::vector<std::pair<std::string, std::string>> outputs;
+        while (a.more() && a.peek() != "--") {
+            std::string staged = a.next();
+            if (!a.more() || a.peek() == "--") return usageError("__generate: outputs come in pairs");
+            outputs.emplace_back(std::move(staged), a.next());
+        }
+        if (a.more()) a.next();
+        std::vector<std::string> cmd;
+        while (a.more()) cmd.push_back(a.next());
+        auto r = exec::runGenerator(outputs, always, cmd);
+        if (!r) {
+            s.report(r.error());
+            return kInternal;
+        }
+        return *r;
+    }
+
     // Global options.
     while (a.more()) {
         const std::string& x = a.peek();

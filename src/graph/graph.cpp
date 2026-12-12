@@ -19,6 +19,7 @@ std::string_view toString(ArtifactKind k) noexcept {
         case ArtifactKind::Pdb: return "pdb";
         case ArtifactKind::Aux: return "aux";
         case ArtifactKind::Stamp: return "stamp";
+        case ArtifactKind::Generated: return "generated";
     }
     return "?";
 }
@@ -30,6 +31,7 @@ std::string_view toString(ActionKind k) noexcept {
         case ActionKind::Link: return "link";
         case ActionKind::Copy: return "copy";
         case ActionKind::Stamp: return "stamp";
+        case ActionKind::Generate: return "generate";
     }
     return "?";
 }

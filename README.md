@@ -40,7 +40,8 @@ What works today:
   `link_options`, `link_libraries`, `public`/`private`/`interface` subtables, `output_name`,
   `subsystem`, `[[target.*.when]]` conditionals (`cfg = 'all(windows, config = "release")'`)
   `[target.*.test]` and `[workspace] members` (multi-directory projects with one manifest
-  per directory). Mistakes get precise errors with a source snippet and a "did you mean".
+  per directory), and `[[target.*.generate]]` steps with `[tools]` or in-project `host_tool`
+  generators (generated headers and sources, write-if-changed). Mistakes get precise errors with a source snippet and a "did you mean".
 - `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
   JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or
@@ -54,7 +55,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: vcpkg (`[dependencies]`, `packages`), generated sources, caching, PCH and unity builds, clang-cl. Using one of these keys gives
+Not yet: vcpkg (`[dependencies]`, `packages`), caching, PCH and unity builds, clang-cl. Using one of these keys gives
 error E0004 ("not implemented yet") rather than being ignored.
 
 ## Commands

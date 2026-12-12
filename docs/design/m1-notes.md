@@ -35,6 +35,10 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0504 | A `default_members` entry is not a member |
 | E0505 | A member path is absolute or leaves the workspace root |
 | W0501 | A members pattern matched no directory with a manifest |
+| E0603 | A `[tools]` program was not found on PATH |
+| E0604 | Two generate steps of one target have the same name |
+| E0605 | `host_tool = true` on a target that is not an executable |
+| E0606 | A generator exited successfully but did not write a declared output (build time) |
 | E0411 | `type` set inside a `[[when]]` block (a target's kind cannot depend on cfg) |
 | E0311 | A `sources` pattern is absolute or leaves the project directory |
 | E0312 | A matched source file has a type cmakeplus cannot compile yet |
@@ -84,3 +88,13 @@ The format's error table (Doc 10 §10.5) is extended with:
 - Running cmakeplus inside a member directory finds the workspace root (the nearest ancestor whose `[workspace]` lists the directory) and builds/tests only that member's targets (plus their deps). At the root, `default_members` limits the default build; without it everything is built.
 - The no-op key covers every manifest's text and the directories listed while expanding member globs, so adding a member directory triggers a re-plan.
 - Root target globs can still reach into member directories (e.g. `**/*.cpp` at the root); excluding member directories automatically is left for later.
+
+### Generated sources: `[[target.X.generate]]` (Doc 10 §10.6, Doc 5 §5.4)
+
+- Tools are `[tools.X]` entries (`find` on PATH at plan time, `extra_inputs`) or executable targets with `host_tool = true` (built in the same config until cross-compilation exists). The tool binary is an input of the step. `[tools] version`, `pool` and `generate`/`host_tool` inside `[[when]]` give E0004.
+- Outputs land in `out/<cfg>/gen/<target>/` (not `out/<cfg>/<target>/gen/` as Doc 10 says, so a target named `bin` or `lib` cannot collide with the fixed output directories). The directory is a private include directory of the target, and public when any step sets `public_headers`.
+- Outputs with a C/C++ source extension are compiled as part of the target; the rest are headers. Every compile of a target waits (order-only) for its own generated headers and the published ones of its dependencies.
+- Write-if-changed: `${out:x}` points the tool at a staging path (`gen/<target>/.new/x`); the `cmakeplus __generate` wrapper moves changed files into place and leaves identical ones untouched, and the Ninja rule uses `restat`, so rerunning a generator with the same output rebuilds nothing downstream. `restat = false` always replaces.
+- Include directories on command lines are now relative to the root (like other paths), so GCC/Clang depfiles name generated headers by the same path as the edge that produces them; MSVC's `/showIncludes` paths are made relative by Ninja itself. Without this a changed generated header was only noticed one build late.
+- The no-op key now also covers the cmakeplus binary's mtime, so a rebuilt cmakeplus with the same version string re-plans.
+- Not yet: E2101 (undeclared generated input) validation, caching of `cacheable` steps.

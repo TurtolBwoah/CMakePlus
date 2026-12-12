@@ -63,6 +63,11 @@ struct RunOptions {
 // Internal wrapper behind `cmakeplus __preserve-mtime <file>... -- <cmd...>`:
 // runs the command and, for each listed file whose new content is equivalent
 // to the old one, restores the old mtime so Ninja's restat prunes consumers.
+// The `__generate` wrapper: runs a generator, then moves each staged output
+// over its final path unless the content is unchanged (or `always`).
+[[nodiscard]] Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs,
+                                       bool always, const std::vector<std::string>& argv);
+
 [[nodiscard]] Result<int> runPreservingMtime(const std::vector<std::string>& files,
                                              const std::vector<std::string>& argv);
 

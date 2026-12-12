@@ -8,6 +8,7 @@
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/manifest/cfg.hpp>
 
+#include <expected>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -84,6 +85,29 @@ struct Defaults {
 };
 
 struct When;
+
+// [[target.X.generate]]: one generator step (Doc 10 §10.6).
+struct GenerateStep {
+    Located<std::string> name;
+    Located<std::string> tool;  // a [tools] entry or a host_tool target
+    StringList args;            // with ${in:..} ${out:..} ${gen_dir} ${config}
+    StringList outputs;         // relative to the target's generated directory
+    std::optional<Located<bool>> publicHeaders;  // default false
+    std::optional<Located<bool>> restat;         // default true
+    std::optional<Located<bool>> cacheable;      // accepted; no cache yet
+};
+
+// One ${...} placeholder in a generate argument.
+struct Placeholder {
+    enum class Kind : std::uint8_t { In, Out, GenDir, Config };
+    Kind kind = Kind::In;
+    std::string value;  // path for in/out
+    std::size_t begin = 0, end = 0;  // byte range of "${...}" in the argument
+};
+
+// Splits out the placeholders of one argument; an unknown or malformed
+// placeholder is an error message (E0601 at the caller).
+[[nodiscard]] std::expected<std::vector<Placeholder>, std::string> findPlaceholders(std::string_view arg);
 struct TargetOrigin;
 
 // [target.X.test]: how `cmakeplus test` runs a type = "test" target.
@@ -109,7 +133,9 @@ struct Target {
     Usage interfaceUsage;
     std::optional<TestSettings> test;
     std::vector<When> whens;
-    std::shared_ptr<const TargetOrigin> origin;  // nullptr: declared in the root manifest  // [[target.X.when]] blocks, in file order
+    std::shared_ptr<const TargetOrigin> origin;  // nullptr: declared in the root manifest
+    std::vector<GenerateStep> generates;
+    std::optional<Located<bool>> hostTool;  // usable as a generate tool  // [[target.X.when]] blocks, in file order
 };
 
 // One [[target.X.when]] block: target keys that apply when `cfg` matches.
@@ -152,6 +178,13 @@ struct Member {
     std::vector<std::string> targets;
 };
 
+// [tools.X]: an external program that generate steps may run.
+struct ToolDecl {
+    Located<std::string> name;
+    StringList find;         // names searched on PATH, in order
+    StringList extraInputs;  // files (relative to the root) whose changes rerun the steps
+};
+
 struct ToolchainPrefs {
     StringList prefer;  // "msvc", "clang-cl", "clang", "gcc"
 };
@@ -166,6 +199,7 @@ struct Manifest {
     ToolchainPrefs toolchain;
     std::vector<Target> targets;  // in declaration order (root first, then members)
     std::optional<WorkspaceDecl> workspace;
+    std::vector<ToolDecl> tools;
     // Filled by loadWorkspace:
     std::vector<Member> members;
     std::vector<std::string> listedDirs;  // absolute directories listed while expanding member globs

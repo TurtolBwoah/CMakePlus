@@ -40,6 +40,20 @@ struct TestSpec {
     friend bool operator==(const TestSpec&, const TestSpec&) = default;
 };
 
+// One generator step, resolved (Doc 10 §10.6).
+struct GenerateAction {
+    std::string name;
+    std::string tool;                    // absolute program path; empty when toolTarget is set
+    std::optional<TargetId> toolTarget;  // a host_tool executable of this build
+    // Arguments with placeholders substituted. ${out:x} becomes the staging
+    // path <genDir>/.new/x; the executor's wrapper moves staged files into
+    // place, keeping unchanged ones untouched (write-if-changed, restat).
+    std::vector<std::string> args;
+    std::vector<std::string> inputs;   // absolute: ${in:} files and the tool's extra_inputs
+    std::vector<std::string> outputs;  // absolute final paths under genDir
+    bool restat = true;
+};
+
 struct Target {
     TargetId id;
     std::string name;
@@ -53,6 +67,11 @@ struct Target {
     std::vector<TargetId> linkDeps;           // libraries to link, each after its dependents
     std::vector<std::string> linkLibraries;   // raw items such as "user32.lib" or "m"
     std::optional<TestSpec> test;             // set for type = "test" (kind is Executable)
+    std::string genDir;                       // absolute out/<cfg>/gen/<name>
+    std::vector<GenerateAction> generates;
+    // Generated headers compiles must wait for (order-only): this target's own
+    // and those its dependencies publish (public_headers).
+    std::vector<std::string> genHeaderDeps;
 };
 
 struct ResolvedConfig {
