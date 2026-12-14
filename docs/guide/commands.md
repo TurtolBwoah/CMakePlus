@@ -213,7 +213,7 @@ cmakeplus toolchain install [--force]
 
 Downloads CMake+ Clang, the tuned Clang that CMake+ uses by default on Linux x64, into
 `~/.local/share/cmakeplus/clang/<version>` (or `CMAKEPLUS_CLANG_DIR`), after checking its
-SHA-256. It is upstream Clang built with profile-guided optimization, ThinLTO and BOLT: the
+SHA-256. It is upstream Clang built with profile-guided optimization, ThinLTO and the mimalloc allocator: the
 same compiler and the same output, only faster. `--force` reinstalls it.
 
 When a build would use CMake+ Clang and it is missing, `cmakeplus build` in a terminal offers to

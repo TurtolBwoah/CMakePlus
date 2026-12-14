@@ -16,9 +16,11 @@ ln -s clang "$ROOT/bin/clang-cpp"
 ln -s llvm-ar "$ROOT/bin/llvm-ranlib"
 cp -r "$BUILD/lib/clang/$MAJOR/include" "$ROOT/lib/clang/$MAJOR/"
 cp "$W/src/llvm/LICENSE.TXT" "$ROOT/LICENSE.TXT"
+cp "$W/mimalloc/LICENSE" "$ROOT/LICENSE.mimalloc.txt"
 cat > "$ROOT/README.txt" <<TXT
 CMake+ Clang $VERSION: upstream LLVM/Clang $VERSION, source unmodified, built
-with profile-guided optimization, ThinLTO and BOLT so it compiles faster.
+with profile-guided optimization and ThinLTO, with the mimalloc allocator
+linked in, so it compiles faster.
 Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
 TXT
 "$ROOT/bin/clang++" --version | head -1

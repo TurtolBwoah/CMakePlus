@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # Builds CMake+ Clang: upstream Clang, unmodified source, built with
-# instrumented PGO (trained on real C++ builds), ThinLTO and BOLT, then
-# packaged as cmakeplus-clang-<version>-linux-x64.tar.xz for
-# `cmakeplus toolchain install`. See README.md for the numbers.
+# instrumented PGO (trained on real C++ builds) and ThinLTO, with the
+# mimalloc allocator linked in, then packaged as
+# cmakeplus-clang-<version>-linux-x64.tar.xz for `cmakeplus toolchain install`.
+# See README.md for the numbers.
 #
-#   tools/clang-fork/build.sh <work-dir>      # ~6 h on 4 cores, ~40 GB disk
+#   tools/clang-fork/build.sh <work-dir>      # ~3 h on 4 cores, ~30 GB disk
 #
 # Stages (each is skipped when its output exists, so a failed run resumes):
-#   s1    plain Release clang + lld + bolt + compiler-rt, built by the host clang;
+#   s1    plain Release clang + lld + compiler-rt, built by the host clang;
 #         also the "stock Clang" baseline in bench.sh
 #   s2    s1-built clang with IR instrumentation
 #   train s2 compiles CMake+ (Debug and Release) -> clang.profdata
-#   s3    PGO + ThinLTO clang, linked with --emit-relocs
-#   bolt  BOLT instrumentation, a second training run, then layout optimization
+#   mi    mimalloc (static, overrides malloc: clang allocates a lot)
+#   s3    PGO + ThinLTO clang with mimalloc
 #   pkg   the release archive and its .sha256
+# BOLT is left out: instrumenting clang needs more than 15 GB of RAM, and
+# sampled BOLT without LBR (as in VMs) made clang slower. Worth retrying on
+# hardware with LBR (perf record -b).
 set -euo pipefail
 
 VERSION=23.1.7
+MIMALLOC_TAG=v2.2.4
+MIMALLOC_COMMIT=fbd8b99c2b828428947d70fdc046bb55609be93e
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -41,13 +47,13 @@ fi
 
 # ---- s1
 S1="$W/s1"
-if [ ! -x "$S1/bin/clang" ] || [ ! -x "$S1/bin/llvm-bolt" ]; then
+if [ ! -x "$S1/bin/clang" ] || [ ! -x "$S1/bin/llvm-profdata" ]; then
   step "s1: plain Release clang"
   cmake -S "$W/src/llvm" -B "$S1" "${COMMON[@]}" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-    -DLLVM_USE_LINKER=lld -DLLVM_ENABLE_PROJECTS="clang;lld;bolt" -DLLVM_ENABLE_RUNTIMES=compiler-rt \
+    -DLLVM_USE_LINKER=lld -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_ENABLE_RUNTIMES=compiler-rt \
     -DCOMPILER_RT_BUILD_SANITIZERS=OFF -DCOMPILER_RT_BUILD_XRAY=OFF -DCOMPILER_RT_BUILD_LIBFUZZER=OFF \
     -DCOMPILER_RT_BUILD_MEMPROF=OFF -DCOMPILER_RT_BUILD_ORC=OFF -DCOMPILER_RT_BUILD_CTX_PROFILE=OFF
-  ninja -C "$S1" -j"$JOBS" clang lld llvm-ar llvm-profdata llvm-bolt merge-fdata runtimes
+  ninja -C "$S1" -j"$JOBS" clang lld llvm-ar llvm-ranlib llvm-profdata runtimes
 fi
 # s1's clang finds its compiler-rt profile runtime in its own resource dir.
 
@@ -70,35 +76,30 @@ if [ ! -f "$PROF" ]; then
   "$S1/bin/llvm-profdata" merge -o "$PROF" "$W"/profraw/*.profraw
 fi
 
-# ---- s3: PGO + ThinLTO
+# ---- mi: mimalloc
+MI="$W/mimalloc"
+if [ ! -f "$MI/build/mimalloc.o" ]; then
+  step "mi: mimalloc $MIMALLOC_TAG"
+  rm -rf "$MI"
+  git clone -q --depth 1 -b "$MIMALLOC_TAG" https://github.com/microsoft/mimalloc "$MI"
+  [ "$(git -C "$MI" rev-parse HEAD)" = "$MIMALLOC_COMMIT" ] || { echo "mimalloc $MIMALLOC_TAG is not $MIMALLOC_COMMIT"; exit 1; }
+  cmake -S "$MI" -B "$MI/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$S1/bin/clang" \
+    -DMI_BUILD_TESTS=OFF -DMI_BUILD_SHARED=OFF -DMI_BUILD_OBJECT=ON
+  ninja -C "$MI/build"
+fi
+
+# ---- s3: PGO + ThinLTO + mimalloc
 S3="$W/s3"
 if [ ! -x "$S3/bin/clang" ]; then
-  step "s3: PGO + ThinLTO clang"
+  step "s3: PGO + ThinLTO clang with mimalloc"
+  # mimalloc.o first on the link line, so its malloc/free win (mimalloc's static override).
   cmake -S "$W/src/llvm" -B "$S3" "${COMMON[@]}" -DCMAKE_C_COMPILER="$S1/bin/clang" \
     -DCMAKE_CXX_COMPILER="$S1/bin/clang++" -DLLVM_USE_LINKER=lld -DCMAKE_AR="$S1/bin/llvm-ar" \
     -DCMAKE_RANLIB="$S1/bin/llvm-ranlib" -DLLVM_ENABLE_PROJECTS=clang -DLLVM_ENABLE_LTO=Thin \
-    -DLLVM_PROFDATA_FILE="$PROF" -DCMAKE_EXE_LINKER_FLAGS="-Wl,--emit-relocs"
+    -DLLVM_PROFDATA_FILE="$PROF" -DCMAKE_EXE_LINKER_FLAGS="$MI/build/mimalloc.o"
   ninja -C "$S3" -j"$JOBS" clang llvm-ar
-fi
-
-# ---- bolt
-B="$W/bolt"
-CLANG_BIN=$(readlink -f "$S3/bin/clang")
-if [ ! -x "$B/clang" ]; then
-  step "bolt: instrument, train, optimize"
-  rm -rf "$B" && mkdir -p "$B/fdata" "$B/inst/bin"
-  "$S1/bin/llvm-bolt" "$CLANG_BIN" -o "$B/inst/bin/clang" -instrument \
-    --instrumentation-file="$B/fdata/prof" --instrumentation-file-append-pid --conservative-instrumentation
-  for n in clang++ llvm-ar; do ln -sf "$S3/bin/$n" "$B/inst/bin/$n"; done
-  ln -sf clang "$B/inst/bin/clang++"
-  ln -sfn "$S3/lib" "$B/inst/lib"  # the resource dir (headers) sits next to bin/
-  "$HERE/train.sh" "$B/inst/bin" "$W/train-bolt" "$REPO" quick
-  "$S1/bin/merge-fdata" "$B"/fdata/prof.* > "$B/clang.fdata"
-  "$S1/bin/llvm-bolt" "$CLANG_BIN" -o "$B/clang" -data="$B/clang.fdata" \
-    -reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -split-all-cold -split-eh \
-    -dyno-stats -icf=1 -use-gnu-stack
 fi
 
 # ---- pkg
 step "pkg"
-"$HERE/package.sh" "$W" "$VERSION" "$B/clang" "$S3"
+"$HERE/package.sh" "$W" "$VERSION" "$(readlink -f "$S3/bin/clang")" "$S3"

@@ -22,9 +22,9 @@ namespace {
 constexpr std::string_view kUrl =
     "https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-{0}/cmakeplus-clang-{0}-linux-x64.tar.xz";
 // SHA-256 of the published archive; CMAKEPLUS_CLANG_SHA256 overrides it.
-constexpr std::string_view kSha256 = "";
-// Measured in tools/clang-fork/README.md (clean builds, same flags, vs stock Clang).
-constexpr std::string_view kSpeedup = "about 30%";
+constexpr std::string_view kSha256 = "03eec1afb4410abd94828d06b45b5740389f399fcb43e47b63121e7455341455";
+// Measured in tools/clang-fork/README.md (clean builds of fmt and CMake+).
+constexpr std::string_view kSpeedup = "about twice as fast as GCC and 30% faster than a plain Clang build";
 
 bool installed(const fs::path& dir) { return platform::statFile(dir / "bin" / "clang++").exists; }
 
@@ -140,14 +140,14 @@ void offerTunedClang(const std::vector<std::string>& prefer) {
     }
     if (!platform::stdinIsTerminal()) {
         // Quiet in scripts and CI, so their output does not change.
-        diag::verbose("CMake+ Clang (builds {} faster) is not installed, so the system compiler is used; "
+        diag::verbose("CMake+ Clang (builds {}) is not installed, so the system compiler is used; "
                    "`cmakeplus toolchain install` adds it",
                    kSpeedup);
         return;
     }
     diag::write(diag::Stream::Err,
-                std::format("CMake+ builds with CMake+ Clang by default: a tuned build of Clang {} that compiles {} "
-                            "faster and produces the same code. It is not installed yet.\n",
+                std::format("CMake+ builds with CMake+ Clang by default: a tuned build of Clang {} that compiles {}, "
+                            "and produces the same code. It is not installed yet (a 32 MB download).\n",
                             toolchain::kTunedClangVersion, kSpeedup));
     if (ask("Install CMake+ Clang now?", true) ||
         !ask("Are you sure you don't want to include CMake+ Clang? It is heavily recommended. Build without it?", false)) {
