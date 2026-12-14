@@ -91,6 +91,13 @@ struct CompileTrace {
     std::uint64_t frontendUs = 0;  // parsing and semantic analysis
     std::uint64_t backendUs = 0;   // optimization and code generation
     std::vector<Include> includes;  // in the order they were entered (parents first)
+    // Outermost template instantiations (InstantiateClass/Function), each
+    // with what it instantiated in turn (Doc 19 P9).
+    struct Instantiation {
+        std::string name;  // "std::vector<int>"
+        std::uint64_t us = 0;
+    };
+    std::vector<Instantiation> instantiations;
 };
 
 // Parses a Clang -ftime-trace JSON file. Includes shorter than Clang's
@@ -111,6 +118,11 @@ struct HeaderCost {
     std::string path;
     std::uint64_t us = 0;      // summed over compiles (inclusive)
     std::size_t compiles = 0;  // compiles that included it
+    // The include edge most of that time came through (Doc 19 P9): the
+    // header that includes it most expensively, "" when that is the source
+    // files themselves.
+    std::string via;
+    std::uint64_t viaUs = 0;
 };
 
 // The most expensive headers over all traced compiles, most expensive first.
@@ -119,6 +131,18 @@ struct HeaderCost {
 // The "Most expensive headers" section of `cmakeplus report`.
 [[nodiscard]] std::string headerReport(const std::vector<HeaderCost>& costs, std::size_t traced, std::uint64_t totalUs,
                                        std::string_view root, std::size_t top);
+
+struct TemplateCost {
+    std::string name;          // an instantiation, or a family ("std::vector") when grouped
+    std::uint64_t us = 0;      // summed over compiles
+    std::size_t compiles = 0;  // compiles that instantiated it
+};
+// The most expensive template instantiations over all traced compiles,
+// each one, or grouped by family (the name before its first '<').
+[[nodiscard]] std::vector<TemplateCost> templateCosts(const std::map<std::uint32_t, CompileTrace>& traces, bool families);
+// The "Most expensive templates" section of `cmakeplus report`.
+[[nodiscard]] std::string templateReport(const std::vector<TemplateCost>& families, const std::vector<TemplateCost>& each,
+                                         std::uint64_t totalUs, std::size_t top);
 
 // ---- Flame graph (`cmakeplus build --flamegraph`, `cmakeplus report --flamegraph`)
 

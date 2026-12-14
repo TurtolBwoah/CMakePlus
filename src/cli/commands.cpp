@@ -170,6 +170,8 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
         std::uint64_t total = 0;
         for (const auto& [_, t] : traces) total += t.totalUs;
         diag::write(diag::Stream::Out, profile::headerReport(profile::headerCosts(traces), traces.size(), total, g.meta().root, top));
+        diag::write(diag::Stream::Out, profile::templateReport(profile::templateCosts(traces, true),
+                                                               profile::templateCosts(traces, false), total, top));
     }
     if (platform::statFile(buildDir / "trace.json").exists)
         diag::write(diag::Stream::Out,

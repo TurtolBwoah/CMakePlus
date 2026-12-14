@@ -97,7 +97,8 @@ cmakeplus report [-c <config>] [--top N] [--pch] [--flamegraph[=<file>]]
 
 Where the last build's time went: wall time and parallelism, the slowest compiles and links,
 time per target and the critical path of a full build. After a `--time-trace` build it also
-lists the most expensive headers.
+lists the most expensive headers (with the include they mostly come through) and the most
+expensive template instantiations.
 
 | Option | Meaning |
 |---|---|

@@ -255,6 +255,43 @@ TEST_CASE("profile: Clang -ftime-trace files") {
         if (a.kind == graph::ActionKind::Compile) CHECK(profile::timeTracePath(g, a).empty());
 }
 
+TEST_CASE("profile: template costs and include edges (Doc 19 P9)") {
+    const std::string json = R"({"traceEvents":[
+      {"ph":"X","ts":0,"dur":100000,"name":"ExecuteCompiler"},
+      {"ph":"X","ts":100,"dur":6000,"name":"Source","args":{"detail":"/p/a.h"}},
+      {"ph":"X","ts":200,"dur":5000,"name":"Source","args":{"detail":"/usr/include/c++/13/chrono"}},
+      {"ph":"X","ts":7000,"dur":1000,"name":"Source","args":{"detail":"/usr/include/c++/13/chrono"}},
+      {"ph":"X","ts":10000,"dur":3000,"name":"InstantiateClass","args":{"detail":"std::vector<int>"}},
+      {"ph":"X","ts":10500,"dur":1000,"name":"InstantiateFunction","args":{"detail":"std::vector<int>::push_back"}},
+      {"ph":"X","ts":20000,"dur":2000,"name":"InstantiateFunction","args":{"detail":"std::format<int>"}},
+      {"ph":"X","ts":30000,"dur":500,"name":"InstantiateClass","args":{"detail":"std::vector<char>"}}
+    ]})";
+    const auto t = profile::parseTimeTrace(json);
+    REQUIRE(t);
+    REQUIRE(t->instantiations.size() == 3);  // push_back is inside vector<int>
+    CHECK(t->instantiations[0].name == "std::vector<int>");
+    CHECK(t->instantiations[0].us == 3000);
+
+    std::map<std::uint32_t, profile::CompileTrace> traces{{1, *t}, {2, *t}};
+    const auto fam = profile::templateCosts(traces, true);
+    REQUIRE(fam.size() == 2);
+    CHECK(fam[0].name == "std::vector");
+    CHECK(fam[0].us == 7000);
+    CHECK(fam[0].compiles == 2);
+    const auto each = profile::templateCosts(traces, false);
+    CHECK(each[0].name == "std::vector<int>");
+    const auto text = profile::templateReport(fam, each, 200000, 5);
+    CHECK(text.find("Most expensive templates (11 ms instantiating, 5% of compiling)") != std::string::npos);
+
+    // chrono: 10 ms in all, 83% of it through a.h.
+    const auto costs = profile::headerCosts(traces);
+    const auto chrono = std::ranges::find_if(costs, [](const auto& c) { return c.path.ends_with("chrono"); });
+    REQUIRE(chrono != costs.end());
+    CHECK(chrono->via == "/p/a.h");
+    CHECK(chrono->viaUs == 10000);
+    CHECK(profile::headerReport(costs, 2, 200000, "/p", 5).find("(83% via a.h)") != std::string::npos);
+}
+
 TEST_CASE("profile: direct <...> includes") {
     const auto inc = profile::angleIncludes(
         "#include <vector>\n"

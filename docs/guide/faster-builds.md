@@ -22,17 +22,28 @@ flame graph: out/debug/build.flamegraph (open it with: flamegrapher out/debug/bu
 ```
 
 With Clang or clang-cl, `--time-trace` goes one level deeper: every compile records how long
-each header took, `report` lists the most expensive headers, and the flame graph shows each
-file's includes above it.
+each header and each template instantiation took, `report` lists the most expensive ones, and
+the flame graph shows each file's includes above it.
 
 ```console
 > cmakeplus build --time-trace
 > cmakeplus report
 ...
-Most expensive headers (412 traced compiles, 3m10s compiling; Clang -ftime-trace):
-...
+Most expensive headers (112 traced compiles, 3m37s compiling; Clang -ftime-trace):
+      total  compiles    average  header
+    8.97 s        31     289 ms  cmakeplus/model/model.hpp  (88% via cmakeplus/graph/graph.hpp)
+
+Most expensive templates (1m31s instantiating, 42% of compiling):
+      total  compiles  template
+   39.16 s        78  std::vector
+  By instantiation:
+    4.16 s        73  std::vector<cmakeplus::diag::Error>::insert<...>
 > cmakeplus build --time-trace=off
 ```
+
+"via" names the include that brings in most of a header's cost: often one `#include` in one
+header is the one worth removing. An instantiation repeated in many compiles can be declared
+`extern template` in a header and instantiated once in one source file.
 
 It stays on for the configuration until `--time-trace=off`, and traced compiles bypass the
 cache so the times are real.
