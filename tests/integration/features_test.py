@@ -649,7 +649,7 @@ def test_cache_remote(cmakeplus, work):
     # On CI the plan changes (read-write), the server restarts, and the
     # next compile writes.
     with open(os.path.join(root, "src", "main.cpp"), "a", encoding="utf-8") as f:
-        f.write("// edit\n")
+        f.write("int cache_remote_edit();\n")  # a comment would not compile (Doc 19 P3)
     build({"CI": "true"})
     got = lines()
     check(got[2] == "stop" and "mode=READ_WRITE" in got[3], f"cache-remote: CI build should write:\n{got}")
@@ -704,7 +704,7 @@ def test_explain(cmakeplus, work):
     # Change the header: both objects, the library and the executable would rebuild.
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.h"), "a", encoding="utf-8") as f:
-        f.write("// changed\n")
+        f.write("#define CORE_UNUSED_CHANGE 1\n")  # a comment would skip the compiles (Doc 19 P3)
     out = run(cmakeplus, root, "explain", "app")
     check("out of date; building it runs 4 steps" in out, f"explain after a header change:\n{out}")
     # (Compiles use restat for early cutoff, so Ninja compares its recorded time.)
@@ -716,9 +716,9 @@ def test_explain(cmakeplus, work):
     check("out of date" in out, "explain must not build")
     out = run(cmakeplus, root, "build", "--explain")
     check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
-    # A comment-only header change leaves the objects identical: early cutoff
-    # skips the archive and the link (Doc 18 L4).
-    check("LINK " not in out and "LIB " not in out, f"early cutoff: comment edit relinked:\n{out}")
+    # An unused macro leaves the objects identical: early cutoff skips the
+    # archive and the link (Doc 18 L4).
+    check("LINK " not in out and "LIB " not in out, f"early cutoff: unused macro relinked:\n{out}")
     # A real change relinks (and leaves a trace with a link for test_report).
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.cpp"), "w", encoding="utf-8") as f:
@@ -844,12 +844,12 @@ def test_pch_unity(cmakeplus, work):
     f2 = os.path.join(root, "src", "f2.cpp")
     time.sleep(0.05)
     with open(f2, "a", encoding="utf-8") as f:
-        f.write("// edit 1\n")
+        f.write("int f2_edit_1();\n")
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     check("CXX src/f2.cpp" in s, f"first edit did not isolate f2.cpp: {s}")
     time.sleep(0.05)
     with open(f2, "a", encoding="utf-8") as f:
-        f.write("// edit 2\n")
+        f.write("int f2_edit_2();\n")
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     compiles = [x for x in s if x.startswith("CXX")]
     check(compiles == ["CXX src/f2.cpp"], f"second edit recompiled {compiles}")

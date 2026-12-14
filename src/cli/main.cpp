@@ -4,6 +4,7 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/fp/tokens.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
@@ -103,6 +104,8 @@ environment:
   CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
   CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare (default 0.01, remote 0.05)
   CMAKEPLUS_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the cmakeplus backend
+  CMAKEPLUS_LINKER     GCC/Clang linker: auto, mold, lld, gold or bfd (overrides [toolchain] linker)
+  CMAKEPLUS_TOKEN_CUTOFF    0 recompiles after comment-only edits too (default: skip them)
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
@@ -140,6 +143,18 @@ int run(std::vector<std::string> argv) {
             return kInternal;
         }
         return *r;
+    }
+
+    // Prints the token-position hash of each file (Doc 19 P3), for tests.
+    if (a.more() && a.peek() == "__token-hash") {
+        a.next();
+        while (a.more()) {
+            const std::string f = a.next();
+            auto text = platform::readFile(platform::fromUtf8(f));
+            auto h = text ? fp::tokenPositionHash(*text) : std::nullopt;
+            diag::write(diag::Stream::Out, std::format("{} {}\n", h ? h->hash.hex() : "-", f));
+        }
+        return kOk;
     }
 
     if (a.more() && a.peek() == "__cache") {

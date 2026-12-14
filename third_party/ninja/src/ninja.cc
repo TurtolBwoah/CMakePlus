@@ -1335,6 +1335,7 @@ void NinjaMain::DumpMetrics() {
 
 bool NinjaMain::EnsureBuildDirExists() {
   build_dir_ = state_.bindings_.LookupVariable("builddir");
+  LoadMtimeOverrides((build_dir_.empty() ? std::string() : build_dir_ + "/") + ".ninja_mtimes");
   if (!build_dir_.empty() && !config_.dry_run) {
     if (!disk_interface_.MakeDirs(build_dir_ + "/.") && errno != EEXIST) {
       Error("creating build directory %s: %s",

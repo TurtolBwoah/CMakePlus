@@ -82,7 +82,7 @@ if(WIN32)
 endif()
 
 cmakeplus_module(fp
-  SOURCES hash.cpp path.cpp sha256.cpp
+  SOURCES hash.cpp path.cpp sha256.cpp tokens.cpp
   DEPS cmakeplus::platform
   PRIVATE_DEPS cmakeplus_third_party_blake3)
 

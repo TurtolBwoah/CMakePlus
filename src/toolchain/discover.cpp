@@ -374,15 +374,16 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     auto target = runCapture(*cxx, {"-dumpmachine"});
     if (!target) return std::unexpected(target.error());
     const std::string linker = pickLinker(*cxx, wantLinker, req.stateDir / "toolchains" / "probe");
-    std::vector<std::string> files{*cxx, *cc, *ar};
-    // The linker binary is part of the toolchain identity when it is on PATH
-    // (Clang may also find ld.lld next to itself).
-    if (!linker.empty())
-        if (auto p = resolveTool(nullptr, "ld." + linker)) files.push_back(*p);
-    auto fph = fingerprintFiles(files, {{"version", *version}, {"target", *target}, {"linker", linker}});
+    // Not part of the fingerprint: compiles do not depend on the linker, and
+    // links name it in their arguments (-fuse-ld). Its binary is stamped, so
+    // removing or updating it re-probes.
+    auto fph = fingerprintFiles({*cxx, *cc, *ar}, {{"version", *version}, {"target", *target}});
     if (!fph) return std::unexpected(fph.error());
 
     CacheRecord rec;
+    std::vector<std::string> files{*cxx, *cc, *ar};
+    if (!linker.empty())
+        if (auto p = resolveTool(nullptr, "ld." + linker)) files.push_back(*p);
     for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},

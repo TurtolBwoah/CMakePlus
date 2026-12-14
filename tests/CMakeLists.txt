@@ -13,7 +13,7 @@ endfunction()
 
 cmakeplus_test(diag SOURCES diag_test.cpp DEPS cmakeplus::diag)
 cmakeplus_test(platform SOURCES platform_test.cpp DEPS cmakeplus::platform)
-cmakeplus_test(fp SOURCES fp_test.cpp DEPS cmakeplus::fp)
+cmakeplus_test(fp SOURCES fp_test.cpp tokens_test.cpp DEPS cmakeplus::fp)
 cmakeplus_test(manifest SOURCES manifest_test.cpp conformance_test.cpp cfg_test.cpp workspace_test.cpp DEPS cmakeplus::manifest)
 cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)

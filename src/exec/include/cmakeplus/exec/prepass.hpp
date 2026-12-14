@@ -33,6 +33,7 @@ struct PrepassStats {
     std::size_t changed = 0;      // inputs whose signature changed
     std::size_t invalidated = 0;  // outputs deleted
     bool haveSignatures = false;  // a previous build recorded signatures to compare with
+    std::size_t cutoff = 0;       // inputs whose edit only touched comments (Doc 19 P3)
 };
 
 // E2101 (Doc 5 §5.4): a compile read a file in the build folder that no step

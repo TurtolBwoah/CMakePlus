@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <deque>
+#include <map>
+#include <stdlib.h>
 #include <assert.h>
 #include <stdio.h>
 
@@ -31,10 +33,43 @@
 
 using namespace std;
 
+namespace {
+std::map<std::string, std::pair<TimeStamp, TimeStamp> > g_mtime_overrides;
+}  // namespace
+
+void LoadMtimeOverrides(const std::string& file) {
+  g_mtime_overrides.clear();
+  FILE* f = fopen(file.c_str(), "rb");
+  if (!f)
+    return;
+  char line[8192];
+  while (fgets(line, sizeof(line), f)) {
+    char* end = NULL;
+    const long long real = strtoll(line, &end, 10);
+    if (!end || *end != '\t')
+      continue;
+    const long long reported = strtoll(end + 1, &end, 10);
+    if (!end || *end != '\t')
+      continue;
+    std::string path(end + 1);
+    while (!path.empty() && (path.back() == '\n' || path.back() == '\r'))
+      path.pop_back();
+    if (!path.empty() && real > 0 && reported > 0)
+      g_mtime_overrides[path] = std::make_pair(real, reported);
+  }
+  fclose(f);
+}
+
 bool Node::Stat(DiskInterface* disk_interface, string* err) {
   mtime_ = disk_interface->Stat(path_, err);
   if (mtime_ == -1) {
     return false;
+  }
+  if (!g_mtime_overrides.empty()) {
+    std::map<std::string, std::pair<TimeStamp, TimeStamp> >::const_iterator o =
+        g_mtime_overrides.find(path_);
+    if (o != g_mtime_overrides.end() && o->second.first == mtime_)
+      mtime_ = o->second.second;
   }
   exists_ = (mtime_ != 0) ? ExistenceStatusExists : ExistenceStatusMissing;
   return true;

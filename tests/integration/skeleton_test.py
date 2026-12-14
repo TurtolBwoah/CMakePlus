@@ -95,12 +95,12 @@ def main():
     print("A2 ok: second build is a no-op")
 
     # A3a: a header edit rebuilds exactly the TUs that include it.
-    p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "\n// edit\n")
+    p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "\n#define MATHLIB_UNUSED_EDIT 1\n")
     out, steps = p.build()
     compiled = sorted(s.split(" ", 1)[1] for s in steps if s.startswith("CXX "))
     check(compiled == ["app/src/main.cpp", "mathlib/src/vec.cpp", "render/src/canvas.cpp"],
           f"A3: header edit compiled {compiled}")
-    # Early cutoff (Doc 18 L4): a comment at the end changes no object, so
+    # Early cutoff (Doc 18 L4): an unused macro changes no object, so
     # nothing is archived or linked.
     others = [s for s in steps if not s.startswith("CXX ")]
     if WINDOWS:
@@ -108,6 +108,16 @@ def main():
     else:
         check(not others, f"A3a: comment-only header edit archived or linked: {steps}")
     print("A3 ok: header edit rebuilt exactly the including TUs")
+
+    # A3c: pre-compile cutoff (Doc 19 P3): a comment edit that moves no token
+    # compiles nothing with GCC (Clang and MSVC checksum sources in debug
+    # info, so there it compiles, and early cutoff stops at the objects).
+    p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "// a comment\n")
+    out, steps = p.build()
+    check(all(s.startswith("CXX ") for s in steps), f"A3c: comment edit archived or linked: {steps}")
+    if "with GCC" in out:
+        check(not steps, f"A3c: comment edit compiled with GCC: {steps}")
+    print(f"A3 ok: comment-only header edit ran {len(steps)} steps")
 
     # A3b: an implementation-only change inside the DLL.
     p.touch_edit(os.path.join("render", "src", "format.cpp"), "\nint render_private_helper() { return 1; }\n")

@@ -300,6 +300,34 @@ class Oracle:
                         f'\n#include "core/{name}"\nint core_use_{n}() {{ return CORE_EXTRA_{n}; }}\n', "\n")
         return f"delete header {name} and its include"
 
+    def op_comment_edit(self, rng):
+        # Doc 19 P3: a comment edit that moves no token skips the compile;
+        # the outputs must still equal a clean build's.
+        rel = rng.choice(["core/src/math.cpp", "core/include/core/math.hpp", "gfx/include/gfx/api.hpp"])
+        how = rng.choice(["append", "trailing", "block"])
+        with open(self.path(rel), encoding="utf-8") as f:
+            text = f.read()
+        lines = text.split("\n")
+        if how == "append":
+            text += f"// oracle note {self.uid()}\n"
+        elif how == "trailing":
+            i = rng.randrange(len(lines))
+            lines[i] += f" // note {self.uid()}"
+            text = "\n".join(lines)
+        else:
+            text = text.replace("\n", f"\n/* {self.uid()} */", 1) if not text.startswith("/*") else text
+        self.write(rel, text)
+        return f"comment edit ({how}) in {rel}"
+
+    def op_move_token(self, rng):
+        # An edit that only adds whitespace but moves tokens (line numbers,
+        # columns): it must recompile, as debug info and __LINE__ change.
+        rel = rng.choice(["core/src/math.cpp", "core/include/core/math.hpp", "app/src/main.cpp"])
+        with open(self.path(rel), encoding="utf-8") as f:
+            text = f.read()
+        self.write(rel, rng.choice(["\n", " "]) + text)
+        return f"whitespace that moves tokens in {rel}"
+
     def op_delete_output(self, rng):
         # Delete a build output by hand and change nothing else: the no-op
         # fast path (Doc 19 P4a) must notice and let Ninja rebuild it.
@@ -321,7 +349,8 @@ class Oracle:
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
-                 "op_delete_header", "op_modify_during_build", "op_delete_output"]
+                 "op_delete_header", "op_modify_during_build", "op_delete_output",
+                 "op_comment_edit", "op_move_token"]
 
     # ---- comparison
     def outputs(self, root):
@@ -409,7 +438,9 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_edit_header", "op_change_define", "op_kill_build", "op_corrupt_log",
                  "op_add_header_include", "op_delete_header", "op_kill_build", "op_corrupt_log",
                  "op_modify_during_build", "op_modify_during_build", "op_modify_during_build",
-                 "op_delete_output", "op_edit_cpp", "op_delete_output"]
+                 "op_delete_output", "op_edit_cpp", "op_delete_output",
+                 "op_comment_edit", "op_comment_edit", "op_move_token", "op_comment_edit", "op_move_token",
+                 "op_comment_edit"]
 
 
 def main():

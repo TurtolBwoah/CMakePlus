@@ -122,6 +122,38 @@ Nothing to configure: when an edit leaves an object file unchanged (a comment, s
 archive and link steps after it are skipped. Likewise, editing a DLL's implementation does
 not relink the programs that use it when its import library did not change.
 
+## Comment edits do not recompile
+
+Nothing to configure. When an edit only changes comments, or whitespace that moves no code
+(text after the last character of a line, a comment appended at the end of a file), CMake+
+proves the compiler would see the same tokens at the same lines and columns, and skips the
+compiles that read the file: fixing a doc comment in a header everything includes costs
+milliseconds instead of a full rebuild. An edit that moves code (a new line above it, a
+re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
+
+This applies to the project's own C and C++ files read only by ordinary compiles (not by
+precompiled headers or module interfaces), with GCC, and with Clang and MSVC when debug info
+is off (they store a checksum of each source file in debug info, so a comment does change
+their objects). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0` to
+always recompile.
+
+`cmakeplus explain` describes what Ninja alone would do, so after a comment edit it can show
+steps that `cmakeplus build` then skips.
+
+## No-op builds
+
+When nothing changed since the last successful build of the same targets, `cmakeplus build`
+does not start Ninja at all: it already checked every input, and also checks that every output
+is still there and unchanged.
+
+## Linking
+
+On Linux, GCC and Clang link with the fastest linker that works: mold, then lld, then gold,
+then GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split DWARF
+(`debug_info = "split"`): most debug information stays in a `.dwo` file next to each object, so
+the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s with GNU ld to
+0.1 s with mold and split DWARF.
+
 ## Windows: Defender and Dev Drive
 
 Real-time virus scanning can slow builds a lot. `cmakeplus doctor` says whether Defender
