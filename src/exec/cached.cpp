@@ -554,7 +554,7 @@ PrefetchStats prefetchRemote(const graph::Graph& g, const Tools& tools, unsigned
     std::string failure;
     std::mutex failureMutex;
     {
-        std::vector<std::jthread> pool;
+        std::vector<std::thread> pool;  // not jthread: libc++ 18 lacks it
         const unsigned n = std::max(1u, std::min<unsigned>(threads, static_cast<unsigned>(work.size())));
         for (unsigned t = 0; t < n; ++t)
             pool.emplace_back([&] {
@@ -578,6 +578,7 @@ PrefetchStats prefetchRemote(const graph::Graph& g, const Tools& tools, unsigned
                     }
                 }
             });
+        for (auto& t : pool) t.join();
     }
     st.local = local;
     st.fetched = fetched;
