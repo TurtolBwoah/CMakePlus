@@ -24,6 +24,11 @@
 #include <functional>
 #include <unordered_set>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
+
 #if defined(__SVR4) && defined(__sun)
 #include <sys/termios.h>
 #endif
@@ -606,7 +611,35 @@ struct RealCommandRunner : public CommandRunner {
   const BuildConfig& config_;
   SubprocessSet subprocs_;
   map<const Subprocess*, Edge*> subproc_to_edge_;
+
+  /// CMake+ patch (Doc 19 P4b): an edge with `preserve = 1` keeps the mtime
+  /// of each explicit output whose bytes the command did not change, so a
+  /// restat edge cuts off its dependents (early cutoff) without a wrapper
+  /// process. Old contents and mtimes, per running edge.
+  struct Preserved {
+    std::string path, content;
+    TimeStamp mtime;
+  };
+  map<const Subprocess*, vector<Preserved> > preserved_;
 };
+
+namespace {
+
+bool ReadWholeFile(const std::string& path, std::string* out) {
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f)
+    return false;
+  char buf[65536];
+  size_t n;
+  out->clear();
+  while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+    out->append(buf, n);
+  const bool ok = !ferror(f);
+  fclose(f);
+  return ok;
+}
+
+}  // namespace
 
 vector<Edge*> RealCommandRunner::GetActiveEdges() {
   vector<Edge*> edges;
@@ -644,10 +677,27 @@ size_t RealCommandRunner::CanRunMore() const {
 
 bool RealCommandRunner::StartCommand(Edge* edge) {
   string command = edge->EvaluateCommand();
+  vector<Preserved> keep;
+#ifndef _WIN32
+  if (edge->GetBindingBool("preserve")) {
+    RealDiskInterface disk;
+    string err;
+    const size_t explicit_outs = edge->outputs_.size() - edge->implicit_outs_;
+    for (size_t i = 0; i < explicit_outs; ++i) {
+      Preserved p;
+      p.path = edge->outputs_[i]->path();
+      p.mtime = disk.Stat(p.path, &err);
+      if (p.mtime > 0 && ReadWholeFile(p.path, &p.content))
+        keep.push_back(p);
+    }
+  }
+#endif
   Subprocess* subproc = subprocs_.Add(command, edge->use_console());
   if (!subproc)
     return false;
   subproc_to_edge_.insert(make_pair(subproc, edge));
+  if (!keep.empty())
+    preserved_[subproc].swap(keep);
 
   return true;
 }
@@ -666,6 +716,27 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
   map<const Subprocess*, Edge*>::iterator e = subproc_to_edge_.find(subproc);
   result->edge = e->second;
   subproc_to_edge_.erase(e);
+
+  map<const Subprocess*, vector<Preserved> >::iterator p = preserved_.find(subproc);
+  if (p != preserved_.end()) {
+#ifndef _WIN32
+    if (result->success()) {
+      for (size_t i = 0; i < p->second.size(); ++i) {
+        const Preserved& old = p->second[i];
+        string now;
+        if (!ReadWholeFile(old.path, &now) || now != old.content)
+          continue;
+        struct timespec times[2];
+        times[0].tv_sec = 0;
+        times[0].tv_nsec = UTIME_OMIT;
+        times[1].tv_sec = old.mtime / 1000000000LL;
+        times[1].tv_nsec = old.mtime % 1000000000LL;
+        utimensat(AT_FDCWD, old.path.c_str(), times, 0);
+      }
+    }
+#endif
+    preserved_.erase(p);
+  }
 
   delete subproc;
   return true;

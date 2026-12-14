@@ -38,6 +38,18 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
     return out;
 }
 
+// The vendored Ninja (next to cmakeplus) keeps unchanged outputs' mtimes by
+// itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
+// per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
+// whose timestamps the wrapper ignores.
+bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    if (kWindows || tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
+        a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
+        return false;
+    if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
+    return fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
+}
+
 std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     std::vector<std::string> argv;
     if (a.kind == ActionKind::Deploy) {
@@ -95,7 +107,7 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
         argv.push_back("--");
     } else if (a.cache != graph::ActionCache::None) {
         appendCacheWrapper();
-    } else if (!a.preserveIfEquivalent.empty()) {
+    } else if (!a.preserveIfEquivalent.empty() && !nativePreserve(g, a, tools)) {
         argv.push_back(tools.self);
         argv.push_back("__preserve-mtime");
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
@@ -214,6 +226,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         }
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
+        if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
         o += "\n";
     }
 

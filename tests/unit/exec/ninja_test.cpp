@@ -148,10 +148,16 @@ TEST_CASE("emitNinja: GCC depfiles") {
     const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
     CHECK(contains(n, "  deps = gcc\n  depfile = $depfile\n"));
     CHECK(contains(n, "  depfile = out/debug/obj/mathlib/"));
-    // Early cutoff: compiles run through the mtime-preserving wrapper with restat.
+    // Early cutoff: restat compiles; the vendored Ninja next to cmakeplus keeps
+    // unchanged objects' mtimes itself (Doc 19 P4b).
     CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
     CHECK(contains(n, ": compile_restat "));
-    CHECK(contains(n, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK(contains(n, "  preserve = 1\n"));
+    CHECK_FALSE(contains(n, "__preserve-mtime"));
+    // Another Ninja: the mtime-preserving wrapper.
+    const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
+    CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK_FALSE(contains(other, "preserve = 1"));
 }
 
 TEST_CASE("compile_commands.json lists every compile with arguments") {

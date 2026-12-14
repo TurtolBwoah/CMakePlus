@@ -11,3 +11,11 @@ clean copy: re-apply these after updating.
    pre-compile cutoff (Doc 19 P3). `$builddir/.ninja_mtimes` lists files
    whose edit changed only comments; while a file's real mtime is the one
    listed, Ninja sees the mtime its dependents were built against.
+3. `src/build.cc` (`RealCommandRunner`): `preserve = 1` on an edge keeps the
+   mtime of each explicit output whose bytes the command did not change
+   (Doc 19 P4b), replacing the `cmakeplus __preserve-mtime` wrapper process
+   on POSIX.
+4. `src/subprocess-posix.cc`: commands that are plain words (single quotes
+   and backslash escapes only) are spawned directly with `posix_spawnp`
+   instead of through `/bin/sh -c` (Doc 19 P4c); anything else, or a spawn
+   failure, still goes through the shell.
