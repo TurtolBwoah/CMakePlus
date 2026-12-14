@@ -201,6 +201,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                     : std::format("PCH std ({} +{})", shared.users.front(), shared.users.size() - 1);
                 a.argv = std::move(inv.argv);
                 a.depsStyle = inv.depsStyle;
+                for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
                 a.hasDeps = true;
                 if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
                 a.inputs.push_back(b.artifact(wrapper, ArtifactKind::Source));
@@ -245,6 +246,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                     : std::format("PCH {}", fp::relativeTo(t.pch->header, meta.root, kCaseInsensitive));
                 a.argv = std::move(inv.argv);
                 a.depsStyle = inv.depsStyle;
+                for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
                 a.hasDeps = true;
                 if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
                 a.inputs.push_back(b.artifact(source, ArtifactKind::Source));
@@ -296,6 +298,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 a.description = std::format("STD module ({})", key.substr(0, 8));
                 a.argv = std::move(inv.argv);
                 a.depsStyle = inv.depsStyle;
+                for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
                 a.hasDeps = true;
                 if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
                 a.inputs.push_back(b.artifact(*source, ArtifactKind::Source));
@@ -377,6 +380,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                             fp::relativeTo(src.members.front(), meta.root, kCaseInsensitive), src.members.size());
             a.argv = std::move(inv.argv);
             a.depsStyle = inv.depsStyle;
+            for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
             a.hasDeps = true;
             a.unity = !src.members.empty();
             if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
@@ -448,7 +452,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             req.importLib = std::format("{}/lib/{}{}", bd, t.outputName, nm.importSuffix);
         if (shared && !nm.hasImportLibs) req.soname = std::format("{}{}{}", nm.sharedPrefix, t.outputName, nm.sharedSuffix);
         if ((tc.family() == toolchain::Family::Msvc || tc.family() == toolchain::Family::ClangCl) &&
-            t.link.debugInfo == toolchain::DebugInfo::Embedded)
+            t.link.debugInfo != toolchain::DebugInfo::None)
             req.pdb = std::format("{}/bin/{}.pdb", bd, t.outputName);
 
         std::vector<ArtifactId> libInputs;

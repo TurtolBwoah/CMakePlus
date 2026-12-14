@@ -801,7 +801,8 @@
           "type": "string",
           "enum": [
             "none",
-            "embedded"
+            "embedded",
+            "split"
           ],
           "description": "Debug information"
         },

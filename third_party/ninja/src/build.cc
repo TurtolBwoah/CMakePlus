@@ -1016,8 +1016,11 @@ bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
 
   if (!deps_type.empty() && !config_.dry_run) {
     assert(!edge->outputs_.empty() && "should have been rejected by parser");
+    // CMake+ patch: deps are read back only for outputs_[0] (graph.cc
+    // LoadDepsFromLog), so record them only there. Split-DWARF compiles have
+    // a .dwo second output; recording it too doubled the log.
     for (std::vector<Node*>::const_iterator o = edge->outputs_.begin();
-         o != edge->outputs_.end(); ++o) {
+         o != edge->outputs_.begin() + 1; ++o) {
       TimeStamp deps_mtime = disk_interface_->Stat((*o)->path(), err);
       if (deps_mtime == -1)
         return false;

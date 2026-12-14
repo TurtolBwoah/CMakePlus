@@ -91,7 +91,14 @@ public:
             case Optimize::Speed: a.push_back("-O2"); break;
             case Optimize::Max: a.push_back("-O3"); break;
         }
-        if (o.debugInfo == DebugInfo::Embedded) a.push_back("-g");
+        if (o.debugInfo != DebugInfo::None) a.push_back("-g");
+        // Split DWARF: the .dwo goes next to the object (same stem). Not for
+        // precompiled headers, which have no object.
+        const bool split = o.debugInfo == DebugInfo::Split && !(o.pch && o.pch->mode == PchOptions::Mode::Create);
+        if (split) {
+            a.push_back("-gsplit-dwarf");
+            inv.implicitOutputs.push_back(std::filesystem::path(r.object).replace_extension(".dwo").generic_string());
+        }
         if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
         if (o.positionIndependent) a.push_back("-fPIC");
         if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
@@ -176,7 +183,9 @@ public:
         if (!install_.linker.empty()) args.push_back("-fuse-ld=" + install_.linker);
         // Executables and shared libraries find sibling shared libraries.
         args.push_back("-Wl,-rpath,$ORIGIN");
-        if (o.debugInfo == DebugInfo::Embedded) args.push_back("-g");
+        if (o.debugInfo != DebugInfo::None) args.push_back("-g");
+        // A GDB index: debuggers then need not open every .dwo to start.
+        if (o.debugInfo == DebugInfo::Split && !install_.linker.empty()) args.push_back("-Wl,--gdb-index");
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.push_back("-o");
         args.push_back(r.output);

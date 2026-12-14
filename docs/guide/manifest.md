@@ -50,7 +50,7 @@ any, it is `debug`.
 |---|---|---|
 | `inherits` | string | Start from `debug`, `release` or another declared configuration |
 | `optimize` | string | `"none"`, `"size"`, `"speed"` or `"max"` |
-| `debug_info` | string | `"none"` or `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) |
+| `debug_info` | string | `"none"`, `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) or `"split"` (GCC/Clang: `-gsplit-dwarf`, a `.dwo` next to each object, so links read far less; the same as `embedded` on MSVC) |
 | `runtime` | string | C runtime: `"dynamic"`, `"dynamic-debug"`, `"static"` or `"static-debug"` |
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
@@ -64,7 +64,7 @@ The built-in values:
 | | `debug` | `release` |
 |---|---|---|
 | `optimize` | `none` | `speed` |
-| `debug_info` | `embedded` | `embedded` |
+| `debug_info` | `split` | `embedded` |
 | `runtime` | `dynamic-debug` | `dynamic` |
 | `determinism` | `off` | `strict` |
 

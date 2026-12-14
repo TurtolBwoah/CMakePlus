@@ -26,7 +26,9 @@ enum class Language : std::uint8_t { C, Cxx };
 enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
-enum class DebugInfo : std::uint8_t { None, Embedded };
+// Split (Doc 19 P2): GCC/Clang keep most DWARF in a .dwo next to each object
+// (-gsplit-dwarf), so links read far less; elsewhere the same as Embedded.
+enum class DebugInfo : std::uint8_t { None, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
 enum class Warnings : std::uint8_t { Off, Default, High, Max };
 enum class Subsystem : std::uint8_t { Console, Windows };
@@ -109,6 +111,7 @@ struct CompileRequest {
 struct CompileInvocation {
     std::vector<std::string> argv;  // argv[0] is the absolute compiler path
     DepsStyle depsStyle = DepsStyle::GccDepfile;
+    std::vector<std::string> implicitOutputs;  // e.g. the .dwo of a split-DWARF compile
 };
 
 enum class BinaryKind : std::uint8_t { Executable, SharedLibrary };

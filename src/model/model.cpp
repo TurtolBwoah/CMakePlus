@@ -44,7 +44,9 @@ tc::Optimize conv(mf::Optimize v) {
     return tc::Optimize::None;
 }
 tc::DebugInfo conv(mf::DebugInfo v) {
-    return v == mf::DebugInfo::None ? tc::DebugInfo::None : tc::DebugInfo::Embedded;
+    return v == mf::DebugInfo::None ? tc::DebugInfo::None
+         : v == mf::DebugInfo::Split ? tc::DebugInfo::Split
+                                     : tc::DebugInfo::Embedded;
 }
 tc::Runtime conv(mf::Runtime v) {
     switch (v) {
@@ -89,6 +91,8 @@ ResolvedConfig builtin(std::string_view name) {
         c.optimize = mf::Optimize::Speed;
         c.runtime = mf::Runtime::Dynamic;
         c.determinism = mf::Determinism::Strict;
+    } else {
+        c.debugInfo = mf::DebugInfo::Split;  // Doc 19 P2: faster links; /Z7 on MSVC as before
     }
     // "debug" and any new config without `inherits` start from the debug defaults.
     return c;

@@ -435,6 +435,15 @@ def test_own_cache(cmakeplus, work):
         out = rebuild_clean()
         check("cache: 3 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
+        # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
+        if os.name != "nt":
+            objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")) for f in fs]
+            check(all(os.path.exists(o[:-2] + ".dwo") for o in objs if o.endswith(".o")), f"own cache: .dwo not restored: {objs}")
+            if shutil.which("gdb"):
+                exe = os.path.join(root, "out", "debug", "bin", "app")
+                p = subprocess.run(["gdb", "-batch", "-ex", "info line lib_value", "-ex", "ptype lib_value", exe],
+                                   cwd=root, capture_output=True, text=True)
+                check("lib.cpp" in p.stdout and "int (void)" in p.stdout, f"gdb on a restored split-DWARF build:\n{p.stdout}{p.stderr}")
         # The report and the trace say which steps came from the cache.
         rep = run(cmakeplus, root, "report")
         check("cache: 3 steps restored" in rep, f"own cache: report:\n{rep}")
