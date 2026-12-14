@@ -26,6 +26,7 @@ This folder is a critical technical assessment and implementation plan for the b
 | 16 | [First-milestone implementation checklist](16-first-milestone-checklist.md) | Standard |
 | 17 | [Open questions for the project owner](17-open-questions.md) | Standard |
 | 18 | [Speed strategy: how CMake+ gets a lot faster than CMake](18-speed-strategy.md) | Deep (addendum, added after the owner set the speed goal) |
+| 19 | [Performance plan: flame graphs of CMake+, CMake and Meson, and what to build next](19-performance-plan.md) | Measured (2026-12-14) |
 
 ## Assumptions (the Context fields were left blank)
 
