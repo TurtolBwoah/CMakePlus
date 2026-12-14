@@ -60,6 +60,12 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         for (const auto& d : a.argv) argv.push_back(rel(g, d));
         return argv;
     }
+    // An internal command of this binary (`__elf-interface`, Doc 19 P8).
+    if (a.kind == ActionKind::Copy && !a.argv.empty() && a.argv.front().starts_with("__")) {
+        argv = {tools.self, a.argv.front()};
+        for (std::size_t i = 1; i < a.argv.size(); ++i) argv.push_back(rel(g, a.argv[i]));
+        return argv;
+    }
     // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
     auto appendCacheWrapper = [&] {
         argv = {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")};
@@ -140,7 +146,8 @@ namespace {
 
 std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     const auto argv = commandArgv(g, a, tools);
-    if (a.kind == ActionKind::Deploy) return platform::joinCommandLine(argv);
+    if (a.kind == ActionKind::Deploy || (a.kind == ActionKind::Copy && !argv.empty() && argv.front() == tools.self))
+        return platform::joinCommandLine(argv);
     std::string cmd;
     if (a.removeOutputFirst && !kWindows) {
         cmd = "rm -f";
@@ -218,7 +225,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             case ActionKind::Pch: rule = a.restat ? "compile_restat" : "compile"; break;
             case ActionKind::Archive: rule = "archive"; break;
             case ActionKind::Link: rule = a.restat ? "link_restat" : "link"; break;
-            case ActionKind::Copy: rule = "copy"; break;
+            case ActionKind::Copy: rule = a.restat ? "generate_restat" : "copy"; break;
             case ActionKind::Stamp: rule = "phony"; break;
             case ActionKind::Generate: rule = a.restat ? "generate_restat" : "generate"; break;
             case ActionKind::Deploy: rule = "deploy"; break;

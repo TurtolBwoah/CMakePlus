@@ -507,6 +507,22 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             const auto kind = extra.ends_with(".pdb") ? ArtifactKind::Pdb : ArtifactKind::Aux;
             a.implicitOutputs.push_back(b.artifact(extra, kind));
         }
+        // Component builds (Doc 19 P8): consumers depend on the library's
+        // exported symbols, written only when they change, so an edit inside
+        // a library relinks that library alone.
+        std::optional<Action> iface;
+        if (shared && !nm.hasImportLibs && pm.config.component) {
+            const std::string ifs = std::format("{}/lib/{}.interface", bd, t.outputName);
+            iface.emplace();
+            iface->kind = ActionKind::Copy;
+            iface->target = t.id.v;
+            iface->description = std::format("IFACE {}", fp::relativeTo(out, meta.root, kCaseInsensitive));
+            iface->argv = {"__elf-interface", out, ifs};
+            iface->inputs.push_back(outId);
+            iface->restat = true;
+            linkAgainst = b.artifact(ifs, ArtifactKind::Aux);
+            iface->outputs.push_back(linkAgainst);
+        }
         // Executables need the shared libraries they load to exist at run time;
         // they all live in bin/, so an order-only edge is enough.
         for (auto dep : t.linkDeps) {
@@ -514,6 +530,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 a.orderOnly.push_back(primary[dep.v]);
         }
         b.addAction(std::move(a));
+        if (iface) b.addAction(std::move(*iface));
         // Copy the package DLLs the image imports next to it (Doc 9 §9.6.1).
         if (!t.runtimeSearchDirs.empty()) {
             Action d;

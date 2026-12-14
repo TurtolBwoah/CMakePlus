@@ -55,6 +55,7 @@ any, it is `debug`.
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
+| `link_mode` | string | `"static"` (default) or `"component"`: on Linux, static libraries are built as shared libraries, and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer, default 16:
 the average number of files per chunk). Write it inline: `unity = { enabled = true }`.

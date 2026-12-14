@@ -91,6 +91,15 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus> --cache
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-cache)
+  # Component builds (Doc 19 P8, ELF only): consumers relink only when a
+  # library's interface changes.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME oracle.small.component
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+              --cmakeplus $<TARGET_FILE:cmakeplus> --component
+              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-component)
+  endif()
   add_test(NAME oracle.unity
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
             --cmakeplus $<TARGET_FILE:cmakeplus>

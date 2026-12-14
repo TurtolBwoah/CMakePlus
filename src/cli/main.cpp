@@ -194,6 +194,17 @@ int run(std::vector<std::string> argv) {
         }
         return kOk;
     }
+    if (a.more() && a.peek() == "__elf-interface") {
+        a.next();
+        std::vector<std::string> f;
+        while (a.more()) f.push_back(a.next());
+        if (f.size() != 2) return usageError("usage: __elf-interface <library> <interface file>");
+        if (auto r = exec::writeElfInterface(f[0], f[1]); !r) {
+            s.report(r.error());
+            return kBuildFailed;
+        }
+        return kOk;
+    }
     if (a.more() && a.peek() == "__generate") {
         a.next();
         bool always = false;

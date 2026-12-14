@@ -68,7 +68,7 @@ class Divergence(Exception):
 
 
 class Oracle:
-    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False):
+    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False):
         self.cmakeplus = cmakeplus
         self.cache = os.path.join(work, "cache") if cache else None
         self.work = work
@@ -83,6 +83,9 @@ class Oracle:
         if cache:
             with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
                 f.write('\n[cache]\nbackend = "cmakeplus"\n')
+        if component:  # Doc 19 P8: static libraries built as shared ones, interface cutoff
+            with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
+                f.write('\n[configs.debug]\nlink_mode = "component"\n')
         self.hits = 0
 
     # ---- helpers
@@ -483,13 +486,15 @@ def main():
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--known-gaps", action="store_true", help="also run operators for unimplemented checks")
     ap.add_argument("--cache", action="store_true", help="incremental builds use the cmakeplus cache")
+    ap.add_argument("--component", action="store_true", help='debug uses link_mode = "component"')
     a = ap.parse_args()
     rng = random.Random(a.seed if a.seed is not None else 0)
     pool = Oracle.OPERATORS + (Oracle.KNOWN_GAPS if a.known_gaps else [])
     ops = DETERMINISTIC if a.seed is None else [rng.choice(pool) for _ in range(a.steps)]
     if a.known_gaps and a.seed is None:
         ops = ops + Oracle.KNOWN_GAPS
-    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache)
+    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache,
+               component=a.component)
     try:
         o.run(ops, rng)
     except Divergence as e:

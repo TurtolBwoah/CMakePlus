@@ -37,6 +37,8 @@ enum class Subsystem : std::uint8_t { Console, Windows };
 enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Determinism : std::uint8_t { Off, Strict };
+// How internal static libraries are built in a config (Doc 19 P8).
+enum class LinkMode : std::uint8_t { Static, Component };
 enum class CacheBackend : std::uint8_t { None, Sccache, Ccache, Cmakeplus };
 // Who may write to a shared [cache] remote (Doc 7 §7.10): auto = CI writes, developers read.
 enum class CacheMode : std::uint8_t { Auto, ReadOnly, ReadWrite };
@@ -97,6 +99,7 @@ struct Config {
     std::optional<Located<Determinism>> determinism;
     StringList defines;
     std::optional<UnitySettings> unity;
+    std::optional<Located<LinkMode>> linkMode;
 };
 
 struct Defaults {

@@ -6,6 +6,7 @@
 #include <cmakeplus/diag/error.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,5 +36,14 @@ struct DeployResult {
 // Makefile-style `depfile` naming the source DLLs.
 [[nodiscard]] Result<DeployResult> deployDlls(const std::string& image, const std::vector<std::string>& searchDirs,
                                               const std::string& stamp, const std::string& depfile);
+
+// Component builds (Doc 19 P8): the exported interface of an ELF64 shared
+// library, the defined global and weak dynamic symbols with their type and
+// size, sorted, one per line. nullopt if `image` is not little-endian ELF64.
+[[nodiscard]] std::optional<std::string> elfInterface(std::string_view image);
+
+// `cmakeplus __elf-interface <so> <out>`: writes the interface of `so` (or,
+// for an image it cannot read, its hash) to `out`, only when it changed.
+[[nodiscard]] Result<void> writeElfInterface(const std::string& so, const std::string& out);
 
 }  // namespace cmakeplus::exec

@@ -101,6 +101,9 @@ struct ResolvedConfig {
     std::vector<std::string> defines;
     bool unity = false;          // unity builds (Doc 8 §8.7), off unless the config enables them
     unsigned unityBatch = 16;    // average sources per unity chunk
+    // link_mode = "component" (Doc 19 P8): static libraries become shared
+    // ones (ELF only), and consumers relink only when an interface changes.
+    bool component = false;
 };
 
 struct ProjectModel {

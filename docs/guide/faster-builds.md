@@ -165,6 +165,26 @@ then GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split
 the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s with GNU ld to
 0.1 s with mold and split DWARF.
 
+## Component builds
+
+In a large program, an edit in a library deep down relinks every executable and test above it.
+On Linux, a configuration can build its static libraries as shared libraries instead:
+
+```toml
+[configs.debug]
+link_mode = "component"
+```
+
+After each shared library is linked, CMake+ records the symbols it exports, and the programs and
+libraries that use it relink only when those change. An edit inside a function body relinks
+that one library; adding or removing a function relinks its users too. Release builds are not
+affected.
+
+Shared libraries behave a little differently from static ones: each has its own copy of a
+`static` variable in a header-only function, and global constructors run when the library is
+loaded. Run your tests in this mode before relying on it. On Windows the setting is ignored
+for now (static libraries stay static), with a warning.
+
 ## Windows: Defender and Dev Drive
 
 Real-time virus scanning can slow builds a lot. `cmakeplus doctor` says whether Defender

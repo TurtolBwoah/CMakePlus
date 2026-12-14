@@ -824,6 +824,14 @@
           ],
           "description": "Reproducible outputs"
         },
+        "link_mode": {
+          "type": "string",
+          "enum": [
+            "static",
+            "component"
+          ],
+          "description": "component: static libraries are built as shared libraries (Linux), and consumers relink only when a library's exported symbols change"
+        },
         "defines": {
           "type": "array",
           "items": {

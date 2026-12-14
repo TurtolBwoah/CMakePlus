@@ -54,6 +54,8 @@ constexpr std::array kCStd{EnumEntry<CStd>{"c11", CStd::C11}, EnumEntry<CStd>{"c
                            EnumEntry<CStd>{"c23", CStd::C23}};
 constexpr std::array kDeterminism{EnumEntry<Determinism>{"off", Determinism::Off},
                                   EnumEntry<Determinism>{"strict", Determinism::Strict}};
+constexpr std::array kLinkMode{EnumEntry<LinkMode>{"static", LinkMode::Static},
+                               EnumEntry<LinkMode>{"component", LinkMode::Component}};
 
 template <class E, std::size_t N>
 std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
@@ -812,7 +814,7 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"inherits", "optimize", "debug_info", "runtime",
-                                                "determinism", "defines", "unity"};
+                                                "determinism", "defines", "unity", "link_mode"};
     for (auto [ckp, cnp] : ordered(*t)) {
         const std::string where = std::format("[configs.{}]", ckp->str());
         const toml::table* ct = asTable(*ckp, *cnp, "[configs]");
@@ -843,6 +845,8 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
             }
             else if (k.str() == "unity")
                 c.unity = parseUnity(k, n, where);
+            else if (k.str() == "link_mode")
+                c.linkMode = getEnum(k, n, where, kLinkMode);
             else
                 unknownKey(k, where, kKeys, kFutureConfigKeys);
         }
