@@ -136,7 +136,7 @@ public:
             case Optimize::Speed: a.insert(a.end(), {"/O2", "/Ob2", "/Gy", "/Gw"}); break;
             case Optimize::Max: a.insert(a.end(), {"/O2", clang_ ? "/Ob2" : "/Ob3", "/Gy", "/Gw"}); break;
         }
-        if (o.debugInfo == DebugInfo::Embedded) a.push_back("/Z7");  // D5: no shared PDB, cacheable
+        if (o.debugInfo != DebugInfo::None) a.push_back("/Z7");  // D5: no shared PDB, cacheable
         switch (o.runtime) {
             case Runtime::Dynamic: a.push_back("/MD"); break;
             case Runtime::DynamicDebug: a.push_back("/MDd"); break;
@@ -212,7 +212,7 @@ public:
             args.push_back(o.subsystem == Subsystem::Windows ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE");
         }
         const bool release = o.optimize != Optimize::None;
-        if (o.debugInfo == DebugInfo::Embedded) {
+        if (o.debugInfo != DebugInfo::None) {
             args.push_back("/DEBUG:FULL");
             if (!r.pdb.empty()) {
                 args.push_back("/PDB:" + r.pdb);
@@ -221,7 +221,7 @@ public:
         }
         if (release) {
             args.insert(args.end(), {"/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF"});
-        } else if (o.debugInfo == DebugInfo::Embedded && !(clang_ && clang_->lldLink)) {
+        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink)) {
             args.insert(args.end(), {"/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF"});
             std::string ilk = r.output;
             const auto dot = ilk.find_last_of('.');
@@ -231,7 +231,7 @@ public:
             // lld-link does not link incrementally (and writes no .ilk); a full
             // link without REF/ICF is its fast Debug mode.
             args.push_back("/INCREMENTAL:NO");
-            if (o.debugInfo == DebugInfo::Embedded) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
+            if (o.debugInfo != DebugInfo::None) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
         }
         if (o.deterministic) args.insert(args.end(), {"/Brepro", "/PDBALTPATH:%_PDB%"});
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());

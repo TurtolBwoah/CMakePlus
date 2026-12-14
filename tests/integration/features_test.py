@@ -430,16 +430,25 @@ def test_own_cache(cmakeplus, work):
             return build()
 
         out = build()
-        check("cache: 0 hits, 4 stored" in out, f"own cache: first build should store 4 results:\n{out}")
+        check("cache: 0 hits, 3 stored" in out, f"own cache: first build should store 3 results (thin archives are not cached):\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
         out = rebuild_clean()
-        check("cache: 4 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
+        check("cache: 3 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
+        # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
+        if os.name != "nt":
+            objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")) for f in fs]
+            check(all(os.path.exists(o[:-2] + ".dwo") for o in objs if o.endswith(".o")), f"own cache: .dwo not restored: {objs}")
+            if shutil.which("gdb"):
+                exe = os.path.join(root, "out", "debug", "bin", "app")
+                p = subprocess.run(["gdb", "-batch", "-ex", "info line lib_value", "-ex", "ptype lib_value", exe],
+                                   cwd=root, capture_output=True, text=True)
+                check("lib.cpp" in p.stdout and "int (void)" in p.stdout, f"gdb on a restored split-DWARF build:\n{p.stdout}{p.stderr}")
         # The report and the trace say which steps came from the cache.
         rep = run(cmakeplus, root, "report")
-        check("cache: 4 steps restored" in rep, f"own cache: report:\n{rep}")
+        check("cache: 3 steps restored" in rep, f"own cache: report:\n{rep}")
         with open(os.path.join(root, "out", "debug", "trace.json"), encoding="utf-8") as f:
-            check(f.read().count('"cache": "restored from the cache"') == 4, "own cache: trace lacks cache status")
+            check(f.read().count('"cache": "restored from the cache"') == 3, "own cache: trace lacks cache status")
 
         # A header that now shadows lib/lib.h for app (quoted includes search
         # the includer's folder first): the cached object must not be used.
@@ -449,7 +458,7 @@ def test_own_cache(cmakeplus, work):
         os.remove(os.path.join(root, "app", "src", "lib", "lib.h"))
         out = rebuild_clean()
         check(program(root, "debug", "app") == "value 7 extra 0", f"own cache: after removing the shadow:\n{out}")
-        check("cache: 4 hits" in out, f"own cache: the earlier results should be reused:\n{out}")
+        check("cache: 3 hits" in out, f"own cache: the earlier results should be reused:\n{out}")
 
         # Corrupted blobs are never restored: the build compiles instead.
         for dirpath, _, files in os.walk(os.path.join(cache_dir, "cas")):
@@ -474,7 +483,7 @@ def test_own_cache(cmakeplus, work):
             out = rebuild_clean()
         finally:
             os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
-        check("MISMATCH" not in out and "cache: 4 hits" in out, f"own cache: verifier:\n{out}")
+        check("MISMATCH" not in out and "cache: 3 hits" in out, f"own cache: verifier:\n{out}")
 
         stats = run(cmakeplus, root, "cache")
         check("results:" in stats and cache_dir in stats, stats)
@@ -543,20 +552,32 @@ def test_own_cache_remote(cmakeplus, work):
         return out
 
     try:
-        for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4"):
+        for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4", "rc-dev5"):
             shutil.rmtree(os.path.join(work, d), ignore_errors=True)
         out = build("rc-ci", ci=True)
-        check("4 stored (4 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
+        check("3 stored (3 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
         puts = stats()["put"]
         check(puts > 0, "remote cache: nothing was uploaded")
 
         # A developer with an empty local cache downloads everything.
+        # The build fetches the compiles up front (Doc 19 P5) and hits them
+        # locally; the link's key needs the objects, so it asks when it runs.
         out = build("rc-dev")
-        check("cache: 4 hits (4 remote)" in out, f"remote cache: developer should hit the remote:\n{out}")
+        check("cache: fetched 2 steps" in out and "cache: 3 hits (1 remote), 0 stored" in out,
+              f"remote cache: developer should hit the remote:\n{out}")
         check(program(root, "debug", "app") == "42", "remote cache: restored program")
         # ... and then hits locally.
         out = build("rc-dev")
-        check("cache: 4 hits, 0 stored" in out, f"remote cache: second build should hit locally:\n{out}")
+        check("cache: 3 hits, 0 stored" in out and "fetched" not in out,
+              f"remote cache: second build should hit locally:\n{out}")
+        # `cmakeplus fetch` does the same without building.
+        env5 = dict(base_env, CMAKEPLUS_CACHE_DIR=os.path.join(work, "rc-dev5"), CMAKEPLUS_CACHE_TOKEN="s3cret")
+        subprocess.run([cmakeplus, "clean", "--all"], cwd=root, capture_output=True, env=env5)
+        p = subprocess.run([cmakeplus, "fetch"], cwd=root, capture_output=True, text=True, env=env5)
+        check(p.returncode == 0 and "2 out-of-date steps: 0 already cached here, 2 fetched" in p.stdout + p.stderr,
+              f"remote cache: fetch:\n{p.stdout}{p.stderr}")
+        out = build("rc-dev5", clean=False)
+        check("cache: 3 hits (1 remote), 0 stored" in out and "fetched" not in out, f"remote cache: build after fetch:\n{out}")
         # Developers never upload (default mode on a non-CI machine).
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
         out = build("rc-dev", clean=False)
@@ -640,7 +661,7 @@ def test_cache_remote(cmakeplus, work):
     # On CI the plan changes (read-write), the server restarts, and the
     # next compile writes.
     with open(os.path.join(root, "src", "main.cpp"), "a", encoding="utf-8") as f:
-        f.write("// edit\n")
+        f.write("int cache_remote_edit();\n")  # a comment would not compile (Doc 19 P3)
     build({"CI": "true"})
     got = lines()
     check(got[2] == "stop" and "mode=READ_WRITE" in got[3], f"cache-remote: CI build should write:\n{got}")
@@ -695,7 +716,7 @@ def test_explain(cmakeplus, work):
     # Change the header: both objects, the library and the executable would rebuild.
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.h"), "a", encoding="utf-8") as f:
-        f.write("// changed\n")
+        f.write("#define CORE_UNUSED_CHANGE 1\n")  # a comment would skip the compiles (Doc 19 P3)
     out = run(cmakeplus, root, "explain", "app")
     check("out of date; building it runs 4 steps" in out, f"explain after a header change:\n{out}")
     # (Compiles use restat for early cutoff, so Ninja compares its recorded time.)
@@ -707,9 +728,9 @@ def test_explain(cmakeplus, work):
     check("out of date" in out, "explain must not build")
     out = run(cmakeplus, root, "build", "--explain")
     check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
-    # A comment-only header change leaves the objects identical: early cutoff
-    # skips the archive and the link (Doc 18 L4).
-    check("LINK " not in out and "LIB " not in out, f"early cutoff: comment edit relinked:\n{out}")
+    # An unused macro leaves the objects identical: early cutoff skips the
+    # archive and the link (Doc 18 L4).
+    check("LINK " not in out and "LIB " not in out, f"early cutoff: unused macro relinked:\n{out}")
     # A real change relinks (and leaves a trace with a link for test_report).
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.cpp"), "w", encoding="utf-8") as f:
@@ -741,12 +762,13 @@ def test_report(cmakeplus, work):
     out = run(cmakeplus, root, "report", "--pch")
     check("No PCH candidates" in out, f"report --pch on a 2-file project:\n{out}")
     # Flame graph SVG: after a build, or from report, at the default or a given path.
-    svg = os.path.join(root, "out", "debug", "flamegraph.svg")
     out = run(cmakeplus, root, "build", "--flamegraph")
-    check("flame graph:" in out and os.path.exists(svg), f"build --flamegraph:\n{out}")
-    import xml.etree.ElementTree as ET
-    titles = [t.text for t in ET.parse(svg).getroot().iter("{http://www.w3.org/2000/svg}title")]
-    check(any(t and t.startswith("core.cpp: ") and "CXX src/core.cpp" in t for t in titles), f"flame graph tooltips: {titles}")
+    check("flame graph:" in out and os.path.exists(os.path.join(root, "out", "debug", "build.flamegraph")),
+          f"build --flamegraph:\n{out}")
+    svg = os.path.join(work, "build-flame.svg")
+    run(cmakeplus, root, "report", f"--flamegraph={svg}")
+    with open(svg, encoding="utf-8") as f:
+        check("core.cpp" in f.read(), "the flame graph SVG lacks core.cpp")
     other = os.path.join(work, "flame.svg")
     run(cmakeplus, root, "report", f"--flamegraph={other}")
     check(os.path.exists(other), "report --flamegraph=<file> wrote nothing")
@@ -834,12 +856,12 @@ def test_pch_unity(cmakeplus, work):
     f2 = os.path.join(root, "src", "f2.cpp")
     time.sleep(0.05)
     with open(f2, "a", encoding="utf-8") as f:
-        f.write("// edit 1\n")
+        f.write("int f2_edit_1();\n")
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     check("CXX src/f2.cpp" in s, f"first edit did not isolate f2.cpp: {s}")
     time.sleep(0.05)
     with open(f2, "a", encoding="utf-8") as f:
-        f.write("// edit 2\n")
+        f.write("int f2_edit_2();\n")
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     compiles = [x for x in s if x.startswith("CXX")]
     check(compiles == ["CXX src/f2.cpp"], f"second edit recompiled {compiles}")
@@ -1086,9 +1108,9 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    check("5 stored" in out, f"first checkout:\n{out}")
+    check("4 stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check("cache: 4 hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
     with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
         check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -1101,7 +1123,7 @@ def test_own_cache_portable(cmakeplus, work):
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
     out = go(roots[1], "explain", "--cache")
-    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check("4 of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
     check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
@@ -1191,9 +1213,11 @@ def test_time_trace(cmakeplus, work):
     report = run(cmakeplus, root, "report", env=env)
     check("Most expensive headers (2 traced compiles" in report, report)
     check("/string" in report, report)
-    with open(os.path.join(root, "out", "debug", "flamegraph.svg"), encoding="utf-8") as f:
+    svg_path = os.path.join(work, "time-trace.svg")
+    run(cmakeplus, root, "report", f"--flamegraph={svg_path}", env=env)
+    with open(svg_path, encoding="utf-8") as f:
         svg = f.read()
-    check('data-n="(codegen)"' in svg and "/map: " in svg, "flame graph without includes")
+    check("(codegen)" in svg and "/map" in svg, "flame graph without includes")
     # Sticky: a plain build (and report) keeps tracing, nothing rebuilds.
     out = run(cmakeplus, root, "build", env=env)
     check("no work to do" in out, out)
@@ -1405,6 +1429,94 @@ def test_pch_apply(cmakeplus, work):
     print("ok: pch --apply")
 
 
+def test_noop_fast_path(cmakeplus, work):
+    """Doc 19 P4a: Ninja is skipped only when the last build provably made
+    the requested outputs and nothing changed since."""
+    root = os.path.join(work, "noop")
+    shutil.rmtree(root, ignore_errors=True)
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "noop"
+            [target.lib]
+            type = "static"
+            sources = ["lib.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["lib"]
+        """,
+        "lib.cpp": "int lib_value() { return 1; }\n",
+        "main.cpp": "#include <cstdio>\nint lib_value();\nint main() { std::printf(\"%d\\n\", lib_value()); }\n",
+    })
+    run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out and "ninja" not in out, f"no-op build ran Ninja:\n{out}")
+    # A partial build after an edit does not prove the other targets up to date.
+    time.sleep(0.05)
+    write(root, {"lib.cpp": "int lib_value() { return 2; }\n"})
+    run(cmakeplus, root, "build", "lib")
+    out = run(cmakeplus, root, "build")
+    check("LINK" in out and program(root, "debug", "app") == "2", f"full build after a partial one:\n{out}")
+    # An output deleted by hand is rebuilt.
+    os.remove(os.path.join(root, "out", "debug", "bin", "app"))
+    out = run(cmakeplus, root, "build")
+    check("LINK" in out and program(root, "debug", "app") == "2", f"deleted output not rebuilt:\n{out}")
+    print("ok: no-op fast path")
+
+
+def test_watch(cmakeplus, work):
+    """`cmakeplus watch` (Doc 19 P11): builds, then rebuilds after a save."""
+    root = os.path.join(work, "watch")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "watch"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/main.cpp": "int main() { return 3; }\n",
+    })
+    import queue
+    import threading
+    p = subprocess.Popen([cmakeplus, "watch"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(l) for l in p.stdout], daemon=True).start()
+
+    def wait_for(text, timeout=60):
+        seen = []
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                continue
+            seen.append(line)
+            if text in line:
+                return seen
+        raise Failure(f"watch: no '{text}' in:\n{''.join(seen)}")
+
+    try:
+        wait_for("watching for changes")
+        check(program_rc(root, "debug", "app") == 3, "watch: first build")
+        time.sleep(0.3)
+        write(root, {"src/main.cpp": "int main() { return 4; }\n"})
+        out = "".join(wait_for("watching for changes"))
+        check("CXX src/main.cpp" in out and program_rc(root, "debug", "app") == 4, f"watch: rebuild:\n{out}")
+    finally:
+        p.kill()
+        p.wait()
+    print("ok: watch")
+
+
+def program_rc(root, config, name):
+    exe = os.path.join(root, "out", config, "bin", name + (".exe" if WINDOWS else ""))
+    return subprocess.run([exe]).returncode
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -1438,6 +1550,8 @@ def main():
     test_cacheable_generate(a.cmakeplus, a.work)
     test_cache_quarantine(a.cmakeplus, a.work)
     test_undeclared_generated_input(a.cmakeplus, a.work)
+    test_watch(a.cmakeplus, a.work)
+    test_noop_fast_path(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

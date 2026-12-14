@@ -48,6 +48,53 @@ Subprocess::~Subprocess() {
     Finish();
 }
 
+namespace {
+
+/// CMake+ patch (Doc 19 P4c): splits `command` into words when /bin/sh
+/// would do nothing but that: plain words, single quotes and backslash
+/// escapes (what cmakeplus writes). Anything else (operators, variables,
+/// globs, double quotes, a leading assignment) returns false: use the shell.
+bool SplitPlainCommand(const string& command, vector<string>* words) {
+  static const char kSafe[] =
+      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-+=./:,@%^";
+  string word;
+  bool in_word = false, quoted = false;
+  for (size_t i = 0; i < command.size(); ++i) {
+    const char c = command[i];
+    if (c == ' ' || c == '\t') {
+      if (in_word)
+        words->push_back(word);
+      word.clear();
+      in_word = quoted = false;
+      continue;
+    }
+    if (c == '\'') {
+      const size_t end = command.find('\'', i + 1);
+      if (end == string::npos)
+        return false;
+      word.append(command, i + 1, end - i - 1);
+      i = end;
+      in_word = quoted = true;
+    } else if (c == '\\' && i + 1 < command.size() && command[i + 1] != '\n') {
+      word += command[++i];
+      in_word = quoted = true;
+    } else if (c != '\0' && strchr(kSafe, c)) {
+      // VAR=value as the first word is an assignment, not a program.
+      if (c == '=' && words->empty() && !quoted)
+        return false;
+      word += c;
+      in_word = true;
+    } else {
+      return false;
+    }
+  }
+  if (in_word)
+    words->push_back(word);
+  return !words->empty();
+}
+
+}  // namespace
+
 bool Subprocess::Start(SubprocessSet* set, const string& command) {
   int output_pipe[2];
   if (pipe(output_pipe) < 0)
@@ -117,9 +164,21 @@ bool Subprocess::Start(SubprocessSet* set, const string& command) {
   if (err != 0)
     Fatal("posix_spawnattr_setflags: %s", strerror(err));
 
-  const char* spawned_args[] = { "/bin/sh", "-c", command.c_str(), NULL };
-  err = posix_spawn(&pid_, "/bin/sh", &action, &attr,
-        const_cast<char**>(spawned_args), environ);
+  vector<string> words;
+  err = -1;
+  if (SplitPlainCommand(command, &words)) {
+    vector<char*> argv;
+    for (size_t i = 0; i < words.size(); ++i)
+      argv.push_back(const_cast<char*>(words[i].c_str()));
+    argv.push_back(NULL);
+    err = posix_spawnp(&pid_, argv[0], &action, &attr, &argv[0], environ);
+    // Not found or not executable: let the shell report it as usual.
+  }
+  if (err != 0) {
+    const char* spawned_args[] = { "/bin/sh", "-c", command.c_str(), NULL };
+    err = posix_spawn(&pid_, "/bin/sh", &action, &attr,
+          const_cast<char**>(spawned_args), environ);
+  }
   if (err != 0)
     Fatal("posix_spawn: %s", strerror(err));
 

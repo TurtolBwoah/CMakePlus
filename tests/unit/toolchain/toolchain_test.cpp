@@ -37,8 +37,9 @@ std::unique_ptr<Toolchain> clangCl(bool lld) {
     return makeClangCl(ci);
 }
 
-std::unique_ptr<Toolchain> gcc() {
+std::unique_ptr<Toolchain> gcc(std::string linker = "") {
     GccInstall gi;
+    gi.linker = std::move(linker);
     gi.cc = "/usr/bin/gcc";
     gi.cxx = "/usr/bin/g++";
     gi.ar = "/usr/bin/ar";
@@ -227,8 +228,11 @@ TEST_CASE("GCC compile, link and archive") {
     CHECK(l.rspContent == "-shared\n-Wl,-soname,libr.so\n-Wl,-rpath,$ORIGIN\n-g\n-o\nbin/libr.so\na.o\nlib/libm.a\n-lpthread\n");
 
     auto ar = tc->archive({{"a.o"}, "lib/libx.a"}, "y.rsp");
-    CHECK(join(ar.argv) == "/usr/bin/ar qcsD lib/libx.a @y.rsp");
+    CHECK(join(ar.argv) == "/usr/bin/ar qcsDT lib/libx.a @y.rsp");
     CHECK(ar.removeOutputFirst);
+
+    // A discovered fast linker (Doc 19 P1) goes first in the link arguments.
+    CHECK(gcc("mold")->link(lo, r, "x.rsp").rspContent.starts_with("-shared\n-Wl,-soname,libr.so\n-fuse-ld=mold\n"));
 }
 
 TEST_CASE("response file encoding") {

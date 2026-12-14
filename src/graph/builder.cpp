@@ -88,6 +88,9 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
 
     // Per target: the artifact other targets link against.
     std::vector<ArtifactId> linkArtifact(pm.targets.size());
+    // Static libraries' objects: thin archives (Doc 19 P12) only name them, so
+    // links depend on the members themselves (for cache keys and Ninja).
+    std::vector<std::vector<ArtifactId>> archiveMembers(pm.targets.size());
     std::vector<ArtifactId> primary(pm.targets.size());
 
     auto rspPathFor = [&](std::string_view content, std::string_view salt) {
@@ -198,6 +201,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                     : std::format("PCH std ({} +{})", shared.users.front(), shared.users.size() - 1);
                 a.argv = std::move(inv.argv);
                 a.depsStyle = inv.depsStyle;
+                for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
                 a.hasDeps = true;
                 if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
                 a.inputs.push_back(b.artifact(wrapper, ArtifactKind::Source));
@@ -242,6 +246,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                     : std::format("PCH {}", fp::relativeTo(t.pch->header, meta.root, kCaseInsensitive));
                 a.argv = std::move(inv.argv);
                 a.depsStyle = inv.depsStyle;
+                for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
                 a.hasDeps = true;
                 if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
                 a.inputs.push_back(b.artifact(source, ArtifactKind::Source));
@@ -293,6 +298,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 a.description = std::format("STD module ({})", key.substr(0, 8));
                 a.argv = std::move(inv.argv);
                 a.depsStyle = inv.depsStyle;
+                for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
                 a.hasDeps = true;
                 if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
                 a.inputs.push_back(b.artifact(*source, ArtifactKind::Source));
@@ -374,6 +380,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                             fp::relativeTo(src.members.front(), meta.root, kCaseInsensitive), src.members.size());
             a.argv = std::move(inv.argv);
             a.depsStyle = inv.depsStyle;
+            for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
             a.hasDeps = true;
             a.unity = !src.members.empty();
             if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
@@ -404,7 +411,11 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
 
         if (t.kind == model::TargetKind::StaticLibrary) {
             const std::string out = std::format("{}/lib/{}{}{}", bd, nm.staticPrefix, t.outputName, nm.staticSuffix);
-            toolchain::ArchiveRequest req{objPaths, out};
+            // Root-relative members (Ninja runs in the root): thin archives then
+            // store paths relative to themselves, the same in every checkout.
+            std::vector<std::string> members;
+            for (const auto& o : objPaths) members.push_back(fp::relativeTo(o, meta.root, kCaseInsensitive));
+            toolchain::ArchiveRequest req{members, out};
             auto inv = tc.archive(req, "");  // rsp path filled below (depends on content)
             const std::string rsp = rspPathFor(inv.rspContent, out);
             inv = tc.archive(req, rsp);
@@ -421,6 +432,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             a.outputs.push_back(outId);
             b.addAction(std::move(a));
             linkArtifact[t.id.v] = outId;
+            archiveMembers[t.id.v] = objects;
             primary[t.id.v] = outId;
             info.primaryOutput = outId;
             info.outputs.push_back(outId);
@@ -440,7 +452,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             req.importLib = std::format("{}/lib/{}{}", bd, t.outputName, nm.importSuffix);
         if (shared && !nm.hasImportLibs) req.soname = std::format("{}{}{}", nm.sharedPrefix, t.outputName, nm.sharedSuffix);
         if ((tc.family() == toolchain::Family::Msvc || tc.family() == toolchain::Family::ClangCl) &&
-            t.link.debugInfo == toolchain::DebugInfo::Embedded)
+            t.link.debugInfo != toolchain::DebugInfo::None)
             req.pdb = std::format("{}/bin/{}.pdb", bd, t.outputName);
 
         std::vector<ArtifactId> libInputs;
@@ -471,6 +483,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         a.pool = "link";
         a.inputs = objects;
         a.inputs.insert(a.inputs.end(), libInputs.begin(), libInputs.end());
+        for (auto dep : t.linkDeps)
+            a.implicitInputs.insert(a.implicitInputs.end(), archiveMembers[dep.v].begin(), archiveMembers[dep.v].end());
         // Prebuilt libraries named by absolute path (package link items, Doc 9
         // §9.6) are inputs too: a rebuilt dependency relinks.
         for (const auto& lib : t.linkLibraries)
@@ -493,6 +507,22 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             const auto kind = extra.ends_with(".pdb") ? ArtifactKind::Pdb : ArtifactKind::Aux;
             a.implicitOutputs.push_back(b.artifact(extra, kind));
         }
+        // Component builds (Doc 19 P8): consumers depend on the library's
+        // exported symbols, written only when they change, so an edit inside
+        // a library relinks that library alone.
+        std::optional<Action> iface;
+        if (shared && !nm.hasImportLibs && pm.config.component) {
+            const std::string ifs = std::format("{}/lib/{}.interface", bd, t.outputName);
+            iface.emplace();
+            iface->kind = ActionKind::Copy;
+            iface->target = t.id.v;
+            iface->description = std::format("IFACE {}", fp::relativeTo(out, meta.root, kCaseInsensitive));
+            iface->argv = {"__elf-interface", out, ifs};
+            iface->inputs.push_back(outId);
+            iface->restat = true;
+            linkAgainst = b.artifact(ifs, ArtifactKind::Aux);
+            iface->outputs.push_back(linkAgainst);
+        }
         // Executables need the shared libraries they load to exist at run time;
         // they all live in bin/, so an order-only edge is enough.
         for (auto dep : t.linkDeps) {
@@ -500,6 +530,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 a.orderOnly.push_back(primary[dep.v]);
         }
         b.addAction(std::move(a));
+        if (iface) b.addAction(std::move(*iface));
         // Copy the package DLLs the image imports next to it (Doc 9 §9.6.1).
         if (!t.runtimeSearchDirs.empty()) {
             Action d;

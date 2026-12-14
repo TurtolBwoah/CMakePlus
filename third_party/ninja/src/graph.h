@@ -37,6 +37,12 @@ struct State;
 
 /// Information about a node in the dependency graph: the file, whether
 /// it's dirty, mtime, etc.
+/// CMake+ patch (Doc 19 P3, pre-compile cutoff): files whose edit cannot
+/// change any output (only comments changed) report the mtime they had when
+/// their dependents were built, as long as their real mtime is the one
+/// recorded. Read from $builddir/.ninja_mtimes: "<real>\t<reported>\t<path>".
+void LoadMtimeOverrides(const std::string& file);
+
 struct Node {
   Node(const std::string& path, uint64_t slash_bits)
       : path_(path), slash_bits_(slash_bits) {}

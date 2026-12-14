@@ -22,17 +22,28 @@ flame graph: out/debug/build.flamegraph (open it with: flamegrapher out/debug/bu
 ```
 
 With Clang or clang-cl, `--time-trace` goes one level deeper: every compile records how long
-each header took, `report` lists the most expensive headers, and the flame graph shows each
-file's includes above it.
+each header and each template instantiation took, `report` lists the most expensive ones, and
+the flame graph shows each file's includes above it.
 
 ```console
 > cmakeplus build --time-trace
 > cmakeplus report
 ...
-Most expensive headers (412 traced compiles, 3m10s compiling; Clang -ftime-trace):
-...
+Most expensive headers (112 traced compiles, 3m37s compiling; Clang -ftime-trace):
+      total  compiles    average  header
+    8.97 s        31     289 ms  cmakeplus/model/model.hpp  (88% via cmakeplus/graph/graph.hpp)
+
+Most expensive templates (1m31s instantiating, 42% of compiling):
+      total  compiles  template
+   39.16 s        78  std::vector
+  By instantiation:
+    4.16 s        73  std::vector<cmakeplus::diag::Error>::insert<...>
 > cmakeplus build --time-trace=off
 ```
+
+"via" names the include that brings in most of a header's cost: often one `#include` in one
+header is the one worth removing. An instantiation repeated in many compiles can be declared
+`extern template` in a header and instantiated once in one source file.
 
 It stays on for the configuration until `--time-trace=off`, and traced compiles bypass the
 cache so the times are real.
@@ -121,6 +132,58 @@ A compile cache makes clean builds, branch switches and CI much faster. See
 Nothing to configure: when an edit leaves an object file unchanged (a comment, say), the
 archive and link steps after it are skipped. Likewise, editing a DLL's implementation does
 not relink the programs that use it when its import library did not change.
+
+## Comment edits do not recompile
+
+Nothing to configure. When an edit only changes comments, or whitespace that moves no code
+(text after the last character of a line, a comment appended at the end of a file), CMake+
+proves the compiler would see the same tokens at the same lines and columns, and skips the
+compiles that read the file: fixing a doc comment in a header everything includes costs
+milliseconds instead of a full rebuild. An edit that moves code (a new line above it, a
+re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
+
+This applies to the project's own C and C++ files read only by ordinary compiles (not by
+precompiled headers or module interfaces), with GCC, and with Clang and MSVC when debug info
+is off (they store a checksum of each source file in debug info, so a comment does change
+their objects). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0` to
+always recompile.
+
+`cmakeplus explain` describes what Ninja alone would do, so after a comment edit it can show
+steps that `cmakeplus build` then skips.
+
+## No-op builds
+
+When nothing changed since the last successful build of the same targets, `cmakeplus build`
+does not start Ninja at all: it already checked every input, and also checks that every output
+is still there and unchanged.
+
+## Linking
+
+On Linux, GCC and Clang link with the fastest linker that works: mold, then lld, then gold,
+then GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split DWARF
+(`debug_info = "split"`): most debug information stays in a `.dwo` file next to each object, so
+the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s with GNU ld to
+0.1 s with mold and split DWARF.
+
+## Component builds
+
+In a large program, an edit in a library deep down relinks every executable and test above it.
+On Linux, a configuration can build its static libraries as shared libraries instead:
+
+```toml
+[configs.debug]
+link_mode = "component"
+```
+
+After each shared library is linked, CMake+ records the symbols it exports, and the programs and
+libraries that use it relink only when those change. An edit inside a function body relinks
+that one library; adding or removing a function relinks its users too. Release builds are not
+affected.
+
+Shared libraries behave a little differently from static ones: each has its own copy of a
+`static` variable in a header-only function, and global constructors run when the library is
+loaded. Run your tests in this mode before relying on it. On Windows the setting is ignored
+for now (static libraries stay static), with a warning.
 
 ## Windows: Defender and Dev Drive
 

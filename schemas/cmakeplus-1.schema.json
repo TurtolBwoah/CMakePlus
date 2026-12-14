@@ -127,10 +127,21 @@
               "msvc",
               "clang-cl",
               "gcc",
-              "clang"
+              "clang",
+              "cmakeplus-clang"
             ]
           },
           "description": "Toolchain families in order of preference"
+        },
+        "linker": {
+          "enum": [
+            "auto",
+            "bfd",
+            "gold",
+            "lld",
+            "mold"
+          ],
+          "description": "GCC/Clang on Linux: the linker (-fuse-ld). auto picks the fastest that works: mold, lld, gold, bfd"
         }
       },
       "additionalProperties": false,
@@ -791,7 +802,8 @@
           "type": "string",
           "enum": [
             "none",
-            "embedded"
+            "embedded",
+            "split"
           ],
           "description": "Debug information"
         },
@@ -812,6 +824,14 @@
             "strict"
           ],
           "description": "Reproducible outputs"
+        },
+        "link_mode": {
+          "type": "string",
+          "enum": [
+            "static",
+            "component"
+          ],
+          "description": "component: static libraries are built as shared libraries (Linux), and consumers relink only when a library's exported symbols change"
         },
         "defines": {
           "type": "array",

@@ -81,18 +81,19 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
         CHECK(contains(text, "--log out/debug/cache.log"));
         CHECK_FALSE(contains(text, "__preserve-mtime"));
-        // Archives and links: declared inputs in a spec file.
+        // Links: declared inputs in a spec file. Thin archives are not cached.
         std::size_t specs = 0;
         for (const auto& a : g.actions()) {
             if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
-            if (a.kind == graph::ActionKind::Archive || a.kind == graph::ActionKind::Link) {
+            if (a.kind == graph::ActionKind::Archive) CHECK(a.cache == graph::ActionCache::None);
+            if (a.kind == graph::ActionKind::Link) {
                 CHECK(a.cache == graph::ActionCache::Declared);
                 const std::string spec = exec::cacheSpecPath(g, a);
                 CHECK(contains(text, "--spec " + spec.substr(g.meta().root.size() + 1)));
                 ++specs;
             }
         }
-        CHECK(specs == 3);
+        CHECK(specs == 2);
         // graph.bin keeps the policy.
         fp::Hash256 key;
         auto back = graph::Graph::deserialize(g.serialize(key), key);
@@ -147,10 +148,16 @@ TEST_CASE("emitNinja: GCC depfiles") {
     const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
     CHECK(contains(n, "  deps = gcc\n  depfile = $depfile\n"));
     CHECK(contains(n, "  depfile = out/debug/obj/mathlib/"));
-    // Early cutoff: compiles run through the mtime-preserving wrapper with restat.
+    // Early cutoff: restat compiles; the vendored Ninja next to cmakeplus keeps
+    // unchanged objects' mtimes itself (Doc 19 P4b).
     CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
     CHECK(contains(n, ": compile_restat "));
-    CHECK(contains(n, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK(contains(n, "  preserve = 1\n"));
+    CHECK_FALSE(contains(n, "__preserve-mtime"));
+    // Another Ninja: the mtime-preserving wrapper.
+    const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
+    CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK_FALSE(contains(other, "preserve = 1"));
 }
 
 TEST_CASE("compile_commands.json lists every compile with arguments") {

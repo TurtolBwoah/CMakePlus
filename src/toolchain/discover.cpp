@@ -266,21 +266,70 @@ std::optional<std::string> resolveTool(const char* envVar, std::string_view fall
     return platform::toUtf8(std::filesystem::absolute(*p));
 }
 
+// The -fuse-ld value to link with (Doc 19 P1): the first of mold, lld, gold
+// that links and runs a probe program, or `want` itself; "" keeps the
+// compiler default (GNU ld). Probing costs a few compiles once per toolchain
+// cache refresh.
+std::string pickLinker(const std::string& cxx, std::string want, const std::filesystem::path& dir) {
+#if defined(_WIN32) || defined(__APPLE__)
+    (void)cxx; (void)want; (void)dir;
+    return {};  // ELF linkers only
+#else
+    if (want == "bfd") return {};
+    std::vector<std::string> candidates{"mold", "lld", "gold"};
+    if (!want.empty() && want != "auto") candidates = {want};
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const auto src = dir / "probe.cpp";
+    if (!platform::atomicWrite(src, "int main() { return 0; }\n")) return {};
+    for (const auto& ld : candidates) {
+        const auto exe = dir / ("probe-" + ld);
+        platform::ProcessSpec spec;
+        spec.exe = platform::fromUtf8(cxx);
+        spec.args = {"-fuse-ld=" + ld, platform::toUtf8(src), "-o", platform::toUtf8(exe)};
+        spec.captureOutput = true;
+        auto r = platform::runProcess(spec);
+        if (r && r->exitCode == 0) {
+            platform::ProcessSpec run;
+            run.exe = exe;
+            run.captureOutput = true;
+            if (auto rr = platform::runProcess(run); rr && rr->exitCode == 0) {
+                std::filesystem::remove(exe, ec);
+                return ld;
+            }
+        }
+        std::filesystem::remove(exe, ec);
+        if (want == ld) diag::warn("[toolchain].linker = \"{}\" does not work with {}; using the compiler's default linker", ld, cxx);
+        else diag::debug("linker {} not usable with {}", ld, cxx);
+    }
+    return {};
+#endif
+}
+
 }  // namespace
 
-diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req) {
+diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
+                                                     const std::filesystem::path* binDir) {
     const bool clang = family == Family::Clang;
     const std::filesystem::path cacheFile =
-        req.stateDir / "toolchains" / (clang ? "clang.txt" : "gcc.txt");
+        req.stateDir / "toolchains" / (binDir ? "cmakeplus-clang.txt" : clang ? "clang.txt" : "gcc.txt");
 
-    // Compilers named by CC/CXX are honored only if they belong to the requested family.
-    auto cxx = resolveTool(nullptr, clang ? "clang++" : "g++");
-    auto cc = resolveTool(nullptr, clang ? "clang" : "gcc");
-    if (auto envCxx = platform::getEnv("CXX"); envCxx && !envCxx->empty()) {
+    // binDir (CMake+ Clang): only the compilers in that folder; CC/CXX do not apply.
+    auto inBin = [&](const char* name) -> std::optional<std::string> {
+        const auto p = *binDir / name;
+        if (!platform::statFile(p).exists) return std::nullopt;
+        return platform::toUtf8(p);
+    };
+    auto cxx = binDir ? inBin("clang++") : resolveTool(nullptr, clang ? "clang++" : "g++");
+    auto cc = binDir ? inBin("clang") : resolveTool(nullptr, clang ? "clang" : "gcc");
+    if (binDir && (!cxx || !cc))
+        return diag::fail("E3001", std::format("CMake+ Clang is not installed in {} (run `cmakeplus toolchain install`)",
+                                               platform::toUtf8(binDir->parent_path())));
+    if (auto envCxx = platform::getEnv("CXX"); !binDir && envCxx && !envCxx->empty()) {
         const bool envIsClang = envCxx->find("clang") != std::string::npos;
         if (envIsClang == clang) cxx = resolveTool("CXX", "");
     }
-    if (auto envCc = platform::getEnv("CC"); envCc && !envCc->empty()) {
+    if (auto envCc = platform::getEnv("CC"); !binDir && envCc && !envCc->empty()) {
         const bool envIsClang = envCc->find("clang") != std::string::npos;
         if (envIsClang == clang) cc = resolveTool("CC", "");
     }
@@ -292,7 +341,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     // LLVMgold installed, ~14 ms per archive); gcc-ar names GCC's LTO plugin
     // instead, which also makes GCC LTO archives work.
     std::optional<std::string> ar;
-    if (auto envAr = platform::getEnv("AR"); envAr && !envAr->empty()) ar = resolveTool("AR", "");
+    if (binDir) ar = inBin("llvm-ar");
+    if (auto envAr = platform::getEnv("AR"); !ar && envAr && !envAr->empty()) ar = resolveTool("AR", "");
     if (!ar) {
         const std::string base = std::filesystem::path(platform::fromUtf8(*cxx)).filename().string();
         const std::string_view driver = clang ? "clang++" : "g++";
@@ -307,10 +357,13 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!ar && clang) ar = resolveTool(nullptr, "llvm-ar");
     if (!ar) ar = resolveTool(nullptr, "ar");
     if (!ar) return diag::fail("E3001", "'ar' was not found on PATH");
+    std::string wantLinker = req.linker;
+    if (auto env = platform::getEnv("CMAKEPLUS_LINKER"); env && !env->empty()) wantLinker = *env;
 
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
-                                             rec->field("cc") == *cc && rec->field("ar") == *ar) {
+                                             rec->field("cc") == *cc && rec->field("ar") == *ar &&
+                                             rec->field("linker-request") == wantLinker) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -318,6 +371,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             gi.ar = *ar;
             gi.version = rec->field("version");
             gi.targetTriple = rec->field("target");
+            gi.linker = rec->field("linker");
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
                 return makeGcc(std::move(gi));
@@ -329,14 +383,22 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!version) return std::unexpected(version.error());
     auto target = runCapture(*cxx, {"-dumpmachine"});
     if (!target) return std::unexpected(target.error());
+    const std::string linker = pickLinker(*cxx, wantLinker, req.stateDir / "toolchains" / "probe");
+    // Not part of the fingerprint: compiles do not depend on the linker, and
+    // links name it in their arguments (-fuse-ld). Its binary is stamped, so
+    // removing or updating it re-probes.
     auto fph = fingerprintFiles({*cxx, *cc, *ar}, {{"version", *version}, {"target", *target}});
     if (!fph) return std::unexpected(fph.error());
 
     CacheRecord rec;
-    for (const auto& f : {*cxx, *cc, *ar})
+    std::vector<std::string> files{*cxx, *cc, *ar};
+    if (!linker.empty())
+        if (auto p = resolveTool(nullptr, "ld." + linker)) files.push_back(*p);
+    for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},
-                  {"target", *target}, {"fingerprint", fph->hex()}};
+                  {"target", *target}, {"fingerprint", fph->hex()},
+                  {"linker", linker}, {"linker-request", wantLinker}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
 
     GccInstall gi;
@@ -346,14 +408,32 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.ar = *ar;
     gi.version = *version;
     gi.targetTriple = *target;
+    gi.linker = linker;
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
 }
 
 }  // namespace detail
 
-Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
-    std::vector<std::string> order = req.prefer;
+bool tunedClangOffered() noexcept {
+#if defined(__linux__) && defined(__x86_64__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::optional<std::filesystem::path> tunedClangDir() {
+    if (auto d = platform::getEnv("CMAKEPLUS_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
+    std::filesystem::path base;
+    if (auto x = platform::getEnv("XDG_DATA_HOME"); x && !x->empty()) base = platform::fromUtf8(*x);
+    else if (auto h = platform::getEnv("HOME"); h && !h->empty()) base = platform::fromUtf8(*h) / ".local" / "share";
+    else return std::nullopt;
+    return base / "cmakeplus" / "clang" / std::string(kTunedClangVersion);
+}
+
+std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) {
+    std::vector<std::string> order = prefer;
     // CMAKEPLUS_TOOLCHAIN=clang-cl (one family, or a comma-separated list)
     // overrides [toolchain] prefer for one shell or CI job.
     if (auto env = platform::getEnv("CMAKEPLUS_TOOLCHAIN"); env && !env->empty()) {
@@ -372,8 +452,14 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
         order = {"msvc"};
 #else
         order = {"gcc", "clang"};
+        if (tunedClangOffered()) order.insert(order.begin(), "cmakeplus-clang");
 #endif
     }
+    return order;
+}
+
+Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
+    const std::vector<std::string> order = discoveryOrder(req.prefer);
     std::vector<std::string> failures;
     for (const auto& name : order) {
         Result<std::unique_ptr<Toolchain>> r = diag::fail("", "");
@@ -388,6 +474,14 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
             r = detail::discoverGcc(Family::Gcc, req);
         } else if (name == "clang") {
             r = detail::discoverGcc(Family::Clang, req);
+        } else if (name == "cmakeplus-clang") {
+            const auto dir = tunedClangDir();
+            if (!dir) {
+                failures.push_back("cmakeplus-clang: no home folder to install it in");
+                continue;
+            }
+            const auto bin = *dir / "bin";
+            r = detail::discoverGcc(Family::Clang, req, &bin);
         } else if (name == "clang-cl") {
             r = detail::discoverClangCl(req);
         } else {

@@ -1,5 +1,6 @@
 #include <cmakeplus/exec/deploy.hpp>
 
+#include <cmakeplus/fp/hash.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
@@ -202,6 +203,55 @@ Result<DeployResult> deployDlls(const std::string& image, const std::vector<std:
     dep += "\n";
     if (auto w = platform::atomicWrite(platform::fromUtf8(depfile), dep); !w) return std::unexpected(w.error());
     return res;
+}
+
+std::optional<std::string> elfInterface(std::string_view d) {
+    auto u = [&](std::size_t off, std::size_t n) -> std::optional<std::uint64_t> {
+        if (off > d.size() || n > d.size() - off) return std::nullopt;
+        std::uint64_t v = 0;
+        for (std::size_t i = n; i-- > 0;) v = (v << 8) | static_cast<unsigned char>(d[off + i]);
+        return v;
+    };
+    if (d.size() < 64 || d.substr(0, 4) != "\x7f" "ELF" || d[4] != 2 || d[5] != 1) return std::nullopt;
+    const auto shoff = u(0x28, 8), shentsize = u(0x3A, 2), shnum = u(0x3C, 2);
+    if (!shoff || !shentsize || !shnum || *shentsize < 64) return std::nullopt;
+    auto section = [&](std::uint64_t i, std::size_t field, std::size_t n) {
+        return u(static_cast<std::size_t>(*shoff + i * *shentsize + field), n);
+    };
+    std::vector<std::string> syms;
+    for (std::uint64_t i = 0; i < *shnum; ++i) {
+        if (section(i, 4, 4) != 11u) continue;  // SHT_DYNSYM
+        const auto off = section(i, 0x18, 8), size = section(i, 0x20, 8), link = section(i, 0x28, 4),
+                   entsize = section(i, 0x38, 8);
+        if (!off || !size || !link || !entsize || *entsize < 24 || *link >= *shnum) return std::nullopt;
+        const auto strOff = section(*link, 0x18, 8), strSize = section(*link, 0x20, 8);
+        if (!strOff || !strSize || *strOff > d.size() || *strSize > d.size() - *strOff) return std::nullopt;
+        const std::string_view strtab = d.substr(static_cast<std::size_t>(*strOff), static_cast<std::size_t>(*strSize));
+        for (std::uint64_t at = *off; at + 24 <= *off + *size; at += *entsize) {
+            const auto name = u(static_cast<std::size_t>(at), 4), info = u(static_cast<std::size_t>(at + 4), 1),
+                       other = u(static_cast<std::size_t>(at + 5), 1), shndx = u(static_cast<std::size_t>(at + 6), 2),
+                       symSize = u(static_cast<std::size_t>(at + 16), 8);
+            if (!name || !info || !other || !shndx || !symSize) return std::nullopt;
+            const unsigned bind = static_cast<unsigned>(*info >> 4), vis = static_cast<unsigned>(*other & 3);
+            if (*shndx == 0 || (bind != 1 && bind != 2) || (vis != 0 && vis != 3) || *name >= strtab.size()) continue;
+            const auto end = strtab.find('\0', static_cast<std::size_t>(*name));
+            syms.push_back(std::format("{} {} {} {}", strtab.substr(static_cast<std::size_t>(*name), end - *name),
+                                       *info & 0xF, bind, *symSize));
+        }
+    }
+    std::ranges::sort(syms);
+    std::string out;
+    for (const auto& s : syms) out += s + "\n";
+    return out;
+}
+
+Result<void> writeElfInterface(const std::string& so, const std::string& out) {
+    auto bytes = platform::readFile(platform::fromUtf8(so));
+    if (!bytes) return std::unexpected(bytes.error());
+    auto text = elfInterface(*bytes);
+    if (!text) text = "hash " + fp::hashBytes(*bytes).hex() + "\n";  // unreadable: any change counts
+    if (auto old = platform::readFile(platform::fromUtf8(out)); old && *old == *text) return {};
+    return platform::atomicWrite(platform::fromUtf8(out), *text);
 }
 
 }  // namespace cmakeplus::exec

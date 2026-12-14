@@ -1,0 +1,26 @@
+# Local changes to the vendored Ninja
+
+CMake+ ships its own Ninja (Doc 19 P4), so it carries a few patches on top of
+the upstream release named in `VERSION`. `tools/vendor_ninja.py` fetches a
+clean copy: re-apply these after updating.
+
+1. `src/build.cc` (`Builder::FinishCommand`): record header deps only for an
+   edge's first output. Ninja reads them back only from there; split-DWARF
+   compiles (Doc 19 P2) have a `.dwo` second output.
+2. `src/graph.cc`, `src/graph.h`, `src/ninja.cc`: mtime overrides for
+   pre-compile cutoff (Doc 19 P3). `$builddir/.ninja_mtimes` lists files
+   whose edit changed only comments; while a file's real mtime is the one
+   listed, Ninja sees the mtime its dependents were built against.
+3. `src/build.cc` (`RealCommandRunner`): `preserve = 1` on an edge keeps the
+   mtime of each explicit output whose bytes the command did not change
+   (Doc 19 P4b), replacing the `cmakeplus __preserve-mtime` wrapper process
+   on POSIX.
+4. `src/subprocess-posix.cc`: commands that are plain words (single quotes
+   and backslash escapes only) are spawned directly with `posix_spawnp`
+   instead of through `/bin/sh -c` (Doc 19 P4c); anything else, or a spawn
+   failure, still goes through the shell.
+5. `src/build.cc` (`Plan::ComputeCriticalPath`), `src/build.h`: critical-path
+   scheduling weighs each edge by its duration in `.ninja_log` (Doc 19 P7)
+   instead of 1, so the longest chain (a big translation unit, then its
+   link) starts first. Edges with no record yet weigh the mean of the
+   recorded ones.

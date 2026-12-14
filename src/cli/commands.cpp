@@ -1,5 +1,11 @@
 #include "cli.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/resource.h>
+#endif
+
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/export/export.hpp>
@@ -9,7 +15,10 @@
 #include <cmakeplus/platform/process.hpp>
 #include <cmakeplus/profile/profile.hpp>
 
+#include <chrono>
+#include <filesystem>
 #include <format>
+#include <thread>
 #include <map>
 #include <set>
 
@@ -76,6 +85,7 @@ int cmdDoctor(Session& s) {
     diag::write(diag::Stream::Out, "\ntoolchain\n");
     toolchain::DiscoveryRequest req;
     for (const auto& p : s.manifest->toolchain.prefer) req.prefer.push_back(p.value);
+    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
     req.stateDir = s.root / ".cmakeplus";
     req.refresh = s.global.refreshToolchain;
     auto tc = toolchain::discover(req);
@@ -169,6 +179,8 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
         std::uint64_t total = 0;
         for (const auto& [_, t] : traces) total += t.totalUs;
         diag::write(diag::Stream::Out, profile::headerReport(profile::headerCosts(traces), traces.size(), total, g.meta().root, top));
+        diag::write(diag::Stream::Out, profile::templateReport(profile::templateCosts(traces, true),
+                                                               profile::templateCosts(traces, false), total, top));
     }
     if (platform::statFile(buildDir / "trace.json").exists)
         diag::write(diag::Stream::Out,
@@ -223,6 +235,78 @@ int cmdGraph(Session& s, std::optional<std::string> config, bool dot) {
         diag::write(diag::Stream::Out, std::format("{}  {}\n", a.identity.hexPrefix(12), a.description));
     }
     return kOk;
+}
+
+namespace {
+
+// What `watch` compares between scans: every file under the project root
+// (build folders and dot folders left out), by path, size and mtime.
+// shortcut: a full walk per scan (fine up to ~10k files); P10's change
+// journals or inotify would make it proportional to the edits.
+std::uint64_t treeSignature(const fs::path& root, const fs::path& outDir) {
+    fp::Hasher h;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; it != end;
+         it.increment(ec)) {
+        if (ec) break;
+        const auto name = it->path().filename().native();
+        if (it->is_directory(ec)) {
+            if ((!name.empty() && name[0] == '.') || it->path() == outDir) it.disable_recursion_pending();
+            continue;
+        }
+        const auto st = platform::statFile(it->path());
+        h.field("f", platform::toUtf8(it->path()));
+        h.field("s", std::to_string(st.size) + ":" + std::to_string(st.mtimeNs));
+    }
+    const auto d = h.finish();
+    std::uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) v = (v << 8) | d.bytes[static_cast<std::size_t>(i)];
+    return v;
+}
+
+}  // namespace
+
+int cmdWatch(Session& s, const BuildOptions& o) {
+    auto self = platform::executablePath();
+    if (!self) {
+        s.report(self.error());
+        return kInternal;
+    }
+    // Background builds give way to the editor and the user's own work.
+#ifdef _WIN32
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+#else
+    (void)setpriority(PRIO_PROCESS, 0, 10);
+#endif
+    // Each round is an ordinary `cmakeplus build` (no state of its own).
+    platform::ProcessSpec spec;
+    spec.exe = *self;
+    spec.cwd = s.root;
+    spec.args = {"build"};
+    if (o.config) spec.args.insert(spec.args.end(), {"-c", *o.config});
+    if (o.jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(o.jobs)});
+    if (o.keepGoing) spec.args.push_back("-k");
+    spec.args.insert(spec.args.end(), o.targets.begin(), o.targets.end());
+    const fs::path outDir = s.root / "out";
+    std::uint64_t built = 0;
+    for (;;) {
+        const auto before = treeSignature(s.root, outDir);
+        if (before != built) {
+            // Debounce: wait until nothing changed for 200 ms (editors write in steps).
+            for (auto last = before;;) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                const auto now = treeSignature(s.root, outDir);
+                if (now == last) break;
+                last = now;
+            }
+            built = treeSignature(s.root, outDir);
+            if (auto r = platform::runInteractive(spec); !r) s.report(r.error());
+            diag::info("watching for changes (Ctrl+C stops)");
+            // A save during the build: its files changed after `built`, so the
+            // next scan builds again. shortcut: the running build is not cancelled.
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
 }
 
 }  // namespace cmakeplus::cli

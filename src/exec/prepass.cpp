@@ -2,14 +2,18 @@
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/fp/tokens.hpp>
 #include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
-#include <fstream>
+#include <atomic>
 #include <charconv>
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <set>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -242,6 +246,114 @@ std::string sigText(const platform::FileSig& s) {
     return std::format("{}\t{}\t{}\t{}\t{}", s.exists ? 1 : 0, s.size, s.mtimeNs, s.changeNs, s.fileId);
 }
 
+// ---- pre-compile cutoff (Doc 19 P3)
+//
+// tokens.sig keeps, per C/C++ source or header of the project, the token-
+// position hash and signature it had when its readers were last built
+// ("T"), and the files whose later edits only touched comments ("O": real
+// mtime, the mtime Ninja is told). The O lines are mirrored into
+// .ninja_mtimes for the vendored Ninja.
+constexpr std::string_view kTokensFile = "tokens.sig";
+constexpr std::string_view kTokensHeader = "cmakeplus-tokens 1\n";
+
+struct TokenRecord {
+    std::string hash;  // hex; "-" when the lexer gave up
+    bool usesTimestamp = false;
+    std::string sig;   // sigText when hashed
+    std::int64_t mtimeNs = 0;
+};
+
+struct TokenState {
+    std::map<std::string, TokenRecord> records;                            // absolute path
+    std::map<std::string, std::pair<std::int64_t, std::int64_t>> overrides;  // path -> real, reported
+};
+
+std::vector<std::string_view> splitTabs(std::string_view line) {
+    std::vector<std::string_view> f;
+    std::size_t start = 0;
+    while (true) {
+        const auto tab = line.find('\t', start);
+        f.push_back(line.substr(start, tab == std::string_view::npos ? std::string_view::npos : tab - start));
+        if (tab == std::string_view::npos) break;
+        start = tab + 1;
+    }
+    return f;
+}
+
+TokenState loadTokens(const graph::Graph& g) {
+    TokenState st;
+    auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kTokensFile);
+    if (!text || !std::string_view(*text).starts_with(kTokensHeader)) return st;
+    std::string_view rest = std::string_view(*text).substr(kTokensHeader.size());
+    while (!rest.empty()) {
+        const auto nl = rest.find('\n');
+        const auto f = splitTabs(rest.substr(0, nl));
+        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+        if (f.size() == 9 && f[0] == "T") {
+            TokenRecord r{std::string(f[2]), f[3] == "1", std::string(f[4]) + "\t" + std::string(f[5]) + "\t" +
+                              std::string(f[6]) + "\t" + std::string(f[7]) + "\t" + std::string(f[8]), 0};
+            std::from_chars(f[6].data(), f[6].data() + f[6].size(), r.mtimeNs);
+            st.records.emplace(std::string(f[1]), std::move(r));
+        } else if (f.size() == 4 && f[0] == "O") {
+            std::int64_t real = 0, reported = 0;
+            std::from_chars(f[2].data(), f[2].data() + f[2].size(), real);
+            std::from_chars(f[3].data(), f[3].data() + f[3].size(), reported);
+            st.overrides[std::string(f[1])] = {real, reported};
+        }
+    }
+    return st;
+}
+
+Result<void> storeTokens(const graph::Graph& g, const TokenState& st) {
+    std::string out(kTokensHeader), mtimes;
+    for (const auto& [p, r] : st.records)
+        out += std::format("T\t{}\t{}\t{}\t{}\n", p, r.hash, r.usesTimestamp ? 1 : 0, r.sig);
+    for (const auto& [p, o] : st.overrides) {
+        out += std::format("O\t{}\t{}\t{}\n", p, o.first, o.second);
+        // Ninja knows a file by the path in build.ninja or the depfile:
+        // relative to the root for project files; list the absolute one too.
+        mtimes += std::format("{}\t{}\t{}\n", o.first, o.second, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
+        mtimes += std::format("{}\t{}\t{}\n", o.first, o.second, p);
+    }
+    const auto dir = platform::fromUtf8(g.meta().buildDir);
+    if (auto w = platform::writeIfChanged(dir / ".ninja_mtimes", mtimes); !w) return std::unexpected(w.error());
+    return platform::writeIfChanged(dir / kTokensFile, out).transform([](auto&&...) {});
+}
+
+// Whether comment-only edits may skip compiles at all in this build.
+bool cutoffEnabled(const graph::Graph& g) {
+    if (auto v = platform::getEnv("CMAKEPLUS_TOKEN_CUTOFF"); v && *v == "0") return false;
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Compile && a.kind != graph::ActionKind::Pch) continue;
+        for (const auto& x : a.argv) {
+            // Comments kept in the output, or preprocessing tricks the lexer does not model.
+            if (x == "-C" || x == "-CC" || x == "-fdirectives-only" || x == "-trigraphs" || x == "/C") return false;
+            // Clang and MSVC put a checksum of every source file into debug
+            // info (DWARF 5 MD5, CodeView): a comment edit changes the object.
+            if (g.meta().family != toolchain::Family::Gcc && (x.starts_with("-g") || x.starts_with("/Z7") || x.starts_with("/Zi") || x.starts_with("/ZI")))
+                return false;
+        }
+    }
+    return true;
+}
+
+// A project C/C++ source or header that only compiles read.
+bool cutoffCandidate(const graph::Graph& g, const std::string& path, const std::vector<graph::ActionId>& readers) {
+    const std::string k = key(path);
+    if (!k.starts_with(key(g.meta().root + "/")) || k.starts_with(key(g.meta().buildDir + "/"))) return false;
+    const auto dot = k.find_last_of('.');
+    if (dot == std::string::npos || k.find('/', dot) != std::string::npos) return false;
+    static const std::set<std::string_view> kExt{".c", ".cc", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp",
+                                                 ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".ixx", ".cppm"};
+    if (!kExt.contains(std::string_view(k).substr(dot))) return false;
+    // Not precompiled headers or module interfaces: Clang checks their inputs' size and mtime.
+    return !readers.empty() && std::ranges::all_of(readers, [&](graph::ActionId a) {
+        const auto& act = g.action(a);
+        return act.kind == graph::ActionKind::Compile &&
+               std::ranges::all_of(act.implicitOutputs, [&](graph::ArtifactId o) { return g.artifact(o).path.ends_with(".dwo"); });
+    });
+}
+
 }  // namespace
 
 std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file) {
@@ -267,21 +379,36 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     const fs::path sigFile = platform::fromUtf8(g.meta().buildDir) / kSigFile;
     auto text = platform::readFile(sigFile);
     if (!text || !std::string_view(*text).starts_with(kSigHeader)) return st;  // first build: Ninja decides
+    st.haveSignatures = true;
     // Fast path (the no-op build): stat every recorded file and directory, and
     // only when one changed load Ninja's deps log to find the actions to redo.
     {
-        bool any = false;
+        std::vector<std::string_view> lines;
         std::string_view rest = std::string_view(*text).substr(kSigHeader.size());
-        while (!any && !rest.empty()) {
+        while (!rest.empty()) {
             const auto nl = rest.find('\n');
             const std::string_view line = rest.substr(0, nl);
             rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
-            if (!(line.starts_with("F\t") || line.starts_with("D\t"))) continue;
-            const auto t1 = line.find('\t', 2);
-            if (t1 == std::string_view::npos) continue;
-            const std::string path(line.substr(2, t1 - 2));
-            any = sigText(platform::fileSignature(platform::fromUtf8(path))) != line.substr(t1 + 1);
+            if ((line.starts_with("F\t") || line.starts_with("D\t")) && line.find('\t', 2) != std::string_view::npos)
+                lines.push_back(line);
         }
+        // Doc 19 P10: the stats run on several threads (the kernel serves them
+        // in parallel; large trees spend most of a no-op build here).
+        std::atomic<bool> any{false};
+        auto scan = [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to && !any.load(std::memory_order_relaxed); ++i) {
+                const auto t1 = lines[i].find('\t', 2);
+                const std::string path(lines[i].substr(2, t1 - 2));
+                if (sigText(platform::fileSignature(platform::fromUtf8(path))) != lines[i].substr(t1 + 1)) any = true;
+            }
+        };
+        constexpr std::size_t kPerThread = 512;
+        const std::size_t n = std::clamp<std::size_t>(lines.size() / kPerThread, 1, std::max(1u, std::thread::hardware_concurrency()));
+        std::vector<std::thread> pool;
+        for (std::size_t t = 1; t < n; ++t)
+            pool.emplace_back(scan, lines.size() * t / n, lines.size() * (t + 1) / n);
+        scan(0, lines.size() / n);
+        for (auto& t : pool) t.join();
         if (!any) return st;
     }
     const auto inputs = collectInputs(g, absoluteDeps(g));
@@ -293,6 +420,11 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     }
     std::set<std::uint32_t> dirty;
     std::set<std::string> changedDirs;
+    TokenState tokens = loadTokens(g);
+    const bool cutoff = cutoffEnabled(g) &&
+                        std::ranges::none_of(tokens.records, [](const auto& r) { return r.second.usesTimestamp; });
+    std::map<std::string, std::string> restamped;  // path -> new F line (comment-only edits)
+    bool tokensChanged = false;
     auto parseSig = [](const std::vector<std::string_view>& f, std::size_t at) {
         platform::FileSig rec;
         auto num = [](std::string_view s, auto& out) { std::from_chars(s.data(), s.data() + s.size(), out); };
@@ -323,6 +455,27 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
             const auto now = platform::fileSignature(platform::fromUtf8(it->second.first));
             const bool racy = f[2] == kRacy;
             if (!racy && now == parseSig(f, 2)) continue;
+            const std::string& path = it->second.first;
+            if (cutoff && !racy && now.exists && cutoffCandidate(g, path, it->second.second)) {
+                const auto rec = tokens.records.find(path);
+                if (rec != tokens.records.end() && rec->second.hash != "-" && !rec->second.usesTimestamp) {
+                    const auto content = platform::readFile(platform::fromUtf8(path));
+                    const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
+                    if (th && !th->usesTimestamp && th->hash.hex() == rec->second.hash) {
+                        // Only comments or whitespace changed, no token moved: the
+                        // readers' outputs stay as they are (Doc 19 P3).
+                        diag::debug("pre-pass: {} changed only in comments", path);
+                        tokens.overrides[path] = {now.mtimeNs, rec->second.mtimeNs};
+                        restamped[std::string(f[1])] = std::format("F\t{}\t{}", f[1], sigText(now));
+                        tokensChanged = true;
+                        ++st.cutoff;
+                        continue;
+                    }
+                }
+            }
+            // Ninja may now run readers with this content: until a successful
+            // build records it again, no reader is known to match the record.
+            if (tokens.overrides.erase(path) + tokens.records.erase(path)) tokensChanged = true;
             ++st.changed;
             diag::debug("pre-pass: {} changed", it->second.first);
             for (auto a : it->second.second) {
@@ -360,9 +513,76 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     for (auto a : dirty)
         for (auto out : g.action(graph::ActionId{a}).outputs)
             if (fs::remove(platform::fromUtf8(g.artifact(out).path), ec)) ++st.invalidated;
+    if (tokensChanged)
+        if (auto w = storeTokens(g, tokens); !w) return std::unexpected(w.error());
+    if (!restamped.empty()) {
+        // Record the new signatures so the next build does not look again.
+        std::string out;
+        std::string_view all = *text;
+        while (!all.empty()) {
+            const auto nl = all.find('\n');
+            std::string_view line = all.substr(0, nl == std::string_view::npos ? all.size() : nl + 1);
+            all.remove_prefix(line.size());
+            const auto f = splitTabs(line.substr(0, line.find('\n')));
+            const auto r = f.size() == 7 && f[0] == "F" ? restamped.find(std::string(f[1])) : restamped.end();
+            if (r != restamped.end()) out += r->second + "\n";
+            else out += line;
+        }
+        if (auto w = platform::atomicWrite(sigFile, out); !w) return std::unexpected(w.error());
+        diag::verbose("pre-pass: {} files changed only in comments; their readers are up to date", st.cutoff);
+    }
     if (st.changed)
         diag::verbose("pre-pass: {} changed inputs; removed {} outputs", st.changed, st.invalidated);
     return st;
+}
+
+namespace {
+
+constexpr std::string_view kUpToDateFile = "uptodate.sig";
+
+// Everything provenUpToDate compares, minus the requested outputs.
+std::string upToDateState(const graph::Graph& g) {
+    const std::string& bd = g.meta().buildDir;
+    std::string s = std::format("cmakeplus-uptodate 1\nG\t{}\n", g.contentHash().hex());
+    for (const char* f : {"build.ninja", ".ninja_log", ".ninja_deps"})
+        s += std::format("N\t{}\t{}\n", f, sigText(platform::fileSignature(platform::fromUtf8(bd) / f)));
+    for (const auto& a : g.artifacts())
+        if (a.producer.valid()) s += std::format("O\t{}\t{}\n", a.path, sigText(platform::fileSignature(platform::fromUtf8(a.path))));
+    return s;
+}
+
+}  // namespace
+
+bool provenUpToDate(const graph::Graph& g, const PrepassStats& pre, const std::vector<std::string>& outputs) {
+    if (!pre.haveSignatures || pre.changed != 0 || pre.invalidated != 0) return false;
+    const auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile);
+    if (!text) return false;
+    // "T\t<output>" lines (or "T\t*" for everything) come after the state.
+    const auto at = text->find("\nT\t");
+    if (at == std::string::npos || std::string_view(*text).substr(0, at + 1) != upToDateState(g)) return false;
+    std::set<std::string_view> built;
+    std::string_view rest = std::string_view(*text).substr(at + 1);
+    while (!rest.empty()) {
+        const auto nl = rest.find('\n');
+        const auto line = rest.substr(0, nl);
+        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+        if (line.starts_with("T\t")) built.insert(line.substr(2));
+    }
+    if (built.contains("*")) return true;
+    if (outputs.empty()) return false;
+    return std::ranges::all_of(outputs, [&](const std::string& o) { return built.contains(o); });
+}
+
+void forgetUpToDate(const graph::Graph& g) {
+    std::error_code ec;
+    fs::remove(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, ec);
+}
+
+Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs) {
+    std::string s = upToDateState(g);
+    if (outputs.empty()) s += "T\t*\n";
+    for (const auto& o : outputs) s += std::format("T\t{}\n", o);
+    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, s);
 }
 
 std::int64_t buildStartStamp(const graph::Graph& g) {
@@ -415,6 +635,13 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     }
     std::string out(kSigHeader);
     const std::string buildPrefix = key(g.meta().buildDir + "/");
+    // Doc 19 P3: inputs stat'ed now, for the token records.
+    struct Fresh {
+        const std::pair<std::string, std::vector<graph::ActionId>>* entry;
+        platform::FileSig sig;
+        bool racy;
+    };
+    std::vector<Fresh> fresh;
     for (const auto* e : entries) {
         const std::string* p = &e->first;
         const auto old = previous.find(*p);
@@ -442,6 +669,7 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
             out += old->second;
             continue;
         }
+        fresh.push_back(Fresh{e, sig, changedDuring});
         if (changedDuring) {
             diag::info("note: {} changed during the build; what reads it is rebuilt next time", *p);
             out += std::format("F\t{}\t{}\t0\t0\t0\t0\n", *p, kRacy);
@@ -496,7 +724,46 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
         std::string line = std::format("C\t{}\t{}\t{}\n", sh.watched, sh.candidate, g.artifact(a.outputs.front()).path);
         if (seen.insert(line).second) out += line;
     }
-    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out);
+    if (auto w = platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out); !w) return w;
+
+    // Token records (Doc 19 P3): hash the project sources and headers that
+    // changed since they were hashed, once all their readers were built from them.
+    TokenState tokens = loadTokens(g);
+    std::set<std::string> live;
+    for (const auto* e : entries)
+        if (cutoffCandidate(g, e->first, e->second)) live.insert(e->first);
+    std::erase_if(tokens.records, [&](const auto& r) { return !live.contains(r.first); });
+    std::erase_if(tokens.overrides, [&](const auto& o) { return !live.contains(o.first); });
+    for (const auto& f : fresh) {
+        const std::string& p = f.entry->first;
+        if (!live.contains(p)) continue;
+        auto rec = tokens.records.find(p);
+        if (f.racy || !f.sig.exists) {
+            if (rec != tokens.records.end()) tokens.records.erase(rec);
+            tokens.overrides.erase(p);
+            continue;
+        }
+        const std::string now = sigText(f.sig);
+        if (rec != tokens.records.end() && rec->second.sig == now) continue;
+        if (auto o = tokens.overrides.find(p); o != tokens.overrides.end() && o->second.first == f.sig.mtimeNs) continue;
+        // Every reader must have been built from this content: it ran in this
+        // (successful) build, which saw no change to the file while it ran,
+        // or its outputs are newer than the file's last change.
+        const std::int64_t changed = std::max(f.sig.mtimeNs, f.sig.changeNs);
+        const bool consistent = std::ranges::all_of(f.entry->second, [&](graph::ActionId r) {
+            if (!ran.empty() && ran[r.v]) return true;
+            return std::ranges::all_of(g.action(r).outputs, [&](graph::ArtifactId o) {
+                const auto os = platform::fileSignature(platform::fromUtf8(g.artifact(o).path));
+                return os.exists && os.mtimeNs > changed;
+            });
+        });
+        if (!consistent) continue;
+        const auto content = platform::readFile(platform::fromUtf8(p));
+        const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
+        tokens.records[p] = TokenRecord{th ? th->hash.hex() : "-", th && th->usesTimestamp, now, f.sig.mtimeNs};
+        tokens.overrides.erase(p);
+    }
+    return storeTokens(g, tokens);
 }
 
 std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g) {

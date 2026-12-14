@@ -36,12 +36,39 @@ EXE = ".exe" if WINDOWS else ""
 COMPARED_DIRS = ("bin", "lib", "obj", "gen")
 
 
+
+def kill_session(sid):
+    """SIGKILLs every process of session `sid` (Linux /proc; elsewhere a no-op)."""
+    import signal
+    if not os.path.isdir("/proc"):
+        return
+    for _ in range(50):
+        alive = []
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/stat", "rb") as f:
+                    fields = f.read().rsplit(b")", 1)[1].split()
+            except OSError:
+                continue
+            if int(fields[3]) == sid and fields[0] != b"Z":  # fields: state ppid pgrp session
+                alive.append(int(pid))
+        if not alive:
+            return
+        for pid in alive:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.02)
+
 class Divergence(Exception):
     pass
 
 
 class Oracle:
-    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False):
+    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False):
         self.cmakeplus = cmakeplus
         self.cache = os.path.join(work, "cache") if cache else None
         self.work = work
@@ -56,6 +83,9 @@ class Oracle:
         if cache:
             with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
                 f.write('\n[cache]\nbackend = "cmakeplus"\n')
+        if component:  # Doc 19 P8: static libraries built as shared ones, interface cutoff
+            with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
+                f.write('\n[configs.debug]\nlink_mode = "component"\n')
         self.hits = 0
 
     # ---- helpers
@@ -235,6 +265,10 @@ class Oracle:
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            # Ninja starts each command in its own process group, so its
+            # compiles survive killpg; an orphan still writing an object
+            # would race the checked build. Kill the whole session.
+            kill_session(p.pid)
         p.stdout.close()
         p.wait()
         return f"kill a build at action {k}" + ("" if started == k else f" (it finished after {started})")
@@ -300,6 +334,47 @@ class Oracle:
                         f'\n#include "core/{name}"\nint core_use_{n}() {{ return CORE_EXTRA_{n}; }}\n', "\n")
         return f"delete header {name} and its include"
 
+    def op_comment_edit(self, rng):
+        # Doc 19 P3: a comment edit that moves no token skips the compile;
+        # the outputs must still equal a clean build's.
+        rel = rng.choice(["core/src/math.cpp", "core/include/core/math.hpp", "gfx/include/gfx/api.hpp"])
+        how = rng.choice(["append", "trailing", "block"])
+        with open(self.path(rel), encoding="utf-8") as f:
+            text = f.read()
+        lines = text.split("\n")
+        if how == "append":
+            text += f"// oracle note {self.uid()}\n"
+        elif how == "trailing":
+            i = rng.randrange(len(lines))
+            lines[i] += f" // note {self.uid()}"
+            text = "\n".join(lines)
+        else:
+            text = text.replace("\n", f"\n/* {self.uid()} */", 1) if not text.startswith("/*") else text
+        self.write(rel, text)
+        return f"comment edit ({how}) in {rel}"
+
+    def op_move_token(self, rng):
+        # An edit that only adds whitespace but moves tokens (line numbers,
+        # columns): it must recompile, as debug info and __LINE__ change.
+        rel = rng.choice(["core/src/math.cpp", "core/include/core/math.hpp", "app/src/main.cpp"])
+        with open(self.path(rel), encoding="utf-8") as f:
+            text = f.read()
+        self.write(rel, rng.choice(["\n", " "]) + text)
+        return f"whitespace that moves tokens in {rel}"
+
+    def op_delete_output(self, rng):
+        # Delete a build output by hand and change nothing else: the no-op
+        # fast path (Doc 19 P4a) must notice and let Ninja rebuild it.
+        base = self.path(os.path.join("out", self.config))
+        outs = sorted(os.path.relpath(os.path.join(d, f), base) for top in ("bin", "lib", "obj")
+                      for d, _, fs in os.walk(os.path.join(base, top)) for f in fs
+                      if f.endswith((".o", ".obj", ".a", ".lib", ".so", ".dll", ".exe", ".dwo")) or "." not in f)
+        if not outs:
+            return None
+        rel = rng.choice(outs)
+        os.remove(os.path.join(base, rel))
+        return f"delete output {rel.replace(os.sep, '/')}"
+
     # Operators for gaps the plan schedules but that are not implemented yet;
     # run with --known-gaps to see them fail. (Empty right now.)
     KNOWN_GAPS = []
@@ -308,7 +383,8 @@ class Oracle:
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
-                 "op_delete_header", "op_modify_during_build"]
+                 "op_delete_header", "op_modify_during_build", "op_delete_output",
+                 "op_comment_edit", "op_move_token"]
 
     # ---- comparison
     def outputs(self, root):
@@ -395,7 +471,10 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_edit_unity_member", "op_edit_unity_member", "op_edit_pch_header",
                  "op_edit_header", "op_change_define", "op_kill_build", "op_corrupt_log",
                  "op_add_header_include", "op_delete_header", "op_kill_build", "op_corrupt_log",
-                 "op_modify_during_build", "op_modify_during_build", "op_modify_during_build"]
+                 "op_modify_during_build", "op_modify_during_build", "op_modify_during_build",
+                 "op_delete_output", "op_edit_cpp", "op_delete_output",
+                 "op_comment_edit", "op_comment_edit", "op_move_token", "op_comment_edit", "op_move_token",
+                 "op_comment_edit"]
 
 
 def main():
@@ -407,13 +486,15 @@ def main():
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--known-gaps", action="store_true", help="also run operators for unimplemented checks")
     ap.add_argument("--cache", action="store_true", help="incremental builds use the cmakeplus cache")
+    ap.add_argument("--component", action="store_true", help='debug uses link_mode = "component"')
     a = ap.parse_args()
     rng = random.Random(a.seed if a.seed is not None else 0)
     pool = Oracle.OPERATORS + (Oracle.KNOWN_GAPS if a.known_gaps else [])
     ops = DETERMINISTIC if a.seed is None else [rng.choice(pool) for _ in range(a.steps)]
     if a.known_gaps and a.seed is None:
         ops = ops + Oracle.KNOWN_GAPS
-    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache)
+    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache,
+               component=a.component)
     try:
         o.run(ops, rng)
     except Divergence as e:

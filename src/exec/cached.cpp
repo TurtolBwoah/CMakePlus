@@ -13,8 +13,11 @@
 #include <format>
 #include <fstream>
 #include <random>
+#include <atomic>
 #include <sstream>
 #include <system_error>
+#include <mutex>
+#include <thread>
 
 namespace cmakeplus::exec {
 
@@ -184,6 +187,96 @@ bool outputsMatch(const cache::ActionResult& r, const CachedRun& run) {
     return true;
 }
 
+// Where the compiler looks for a header, in order: for quoted includes the
+// including file's folder comes first (the sources' folders here), then the
+// command line's folders. A dependency found later in this list is
+// recorded with its name, so a new file of that name in an earlier folder
+// (a shadowing header) makes the cached result unusable.
+std::vector<std::string> searchDirsFor(const CachedRun& run, const std::vector<std::string>& argv) {
+    std::vector<std::string> searchDirs;
+    if (run.direct && run.deps != CachedRun::Deps::None) {
+        for (const auto& in : run.inputs) {
+            std::string dir = fp::normalizePath(platform::toUtf8(platform::fromUtf8(in).parent_path()));
+            if (dir.empty()) dir = ".";
+            if (!std::ranges::contains(searchDirs, dir)) searchDirs.push_back(std::move(dir));
+        }
+        for (auto& d : cache::includeSearchDirs(argv)) searchDirs.push_back(std::move(d));
+    }
+    return searchDirs;
+}
+
+struct Hit {
+    fp::Hash256 key;
+    cache::ActionResult result;
+    Fetched fetched;
+};
+
+std::optional<Hit> tryLocalKey(cache::Store& store, const fp::Hash256& k, const CachedRun& run) {
+    auto r = store.getAction(k);
+    if (!r || r->exitCode != 0 || !outputsMatch(*r, run)) return std::nullopt;
+    auto f = fetch(store, *r);
+    if (!f) return std::nullopt;
+    return Hit{k, std::move(*r), std::move(*f)};
+}
+
+std::optional<Hit> lookupLocal(cache::Store& store, const fp::Hash256& k1, const CachedRun& run,
+                               const std::vector<std::string>& searchDirs, const RootMap& map) {
+    if (!run.direct) return tryLocalKey(store, k1, run);
+    for (const auto& set : store.getManifest(k1))
+        if (auto k2 = secondKey(k1, set, searchDirs, map))
+            if (auto h = tryLocalKey(store, *k2, run)) return h;
+    return std::nullopt;
+}
+
+// Downloads a remote result into the local store. `bytes` counts what came down.
+std::optional<Hit> pullRemote(cache::Remote& remote, cache::Store& store, const fp::Hash256& key, const CachedRun& run,
+                              std::uint64_t* bytes) {
+    auto rr = remote.getAction(key);
+    if (!rr || rr->exitCode != 0) return std::nullopt;
+    Hit h{key, {}, {}};
+    auto get = [&](const cache::RemoteDigest& d) -> std::optional<std::pair<std::string, fp::Hash256>> {
+        auto c = remote.getBlob(d);
+        if (!c) return std::nullopt;
+        auto ld = store.putBlob(*c);
+        if (!ld) return std::nullopt;
+        if (bytes) *bytes += c->size();
+        return std::pair{std::move(*c), *ld};
+    };
+    for (const auto& o : rr->outputs) {
+        auto c = get(o.digest);
+        if (!c) return std::nullopt;
+        h.result.outputs.push_back({o.path, c->second, c->first.size(), o.executable});
+        h.fetched.contents.push_back(std::move(c->first));
+    }
+    if (rr->stdoutDigest) {
+        auto c = get(*rr->stdoutDigest);
+        if (!c) return std::nullopt;
+        h.result.stdoutDigest = c->second;
+        h.fetched.stdoutText = std::move(c->first);
+    }
+    if (!outputsMatch(h.result, run)) return std::nullopt;
+    (void)store.putAction(key, h.result);
+    return h;
+}
+
+std::optional<Hit> lookupRemote(cache::Remote& remote, cache::Store& store, const fp::Hash256& k1, const CachedRun& run,
+                                const std::vector<std::string>& searchDirs, const RootMap& map, std::uint64_t* bytes) {
+    if (!run.direct) return pullRemote(remote, store, k1, run, bytes);
+    auto mr = remote.getAction(cache::manifestKey(k1));
+    if (!mr || mr->outputs.size() != 1) return std::nullopt;
+    auto text = remote.getBlob(mr->outputs.front().digest);
+    if (!text) return std::nullopt;
+    auto sets = cache::decodeManifest(*text);
+    if (!sets) return std::nullopt;
+    for (const auto& set : *sets)
+        if (auto k2 = secondKey(k1, set, searchDirs, map))
+            if (auto h = pullRemote(remote, store, *k2, run, bytes)) {
+                (void)store.addToManifest(k1, set);
+                return h;
+            }
+    return std::nullopt;
+}
+
 // After a remote failure, later actions skip the remote for a minute instead
 // of each waiting for its timeout.
 bool remoteRecentlyDown(const fs::path& root) {
@@ -229,41 +322,10 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     }
 
     const fp::Hash256 k1 = firstKey(run);
-    // Where the compiler looks for a header, in order: for quoted includes the
-    // including file's folder comes first (the sources' folders here), then the
-    // command line's folders. A dependency found later in this list is
-    // recorded with its name, so a new file of that name in an earlier folder
-    // (a shadowing header) makes the cached result unusable.
-    std::vector<std::string> searchDirs;
-    if (run.direct && run.deps != CachedRun::Deps::None) {
-        for (const auto& in : run.inputs) {
-            std::string dir = fp::normalizePath(platform::toUtf8(platform::fromUtf8(in).parent_path()));
-            if (dir.empty()) dir = ".";
-            if (!std::ranges::contains(searchDirs, dir)) searchDirs.push_back(std::move(dir));
-        }
-        for (auto& d : cache::includeSearchDirs(argv)) searchDirs.push_back(std::move(d));
-    }
+    const auto searchDirs = searchDirsFor(run, argv);
 
     // Lookup.
-    std::optional<fp::Hash256> hitKey;
-    std::optional<cache::ActionResult> hit;
-    std::optional<Fetched> fetched;
-    auto tryKey = [&](const fp::Hash256& k) {
-        auto r = store.getAction(k);
-        if (!r || r->exitCode != 0 || !outputsMatch(*r, run)) return false;
-        auto f = fetch(store, *r);
-        if (!f) return false;
-        hitKey = k;
-        hit = std::move(r);
-        fetched = std::move(f);
-        return true;
-    };
-    if (run.direct) {
-        for (const auto& set : store.getManifest(k1))
-            if (auto k2 = secondKey(k1, set, searchDirs, map); k2 && tryKey(*k2)) break;
-    } else {
-        (void)tryKey(k1);
-    }
+    std::optional<Hit> found = lookupLocal(store, k1, run, searchDirs, map);
 
     // Remote (Doc 7 §7.10): consulted on a local miss; what it returns is
     // verified (SHA-256 per blob) and kept in the local store.
@@ -274,53 +336,21 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
         else remote.emplace(run.remote, platform::getEnv("CMAKEPLUS_CACHE_TOKEN").value_or(""), run.remoteWritable);
     }
     bool remoteHit = false;
-    if (!hit && remote) {
-        auto pull = [&](const fp::Hash256& key) {
-            auto rr = remote->getAction(key);
-            if (!rr || rr->exitCode != 0) return false;
-            cache::ActionResult local;
-            Fetched f;
-            for (const auto& o : rr->outputs) {
-                auto c = remote->getBlob(o.digest);
-                if (!c) return false;
-                auto d = store.putBlob(*c);
-                if (!d) return false;
-                local.outputs.push_back({o.path, *d, c->size(), o.executable});
-                f.contents.push_back(std::move(*c));
-            }
-            if (rr->stdoutDigest) {
-                auto c = remote->getBlob(*rr->stdoutDigest);
-                if (!c) return false;
-                auto d = store.putBlob(*c);
-                if (!d) return false;
-                local.stdoutDigest = *d;
-                f.stdoutText = std::move(*c);
-            }
-            if (!outputsMatch(local, run)) return false;
-            (void)store.putAction(key, local);
-            hitKey = key;
-            hit = std::move(local);
-            fetched = std::move(f);
-            return true;
-        };
-        if (run.direct) {
-            auto mr = remote->getAction(cache::manifestKey(k1));
-            if (mr && mr->outputs.size() == 1)
-                if (auto text = remote->getBlob(mr->outputs.front().digest))
-                    if (auto sets = cache::decodeManifest(*text))
-                        for (const auto& set : *sets)
-                            if (auto k2 = secondKey(k1, set, searchDirs, map); k2 && pull(*k2)) {
-                                (void)store.addToManifest(k1, set);
-                                break;
-                            }
-        } else {
-            (void)pull(k1);
-        }
-        remoteHit = hit.has_value();
+    if (!found && remote) {
+        found = lookupRemote(*remote, store, k1, run, searchDirs, map, nullptr);
+        remoteHit = found.has_value();
         if (remote->failed()) {
             markRemoteDown(*root, *remote);
             remoteError = true;
         }
+    }
+    std::optional<fp::Hash256> hitKey;
+    std::optional<cache::ActionResult> hit;
+    std::optional<Fetched> fetched;
+    if (found) {
+        hitKey = found->key;
+        hit = std::move(found->result);
+        fetched = std::move(found->fetched);
     }
     if (remoteError) appendLog(run.log, 'E', run);
 
@@ -465,6 +495,100 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     }
     appendLog(run.log, 'S', run);
     return 0;
+}
+
+PrefetchStats prefetchRemote(const graph::Graph& g, const Tools& tools, unsigned threads) {
+    PrefetchStats st;
+    const auto root = cache::defaultRoot();
+    if (!root || !g.meta().ownCache || g.meta().cacheRemote.empty() || remoteRecentlyDown(*root)) return st;
+    // Steps Ninja will likely run: an output missing or older than a declared
+    // input. shortcut: header-only edits are not seen here (the step still
+    // asks the remote itself); reading .ninja_deps would catch them.
+    // Cache paths are relative to the root, as Ninja (-C root) runs them.
+    std::error_code ec;
+    const auto cwd = fs::current_path(ec);
+    fs::current_path(platform::fromUtf8(g.meta().root), ec);
+    if (ec) return st;
+    struct RestoreCwd {
+        fs::path p;
+        ~RestoreCwd() {
+            std::error_code e;
+            fs::current_path(p, e);
+        }
+    } restoreCwd{cwd};
+    std::vector<std::pair<CachedRun, std::vector<std::string>>> work;
+    for (const auto& a : g.actions()) {
+        if (a.cache == graph::ActionCache::None) continue;
+        // Steps whose inputs are not built yet (links of fresh objects) have
+        // no key until then: their wrapper asks the remote when it runs.
+        std::int64_t newestIn = 0;
+        bool inputsReady = true;
+        for (const auto* list : {&a.inputs, &a.implicitInputs})
+            for (auto id : *list) {
+                const auto in = platform::statFile(platform::fromUtf8(g.artifact(id).path));
+                inputsReady = inputsReady && in.exists;
+                newestIn = std::max(newestIn, in.mtimeNs);
+            }
+        if (!inputsReady) continue;
+        const bool stale = std::ranges::any_of(a.outputs, [&](graph::ArtifactId id) {
+            const auto o = platform::statFile(platform::fromUtf8(g.artifact(id).path));
+            return !o.exists || o.mtimeNs < newestIn;
+        });
+        if (!stale) continue;
+        const auto argv = commandArgv(g, a, tools);
+        const auto at = std::ranges::find(argv, std::string("__cache"));
+        if (at == argv.end()) continue;
+        CachedRun run;
+        auto cmd = parseCacheArgs(std::vector<std::string>(at + 1, argv.end()), run);
+        if (!cmd || cmd->empty()) continue;
+        work.emplace_back(std::move(run), std::move(*cmd));
+    }
+    st.candidates = work.size();
+    if (work.empty()) return st;
+
+    RootMap map;
+    if (g.meta().cachePortable) map.root = fp::normalizePath(platform::toUtf8(fs::current_path(ec)));
+    std::atomic<std::size_t> next{0}, local{0}, fetched{0};
+    std::atomic<std::uint64_t> bytes{0};
+    std::atomic<bool> failed{false};
+    std::string failure;
+    std::mutex failureMutex;
+    {
+        std::vector<std::thread> pool;  // not jthread: libc++ 18 lacks it
+        const unsigned n = std::max(1u, std::min<unsigned>(threads, static_cast<unsigned>(work.size())));
+        for (unsigned t = 0; t < n; ++t)
+            pool.emplace_back([&] {
+                cache::Store store(*root);
+                cache::Remote remote(g.meta().cacheRemote, platform::getEnv("CMAKEPLUS_CACHE_TOKEN").value_or(""), false);
+                for (std::size_t i; !failed && (i = next++) < work.size();) {
+                    const auto& [run, argv] = work[i];
+                    if (store.isQuarantined(ruleClass(run, argv))) continue;
+                    const fp::Hash256 k1 = firstKey(run);
+                    const auto dirs = searchDirsFor(run, argv);
+                    if (lookupLocal(store, k1, run, dirs, map)) {
+                        ++local;
+                        continue;
+                    }
+                    std::uint64_t b = 0;
+                    if (lookupRemote(remote, store, k1, run, dirs, map, &b)) ++fetched;
+                    bytes += b;
+                    if (remote.failed() && !failed.exchange(true)) {
+                        std::lock_guard lock(failureMutex);
+                        failure = remote.lastError();
+                    }
+                }
+            });
+        for (auto& t : pool) t.join();
+    }
+    st.local = local;
+    st.fetched = fetched;
+    st.bytes = bytes;
+    st.remoteFailed = failed;
+    if (failed) {
+        diag::debug("cache: remote failed: {}", failure);
+        (void)platform::atomicWrite(*root / "remote-down", failure + "\n");
+    }
+    return st;
 }
 
 }  // namespace cmakeplus::exec

@@ -4,6 +4,7 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/fp/tokens.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
@@ -54,6 +55,11 @@ commands:
                        .vs/launch.vs.json, CppProperties.json)
   cache [stats|gc|clear]  CMake+'s own build cache ([cache] backend = "cmakeplus"):
                        show its size, trim it to the quota, or empty it
+  watch [targets...]   build whenever a file of the project changes, at low
+                       priority, until stopped (Ctrl+C); takes build's -c, -j, -k
+  fetch                download the remote cache's results for out-of-date
+                       steps, without building (e.g. in a git post-merge hook)
+      -c, --config <name>
   import cmake <dir>   draft a cmakeplus.toml from a configured CMake build
                        folder (CMake File API); TODOs mark what needs review
       -o, --output <file>    where to write it (- for stdout; default:
@@ -85,6 +91,9 @@ commands:
       -c, --config <name>
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
+  toolchain install    download CMake+ Clang, the tuned Clang that CMake+ uses
+                       by default (Linux x64), into ~/.local/share/cmakeplus
+      --force                reinstall it
   doctor               show the selected toolchain and environment
   version              print the version
 
@@ -96,13 +105,18 @@ global options:
   -h, --help           show this help
 
 environment:
-  CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer)
+  CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
+                       the default is cmakeplus-clang,gcc,clang on Linux
+  CMAKEPLUS_CLANG_DIR  where CMake+ Clang is installed
+  CMAKEPLUS_CLANG_AUTO_INSTALL=1  install CMake+ Clang without asking when it is missing
   CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)
   CMAKEPLUS_NINJA      ninja to use when none sits next to cmakeplus
   CMAKEPLUS_CACHE_DIR  folder of the cmakeplus cache (default: the user cache folder)
   CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
   CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare (default 0.01, remote 0.05)
   CMAKEPLUS_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the cmakeplus backend
+  CMAKEPLUS_LINKER     GCC/Clang linker: auto, mold, lld, gold or bfd (overrides [toolchain] linker)
+  CMAKEPLUS_TOKEN_CUTOFF    0 recompiles after comment-only edits too (default: skip them)
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
@@ -142,45 +156,29 @@ int run(std::vector<std::string> argv) {
         return *r;
     }
 
+    // Prints the token-position hash of each file (Doc 19 P3), for tests.
+    if (a.more() && a.peek() == "__token-hash") {
+        a.next();
+        while (a.more()) {
+            const std::string f = a.next();
+            auto text = platform::readFile(platform::fromUtf8(f));
+            auto h = text ? fp::tokenPositionHash(*text) : std::nullopt;
+            diag::write(diag::Stream::Out, std::format("{} {}\n", h ? h->hash.hex() : "-", f));
+        }
+        return kOk;
+    }
+
     if (a.more() && a.peek() == "__cache") {
         a.next();
+        std::vector<std::string> args;
+        while (a.more()) args.push_back(a.next());
         exec::CachedRun run;
-        while (a.more() && a.peek() != "--") {
-            const std::string opt = a.next();
-            if (opt == "--direct" || opt == "--remote-write" || opt == "--portable") {
-                (opt == "--direct" ? run.direct : opt == "--portable" ? run.portable : run.remoteWritable) = true;
-                continue;
-            }
-            if (!a.more()) return usageError("__cache: " + opt + " needs a value");
-            const std::string v = a.next();
-            if (opt == "--key") {
-                auto h = fp::Hash256::fromHex(v);
-                if (!h) return usageError("__cache: bad --key");
-                run.identity = *h;
-            } else if (opt == "--in") run.inputs.push_back(v);
-            else if (opt == "--out") run.outputs.push_back(v);
-            else if (opt == "--preserve") run.preserve.push_back(v);
-            else if (opt == "--depfile") run.depfile = v;
-            else if (opt == "--deps") run.deps = v == "msvc" ? exec::CachedRun::Deps::Msvc : exec::CachedRun::Deps::Gcc;
-            else if (opt == "--deps-prefix") run.depsPrefix = v;
-            else if (opt == "--log") run.log = v;
-            else if (opt == "--remote") run.remote = v;
-            else if (opt == "--spec") {
-                auto text = platform::readFile(platform::fromUtf8(v));
-                if (!text) {
-                    s.report(text.error());
-                    return kInternal;
-                }
-                if (auto r = exec::readCacheSpec(*text, run); !r) {
-                    s.report(r.error());
-                    return kInternal;
-                }
-            } else return usageError("__cache: unknown option " + opt);
+        auto cmd = exec::parseCacheArgs(args, run);
+        if (!cmd) {
+            s.report(cmd.error());
+            return kInternal;
         }
-        if (a.more()) a.next();
-        std::vector<std::string> cmd;
-        while (a.more()) cmd.push_back(a.next());
-        auto r = exec::runCached(run, cmd);
+        auto r = exec::runCached(run, *cmd);
         if (!r) {
             s.report(r.error());
             return kInternal;
@@ -197,6 +195,17 @@ int run(std::vector<std::string> argv) {
         if (fixed.size() != 3) return usageError("usage: __deploy-dlls <image> <stamp> <depfile> -- <dirs...>");
         auto r = exec::deployDlls(fixed[0], dirs, fixed[1], fixed[2]);
         if (!r) {
+            s.report(r.error());
+            return kBuildFailed;
+        }
+        return kOk;
+    }
+    if (a.more() && a.peek() == "__elf-interface") {
+        a.next();
+        std::vector<std::string> f;
+        while (a.more()) f.push_back(a.next());
+        if (f.size() != 2) return usageError("usage: __elf-interface <library> <interface file>");
+        if (auto r = exec::writeElfInterface(f[0], f[1]); !r) {
             s.report(r.error());
             return kBuildFailed;
         }
@@ -270,6 +279,7 @@ int run(std::vector<std::string> argv) {
     bool pchApply = false;
     std::optional<std::string> importOutput;
     bool importForce = false;
+    bool force = false;
     while (a.more()) {
         const std::string x = a.next();
         auto value = [&](std::string_view what) -> std::optional<std::string> {
@@ -311,6 +321,8 @@ int run(std::vector<std::string> argv) {
             importOutput = *v;
         } else if (command == "import" && x == "--force") {
             importForce = true;
+        } else if (command == "toolchain" && x == "--force") {
+            force = true;
         } else if (command == "check" && x == "--unity") {
             checkUnity = true;
         } else if (command == "explain" && x == "--cache") {
@@ -355,11 +367,17 @@ int run(std::vector<std::string> argv) {
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
-        command != "ide" && command != "import" && command != "cache")
+        command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
+        command != "watch" && command != "toolchain")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
     if (command == "cache") return cmdCache(s, bo.targets);
+    if (command == "toolchain") {
+        if (bo.targets.size() != 1 || bo.targets.front() != "install")
+            return usageError("usage: cmakeplus toolchain install [--force]");
+        return installTunedClang(force);
+    }
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
         if (!findRoot(s)) return kUsage;
@@ -380,12 +398,17 @@ int run(std::vector<std::string> argv) {
         if (const int rc = ensureFlamegrapher(bo.installFlamegrapher); rc != kOk) return rc;
     if (!loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
+    if (command == "watch") return cmdWatch(s, bo);
     if (command == "test") {
         to.build = bo;
         return cmdTest(s, to);
     }
     if (command == "doctor") return cmdDoctor(s);
     if (command == "deps") return cmdDeps(s, depsAction);
+    if (command == "fetch") {
+        if (!bo.targets.empty()) return usageError("usage: cmakeplus fetch [-c <config>]");
+        return cmdFetch(s, bo.config);
+    }
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, pchApply);
     if (command == "check") {
         if (checkUnity == checkStdPch || !bo.targets.empty())

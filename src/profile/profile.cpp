@@ -644,7 +644,7 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
         std::string path;
     };
     CompileTrace t;
-    std::vector<Span> sources;
+    std::vector<Span> sources, insts;
     // Clang 20+ writes "Source" as async begin/end pairs ("b"/"e", the detail
     // on the begin) instead of complete events.
     struct Mark {
@@ -677,6 +677,10 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
             t.frontendUs += dur;
         } else if (name == "Backend") {
             t.backendUs += dur;
+        } else if (name == "InstantiateClass" || name == "InstantiateFunction") {
+            const auto* args = e.get("args");
+            const std::string_view detail = args ? args->str("detail") : std::string_view();
+            if (!detail.empty()) insts.push_back({num(e, "ts"), dur, std::string(detail)});
         } else if (name == "Source") {
             const auto* args = e.get("args");
             const std::string_view detail = args ? args->str("detail") : std::string_view();
@@ -714,6 +718,15 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
         open.push_back(t.includes.size());
         t.includes.push_back(std::move(inc));
     }
+    // Instantiations nest too (one triggers others); only the outermost
+    // ones count, so nothing is counted twice.
+    std::ranges::stable_sort(insts, [](const Span& a, const Span& b) { return a.ts != b.ts ? a.ts < b.ts : a.dur > b.dur; });
+    std::uint64_t openUntil = 0;
+    for (auto& s : insts) {
+        if (s.ts < openUntil) continue;
+        openUntil = s.ts + s.dur;
+        t.instantiations.push_back({std::move(s.path), s.dur});
+    }
     return t;
 }
 
@@ -742,13 +755,23 @@ std::string headerLabel(std::string_view path, std::string_view root) {
 
 std::vector<HeaderCost> headerCosts(const std::map<std::uint32_t, CompileTrace>& traces) {
     std::unordered_map<std::string, HeaderCost> by;
+    std::unordered_map<std::string, std::map<std::string, std::uint64_t>> viaUs;  // header -> includer -> time
     for (const auto& [_, t] : traces) {
         std::set<std::string_view> seen;  // a header counts once per compile
         for (const auto& inc : t.includes) {
             auto& c = by[inc.path];
             c.us += inc.us;
             if (seen.insert(inc.path).second) ++c.compiles;
+            viaUs[inc.path][inc.parent < 0 ? std::string() : t.includes[static_cast<std::size_t>(inc.parent)].path] += inc.us;
         }
+    }
+    for (auto& [path, parents] : viaUs) {
+        auto& c = by[path];
+        for (const auto& [parent, us] : parents)
+            if (us > c.viaUs || (us == c.viaUs && parent < c.via)) {
+                c.via = parent;
+                c.viaUs = us;
+            }
     }
     std::vector<HeaderCost> out;
     out.reserve(by.size());
@@ -768,10 +791,58 @@ std::string headerReport(const std::vector<HeaderCost>& costs, std::size_t trace
     out += std::format("  {:>9}  {:>8}  {:>9}  {}\n", "total", "compiles", "average", "header");
     for (std::size_t i = 0; i < costs.size() && i < top; ++i) {
         const auto& c = costs[i];
-        out += std::format("  {:>9}  {:>8}  {:>9}  {}\n", formatMicros(c.us), c.compiles,
+        out += std::format("  {:>9}  {:>8}  {:>9}  {}", formatMicros(c.us), c.compiles,
                            formatMicros(c.compiles ? c.us / c.compiles : 0), headerLabel(c.path, root));
+        // The one include to cut: most of the time comes through another header.
+        if (!c.via.empty() && c.us && c.viaUs * 2 > c.us)
+            out += std::format("  ({}% via {})", c.viaUs * 100 / c.us, headerLabel(c.via, root));
+        out += '\n';
     }
     out += "  (total includes the headers each one includes; a header is parsed once per compile)\n";
+    return out;
+}
+
+std::vector<TemplateCost> templateCosts(const std::map<std::uint32_t, CompileTrace>& traces, bool families) {
+    std::unordered_map<std::string, TemplateCost> by;
+    for (const auto& [_, t] : traces) {
+        std::set<std::string> seen;
+        for (const auto& i : t.instantiations) {
+            std::string key = families ? i.name.substr(0, i.name.find('<')) : i.name;
+            auto& c = by[key];
+            c.us += i.us;
+            if (seen.insert(key).second) ++c.compiles;
+        }
+    }
+    std::vector<TemplateCost> out;
+    out.reserve(by.size());
+    for (auto& [name, c] : by) {
+        c.name = name;
+        out.push_back(std::move(c));
+    }
+    std::ranges::sort(out, [](const TemplateCost& a, const TemplateCost& b) { return a.us != b.us ? a.us > b.us : a.name < b.name; });
+    return out;
+}
+
+std::string templateReport(const std::vector<TemplateCost>& families, const std::vector<TemplateCost>& each,
+                           std::uint64_t totalUs, std::size_t top) {
+    if (families.empty()) return {};
+    std::uint64_t sum = 0;
+    for (const auto& f : families) sum += f.us;
+    std::string out = std::format("\nMost expensive templates ({} instantiating, {}% of compiling):\n", formatMicros(sum),
+                                  totalUs ? sum * 100 / totalUs : 0);
+    auto rows = [&](const std::vector<TemplateCost>& list) {
+        out += std::format("  {:>9}  {:>8}  {}\n", "total", "compiles", "template");
+        for (std::size_t i = 0; i < list.size() && i < top; ++i) {
+            std::string name = list[i].name;
+            if (name.size() > 100) name = name.substr(0, 97) + "...";
+            out += std::format("  {:>9}  {:>8}  {}\n", formatMicros(list[i].us), list[i].compiles, name);
+        }
+    };
+    rows(families);
+    out += "  By instantiation:\n";
+    rows(each);
+    out += "  (an instantiation repeated in many compiles can be declared `extern template` in a header and\n"
+           "   instantiated once in one source file)\n";
     return out;
 }
 

@@ -97,3 +97,43 @@ first run (3 repetitions), before the fixes below; the other rows are after.
   candidates for compiles that ran (30 ms → ~17 ms of overhead on 1,001 TUs).
 - The machine is a shared VM; repeated runs moved individual medians by up to
   20%, so only differences larger than that are meaningful.
+
+## After the performance plan (Doc 19, same container)
+
+Medians in seconds, 3 repetitions, tools interleaved; Release cmakeplus with its
+patched ninja, GCC 13, Debug (now split DWARF and mold by default). Raw data in
+`results/0.0.1-doc19/`. "Before" is the F-N column of the Meson comparison above.
+
+| Scenario | 201 TUs: before | F-N | B-MN | B-CN | 1,001 empty TUs: before | F-N | B-MN | B-CN |
+|---|---|---|---|---|---|---|---|---|
+| 1 clean | 19.31 | 20.59 | 21.30 | 20.42 | 5.22 | 5.39 | 4.85 | 4.45 |
+| 2 no-op | 0.011 | 0.005 | 0.005 | 0.016 | 0.027 | 0.013 | 0.014 | 0.027 |
+| 3a comment in a leaf source | 0.392 | 0.017 | 0.522 | 0.534 | 0.068 | 0.029 | 0.081 | 0.158 |
+| 3b code in a leaf source | 0.481 | 0.412 | 0.447 | 0.522 | 0.119 | 0.164 | 0.084 | 0.153 |
+| 3c code in the first library | 0.481 | 0.515 | 0.554 | 0.526 | 0.123 | 0.133 | 0.080 | 0.145 |
+| 4a comment in a header every TU includes | 18.00 | 0.015 | 19.18 | 18.91 | 5.05 | 0.025 | 4.32 | 4.66 |
+| 4b code in a header one TU includes | 0.385 | 0.449 | 0.427 | 0.468 | 0.023 | 0.013 | 0.016 | 0.034 |
+
+- **Comment and whitespace edits no longer compile (P3).** A comment in a header
+  every TU includes went from a full rebuild (18 s) to 15 ms; in a leaf source
+  from 0.39 s to 17 ms. Meson and CMake recompile everything.
+- **No-op (P4a)** skips Ninja when the pre-pass proved nothing changed: now as
+  fast as Meson at 201 TUs and faster at 1,001 (13 ms vs 14 ms, CMake 27 ms).
+- **Links (P1, P2):** mold and split DWARF; linking CMake+ itself (Debug) went
+  from 0.90 s to 0.10 s. The `app` link here: 29 ms with mold, 80 ms with GNU ld.
+- **Not better:** code edits on near-empty TUs (3b/3c at 1,001) are still about
+  50 ms behind Meson: the pre-pass and signature recording cost ~25 ms, and GCC's
+  split DWARF runs `objcopy` twice per compile. The same `objcopy` cost shows in
+  the 1,001-empty-TU clean build (5.4 s vs 4.5-4.9 s). With real code it is in
+  the noise (201 TUs).
+- Flame graphs of every scenario for all three tools, before and after, are in
+  the project's `flamegraph/tool-comparison` and `tool-comparison-after` folders.
+
+Measured elsewhere (not in this table): component builds (P8) cut a body edit in
+a common CMake+ module from 13 links / 1.65 s to 1 link / 0.73 s; the parallel
+no-op stat (P10) took the self-build pre-pass from ~10.4 ms to ~6.1 ms;
+critical-path weights (P7) start the 14.6 s `catch_amalgamated.cpp` first
+(0.03 s instead of 2.7 s), which shortens clean builds only on machines with
+many more cores than this one. PCH code generation for Clang (P6) was tried and
+dropped: no measurable change on the self-build (181 s CPU either way).
+

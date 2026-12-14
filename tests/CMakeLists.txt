@@ -13,7 +13,7 @@ endfunction()
 
 cmakeplus_test(diag SOURCES diag_test.cpp DEPS cmakeplus::diag)
 cmakeplus_test(platform SOURCES platform_test.cpp DEPS cmakeplus::platform)
-cmakeplus_test(fp SOURCES fp_test.cpp DEPS cmakeplus::fp)
+cmakeplus_test(fp SOURCES fp_test.cpp tokens_test.cpp DEPS cmakeplus::fp)
 cmakeplus_test(manifest SOURCES manifest_test.cpp conformance_test.cpp cfg_test.cpp workspace_test.cpp DEPS cmakeplus::manifest)
 cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
@@ -63,6 +63,12 @@ if(Python3_FOUND)
             --source ${PROJECT_SOURCE_DIR}
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-clangd)
   set_tests_properties(integration.clangd PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # CMake+ Clang: install with checksum, discovery order, the install prompts.
+  add_test(NAME integration.clang_install
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/clang_install_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-clang-install)
+  set_tests_properties(integration.clang_install PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   # Every diagnostic code has an entry in the error index (`cmakeplus explain E0101`).
   add_test(NAME diag.codes COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_codes.py)
   # The user guide (docs/guide) names every manifest key, command, option and variable.
@@ -91,6 +97,15 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus> --cache
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-cache)
+  # Component builds (Doc 19 P8, ELF only): consumers relink only when a
+  # library's interface changes.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME oracle.small.component
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+              --cmakeplus $<TARGET_FILE:cmakeplus> --component
+              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-component)
+  endif()
   add_test(NAME oracle.unity
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
             --cmakeplus $<TARGET_FILE:cmakeplus>

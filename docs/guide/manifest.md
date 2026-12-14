@@ -50,11 +50,12 @@ any, it is `debug`.
 |---|---|---|
 | `inherits` | string | Start from `debug`, `release` or another declared configuration |
 | `optimize` | string | `"none"`, `"size"`, `"speed"` or `"max"` |
-| `debug_info` | string | `"none"` or `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) |
+| `debug_info` | string | `"none"`, `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) or `"split"` (GCC/Clang: `-gsplit-dwarf`, a `.dwo` next to each object, so links read far less; the same as `embedded` on MSVC) |
 | `runtime` | string | C runtime: `"dynamic"`, `"dynamic-debug"`, `"static"` or `"static-debug"` |
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
+| `link_mode` | string | `"static"` (default) or `"component"`: on Linux, static libraries are built as shared libraries, and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer, default 16:
 the average number of files per chunk). Write it inline: `unity = { enabled = true }`.
@@ -64,7 +65,7 @@ The built-in values:
 | | `debug` | `release` |
 |---|---|---|
 | `optimize` | `none` | `speed` |
-| `debug_info` | `embedded` | `embedded` |
+| `debug_info` | `split` | `embedded` |
 | `runtime` | `dynamic-debug` | `dynamic` |
 | `determinism` | `off` | `strict` |
 
@@ -97,11 +98,21 @@ Applies to every target of this manifest.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"` |
+| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"cmakeplus-clang"` |
+| `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"` or `"bfd"` |
 
-Without `prefer`, CMake+ uses MSVC on Windows, and GCC, then Clang, on Linux. The environment
+Without `prefer`, CMake+ uses MSVC on Windows. On Linux it uses CMake+ Clang, then GCC, then
+Clang. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and the mimalloc allocator) that compiles
+faster and produces the same code; see `cmakeplus toolchain install`. It counts as `clang` in
+`[[when]] toolchain = "clang"`. Setting `prefer` (without `"cmakeplus-clang"`) opts out of it. The environment
 variable `CMAKEPLUS_TOOLCHAIN` overrides it on one machine, e.g.
 `CMAKEPLUS_TOOLCHAIN=clang-cl`.
+
+With `linker = "auto"`, GCC and Clang link with the fastest linker that links a probe program:
+mold, then lld, then gold, then the compiler's default (GNU ld). mold and lld link 5 to 7 times
+faster than GNU ld. `CMAKEPLUS_LINKER=bfd` overrides the choice on one machine. `cmakeplus doctor`
+shows which linker is used. Static libraries are thin archives: they list their objects instead
+of copying them.
 
 ## `[target.<name>]`
 

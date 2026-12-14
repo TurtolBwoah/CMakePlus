@@ -48,6 +48,7 @@ public:
         return {{"c compiler", install_.cc},
                 {"c++ compiler", install_.cxx},
                 {"archiver", install_.ar},
+                {"linker", install_.linker.empty() ? "default (bfd)" : install_.linker},
                 {"version", install_.version},
                 {"target", install_.targetTriple},
                 {"fingerprint", fp_.hash.hexPrefix(16)}};
@@ -90,7 +91,14 @@ public:
             case Optimize::Speed: a.push_back("-O2"); break;
             case Optimize::Max: a.push_back("-O3"); break;
         }
-        if (o.debugInfo == DebugInfo::Embedded) a.push_back("-g");
+        if (o.debugInfo != DebugInfo::None) a.push_back("-g");
+        // Split DWARF: the .dwo goes next to the object (same stem). Not for
+        // precompiled headers, which have no object.
+        const bool split = o.debugInfo == DebugInfo::Split && !(o.pch && o.pch->mode == PchOptions::Mode::Create);
+        if (split) {
+            a.push_back("-gsplit-dwarf");
+            inv.implicitOutputs.push_back(std::filesystem::path(r.object).replace_extension(".dwo").generic_string());
+        }
         if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
         if (o.positionIndependent) a.push_back("-fPIC");
         if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
@@ -172,9 +180,12 @@ public:
             args.push_back("-shared");
             if (!r.soname.empty()) args.push_back("-Wl,-soname," + r.soname);
         }
+        if (!install_.linker.empty()) args.push_back("-fuse-ld=" + install_.linker);
         // Executables and shared libraries find sibling shared libraries.
         args.push_back("-Wl,-rpath,$ORIGIN");
-        if (o.debugInfo == DebugInfo::Embedded) args.push_back("-g");
+        if (o.debugInfo != DebugInfo::None) args.push_back("-g");
+        // A GDB index: debuggers then need not open every .dwo to start.
+        if (o.debugInfo == DebugInfo::Split && !install_.linker.empty()) args.push_back("-Wl,--gdb-index");
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.push_back("-o");
         args.push_back(r.output);
@@ -194,7 +205,11 @@ public:
         RspInvocation inv;
         // D: deterministic (zero timestamps/uids). ar updates in place, so the
         // executor deletes the old archive first.
-        inv.argv = {install_.ar, "qcsD", r.output, "@" + rspPath};
+        // T/--thin (Doc 19 P12): the archive lists member paths instead of
+        // copying them. CMake+ never installs archives, so every one is internal.
+        const bool llvm = std::filesystem::path(install_.ar).filename().string().find("llvm-ar") != std::string::npos;
+        inv.argv = llvm ? std::vector<std::string>{install_.ar, "qcsD", "--thin", r.output, "@" + rspPath}
+                        : std::vector<std::string>{install_.ar, "qcsDT", r.output, "@" + rspPath};
         inv.removeOutputFirst = true;
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, install_.family) + "\n";
         return inv;

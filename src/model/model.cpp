@@ -1,5 +1,6 @@
 #include <cmakeplus/model/model.hpp>
 
+#include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/glob.hpp>
 #include <cmakeplus/model/std_headers.hpp>
@@ -44,7 +45,9 @@ tc::Optimize conv(mf::Optimize v) {
     return tc::Optimize::None;
 }
 tc::DebugInfo conv(mf::DebugInfo v) {
-    return v == mf::DebugInfo::None ? tc::DebugInfo::None : tc::DebugInfo::Embedded;
+    return v == mf::DebugInfo::None ? tc::DebugInfo::None
+         : v == mf::DebugInfo::Split ? tc::DebugInfo::Split
+                                     : tc::DebugInfo::Embedded;
 }
 tc::Runtime conv(mf::Runtime v) {
     switch (v) {
@@ -89,6 +92,8 @@ ResolvedConfig builtin(std::string_view name) {
         c.optimize = mf::Optimize::Speed;
         c.runtime = mf::Runtime::Dynamic;
         c.determinism = mf::Determinism::Strict;
+    } else {
+        c.debugInfo = mf::DebugInfo::Split;  // Doc 19 P2: faster links; /Z7 on MSVC as before
     }
     // "debug" and any new config without `inherits` start from the debug defaults.
     return c;
@@ -610,6 +615,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     bool ok = true;
 
     const bool posix = !tc_.naming().hasImportLibs;
+    if (cfg->component && !posix)
+        diag::warn("link_mode = \"component\" is not supported with {} yet; static libraries stay static", tc_.describe());
 
     for (std::size_t k = 0; k < order.size(); ++k) {
         const std::size_t i = order[k];
@@ -621,6 +628,9 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         t.kind = mt.type.value == mf::TargetType::Static   ? TargetKind::StaticLibrary
                  : mt.type.value == mf::TargetType::Shared ? TargetKind::SharedLibrary
                                                            : TargetKind::Executable;
+        // Component builds (Doc 19 P8). shortcut: ELF only; Windows needs
+        // generated .def exports (CMake's WINDOWS_EXPORT_ALL_SYMBOLS) first.
+        if (cfg->component && posix && t.kind == TargetKind::StaticLibrary) t.kind = TargetKind::SharedLibrary;
         if (mt.type.value == mf::TargetType::Test) {
             TestSpec ts;
             ts.workingDir = fp::normalizePath(platform::toUtf8(dirOf(mt)));
@@ -935,6 +945,7 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view nam
         if (c->runtime) rc.runtime = c->runtime->value;
         if (c->determinism) rc.determinism = c->determinism->value;
         for (const auto& d : c->defines) rc.defines.push_back(d.value);
+        if (c->linkMode) rc.component = c->linkMode->value == mf::LinkMode::Component;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
             if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);

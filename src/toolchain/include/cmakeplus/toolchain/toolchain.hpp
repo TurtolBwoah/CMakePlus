@@ -26,7 +26,9 @@ enum class Language : std::uint8_t { C, Cxx };
 enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
-enum class DebugInfo : std::uint8_t { None, Embedded };
+// Split (Doc 19 P2): GCC/Clang keep most DWARF in a .dwo next to each object
+// (-gsplit-dwarf), so links read far less; elsewhere the same as Embedded.
+enum class DebugInfo : std::uint8_t { None, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
 enum class Warnings : std::uint8_t { Off, Default, High, Max };
 enum class Subsystem : std::uint8_t { Console, Windows };
@@ -109,6 +111,7 @@ struct CompileRequest {
 struct CompileInvocation {
     std::vector<std::string> argv;  // argv[0] is the absolute compiler path
     DepsStyle depsStyle = DepsStyle::GccDepfile;
+    std::vector<std::string> implicitOutputs;  // e.g. the .dwo of a split-DWARF compile
 };
 
 enum class BinaryKind : std::uint8_t { Executable, SharedLibrary };
@@ -214,7 +217,24 @@ struct DiscoveryRequest {
     std::vector<std::string> prefer;     // manifest [toolchain].prefer, may be empty
     std::filesystem::path stateDir;      // <project>/.cmakeplus (toolchain cache lives here)
     bool refresh = false;                // ignore cached discovery results
+    // GCC/Clang on ELF (manifest [toolchain].linker, env CMAKEPLUS_LINKER):
+    // "auto"/"" probes mold, lld, gold in that order; "bfd" keeps the compiler default.
+    std::string linker;
 };
+
+// CMake+ Clang: the tuned Clang build that CMake+ ships (tools/clang-fork):
+// upstream Clang source, built with PGO + ThinLTO and the mimalloc allocator, so it compiles
+// faster and produces the same code. Family Clang; toolchain name
+// "cmakeplus-clang". It comes first in the default order where it is offered.
+inline constexpr std::string_view kTunedClangVersion = "23.1.7";
+// True on hosts with a published CMake+ Clang (Linux x64).
+[[nodiscard]] bool tunedClangOffered() noexcept;
+// Its install folder (holding bin/clang++): $CMAKEPLUS_CLANG_DIR, else
+// $XDG_DATA_HOME/cmakeplus/clang/<version> (~/.local/share/...).
+[[nodiscard]] std::optional<std::filesystem::path> tunedClangDir();
+// The toolchain families discover() tries, in order: [toolchain] prefer,
+// overridden by $CMAKEPLUS_TOOLCHAIN, else the platform default.
+[[nodiscard]] std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer);
 
 // Finds and fingerprints the toolchain to use (Doc 8 §8.1). Results are cached
 // in `stateDir/toolchains/` and cheaply re-validated by file stats.
@@ -250,6 +270,7 @@ struct GccInstall {
     std::string cc, cxx, ar;
     std::string version;
     std::string targetTriple;
+    std::string linker;  // -fuse-ld value ("mold", "lld", "gold"); empty: the compiler default
     fp::Hash256 fingerprint;
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);

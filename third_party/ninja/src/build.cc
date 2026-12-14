@@ -22,7 +22,14 @@
 
 #include <climits>
 #include <functional>
+#include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 
 #if defined(__SVR4) && defined(__sun)
 #include <sys/termios.h>
@@ -523,9 +530,32 @@ void Plan::ComputeCriticalPath() {
 
   const auto& sorted_edges = topo_sort.result();
 
-  // First, reset all weights to 1.
+  // CMake+ (PATCHES.md): an edge weighs what it took last time (.ninja_log,
+  // in ms), so long compiles and links on the critical path start first.
+  // Edges without a record weigh the mean of those with one; with no
+  // records at all every edge weighs 1, as upstream.
+  std::unordered_map<Edge*, int64_t> own_weight;  // -1: no record yet
+  {
+    BuildLog* log = builder_ ? builder_->build_log() : NULL;
+    int64_t known_sum = 0, known = 0;
+    for (Edge* edge : sorted_edges) {
+      int64_t w = EdgeWeightHeuristic(edge) ? -1 : 0;
+      if (w && log && !edge->outputs_.empty()) {
+        BuildLog::LogEntry* e = log->LookupByOutput(edge->outputs_[0]->path());
+        if (e && e->end_time >= e->start_time) {
+          w = int64_t(e->end_time - e->start_time) + 1;
+          known_sum += w;
+          ++known;
+        }
+      }
+      own_weight[edge] = w;
+    }
+    const int64_t fallback = known ? std::max<int64_t>(1, known_sum / known) : 1;
+    for (auto& ew : own_weight)
+      if (ew.second < 0) ew.second = fallback;
+  }
   for (Edge* edge : sorted_edges)
-    edge->set_critical_path_weight(EdgeWeightHeuristic(edge));
+    edge->set_critical_path_weight(own_weight[edge]);
 
   // Second propagate / increment weidghts from
   // children to parents. Scan the list
@@ -541,7 +571,7 @@ void Plan::ComputeCriticalPath() {
         continue;
 
       int64_t producer_weight = producer->critical_path_weight();
-      int64_t candidate_weight = edge_weight + EdgeWeightHeuristic(producer);
+      int64_t candidate_weight = edge_weight + own_weight[producer];
       if (candidate_weight > producer_weight)
         producer->set_critical_path_weight(candidate_weight);
     }
@@ -606,7 +636,35 @@ struct RealCommandRunner : public CommandRunner {
   const BuildConfig& config_;
   SubprocessSet subprocs_;
   map<const Subprocess*, Edge*> subproc_to_edge_;
+
+  /// CMake+ patch (Doc 19 P4b): an edge with `preserve = 1` keeps the mtime
+  /// of each explicit output whose bytes the command did not change, so a
+  /// restat edge cuts off its dependents (early cutoff) without a wrapper
+  /// process. Old contents and mtimes, per running edge.
+  struct Preserved {
+    std::string path, content;
+    TimeStamp mtime;
+  };
+  map<const Subprocess*, vector<Preserved> > preserved_;
 };
+
+namespace {
+
+bool ReadWholeFile(const std::string& path, std::string* out) {
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f)
+    return false;
+  char buf[65536];
+  size_t n;
+  out->clear();
+  while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+    out->append(buf, n);
+  const bool ok = !ferror(f);
+  fclose(f);
+  return ok;
+}
+
+}  // namespace
 
 vector<Edge*> RealCommandRunner::GetActiveEdges() {
   vector<Edge*> edges;
@@ -644,10 +702,27 @@ size_t RealCommandRunner::CanRunMore() const {
 
 bool RealCommandRunner::StartCommand(Edge* edge) {
   string command = edge->EvaluateCommand();
+  vector<Preserved> keep;
+#ifndef _WIN32
+  if (edge->GetBindingBool("preserve")) {
+    RealDiskInterface disk;
+    string err;
+    const size_t explicit_outs = edge->outputs_.size() - edge->implicit_outs_;
+    for (size_t i = 0; i < explicit_outs; ++i) {
+      Preserved p;
+      p.path = edge->outputs_[i]->path();
+      p.mtime = disk.Stat(p.path, &err);
+      if (p.mtime > 0 && ReadWholeFile(p.path, &p.content))
+        keep.push_back(p);
+    }
+  }
+#endif
   Subprocess* subproc = subprocs_.Add(command, edge->use_console());
   if (!subproc)
     return false;
   subproc_to_edge_.insert(make_pair(subproc, edge));
+  if (!keep.empty())
+    preserved_[subproc].swap(keep);
 
   return true;
 }
@@ -666,6 +741,27 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
   map<const Subprocess*, Edge*>::iterator e = subproc_to_edge_.find(subproc);
   result->edge = e->second;
   subproc_to_edge_.erase(e);
+
+  map<const Subprocess*, vector<Preserved> >::iterator p = preserved_.find(subproc);
+  if (p != preserved_.end()) {
+#ifndef _WIN32
+    if (result->success()) {
+      for (size_t i = 0; i < p->second.size(); ++i) {
+        const Preserved& old = p->second[i];
+        string now;
+        if (!ReadWholeFile(old.path, &now) || now != old.content)
+          continue;
+        struct timespec times[2];
+        times[0].tv_sec = 0;
+        times[0].tv_nsec = UTIME_OMIT;
+        times[1].tv_sec = old.mtime / 1000000000LL;
+        times[1].tv_nsec = old.mtime % 1000000000LL;
+        utimensat(AT_FDCWD, old.path.c_str(), times, 0);
+      }
+    }
+#endif
+    preserved_.erase(p);
+  }
 
   delete subproc;
   return true;
@@ -1016,8 +1112,11 @@ bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
 
   if (!deps_type.empty() && !config_.dry_run) {
     assert(!edge->outputs_.empty() && "should have been rejected by parser");
+    // CMake+ patch: deps are read back only for outputs_[0] (graph.cc
+    // LoadDepsFromLog), so record them only there. Split-DWARF compiles have
+    // a .dwo second output; recording it too doubled the log.
     for (std::vector<Node*>::const_iterator o = edge->outputs_.begin();
-         o != edge->outputs_.end(); ++o) {
+         o != edge->outputs_.begin() + 1; ++o) {
       TimeStamp deps_mtime = disk_interface_->Stat((*o)->path(), err);
       if (deps_mtime == -1)
         return false;

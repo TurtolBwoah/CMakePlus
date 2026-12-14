@@ -97,7 +97,8 @@ cmakeplus report [-c <config>] [--top N] [--pch] [--flamegraph[=<file>]]
 
 Where the last build's time went: wall time and parallelism, the slowest compiles and links,
 time per target and the critical path of a full build. After a `--time-trace` build it also
-lists the most expensive headers.
+lists the most expensive headers (with the include they mostly come through) and the most
+expensive template instantiations.
 
 | Option | Meaning |
 |---|---|
@@ -147,6 +148,34 @@ cmakeplus cache [stats|gc|clear]
 For `[cache] backend = "cmakeplus"`. `stats` (the default) shows the cache's size and any
 quarantined step kinds, `gc` trims it to its quota, and `clear` empties it.
 
+## `watch`
+
+```text
+cmakeplus watch [-c <config>] [-j N] [-k] [targets...]
+```
+
+Builds, then builds again whenever a file in the project changes (it waits until nothing has
+changed for 200 ms, so an editor's save is one change), until you stop it with Ctrl+C. Each
+round is an ordinary `cmakeplus build` run at low CPU priority, so a later `cmakeplus build`
+finds the work done. Files in `out/` and in folders whose name starts with a dot are not
+watched. A save during a build starts another build once that one ends.
+
+## `fetch`
+
+```text
+cmakeplus fetch [-c <config>]
+```
+
+For `[cache] backend = "cmakeplus"` with a `remote`. Looks up every cacheable step whose outputs
+are missing or older than its sources and downloads the remote's results into the local cache,
+many at a time, without building. The next build then finds them locally. `build` does the same
+before it starts, so `fetch` is for running ahead of time, for example from a git hook:
+
+```sh
+# .git/hooks/post-merge and .git/hooks/post-checkout
+cmakeplus fetch >/dev/null 2>&1 &
+```
+
 ## `import cmake`
 
 ```text
@@ -176,6 +205,23 @@ cmakeplus graph [-c <config>] [--dot]
 Prints the planned steps, or with `--dot` the target graph in Graphviz format
 (`cmakeplus graph --dot | dot -Tsvg -o graph.svg`).
 
+## `toolchain install`
+
+```text
+cmakeplus toolchain install [--force]
+```
+
+Downloads CMake+ Clang, the tuned Clang that CMake+ uses by default on Linux x64, into
+`~/.local/share/cmakeplus/clang/<version>` (or `CMAKEPLUS_CLANG_DIR`), after checking its
+SHA-256. It is upstream Clang built with profile-guided optimization, ThinLTO and the mimalloc allocator: the
+same compiler and the same output, only faster. `--force` reinstalls it.
+
+When a build would use CMake+ Clang and it is missing, `cmakeplus build` in a terminal offers to
+install it, and asks once more ("are you sure?") before building without it. A "no" is remembered.
+Scripts and CI fall back to the system compiler quietly; set `CMAKEPLUS_CLANG_AUTO_INSTALL=1` to
+install it there. To opt out for a project, set `[toolchain] prefer`; for one shell, set
+`CMAKEPLUS_TOOLCHAIN=gcc`.
+
 ## `doctor`
 
 Shows the selected toolchain and Ninja and, on Windows, whether Defender real-time scanning
@@ -199,7 +245,11 @@ Prints the version.
 
 | Variable | Meaning |
 |---|---|
-| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`) |
+| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`; default on Linux `cmakeplus-clang,gcc,clang`) |
+| `CMAKEPLUS_CLANG_DIR` | Where CMake+ Clang is installed (default `~/.local/share/cmakeplus/clang/<version>`) |
+| `CMAKEPLUS_CLANG_AUTO_INSTALL` | `1`: install CMake+ Clang without asking when a build would use it |
+| `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold` or `bfd` (overrides `[toolchain] linker`) |
+| `CMAKEPLUS_TOKEN_CUTOFF` | `0` turns off skipping compiles after comment-only edits |
 | `CMAKEPLUS_NINJA` | The Ninja to use when none sits next to cmakeplus |
 | `CMAKEPLUS_CACHE_MODE` | `read-only` or `read-write` for a `[cache] remote` (default: write on CI only) |
 | `CMAKEPLUS_CACHE_DIR` | Folder of CMake+'s own cache (default: the user cache folder) |

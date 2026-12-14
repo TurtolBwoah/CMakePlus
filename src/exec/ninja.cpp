@@ -38,13 +38,33 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
     return out;
 }
 
-std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+// The vendored Ninja (next to cmakeplus) keeps unchanged outputs' mtimes by
+// itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
+// per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
+// whose timestamps the wrapper ignores.
+bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    if (kWindows || tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
+        a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
+        return false;
+    if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
+    return fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
+}
+
+}  // namespace
+
+std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     std::vector<std::string> argv;
     if (a.kind == ActionKind::Deploy) {
         argv = {tools.self, "__deploy-dlls", rel(g, g.artifact(a.inputs.at(0)).path),
                 rel(g, g.artifact(a.outputs.at(0)).path), rel(g, a.depfile), "--"};
         for (const auto& d : a.argv) argv.push_back(rel(g, d));
-        return platform::joinCommandLine(argv);
+        return argv;
+    }
+    // An internal command of this binary (`__elf-interface`, Doc 19 P8).
+    if (a.kind == ActionKind::Copy && !a.argv.empty() && a.argv.front().starts_with("__")) {
+        argv = {tools.self, a.argv.front()};
+        for (std::size_t i = 1; i < a.argv.size(); ++i) argv.push_back(rel(g, a.argv[i]));
+        return argv;
     }
     // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
     auto appendCacheWrapper = [&] {
@@ -95,7 +115,7 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
         argv.push_back("--");
     } else if (a.cache != graph::ActionCache::None) {
         appendCacheWrapper();
-    } else if (!a.preserveIfEquivalent.empty()) {
+    } else if (!a.preserveIfEquivalent.empty() && !nativePreserve(g, a, tools)) {
         argv.push_back(tools.self);
         argv.push_back("__preserve-mtime");
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
@@ -119,6 +139,15 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
                 x = std::string(p) + rel(g, x.substr(p.size()));
         }
     }
+    return argv;
+}
+
+namespace {
+
+std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    const auto argv = commandArgv(g, a, tools);
+    if (a.kind == ActionKind::Deploy || (a.kind == ActionKind::Copy && !argv.empty() && argv.front() == tools.self))
+        return platform::joinCommandLine(argv);
     std::string cmd;
     if (a.removeOutputFirst && !kWindows) {
         cmd = "rm -f";
@@ -196,7 +225,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             case ActionKind::Pch: rule = a.restat ? "compile_restat" : "compile"; break;
             case ActionKind::Archive: rule = "archive"; break;
             case ActionKind::Link: rule = a.restat ? "link_restat" : "link"; break;
-            case ActionKind::Copy: rule = "copy"; break;
+            case ActionKind::Copy: rule = a.restat ? "generate_restat" : "copy"; break;
             case ActionKind::Stamp: rule = "phony"; break;
             case ActionKind::Generate: rule = a.restat ? "generate_restat" : "generate"; break;
             case ActionKind::Deploy: rule = "deploy"; break;
@@ -214,6 +243,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         }
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
+        if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
         o += "\n";
     }
 
@@ -242,6 +272,38 @@ std::string cacheSpecText(const graph::Graph& g, const graph::Action& a) {
 }
 
 }  // namespace
+
+Result<std::vector<std::string>> parseCacheArgs(const std::vector<std::string>& args, CachedRun& run) {
+    std::size_t i = 0;
+    for (; i < args.size() && args[i] != "--"; ++i) {
+        const std::string& opt = args[i];
+        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable") {
+            (opt == "--direct" ? run.direct : opt == "--portable" ? run.portable : run.remoteWritable) = true;
+            continue;
+        }
+        if (i + 1 >= args.size()) return diag::fail("", std::format("__cache: {} needs a value", opt));
+        const std::string& v = args[++i];
+        if (opt == "--key") {
+            auto h = fp::Hash256::fromHex(v);
+            if (!h) return diag::fail("", "__cache: bad --key");
+            run.identity = *h;
+        } else if (opt == "--in") run.inputs.push_back(v);
+        else if (opt == "--out") run.outputs.push_back(v);
+        else if (opt == "--preserve") run.preserve.push_back(v);
+        else if (opt == "--depfile") run.depfile = v;
+        else if (opt == "--deps") run.deps = v == "msvc" ? CachedRun::Deps::Msvc : CachedRun::Deps::Gcc;
+        else if (opt == "--deps-prefix") run.depsPrefix = v;
+        else if (opt == "--log") run.log = v;
+        else if (opt == "--remote") run.remote = v;
+        else if (opt == "--spec") {
+            auto text = platform::readFile(platform::fromUtf8(v));
+            if (!text) return std::unexpected(text.error());
+            if (auto r = readCacheSpec(*text, run); !r) return std::unexpected(r.error());
+        } else return diag::fail("", std::format("__cache: unknown option {}", opt));
+    }
+    if (i < args.size()) ++i;
+    return std::vector<std::string>(args.begin() + static_cast<std::ptrdiff_t>(i), args.end());
+}
 
 Result<void> readCacheSpec(std::string_view text, CachedRun& run) {
     std::size_t pos = 0;
