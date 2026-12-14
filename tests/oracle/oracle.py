@@ -36,6 +36,33 @@ EXE = ".exe" if WINDOWS else ""
 COMPARED_DIRS = ("bin", "lib", "obj", "gen")
 
 
+
+def kill_session(sid):
+    """SIGKILLs every process of session `sid` (Linux /proc; elsewhere a no-op)."""
+    import signal
+    if not os.path.isdir("/proc"):
+        return
+    for _ in range(50):
+        alive = []
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/stat", "rb") as f:
+                    fields = f.read().rsplit(b")", 1)[1].split()
+            except OSError:
+                continue
+            if int(fields[3]) == sid and fields[0] != b"Z":  # fields: state ppid pgrp session
+                alive.append(int(pid))
+        if not alive:
+            return
+        for pid in alive:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.02)
+
 class Divergence(Exception):
     pass
 
@@ -235,6 +262,10 @@ class Oracle:
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            # Ninja starts each command in its own process group, so its
+            # compiles survive killpg; an orphan still writing an object
+            # would race the checked build. Kill the whole session.
+            kill_session(p.pid)
         p.stdout.close()
         p.wait()
         return f"kill a build at action {k}" + ("" if started == k else f" (it finished after {started})")

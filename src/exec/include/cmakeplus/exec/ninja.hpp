@@ -87,6 +87,21 @@ struct CachedRun {
 // Looks the action up; on a hit restores its outputs and replays its output,
 // otherwise runs it and stores the result. Returns the exit code.
 [[nodiscard]] Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv);
+// Parses `__cache` options up to `--` into `run`; returns the command after it.
+[[nodiscard]] Result<std::vector<std::string>> parseCacheArgs(const std::vector<std::string>& args, CachedRun& run);
+// The argv of an action as build.ninja runs it, wrappers included.
+[[nodiscard]] std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools);
+
+// Doc 19 P5: looks up, in parallel, every cached step whose outputs are
+// missing or older than its declared inputs, and downloads remote hits into
+// the local cache, so the steps then hit locally instead of each waiting on
+// the remote in turn. Used before Ninja runs and by `cmakeplus fetch`.
+struct PrefetchStats {
+    std::size_t candidates = 0, local = 0, fetched = 0;
+    std::uint64_t bytes = 0;
+    bool remoteFailed = false;
+};
+[[nodiscard]] PrefetchStats prefetchRemote(const graph::Graph& g, const Tools& tools, unsigned threads = 16);
 // Reads `<k> <path>` lines (in/out/preserve) of a cache spec file into `run`.
 [[nodiscard]] Result<void> readCacheSpec(std::string_view text, CachedRun& run);
 // The spec file of a Declared action (its inputs and outputs), or "" for others.

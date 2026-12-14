@@ -545,6 +545,13 @@ void reportCache(const exec::CacheLogCounts& c) {
                    r.blobsRemoved);
 }
 
+void reportPrefetch(const exec::PrefetchStats& st) {
+    if (st.fetched)
+        diag::info("cache: fetched {} step{} ({:.1f} MiB) from the remote", st.fetched, st.fetched == 1 ? "" : "s",
+                   static_cast<double>(st.bytes) / (1024.0 * 1024.0));
+    else diag::debug("cache: prefetch: {} candidates, {} local, none fetched", st.candidates, st.local);
+}
+
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
                  std::vector<std::string> outputs) {
     auto ninja = exec::findNinja();
@@ -582,6 +589,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     }
     exec::forgetUpToDate(*p.graph);
     exec::syncLauncherServer(*p.graph);
+    // Doc 19 P5: fetch the remote's hits in parallel before Ninja starts.
+    if (p.graph->meta().ownCache && !p.graph->meta().cacheRemote.empty() && !ro.explain) {
+        reportPrefetch(exec::prefetchRemote(*p.graph, tools));
+        phase("prefetch");
+    }
     const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
     auto rc = exec::runNinja(*p.graph, tools, ro);
     phase("ninja");
@@ -638,6 +650,26 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     }
     if (auto w = exec::recordUpToDate(*p.graph, ro.outputs); !w) diag::debug("{}", w.error().message);
     return kOk;
+}
+
+int cmdFetch(Session& s, std::optional<std::string> config) {
+    const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
+    auto p = prepare(s, cfg);
+    if (!p) return kUsage;
+    if (!p->graph->meta().ownCache || p->graph->meta().cacheRemote.empty()) {
+        diag::info("nothing to fetch: no [cache] remote with backend = \"cmakeplus\"");
+        return kOk;
+    }
+    auto ninja = exec::findNinja();
+    if (!ninja) {
+        s.report(ninja.error());
+        return kUsage;
+    }
+    const auto st = exec::prefetchRemote(*p->graph, exec::Tools{*ninja, ""});
+    diag::info("cache: {} out-of-date step{}: {} already cached here, {} fetched ({:.1f} MiB){}", st.candidates,
+               st.candidates == 1 ? "" : "s", st.local, st.fetched, static_cast<double>(st.bytes) / (1024.0 * 1024.0),
+               st.remoteFailed ? "; the remote failed (see --log=debug)" : "");
+    return st.remoteFailed ? kBuildFailed : kOk;
 }
 
 int cmdBuild(Session& s, const BuildOptions& o) {

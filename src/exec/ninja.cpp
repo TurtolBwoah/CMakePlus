@@ -50,13 +50,15 @@ bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& 
     return fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
 }
 
-std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+}  // namespace
+
+std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     std::vector<std::string> argv;
     if (a.kind == ActionKind::Deploy) {
         argv = {tools.self, "__deploy-dlls", rel(g, g.artifact(a.inputs.at(0)).path),
                 rel(g, g.artifact(a.outputs.at(0)).path), rel(g, a.depfile), "--"};
         for (const auto& d : a.argv) argv.push_back(rel(g, d));
-        return platform::joinCommandLine(argv);
+        return argv;
     }
     // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
     auto appendCacheWrapper = [&] {
@@ -131,6 +133,14 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
                 x = std::string(p) + rel(g, x.substr(p.size()));
         }
     }
+    return argv;
+}
+
+namespace {
+
+std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    const auto argv = commandArgv(g, a, tools);
+    if (a.kind == ActionKind::Deploy) return platform::joinCommandLine(argv);
     std::string cmd;
     if (a.removeOutputFirst && !kWindows) {
         cmd = "rm -f";
@@ -255,6 +265,38 @@ std::string cacheSpecText(const graph::Graph& g, const graph::Action& a) {
 }
 
 }  // namespace
+
+Result<std::vector<std::string>> parseCacheArgs(const std::vector<std::string>& args, CachedRun& run) {
+    std::size_t i = 0;
+    for (; i < args.size() && args[i] != "--"; ++i) {
+        const std::string& opt = args[i];
+        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable") {
+            (opt == "--direct" ? run.direct : opt == "--portable" ? run.portable : run.remoteWritable) = true;
+            continue;
+        }
+        if (i + 1 >= args.size()) return diag::fail("", std::format("__cache: {} needs a value", opt));
+        const std::string& v = args[++i];
+        if (opt == "--key") {
+            auto h = fp::Hash256::fromHex(v);
+            if (!h) return diag::fail("", "__cache: bad --key");
+            run.identity = *h;
+        } else if (opt == "--in") run.inputs.push_back(v);
+        else if (opt == "--out") run.outputs.push_back(v);
+        else if (opt == "--preserve") run.preserve.push_back(v);
+        else if (opt == "--depfile") run.depfile = v;
+        else if (opt == "--deps") run.deps = v == "msvc" ? CachedRun::Deps::Msvc : CachedRun::Deps::Gcc;
+        else if (opt == "--deps-prefix") run.depsPrefix = v;
+        else if (opt == "--log") run.log = v;
+        else if (opt == "--remote") run.remote = v;
+        else if (opt == "--spec") {
+            auto text = platform::readFile(platform::fromUtf8(v));
+            if (!text) return std::unexpected(text.error());
+            if (auto r = readCacheSpec(*text, run); !r) return std::unexpected(r.error());
+        } else return diag::fail("", std::format("__cache: unknown option {}", opt));
+    }
+    if (i < args.size()) ++i;
+    return std::vector<std::string>(args.begin() + static_cast<std::ptrdiff_t>(i), args.end());
+}
 
 Result<void> readCacheSpec(std::string_view text, CachedRun& run) {
     std::size_t pos = 0;

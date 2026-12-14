@@ -55,6 +55,9 @@ commands:
                        .vs/launch.vs.json, CppProperties.json)
   cache [stats|gc|clear]  CMake+'s own build cache ([cache] backend = "cmakeplus"):
                        show its size, trim it to the quota, or empty it
+  fetch                download the remote cache's results for out-of-date
+                       steps, without building (e.g. in a git post-merge hook)
+      -c, --config <name>
   import cmake <dir>   draft a cmakeplus.toml from a configured CMake build
                        folder (CMake File API); TODOs mark what needs review
       -o, --output <file>    where to write it (- for stdout; default:
@@ -159,43 +162,15 @@ int run(std::vector<std::string> argv) {
 
     if (a.more() && a.peek() == "__cache") {
         a.next();
+        std::vector<std::string> args;
+        while (a.more()) args.push_back(a.next());
         exec::CachedRun run;
-        while (a.more() && a.peek() != "--") {
-            const std::string opt = a.next();
-            if (opt == "--direct" || opt == "--remote-write" || opt == "--portable") {
-                (opt == "--direct" ? run.direct : opt == "--portable" ? run.portable : run.remoteWritable) = true;
-                continue;
-            }
-            if (!a.more()) return usageError("__cache: " + opt + " needs a value");
-            const std::string v = a.next();
-            if (opt == "--key") {
-                auto h = fp::Hash256::fromHex(v);
-                if (!h) return usageError("__cache: bad --key");
-                run.identity = *h;
-            } else if (opt == "--in") run.inputs.push_back(v);
-            else if (opt == "--out") run.outputs.push_back(v);
-            else if (opt == "--preserve") run.preserve.push_back(v);
-            else if (opt == "--depfile") run.depfile = v;
-            else if (opt == "--deps") run.deps = v == "msvc" ? exec::CachedRun::Deps::Msvc : exec::CachedRun::Deps::Gcc;
-            else if (opt == "--deps-prefix") run.depsPrefix = v;
-            else if (opt == "--log") run.log = v;
-            else if (opt == "--remote") run.remote = v;
-            else if (opt == "--spec") {
-                auto text = platform::readFile(platform::fromUtf8(v));
-                if (!text) {
-                    s.report(text.error());
-                    return kInternal;
-                }
-                if (auto r = exec::readCacheSpec(*text, run); !r) {
-                    s.report(r.error());
-                    return kInternal;
-                }
-            } else return usageError("__cache: unknown option " + opt);
+        auto cmd = exec::parseCacheArgs(args, run);
+        if (!cmd) {
+            s.report(cmd.error());
+            return kInternal;
         }
-        if (a.more()) a.next();
-        std::vector<std::string> cmd;
-        while (a.more()) cmd.push_back(a.next());
-        auto r = exec::runCached(run, cmd);
+        auto r = exec::runCached(run, *cmd);
         if (!r) {
             s.report(r.error());
             return kInternal;
@@ -370,7 +345,7 @@ int run(std::vector<std::string> argv) {
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
-        command != "ide" && command != "import" && command != "cache")
+        command != "ide" && command != "import" && command != "cache" && command != "fetch")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
@@ -401,6 +376,10 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "doctor") return cmdDoctor(s);
     if (command == "deps") return cmdDeps(s, depsAction);
+    if (command == "fetch") {
+        if (!bo.targets.empty()) return usageError("usage: cmakeplus fetch [-c <config>]");
+        return cmdFetch(s, bo.config);
+    }
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, pchApply);
     if (command == "check") {
         if (checkUnity == checkStdPch || !bo.targets.empty())

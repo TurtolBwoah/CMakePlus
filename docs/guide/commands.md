@@ -147,6 +147,22 @@ cmakeplus cache [stats|gc|clear]
 For `[cache] backend = "cmakeplus"`. `stats` (the default) shows the cache's size and any
 quarantined step kinds, `gc` trims it to its quota, and `clear` empties it.
 
+## `fetch`
+
+```text
+cmakeplus fetch [-c <config>]
+```
+
+For `[cache] backend = "cmakeplus"` with a `remote`. Looks up every cacheable step whose outputs
+are missing or older than its sources and downloads the remote's results into the local cache,
+many at a time, without building. The next build then finds them locally. `build` does the same
+before it starts, so `fetch` is for running ahead of time, for example from a git hook:
+
+```sh
+# .git/hooks/post-merge and .git/hooks/post-checkout
+cmakeplus fetch >/dev/null 2>&1 &
+```
+
 ## `import cmake`
 
 ```text

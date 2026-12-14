@@ -552,7 +552,7 @@ def test_own_cache_remote(cmakeplus, work):
         return out
 
     try:
-        for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4"):
+        for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4", "rc-dev5"):
             shutil.rmtree(os.path.join(work, d), ignore_errors=True)
         out = build("rc-ci", ci=True)
         check("3 stored (3 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
@@ -560,12 +560,24 @@ def test_own_cache_remote(cmakeplus, work):
         check(puts > 0, "remote cache: nothing was uploaded")
 
         # A developer with an empty local cache downloads everything.
+        # The build fetches the compiles up front (Doc 19 P5) and hits them
+        # locally; the link's key needs the objects, so it asks when it runs.
         out = build("rc-dev")
-        check("cache: 3 hits (3 remote)" in out, f"remote cache: developer should hit the remote:\n{out}")
+        check("cache: fetched 2 steps" in out and "cache: 3 hits (1 remote), 0 stored" in out,
+              f"remote cache: developer should hit the remote:\n{out}")
         check(program(root, "debug", "app") == "42", "remote cache: restored program")
         # ... and then hits locally.
         out = build("rc-dev")
-        check("cache: 3 hits, 0 stored" in out, f"remote cache: second build should hit locally:\n{out}")
+        check("cache: 3 hits, 0 stored" in out and "fetched" not in out,
+              f"remote cache: second build should hit locally:\n{out}")
+        # `cmakeplus fetch` does the same without building.
+        env5 = dict(base_env, CMAKEPLUS_CACHE_DIR=os.path.join(work, "rc-dev5"), CMAKEPLUS_CACHE_TOKEN="s3cret")
+        subprocess.run([cmakeplus, "clean", "--all"], cwd=root, capture_output=True, env=env5)
+        p = subprocess.run([cmakeplus, "fetch"], cwd=root, capture_output=True, text=True, env=env5)
+        check(p.returncode == 0 and "2 out-of-date steps: 0 already cached here, 2 fetched" in p.stdout + p.stderr,
+              f"remote cache: fetch:\n{p.stdout}{p.stderr}")
+        out = build("rc-dev5", clean=False)
+        check("cache: 3 hits (1 remote), 0 stored" in out and "fetched" not in out, f"remote cache: build after fetch:\n{out}")
         # Developers never upload (default mode on a non-CI machine).
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
         out = build("rc-dev", clean=False)
