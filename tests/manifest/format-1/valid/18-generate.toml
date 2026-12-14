@@ -1,0 +1,32 @@
+format = 1
+
+[project]
+name = "generated"
+
+[tools.python]
+find = ["python3", "python"]
+extra_inputs = ["scripts/common.py"]
+
+[target.embed]
+type = "executable"
+host_tool = true
+sources = ["tools/embed.cpp"]
+
+[target.core]
+type = "static"
+sources = ["src/**/*.cpp"]
+
+[[target.core.generate]]
+name = "version_header"
+tool = "python"
+args = ["${in:scripts/gen_version.py}", "--version-file", "${in:VERSION}", "--out", "${out:version.h}"]
+outputs = ["version.h"]
+public_headers = true
+cacheable = false
+restat = true
+
+[[target.core.generate]]
+name = "assets"
+tool = "embed"
+args = ["--config", "${config}", "--dir", "${gen_dir}", "-o", "${out:assets/table.cpp}"]
+outputs = ["assets/table.cpp"]

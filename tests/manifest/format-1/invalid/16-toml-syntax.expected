@@ -1,0 +1,5 @@
+error[E0005]: invalid TOML: Error while parsing table header: expected ']', saw '\n'
+ --> 16-toml-syntax.toml:3:9
+  |
+3 | [project
+  |         ^

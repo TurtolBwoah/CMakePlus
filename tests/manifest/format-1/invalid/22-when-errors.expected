@@ -1,0 +1,42 @@
+error[E0401]: invalid cfg expression: expected ',' or ')'
+  --> 22-when-errors.toml:10:19
+   |
+10 | cfg = "all(windows"
+   |                   ^
+   = note: in 'all(windows'
+   = help: expected all(...), any(...), not(...), or a key such as windows or config = "release"
+error[E0402]: invalid cfg expression: unknown cfg key 'winodws'
+  --> 22-when-errors.toml:13:8
+   |
+13 | cfg = "winodws"
+   |        ^^^^^^^
+   = note: in 'winodws'
+   = help: did you mean 'windows'?
+   = help: known keys: os, arch, config, toolchain, windows, linux, macos, unix, debug_assertions
+error[E0108]: a [[when]] block of [target.lib] is missing the required key 'cfg'
+  --> 22-when-errors.toml:16:1
+   |
+16 | [[target.lib.when]]
+   | ^^^^^^^^^^^^^^^^^^^
+   = help: cfg = 'all(windows, config = "release")'
+error[E0411]: 'type' cannot be set in [target.lib].when; it is the same for every configuration
+  --> 22-when-errors.toml:21:1
+   |
+21 | type = "shared"
+   | ^^^^
+error[E0101]: unknown key 'colour' in [target.lib].when
+  --> 22-when-errors.toml:23:1
+   |
+23 | colour = "red"
+   | ^^^^^^
+error[E0004]: invalid cfg expression: cfg key 'env' is part of the format but not implemented yet
+  --> 22-when-errors.toml:26:8
+   |
+26 | cfg = 'env = "CI"'
+   |        ^^^
+   = note: in 'env = "CI"'
+error[E0201]: target 'lib' depends on unknown target 'missing'
+  --> 22-when-errors.toml:22:9
+   |
+22 | deps = ["missing"]
+   |         ^^^^^^^^^

@@ -1,0 +1,6 @@
+error[E0108]: missing required table [project]
+ --> 13-missing-project.toml:1:1
+  |
+1 | format = 1
+  | ^
+  = help: add a [project] table with name = "my-project"

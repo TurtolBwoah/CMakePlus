@@ -1,0 +1,18 @@
+format = 1
+
+[project]
+name = "x"
+
+[configs.debug]
+defines = ["TRACE", "TRACE=1"]
+
+[target.core]
+type = "static"
+sources = ["src/*.cpp"]
+modules = ["src/*.cppm"]
+defines = ["LEVEL=1", "LEVEL=1", "LEVEL=2"]
+public.defines = ["API", "OTHER"]
+
+[[target.core.when]]
+cfg = "windows"
+defines = ["WIN=1", "WIN"]

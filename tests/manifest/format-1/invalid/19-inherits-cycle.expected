@@ -1,0 +1,10 @@
+error[E0106]: [configs.a] has a cyclic 'inherits' chain: a -> b -> a
+ --> 19-inherits-cycle.toml:7:12
+  |
+7 | inherits = "b"
+  |            ^^^
+error[E0106]: [configs.b] has a cyclic 'inherits' chain: b -> a -> b
+  --> 19-inherits-cycle.toml:10:12
+   |
+10 | inherits = "a"
+   |            ^^^

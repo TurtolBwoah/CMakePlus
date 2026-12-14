@@ -1,0 +1,8 @@
+format = 1
+
+[project]
+name = "x"
+
+[target.core]
+type = "static"
+deps = ["core"]

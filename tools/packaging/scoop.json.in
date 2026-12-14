@@ -1,0 +1,27 @@
+{
+    "version": "@VERSION@",
+    "description": "A fast C++ build system for MSVC and vcpkg, configured with cmakeplus.toml",
+    "homepage": "https://github.com/TurtolBwoah/CMakePlus",
+    "license": "Apache-2.0",
+    "notes": "ninja.exe ships next to cmakeplus.exe and is found there; it is not put on PATH.",
+    "architecture": {
+        "64bit": {
+            "url": "@URL@",
+            "hash": "@SHA256@",
+            "extract_dir": "@ROOT@"
+        }
+    },
+    "bin": "bin\\cmakeplus.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/TurtolBwoah/CMakePlus/releases/download/v$version/cmakeplus-$version-windows-x64.zip",
+                "extract_dir": "cmakeplus-$version-windows-x64"
+            }
+        },
+        "hash": {
+            "url": "$url.sha256"
+        }
+    }
+}

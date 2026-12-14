@@ -1,0 +1,11 @@
+format = 1
+
+[project]
+name = "mixed"
+languages = ["c", "c++"]
+c_std = "c17"
+cxx_std = "c++17"
+
+[target.t]
+type = "executable"
+sources = ["src/*.c", "src/*.cpp"]

@@ -1,0 +1,6 @@
+error[E0102]: 'format' must be an integer, found string
+ --> 03-format-not-integer.toml:1:10
+  |
+1 | format = "1"
+  |          ^^^
+  = help: format = 1

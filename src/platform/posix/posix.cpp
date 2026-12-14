@@ -1,0 +1,347 @@
+// POSIX implementation of the platform layer (Linux; macOS later).
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include "../detail/sys.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <format>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#if defined(__linux__)
+#include <sys/personality.h>
+#endif
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace cmakeplus::platform {
+
+namespace detail {
+
+unsigned long currentProcessId() noexcept { return static_cast<unsigned long>(::getpid()); }
+
+diag::Result<void> replaceFile(const std::filesystem::path& from, const std::filesystem::path& to) {
+    // fsync the data before the rename so a crash never exposes an empty file.
+    int fd = ::open(from.c_str(), O_RDONLY);
+    if (fd >= 0) {
+        ::fsync(fd);
+        ::close(fd);
+    }
+    if (::rename(from.c_str(), to.c_str()) != 0)
+        return diag::fail("", std::format("cannot rename '{}' to '{}': {}", toUtf8(from), toUtf8(to),
+                                          std::strerror(errno)));
+    const auto dir = to.parent_path().empty() ? std::filesystem::path(".") : to.parent_path();
+    int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY);
+    if (dfd >= 0) {
+        ::fsync(dfd);
+        ::close(dfd);
+    }
+    return {};
+}
+
+}  // namespace detail
+
+fs::path longPathSafe(const fs::path& p) { return p; }
+
+FileSig fileSignature(const fs::path& p) noexcept {
+    FileSig s;
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) return s;
+    s.exists = true;
+    s.size = static_cast<std::uint64_t>(st.st_size);
+#if defined(__APPLE__)
+    s.mtimeNs = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
+    s.changeNs = static_cast<std::int64_t>(st.st_ctimespec.tv_sec) * 1000000000 + st.st_ctimespec.tv_nsec;
+#else
+    s.mtimeNs = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    s.changeNs = static_cast<std::int64_t>(st.st_ctim.tv_sec) * 1000000000 + st.st_ctim.tv_nsec;
+#endif
+    s.fileId = static_cast<std::uint64_t>(st.st_ino) ^ (static_cast<std::uint64_t>(st.st_dev) << 48);
+    return s;
+}
+
+Result<fs::path> executablePath() {
+    std::error_code ec;
+    auto p = fs::read_symlink("/proc/self/exe", ec);
+    if (ec) return diag::fail("", "cannot determine the executable path");
+    return p;
+}
+
+Result<fs::path> executableDir() {
+    auto p = executablePath();
+    if (!p) return p;
+    return p->parent_path();
+}
+
+std::optional<fs::path> userCacheDir() {
+    if (auto x = getEnv("XDG_CACHE_HOME"); x && !x->empty()) return fromUtf8(*x) / "cmakeplus";
+    if (auto h = getEnv("HOME"); h && !h->empty()) return fromUtf8(*h) / ".cache" / "cmakeplus";
+    return std::nullopt;
+}
+
+std::optional<std::string> getEnv(std::string_view name) {
+    const char* v = std::getenv(std::string(name).c_str());
+    if (!v) return std::nullopt;
+    return std::string(v);
+}
+
+Environment currentEnvironment() {
+    Environment env;
+    for (char** e = environ; e && *e; ++e) {
+        std::string_view kv(*e);
+        auto eq = kv.find('=');
+        if (eq == std::string_view::npos) continue;
+        env.emplace_back(std::string(kv.substr(0, eq)), std::string(kv.substr(eq + 1)));
+    }
+    std::ranges::sort(env);
+    return env;
+}
+
+std::optional<fs::path> findOnPath(std::string_view name) {
+    if (name.find('/') != std::string_view::npos) {
+        fs::path p(name);
+        if (::access(p.c_str(), X_OK) == 0) return p;
+        return std::nullopt;
+    }
+    auto path = getEnv("PATH");
+    if (!path) return std::nullopt;
+    std::string_view rest = *path;
+    while (true) {
+        auto colon = rest.find(':');
+        std::string_view dir = rest.substr(0, colon);
+        if (!dir.empty()) {
+            fs::path cand = fs::path(dir) / name;
+            std::error_code ec;
+            if (::access(cand.c_str(), X_OK) == 0 && !fs::is_directory(cand, ec)) return cand;
+        }
+        if (colon == std::string_view::npos) break;
+        rest.remove_prefix(colon + 1);
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+struct Spawned {
+    pid_t pid = -1;
+    int outFd = -1;
+};
+
+Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup) {
+    std::string exe = spec.exe.string();
+    if (spec.exe.is_relative() && !spec.exe.has_parent_path()) {
+        auto found = findOnPath(exe);
+        if (!found) return diag::fail("", std::format("program '{}' not found on PATH", exe));
+        exe = found->string();
+    }
+    std::vector<std::string> argvStore;
+    argvStore.push_back(exe);
+    argvStore.insert(argvStore.end(), spec.args.begin(), spec.args.end());
+    std::vector<char*> argv;
+    for (auto& a : argvStore) argv.push_back(a.data());
+    argv.push_back(nullptr);
+
+    std::vector<std::string> envStore;
+    std::vector<char*> envp;
+    if (spec.env) {
+        for (const auto& [k, v] : *spec.env) envStore.push_back(k + "=" + v);
+        for (auto& e : envStore) envp.push_back(e.data());
+        envp.push_back(nullptr);
+    }
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    short flags = POSIX_SPAWN_SETSIGDEF;
+    sigset_t defaults;
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGINT);
+    sigaddset(&defaults, SIGPIPE);
+    posix_spawnattr_setsigdefault(&attr, &defaults);
+    if (ownGroup) {
+        flags |= POSIX_SPAWN_SETPGROUP;
+        posix_spawnattr_setpgroup(&attr, 0);
+    }
+    posix_spawnattr_setflags(&attr, flags);
+
+    int pipeFds[2] = {-1, -1};
+    if (capture) {
+        // Both ends close-on-exec, atomically where possible: a write end leaked
+        // into a child spawned concurrently by another thread would hold the
+        // pipe open and delay EOF until that child exits. dup2 clears the flag
+        // on the child's stdout/stderr.
+#if defined(__linux__)
+        if (::pipe2(pipeFds, O_CLOEXEC) != 0) return diag::fail("", "pipe2() failed");
+#else
+        if (::pipe(pipeFds) != 0) return diag::fail("", "pipe() failed");
+        ::fcntl(pipeFds[0], F_SETFD, FD_CLOEXEC);
+        ::fcntl(pipeFds[1], F_SETFD, FD_CLOEXEC);
+#endif
+        posix_spawn_file_actions_adddup2(&actions, pipeFds[1], 1);
+        posix_spawn_file_actions_adddup2(&actions, pipeFds[1], 2);
+        posix_spawn_file_actions_addclose(&actions, pipeFds[1]);
+    }
+    if (!spec.cwd.empty()) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
+        posix_spawn_file_actions_addchdir_np(&actions, spec.cwd.c_str());
+#else
+        return diag::fail("", "changing the working directory of a child is not supported here");
+#endif
+    }
+
+    pid_t pid = -1;
+#if defined(__linux__)
+    // The persona is inherited at exec; set it around the spawn only.
+    int oldPersona = -1;
+    if (spec.stableAddresses) {
+        oldPersona = ::personality(0xffffffff);
+        if (oldPersona != -1 && ::personality(static_cast<unsigned long>(oldPersona) | ADDR_NO_RANDOMIZE) == -1)
+            oldPersona = -1;
+    }
+#endif
+    const int rc = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(),
+                                 spec.env ? envp.data() : environ);
+#if defined(__linux__)
+    if (oldPersona != -1) (void)::personality(static_cast<unsigned long>(oldPersona));
+#endif
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    if (capture) ::close(pipeFds[1]);
+    if (rc != 0) {
+        if (capture) ::close(pipeFds[0]);
+        return diag::fail("", std::format("cannot start '{}': {}", exe, std::strerror(rc)));
+    }
+    return Spawned{pid, capture ? pipeFds[0] : -1};
+}
+
+int decodeStatus(int status) {
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return -1;
+}
+
+std::atomic<int> g_interrupts{0};
+void onSigint(int) { g_interrupts.fetch_add(1); }
+
+}  // namespace
+
+Result<ProcessResult> runProcess(const ProcessSpec& spec) {
+    using Clock = std::chrono::steady_clock;
+    auto sp = spawnChild(spec, spec.captureOutput, /*ownGroup=*/true);
+    if (!sp) return std::unexpected(sp.error());
+    ProcessResult result;
+    const auto deadline = spec.timeout ? std::optional(Clock::now() + *spec.timeout) : std::nullopt;
+    auto expired = [&] { return deadline && Clock::now() >= *deadline; };
+
+    // Wait for the child to exit (or the deadline) while draining its output.
+    // A grandchild that inherited the pipe must not keep us waiting after the
+    // child itself has exited, so exit is checked independently of EOF.
+    int status = 0;
+    bool exited = false;
+    int fd = sp->outFd;
+    char buf[65536];
+    while (!exited) {
+        if (fd >= 0) {
+            pollfd pfd{fd, POLLIN, 0};
+            const int pr = ::poll(&pfd, 1, 20);
+            if (pr > 0) {
+                const ssize_t n = ::read(fd, buf, sizeof buf);
+                if (n > 0) {
+                    result.output.append(buf, static_cast<std::size_t>(n));
+                } else if (n == 0 || errno != EINTR) {
+                    ::close(fd);
+                    fd = -1;
+                }
+            }
+        } else if (!deadline) {
+            while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            break;
+        } else {
+            ::usleep(2000);
+        }
+        const pid_t r = ::waitpid(sp->pid, &status, WNOHANG);
+        if (r == sp->pid || (r < 0 && errno != EINTR)) exited = true;
+        else if (expired()) {
+            result.timedOut = true;
+            ::kill(-sp->pid, SIGKILL);
+            while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            exited = true;
+        }
+    }
+    // Kill anything the child left behind in its process group, then collect
+    // the output that is still buffered in the pipe.
+    ::kill(-sp->pid, SIGKILL);
+    if (fd >= 0) {
+        const auto drainUntil = Clock::now() + std::chrono::milliseconds(200);
+        while (Clock::now() < drainUntil) {
+            pollfd pfd{fd, POLLIN, 0};
+            if (::poll(&pfd, 1, 20) <= 0) continue;
+            const ssize_t n = ::read(fd, buf, sizeof buf);
+            if (n > 0) result.output.append(buf, static_cast<std::size_t>(n));
+            else if (n == 0 || errno != EINTR) break;
+        }
+        ::close(fd);
+    }
+    result.exitCode = result.timedOut ? -1 : decodeStatus(status);
+    return result;
+}
+
+Result<int> runInteractive(const ProcessSpec& spec) {
+    // The child stays in our process group so the terminal delivers Ctrl+C to it
+    // directly (graceful shutdown). We count presses; on the second one we kill it.
+    struct sigaction sa{}, old{};
+    sa.sa_handler = onSigint;
+    sigemptyset(&sa.sa_mask);
+    ::sigaction(SIGINT, &sa, &old);
+    g_interrupts = 0;
+
+    auto sp = spawnChild(spec, false, /*ownGroup=*/false);
+    if (!sp) {
+        ::sigaction(SIGINT, &old, nullptr);
+        return std::unexpected(sp.error());
+    }
+    int status = 0;
+    bool killed = false;
+    while (true) {
+        const pid_t r = ::waitpid(sp->pid, &status, 0);
+        if (r == sp->pid) break;
+        if (r < 0 && errno == EINTR) {
+            if (g_interrupts.load() >= 2 && !killed) {
+                ::kill(sp->pid, SIGKILL);
+                killed = true;
+            }
+            continue;
+        }
+        break;
+    }
+    ::sigaction(SIGINT, &old, nullptr);
+    return decodeStatus(status);
+}
+
+bool stdinIsTerminal() noexcept {
+    return ::isatty(0) != 0;
+}
+
+bool installConsoleSink() {
+    // stdio is already UTF-8 on POSIX terminals; keep the default sink.
+    const char* term = std::getenv("TERM");
+    return ::isatty(2) && term && std::string_view(term) != "dumb" && !std::getenv("NO_COLOR");
+}
+
+}  // namespace cmakeplus::platform

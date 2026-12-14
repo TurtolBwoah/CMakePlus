@@ -1,0 +1,30 @@
+#pragma once
+// The standard library headers a source includes, for `std_pch = true`
+// (Doc 18 L6), and the lint behind `cmakeplus check --std-pch`.
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cmakeplus::model {
+
+// True for the headers of the C++ standard library (C++23), including the
+// <cxxx> wrappers of the C library. Not the <xxx.h> C headers.
+[[nodiscard]] bool isStandardHeader(std::string_view name) noexcept;
+
+// The standard headers named by `#include <...>` lines of `text`, in order of
+// first appearance. Lines inside block comments are skipped; conditional
+// inclusion is not evaluated (a header under #if counts).
+[[nodiscard]] std::vector<std::string> standardIncludes(std::string_view text);
+
+// A preprocessor line that comes before the last standard include of a file:
+// with the standard headers force-included it would run after them instead,
+// which can change what they declare (e.g. _USE_MATH_DEFINES before <cmath>).
+struct StdPchHazard {
+    int line = 0;          // 1-based
+    std::string text;      // the directive, trimmed
+    std::string header;    // the standard include it precedes
+};
+[[nodiscard]] std::vector<StdPchHazard> stdPchHazards(std::string_view text);
+
+}  // namespace cmakeplus::model

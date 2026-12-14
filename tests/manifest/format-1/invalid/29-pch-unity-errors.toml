@@ -1,0 +1,37 @@
+format = 1
+
+[project]
+name = "pch-errors"
+
+[configs.big]
+unity = { batch = 1, chunks = 3 }
+
+[target.core]
+type = "static"
+sources = ["src/*.cpp"]
+pch = "src/pch.h"
+pch_reuse_from = "app"
+
+[target.plain]
+type = "static"
+sources = ["plain/*.cpp"]
+
+[target.app]
+type = "executable"
+sources = ["app/*.cpp"]
+pch_reuse_from = "plain"
+
+[target.tool]
+type = "executable"
+sources = ["tool/*.cpp"]
+pch_reuse_from = "tool"
+
+[target.other]
+type = "executable"
+sources = ["other/*.cpp"]
+pch_reuse_from = "cor"
+
+[[target.other.when]]
+cfg = 'os = "windows"'
+pch = "win/pch.h"
+unity_exclude = ["x.cpp"]

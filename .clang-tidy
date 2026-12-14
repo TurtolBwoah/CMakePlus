@@ -1,0 +1,12 @@
+# A starting subset (Doc 16 §16.1); widened as the code base settles.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  performance-*,
+  modernize-use-nodiscard,
+  modernize-use-override,
+  cppcoreguidelines-avoid-non-const-global-variables
+WarningsAsErrors: ''
+HeaderFilterRegex: 'src/.*'

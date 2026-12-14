@@ -1,0 +1,18 @@
+format = 1
+
+[project]
+name = "chain"
+
+[target.base]
+type = "static"
+sources = ["base/*.cpp"]
+
+[target.mid]
+type = "static"
+sources = ["mid/*.cpp"]
+public_deps = ["base"]
+
+[target.top]
+type = "executable"
+sources = ["top/*.cpp"]
+deps = ["mid"]

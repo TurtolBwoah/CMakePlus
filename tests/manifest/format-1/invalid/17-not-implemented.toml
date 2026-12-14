@@ -1,0 +1,13 @@
+format = 1
+
+[project]
+name = "x"
+
+[pools.link]
+depth = 2
+
+[configs.fast]
+lto = "thin"
+
+[target.t]
+type = "executable"

@@ -1,0 +1,6 @@
+error[E0001]: unsupported format = 3 (this cmakeplus supports 1..=1)
+ --> 02-unsupported-format.toml:1:10
+  |
+1 | format = 3
+  |          ^
+  = help: upgrade cmakeplus, or set format = 1

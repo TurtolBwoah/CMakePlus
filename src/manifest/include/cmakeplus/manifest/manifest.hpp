@@ -1,0 +1,347 @@
+// The cmakeplus.toml manifest: typed, location-annotated AST (Doc 10).
+//
+// M1 implements the subset listed in Doc 16 §16.4. Keys of the full format-1
+// schema that are not implemented yet are rejected with E0004 rather than
+// being silently ignored.
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/manifest/cfg.hpp>
+
+#include <expected>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cmakeplus::manifest {
+
+using diag::SourceLoc;
+
+template <class T>
+struct Located {
+    T value{};
+    SourceLoc loc;
+};
+
+using StringList = std::vector<Located<std::string>>;
+
+enum class TargetType : std::uint8_t { Executable, Static, Shared, Test };
+enum class Optimize : std::uint8_t { None, Size, Speed, Max };
+enum class DebugInfo : std::uint8_t { None, Embedded };
+enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
+enum class Warnings : std::uint8_t { Off, Default, High, Max };
+enum class Subsystem : std::uint8_t { Console, Windows };
+enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
+enum class CStd : std::uint8_t { C11, C17, C23 };
+enum class Determinism : std::uint8_t { Off, Strict };
+enum class CacheBackend : std::uint8_t { None, Sccache, Ccache, Cmakeplus };
+// Who may write to a shared [cache] remote (Doc 7 §7.10): auto = CI writes, developers read.
+enum class CacheMode : std::uint8_t { Auto, ReadOnly, ReadWrite };
+
+[[nodiscard]] std::string_view toString(TargetType) noexcept;
+[[nodiscard]] std::string_view toString(Optimize) noexcept;
+[[nodiscard]] std::string_view toString(DebugInfo) noexcept;
+[[nodiscard]] std::string_view toString(Runtime) noexcept;
+[[nodiscard]] std::string_view toString(Warnings) noexcept;
+[[nodiscard]] std::string_view toString(Subsystem) noexcept;
+[[nodiscard]] std::string_view toString(CxxStd) noexcept;
+[[nodiscard]] std::string_view toString(CStd) noexcept;
+[[nodiscard]] std::string_view toString(Determinism) noexcept;
+[[nodiscard]] std::string_view toString(CacheBackend) noexcept;
+[[nodiscard]] std::string_view toString(CacheMode) noexcept;
+
+// Splits a package reference ("pkg:catch2::Catch2WithMain") into the port
+// ("catch2") and a target selector ("Catch2WithMain", empty when only the port
+// is named). The selector picks the package's CMake target whose name is the
+// selector or ends with "::" + selector (Catch2::Catch2WithMain).
+struct PackageRef {
+    std::string port;
+    std::string target;
+    bool qualified = false;  // written with "pkg:"
+};
+[[nodiscard]] PackageRef parsePackageRef(std::string_view ref);
+
+// Compile and link flags that may be private (top level of a target or the
+// `private` subtable), public or interface (Doc 10 §10.3).
+struct Usage {
+    StringList includes;
+    StringList defines;
+    StringList compileOptions;
+    StringList linkOptions;
+    StringList linkLibraries;
+};
+
+struct Project {
+    Located<std::string> name;
+    std::optional<Located<std::string>> version;
+    std::optional<Located<CxxStd>> cxxStd;
+    std::optional<Located<CStd>> cStd;
+};
+
+// unity = { enabled = true, batch = 16 } in [configs.X] (Doc 8 §8.7).
+struct UnitySettings {
+    SourceLoc loc;
+    std::optional<Located<bool>> enabled;
+    std::optional<Located<std::int64_t>> batch;  // target files per unity chunk (average)
+};
+
+struct Config {
+    Located<std::string> name;
+    std::optional<Located<std::string>> inherits;
+    std::optional<Located<Optimize>> optimize;
+    std::optional<Located<DebugInfo>> debugInfo;
+    std::optional<Located<Runtime>> runtime;
+    std::optional<Located<Determinism>> determinism;
+    StringList defines;
+    std::optional<UnitySettings> unity;
+};
+
+struct Defaults {
+    std::optional<Located<Warnings>> warnings;
+    std::optional<Located<bool>> warningsAsErrors;
+    std::optional<Located<bool>> exceptions;
+    std::optional<Located<bool>> rtti;
+    std::optional<Located<bool>> conformance;
+    std::optional<Located<bool>> utf8;
+};
+
+struct When;
+
+// [[target.X.generate]]: one generator step (Doc 10 §10.6).
+struct GenerateStep {
+    Located<std::string> name;
+    Located<std::string> tool;  // a [tools] entry or a host_tool target
+    StringList args;            // with ${in:..} ${out:..} ${gen_dir} ${config}
+    StringList outputs;         // relative to the target's generated directory
+    std::optional<Located<bool>> publicHeaders;  // default false
+    std::optional<Located<bool>> restat;         // default true
+    std::optional<Located<bool>> cacheable;      // deterministic: CMake+'s own cache may store the outputs
+};
+
+// One ${...} placeholder in a generate argument.
+struct Placeholder {
+    enum class Kind : std::uint8_t { In, Out, GenDir, Config };
+    Kind kind = Kind::In;
+    std::string value;  // path for in/out
+    std::size_t begin = 0, end = 0;  // byte range of "${...}" in the argument
+};
+
+// Splits out the placeholders of one argument; an unknown or malformed
+// placeholder is an error message (E0601 at the caller).
+[[nodiscard]] std::expected<std::vector<Placeholder>, std::string> findPlaceholders(std::string_view arg);
+struct TargetOrigin;
+
+// [target.X.test]: how `cmakeplus test` runs a type = "test" target.
+struct TestSettings {
+    SourceLoc loc;  // the [target.X.test] header
+    StringList args;
+    std::optional<Located<std::int64_t>> timeout;  // seconds
+    std::optional<Located<std::string>> workingDir;  // relative to the manifest directory
+    StringList labels;
+};
+
+struct Target {
+    Located<std::string> name;
+    Located<TargetType> type;
+    StringList sources;
+    StringList exclude;
+    StringList deps;
+    StringList publicDeps;
+    std::optional<Located<std::string>> outputName;
+    std::optional<Located<Subsystem>> subsystem;
+    Usage privateUsage;
+    Usage publicUsage;
+    Usage interfaceUsage;
+    std::optional<TestSettings> test;
+    std::vector<When> whens;
+    std::shared_ptr<const TargetOrigin> origin;  // nullptr: declared in the root manifest
+    std::vector<GenerateStep> generates;
+    std::optional<Located<bool>> hostTool;  // usable as a generate tool
+    // Package references: "port", "port::Target" or "pkg:port[::Target]" (Doc 10 §10.3).
+    StringList packages;        // private
+    StringList publicPackages;  // public
+    // Precompiled header (Doc 8 §8.6): a header relative to the target's
+    // manifest, or the PCH of another target with the same compile options.
+    std::optional<Located<std::string>> pch;
+    std::optional<Located<std::string>> pchReuseFrom;
+    // Precompiled standard headers (Doc 18 L6): the standard library headers
+    // the target's sources include, force-included into every C++ compile.
+    std::optional<Located<bool>> stdPch;
+    // `import std;` for this target's C++ sources (Doc 18 L7): cmakeplus builds
+    // the standard library module once per toolchain and flags.
+    std::optional<Located<bool>> importStd;
+    StringList unityExclude;  // sources compiled on their own in unity builds
+};
+
+// One [[target.X.when]] block: target keys that apply when `cfg` matches.
+struct When {
+    Located<std::string> cfgText;
+    CfgExpr cfg;
+    Target overlay;  // name copied from the target; type unused
+    // List keys written as "=key" (replace instead of append), e.g. "defines",
+    // "public.includes".
+    std::vector<std::string> replaced;
+};
+
+// Applies the [[when]] blocks of `t` that match `ctx` (Doc 10 §10.4): lists
+// append in file order (or replace for "=key"), scalars override; two
+// matching blocks that set one scalar to different values are E0420.
+[[nodiscard]] diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx);
+
+// Where a target was declared, for targets from a workspace member manifest.
+// Paths in the target are relative to `dir`; defaults and language standards
+// come from the member manifest, falling back to the root's (Doc 10 §10.4).
+struct TargetOrigin {
+    std::string relDir;          // member directory relative to the root, '/'-separated
+    std::filesystem::path dir;   // absolute member directory
+    std::string manifestPath;    // display path, e.g. "libs/core/cmakeplus.toml"
+    Defaults defaults;           // merged: member over root
+    std::optional<Located<CxxStd>> cxxStd;
+    std::optional<Located<CStd>> cStd;
+};
+
+struct WorkspaceDecl {
+    SourceLoc loc;  // the [workspace] header
+    StringList members;         // directory globs relative to the root
+    StringList defaultMembers;  // directories; empty = all members
+};
+
+// A loaded workspace member (filled by loadWorkspace).
+struct Member {
+    std::string relDir;
+    std::string manifestPath;
+    std::vector<std::string> targets;
+};
+
+// [tools.X]: an external program that generate steps may run.
+struct ToolDecl {
+    Located<std::string> name;
+    StringList find;         // names searched on PATH, in order
+    StringList extraInputs;  // files (relative to the root) whose changes rerun the steps
+};
+
+// [dependencies.X] `manual = {...}`: usage written by hand, paths relative to
+// the installed triplet root (Doc 9 §9.6 step 5).
+struct ManualUsage {
+    SourceLoc loc;
+    StringList includes;
+    StringList defines;
+    StringList libs;         // both configurations
+    StringList libsDebug;    // libs.debug
+    StringList libsRelease;  // libs.release
+};
+
+// One entry of [dependencies]: a vcpkg port (Doc 9 §9.3, Doc 10 §10.3).
+struct Dependency {
+    Located<std::string> name;  // port name
+    std::optional<Located<std::string>> version;  // version>= constraint; nullopt for "*"
+    StringList features;
+    std::optional<Located<bool>> defaultFeatures;
+    StringList targets;  // explicit CMake targets to consume
+    std::optional<Located<bool>> releaseInDebug;
+    std::optional<Located<std::string>> platformText;  // cfg expression text
+    std::optional<CfgExpr> platform;
+    std::optional<ManualUsage> manual;
+};
+
+enum class VcpkgManifestMode : std::uint8_t { Generated, User };
+enum class Linkage : std::uint8_t { Static, Dynamic };
+
+// [vcpkg] (Doc 9 §9.3).
+struct VcpkgSettings {
+    SourceLoc loc;
+    std::optional<Located<VcpkgManifestMode>> manifest;
+    std::optional<Located<std::string>> baseline;
+    std::optional<Located<std::string>> root;  // path or "auto"
+    StringList binarySources;
+    std::optional<Located<Linkage>> linkage;
+    std::optional<Located<bool>> releaseInDebug;
+};
+
+// [cache] (Doc 7 §7.11, Doc 12 M3): until cmakeplus has its own action cache,
+// compiles can run through a compiler cache used as a launcher.
+struct CacheSettings {
+    SourceLoc loc;
+    std::optional<Located<CacheBackend>> backend;
+    std::optional<Located<std::string>> program;  // explicit launcher path (relative to the root)
+    // Shared backend (Doc 18 L2): s3://, gs://, azblob://, redis(s)://, http(s):// (WebDAV)
+    // for sccache; http(s)://, redis(s)://, file:// for ccache.
+    std::optional<Located<std::string>> remote;
+    std::optional<Located<CacheMode>> mode;
+    // cmakeplus backend: keys and outputs free of the project root, so other
+    // checkouts and CI share entries (Doc 7 §7.6). Default: on with a remote.
+    std::optional<Located<bool>> portable;
+};
+
+struct ToolchainPrefs {
+    StringList prefer;  // "msvc", "clang-cl", "clang", "gcc"
+};
+
+struct Manifest {
+    std::string path;  // as given to the parser; used in diagnostics
+    std::filesystem::path dir;  // directory of the manifest (absolute)
+    std::int64_t format = 0;
+    Project project;
+    std::vector<Config> configs;  // in declaration order
+    Defaults defaults;
+    ToolchainPrefs toolchain;
+    std::vector<Target> targets;  // in declaration order (root first, then members)
+    std::optional<WorkspaceDecl> workspace;
+    std::vector<ToolDecl> tools;
+    std::vector<Dependency> dependencies;  // in declaration order
+    std::optional<VcpkgSettings> vcpkg;
+    std::optional<CacheSettings> cache;
+    // Filled by loadWorkspace:
+    std::vector<Member> members;
+    std::vector<std::string> listedDirs;  // absolute directories listed while expanding member globs
+};
+
+struct ParseOptions {
+    // Check that deps name targets of this manifest. Off for workspace
+    // manifests, whose deps may name targets of other members; loadWorkspace
+    // checks them on the merged manifest.
+    bool checkReferences = true;
+};
+
+// Parses and validates manifest text. All problems are reported to `diags`
+// (it does not stop at the first one). Returns nullopt if any error occurred.
+[[nodiscard]] std::optional<Manifest> parse(std::string_view text, std::string displayPath,
+                                            diag::Diagnostics& diags, ParseOptions options = {});
+
+// Checks deps between the targets of a (merged) manifest: E0201, E0203, E2001.
+void validateTargetReferences(const Manifest& m, diag::Diagnostics& diags);
+
+struct LoadedFile {
+    std::string displayPath;  // relative to the root, '/'-separated
+    std::string text;
+};
+
+// Loads `<root>/cmakeplus.toml` and, if it has a [workspace], every member
+// manifest, and merges them into one Manifest: member targets are appended
+// with their origin set (Doc 10). `files` receives every manifest read, for
+// diagnostics rendering and the no-op key.
+[[nodiscard]] std::optional<Manifest> loadWorkspace(const std::filesystem::path& root, diag::Diagnostics& diags,
+                                                    std::vector<LoadedFile>& files);
+
+// Given the directory of the nearest cmakeplus.toml, returns the root of the
+// workspace that lists it as a member (searching parent directories), or
+// nullopt when it is not a member of any workspace.
+[[nodiscard]] std::optional<std::filesystem::path> findWorkspaceRoot(const std::filesystem::path& manifestDir);
+
+// Expands [workspace] members patterns ('*' and '?' within a path segment;
+// no '**') to member directories relative to `root`, sorted. Directories
+// that were listed go to `listed` (absolute). Errors (E0505) go to `diags`.
+[[nodiscard]] std::vector<std::string> expandMembers(const std::filesystem::path& root, const StringList& patterns,
+                                                     diag::Diagnostics& diags, std::vector<std::string>* listed);
+
+// Reads and parses `<dir>/cmakeplus.toml`.
+[[nodiscard]] std::optional<Manifest> load(const std::filesystem::path& manifestFile,
+                                           std::string displayPath, diag::Diagnostics& diags);
+
+inline constexpr std::string_view kManifestName = "cmakeplus.toml";
+inline constexpr std::int64_t kMaxFormat = 1;
+
+}  // namespace cmakeplus::manifest

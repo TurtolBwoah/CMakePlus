@@ -1,0 +1,611 @@
+#include <cmakeplus/exec/ninja.hpp>
+
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstring>
+#include <format>
+#include <set>
+
+namespace cmakeplus::exec {
+
+namespace fs = std::filesystem;
+using graph::ActionKind;
+
+namespace {
+
+#ifdef _WIN32
+constexpr bool kWindows = true;
+#else
+constexpr bool kWindows = false;
+#endif
+
+std::string rel(const graph::Graph& g, std::string_view path) {
+    return fp::relativeTo(path, g.meta().root, kWindows);
+}
+
+std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>& ids) {
+    std::string out;
+    for (auto id : ids) {
+        out += ' ';
+        out += ninjaEscapePath(rel(g, g.artifact(id).path));
+    }
+    return out;
+}
+
+std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    std::vector<std::string> argv;
+    if (a.kind == ActionKind::Deploy) {
+        argv = {tools.self, "__deploy-dlls", rel(g, g.artifact(a.inputs.at(0)).path),
+                rel(g, g.artifact(a.outputs.at(0)).path), rel(g, a.depfile), "--"};
+        for (const auto& d : a.argv) argv.push_back(rel(g, d));
+        return platform::joinCommandLine(argv);
+    }
+    // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
+    auto appendCacheWrapper = [&] {
+        argv = {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")};
+        if (!g.meta().cacheRemote.empty()) {
+            argv.insert(argv.end(), {"--remote", g.meta().cacheRemote});
+            if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
+        }
+        if (g.meta().cachePortable) argv.push_back("--portable");
+        for (auto id : a.preserveIfEquivalent) {
+            argv.push_back("--preserve");
+            argv.push_back(rel(g, g.artifact(id).path));
+        }
+        if (a.cache == graph::ActionCache::Direct) {
+            argv.push_back("--direct");
+            for (const auto* list : {&a.inputs, &a.implicitInputs})
+                for (auto id : *list) {
+                    argv.push_back("--in");
+                    argv.push_back(rel(g, g.artifact(id).path));
+                }
+            for (const auto* list : {&a.outputs, &a.implicitOutputs})
+                for (auto id : *list) {
+                    argv.push_back("--out");
+                    argv.push_back(rel(g, g.artifact(id).path));
+                }
+            if (a.hasDeps && a.depsStyle == toolchain::DepsStyle::MsvcShowIncludes) {
+                argv.insert(argv.end(), {"--deps", "msvc", "--deps-prefix", g.meta().showIncludesPrefix});
+            } else if (a.hasDeps && !a.depfile.empty()) {
+                argv.insert(argv.end(), {"--deps", "gcc", "--depfile", rel(g, a.depfile), "--out", rel(g, a.depfile)});
+            }
+        } else {
+            argv.push_back("--spec");
+            argv.push_back(rel(g, cacheSpecPath(g, a)));
+        }
+        argv.push_back("--");
+    };
+    if (a.kind == ActionKind::Generate) {
+        // Staged outputs are moved into place, unchanged ones keep their mtime.
+        // A `cacheable` step runs inside the cache wrapper (Doc 7, Doc 10 §10.6).
+        if (a.cache != graph::ActionCache::None) appendCacheWrapper();
+        argv.push_back(tools.self);
+        argv.push_back("__generate");
+        if (!a.restat) argv.push_back("--always");
+        for (std::size_t i = 0; i < a.outputs.size() && i < a.stagedOutputs.size(); ++i) {
+            argv.push_back(rel(g, a.stagedOutputs[i]));
+            argv.push_back(rel(g, g.artifact(a.outputs[i]).path));
+        }
+        argv.push_back("--");
+    } else if (a.cache != graph::ActionCache::None) {
+        appendCacheWrapper();
+    } else if (!a.preserveIfEquivalent.empty()) {
+        argv.push_back(tools.self);
+        argv.push_back("__preserve-mtime");
+        for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
+        argv.push_back("--");
+    }
+    if (a.kind == ActionKind::Compile && !g.meta().compilerLauncher.empty())
+        argv.push_back(g.meta().compilerLauncher);  // [cache] backend, e.g. sccache
+    const std::size_t toolIndex = argv.size();
+    argv.insert(argv.end(), a.argv.begin(), a.argv.end());
+    // Paths under the root are written relative to it: shorter command lines,
+    // and the build tree can be moved together with the sources. Tool paths
+    // stay absolute.
+    for (std::size_t i = toolIndex + 1; i < argv.size(); ++i) {
+        auto& x = argv[i];
+        if (fp::isAbsolutePath(x)) x = rel(g, x);
+        // Include directories too: header deps then name generated headers by the
+        // same relative path as the build edges that produce them.
+        for (const char* prefix : {"/Fo", "/OUT:", "/IMPLIB:", "/PDB:", "@", "-I", "/I", "/external:I"}) {
+            const std::string_view p(prefix);
+            if (x.starts_with(p) && fp::isAbsolutePath(std::string_view(x).substr(p.size())))
+                x = std::string(p) + rel(g, x.substr(p.size()));
+        }
+    }
+    std::string cmd;
+    if (a.removeOutputFirst && !kWindows) {
+        cmd = "rm -f";
+        for (auto id : a.outputs) cmd += " " + platform::quoteArgPosix(rel(g, g.artifact(id).path));
+        cmd += " && ";
+    }
+    cmd += platform::joinCommandLine(argv);
+    return cmd;
+}
+
+}  // namespace
+
+std::string ninjaEscapePath(std::string_view s) {
+    std::string out;
+    for (char c : s) {
+        if (c == '$' || c == ' ' || c == ':') out += '$';
+        out += c;
+    }
+    return out;
+}
+
+std::string ninjaEscapeValue(std::string_view s) {
+    std::string out;
+    for (char c : s) {
+        if (c == '$') out += '$';
+        if (c == '\n' || c == '\r') {
+            out += ' ';
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+std::string emitNinja(const graph::Graph& g, const Tools& tools) {
+    const auto& m = g.meta();
+    std::string o;
+    o += "# Generated by cmakeplus. Do not edit: changes are overwritten on the next build.\n";
+    o += std::format("# project: {}  config: {}  graph: {}\n\n", m.projectName, m.config, g.contentHash().hexPrefix(16));
+    o += "ninja_required_version = 1.10\n";
+    o += std::format("builddir = {}\n\n", ninjaEscapePath(rel(g, m.buildDir)));
+
+    const unsigned cores = platform::hardwareConcurrency();
+    o += std::format("pool link\n  depth = {}\n\n", std::max(1u, cores / 4));
+
+    const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
+    // compile_restat: early cutoff (Doc 18 L4). An object whose content did not
+    // change keeps its mtime, so its archive and links do not run.
+    for (const bool restat : {false, true}) {
+        o += restat ? "rule compile_restat\n" : "rule compile\n";
+        o += "  command = $cmd\n  description = $desc\n";
+        if (msvcDeps) {
+            o += "  deps = msvc\n";
+            if (!m.showIncludesPrefix.empty())
+                o += std::format("  msvc_deps_prefix = {}\n", ninjaEscapeValue(m.showIncludesPrefix));
+        } else {
+            o += "  deps = gcc\n  depfile = $depfile\n";
+        }
+        if (restat) o += "  restat = 1\n";
+        o += "\n";
+    }
+    o += "rule archive\n  command = $cmd\n  description = $desc\n\n";
+    o += "rule link\n  command = $cmd\n  description = $desc\n\n";
+    o += "rule link_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
+    o += "rule copy\n  command = $cmd\n  description = $desc\n\n";
+    o += "rule generate\n  command = $cmd\n  description = $desc\n\n";
+    o += "rule generate_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
+    o += "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n\n";
+
+    for (auto id : g.topoOrder()) {
+        const auto& a = g.action(id);
+        std::string rule;
+        switch (a.kind) {
+            case ActionKind::Compile:
+            case ActionKind::Pch: rule = a.restat ? "compile_restat" : "compile"; break;
+            case ActionKind::Archive: rule = "archive"; break;
+            case ActionKind::Link: rule = a.restat ? "link_restat" : "link"; break;
+            case ActionKind::Copy: rule = "copy"; break;
+            case ActionKind::Stamp: rule = "phony"; break;
+            case ActionKind::Generate: rule = a.restat ? "generate_restat" : "generate"; break;
+            case ActionKind::Deploy: rule = "deploy"; break;
+        }
+        o += "build" + pathList(g, a.outputs);
+        if (!a.implicitOutputs.empty()) o += " |" + pathList(g, a.implicitOutputs);
+        o += ": " + rule + pathList(g, a.inputs);
+        std::vector<graph::ArtifactId> implicit = a.implicitInputs;
+        if (!implicit.empty()) o += " |" + pathList(g, implicit);
+        if (!a.orderOnly.empty()) o += " ||" + pathList(g, a.orderOnly);
+        o += "\n";
+        if (a.kind != ActionKind::Stamp) {
+            o += "  cmd = " + ninjaEscapeValue(commandFor(g, a, tools)) + "\n";
+            o += "  desc = " + ninjaEscapeValue(a.description) + "\n";
+        }
+        if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
+        if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
+        o += "\n";
+    }
+
+    // `all` covers every target's outputs.
+    o += "build all: phony";
+    for (const auto& t : g.targets())
+        for (auto out : t.outputs) o += " " + ninjaEscapePath(rel(g, g.artifact(out).path));
+    o += "\ndefault all\n";
+    return o;
+}
+
+std::string cacheSpecPath(const graph::Graph& g, const graph::Action& a) {
+    if (a.cache != graph::ActionCache::Declared) return {};
+    return g.meta().buildDir + "/cache-spec/" + a.identity.hexPrefix(24) + ".txt";
+}
+
+namespace {
+
+std::string cacheSpecText(const graph::Graph& g, const graph::Action& a) {
+    std::string o;
+    for (const auto* list : {&a.inputs, &a.implicitInputs})
+        for (auto id : *list) o += "in " + rel(g, g.artifact(id).path) + "\n";
+    for (const auto* list : {&a.outputs, &a.implicitOutputs})
+        for (auto id : *list) o += "out " + rel(g, g.artifact(id).path) + "\n";
+    return o;
+}
+
+}  // namespace
+
+Result<void> readCacheSpec(std::string_view text, CachedRun& run) {
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        auto nl = text.find('\n', pos);
+        std::string_view line = text.substr(pos, nl == std::string_view::npos ? std::string_view::npos : nl - pos);
+        pos = nl == std::string_view::npos ? text.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) continue;
+        const auto sp = line.find(' ');
+        if (sp == std::string_view::npos) return diag::fail("", "__cache: bad spec line");
+        const std::string_view k = line.substr(0, sp);
+        std::string v(line.substr(sp + 1));
+        if (k == "in") run.inputs.push_back(std::move(v));
+        else if (k == "out") run.outputs.push_back(std::move(v));
+        else if (k == "preserve") run.preserve.push_back(std::move(v));
+        else return diag::fail("", "__cache: bad spec line");
+    }
+    return {};
+}
+
+CacheLogCounts takeCacheLog(const graph::Graph& g) {
+    CacheLogCounts c;
+    const fs::path p = platform::fromUtf8(g.meta().buildDir) / "cache.log";
+    auto text = platform::readFile(p);
+    if (!text) return c;
+    std::error_code ec;
+    fs::remove(p, ec);
+    c.lines = *text;
+    std::size_t pos = 0;
+    while (pos < text->size()) {
+        switch ((*text)[pos]) {
+            case 'H': ++c.hits; break;
+            case 'R': ++c.hits, ++c.remoteHits; break;
+            case 'S': ++c.stored; break;
+            case 'U': ++c.stored, ++c.uploaded; break;
+            case 'E': ++c.remoteErrors; break;
+            case 'M': ++c.misses; break;
+            case 'F': ++c.failed; break;
+            case 'V': ++c.mismatches; break;
+            case 'Q': ++c.quarantined; break;
+            default: break;
+        }
+        const auto nl = text->find('\n', pos);
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return c;
+}
+
+bool responseFilesPresent(const graph::Graph& g) {
+    for (const auto& a : g.actions())
+        if (a.cache == graph::ActionCache::Declared && !platform::statFile(platform::fromUtf8(cacheSpecPath(g, a))).exists)
+            return false;
+    for (const auto& a : g.actions())
+        if (!a.rspPath.empty() && !platform::statFile(platform::fromUtf8(a.rspPath)).exists) return false;
+    for (const auto& [path, content] : g.meta().files)
+        if (!platform::statFile(platform::fromUtf8(path)).exists) return false;
+    return true;
+}
+
+Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools) {
+    for (const auto& a : g.actions()) {
+        if (a.rspPath.empty()) continue;
+        // The file name contains the content hash, so an existing file is current.
+        const fs::path p = platform::fromUtf8(a.rspPath);
+        if (platform::statFile(p).exists) continue;
+        if (auto w = platform::atomicWrite(p, toolchain::encodeRsp(a.rspContent, g.meta().rspEncoding)); !w)
+            return std::unexpected(w.error());
+    }
+    for (const auto& a : g.actions()) {
+        if (a.cache != graph::ActionCache::Declared) continue;
+        if (auto w = platform::writeIfChanged(platform::fromUtf8(cacheSpecPath(g, a)), cacheSpecText(g, a)); !w)
+            return std::unexpected(w.error());
+    }
+    // PCH wrappers and unity sources: write-if-changed, so an unchanged file
+    // keeps its mtime and does not rebuild what includes it (Doc 6 §6.6).
+    for (const auto& [path, content] : g.meta().files) {
+        const fs::path p = platform::fromUtf8(path);
+        std::error_code ec;
+        fs::create_directories(p.parent_path(), ec);
+        if (auto w = platform::writeIfChanged(p, content); !w) return std::unexpected(w.error());
+    }
+    EmitResult r;
+    r.buildNinja = platform::fromUtf8(g.meta().buildDir) / "build.ninja";
+    auto changed = platform::writeIfChanged(r.buildNinja, emitNinja(g, tools));
+    if (!changed) return std::unexpected(changed.error());
+    r.changed = *changed;
+    // Object directories must exist before the compiler writes into them
+    // (cl.exe does not create directories; GCC does not either).
+    std::set<std::string> dirs;
+    for (const auto& a : g.actions()) {
+        for (auto id : a.outputs) dirs.insert(fs::path(platform::fromUtf8(g.artifact(id).path)).parent_path().string());
+        for (auto id : a.implicitOutputs)
+            dirs.insert(fs::path(platform::fromUtf8(g.artifact(id).path)).parent_path().string());
+    }
+    for (const auto& d : dirs) {
+        std::error_code ec;
+        fs::create_directories(d, ec);
+        if (ec) return diag::fail("", std::format("cannot create directory '{}': {}", d, ec.message()));
+    }
+    return r;
+}
+
+Result<std::string> findNinja() {
+    const std::string name = kWindows ? "ninja.exe" : "ninja";
+    if (auto exe = platform::executablePath()) {
+        const fs::path p = exe->parent_path() / name;
+        if (platform::statFile(p).exists) return platform::toUtf8(p);
+        // Started through a symlink (winget's portable install links
+        // cmakeplus.exe into its Links folder): look next to the real file.
+        std::error_code ec;
+        const fs::path real = fs::canonical(*exe, ec);
+        if (!ec && real.parent_path() != exe->parent_path()) {
+            const fs::path q = real.parent_path() / name;
+            if (platform::statFile(q).exists) return platform::toUtf8(q);
+        }
+    }
+    if (auto env = platform::getEnv("CMAKEPLUS_NINJA"); env && !env->empty()) {
+        if (platform::statFile(platform::fromUtf8(*env)).exists) return *env;
+    }
+    if (auto p = platform::findOnPath("ninja")) return platform::toUtf8(*p);
+    return diag::fail("E4001", "ninja was not found next to cmakeplus or on PATH");
+}
+
+std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g) {
+    const auto& extra = g.meta().launcherEnv;
+    if (extra.empty()) {
+        if (g.meta().env.empty()) return std::nullopt;
+        return platform::Environment(g.meta().env.begin(), g.meta().env.end());
+    }
+    platform::Environment env = g.meta().env.empty() ? platform::currentEnvironment()
+                                                     : platform::Environment(g.meta().env.begin(), g.meta().env.end());
+    const auto same = [](std::string_view a, std::string_view b) {
+        if constexpr (kWindows)  // environment names are case-insensitive there
+            return std::ranges::equal(a, b, [](char x, char y) {
+                return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+            });
+        return a == b;
+    };
+    for (const auto& [k, v] : extra) {
+        std::erase_if(env, [&](const platform::EnvVar& e) { return same(e.first, k); });
+        env.emplace_back(k, v);
+    }
+    std::ranges::sort(env);
+    return env;
+}
+
+void syncLauncherServer(const graph::Graph& g) {
+    const auto& launcher = g.meta().compilerLauncher;
+    if (launcher.empty() || platform::fromUtf8(launcher).stem() != "sccache") return;
+    std::string stamp;
+    for (const auto& [k, v] : g.meta().launcherEnv) stamp += k + "=" + v + "\n";
+    const fs::path file = platform::fromUtf8(g.meta().buildDir) / "launcher-env.txt";
+    const auto old = platform::readFile(file);
+    if (old ? *old == stamp : stamp.empty()) return;
+    diag::verbose("cache: sccache settings changed; restarting the sccache server");
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(launcher);
+    spec.args = {"--stop-server"};
+    spec.env = ninjaEnvironment(g);
+    spec.captureOutput = true;  // "no server running" is fine
+    spec.timeout = std::chrono::seconds(30);
+    (void)platform::runProcess(spec);
+    if (auto w = platform::atomicWrite(file, stamp); !w) diag::debug("{}", w.error().message);
+}
+
+namespace {
+
+platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(tools.ninja);
+    spec.cwd = platform::fromUtf8(g.meta().root);
+    spec.args = {"-f", rel(g, g.meta().buildDir + "/build.ninja")};
+    // Ninja and therefore every compiler and linker run with the captured
+    // toolchain environment (no per-action env wrapper process, see ADR-004).
+    spec.env = ninjaEnvironment(g);
+    // GCC objects compiled with a precompiled header depend on the address
+    // the PCH was mapped at (debug location lists differ between runs), which
+    // breaks reproducible builds and trips the cache verifier.
+    if (g.meta().family == toolchain::Family::Gcc)
+        spec.stableAddresses = std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.kind == graph::ActionKind::Pch; });
+    return spec;
+}
+
+}  // namespace
+
+Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
+    auto spec = ninjaSpec(g, tools);
+    if (opts.jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(opts.jobs)});
+    if (opts.keepGoing) spec.args.insert(spec.args.end(), {"-k", "0"});
+    if (opts.verbose) spec.args.push_back("-v");
+    if (opts.explain) spec.args.insert(spec.args.end(), {"-d", "explain"});
+    for (const auto& out : opts.outputs) spec.args.push_back(rel(g, out));
+    diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
+    return platform::runInteractive(spec);
+}
+
+Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,
+                         const std::vector<std::string>& args) {
+    auto spec = ninjaSpec(g, tools);
+    spec.args.insert(spec.args.end(), {"-t", std::string(tool)});
+    spec.args.insert(spec.args.end(), args.begin(), args.end());
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r) return std::unexpected(r.error());
+    if (r->exitCode != 0 || diag::enabled(diag::Level::Verbose)) diag::write(diag::Stream::Out, r->output);
+    return r->exitCode;
+}
+
+// ---------------------------------------------------------------- import libs
+
+namespace {
+
+std::uint16_t rd16(std::string_view d, std::size_t o) {
+    return static_cast<std::uint16_t>(static_cast<unsigned char>(d[o]) | (static_cast<unsigned char>(d[o + 1]) << 8));
+}
+
+// Zeroes the TimeDateStamp of the COFF object (or short import object, or
+// /bigobj object) at d[body, body + size). False if it is not one.
+bool zeroCoffTimestamp(std::string& d, std::size_t body, std::size_t size) {
+    if (size < 20) return false;
+    const std::uint16_t sig1 = rd16(d, body), sig2 = rd16(d, body + 2);
+    if (sig1 == 0 && sig2 == 0xFFFF) {
+        // Import object or /bigobj header: Sig1 Sig2 Version Machine TimeDateStamp ...
+        std::memset(d.data() + body + 8, 0, 4);
+        return true;
+    }
+    // A regular COFF object: Machine NumberOfSections TimeDateStamp ...
+    switch (sig1) {
+        case 0x8664: case 0x014c: case 0xAA64: case 0x01c4: case 0xA641:
+            std::memset(d.data() + body + 4, 0, 4);
+            return true;
+        default: return false;
+    }
+}
+
+// Returns the archive with timestamps zeroed, or nullopt if it is not a COFF archive.
+std::optional<std::string> normalizeArchive(std::string_view in) {
+    constexpr std::string_view kSig = "!<arch>\n";
+    if (!in.starts_with(kSig)) return std::nullopt;
+    std::string d(in);
+    std::size_t pos = kSig.size();
+    while (pos + 60 <= d.size()) {
+        // Member header: name[16] date[12] uid[6] gid[6] mode[8] size[10] end[2]
+        std::memset(d.data() + pos + 16, ' ', 12);
+        std::string_view sizeField(d.data() + pos + 48, 10);
+        std::size_t size = 0;
+        for (char c : sizeField) {
+            if (c < '0' || c > '9') break;
+            size = size * 10 + static_cast<std::size_t>(c - '0');
+        }
+        const std::size_t body = pos + 60;
+        if (body + size > d.size()) return std::nullopt;
+        if (size >= 20 && !zeroCoffTimestamp(d, body, size))
+            std::memset(d.data() + body + 4, 0, 4);  // other members: same header layout
+        pos = body + size + (size & 1);
+    }
+    return d;
+}
+
+}  // namespace
+
+bool importLibsEquivalent(std::string_view a, std::string_view b) {
+    if (a == b) return true;
+    if (a.size() != b.size()) return false;
+    auto na = normalizeArchive(a);
+    auto nb = normalizeArchive(b);
+    return na && nb && *na == *nb;
+}
+
+bool outputsEquivalent(std::string_view a, std::string_view b) {
+    if (a == b) return true;
+    if (a.size() != b.size()) return false;
+    if (a.starts_with("!<arch>\n")) return importLibsEquivalent(a, b);
+    // An MSVC object built without /Brepro differs only in its header timestamp
+    // when the code did not change.
+    std::string na(a), nb(b);
+    return zeroCoffTimestamp(na, 0, na.size()) && zeroCoffTimestamp(nb, 0, nb.size()) && na == nb;
+}
+
+Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs, bool always,
+                         const std::vector<std::string>& argv) {
+    if (argv.empty()) return diag::fail("", "__generate: no command given");
+    std::error_code ec;
+    for (const auto& [staged, final] : outputs) {
+        const fs::path sp = platform::fromUtf8(staged);
+        fs::remove(sp, ec);
+        fs::create_directories(sp.parent_path(), ec);
+        fs::create_directories(platform::fromUtf8(final).parent_path(), ec);
+    }
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(argv.front());
+    spec.args.assign(argv.begin() + 1, argv.end());
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r) return std::unexpected(r.error());
+    diag::write(diag::Stream::Out, r->output);
+    if (r->exitCode != 0) return r->exitCode;
+    int rc = 0;
+    for (const auto& [staged, final] : outputs) {
+        const fs::path sp = platform::fromUtf8(staged), fpath = platform::fromUtf8(final);
+        if (platform::statFile(sp).exists) {
+            auto now = platform::readFile(sp);
+            auto old = platform::statFile(fpath).exists ? platform::readFile(fpath) : decltype(now){};
+            if (!always && now && old && *now == *old) {
+                fs::remove(sp, ec);  // unchanged: keep the old file and its mtime (restat)
+                continue;
+            }
+            fs::rename(sp, fpath, ec);
+            if (ec) {
+                diag::write(diag::Stream::Err, std::format("error: cannot move '{}' to '{}': {}\n", staged, final, ec.message()));
+                rc = 1;
+            }
+        } else if (platform::statFile(fpath).exists) {
+            // Written directly (e.g. through ${gen_dir}): nothing to move.
+        } else {
+            diag::write(diag::Stream::Err,
+                        std::format("error[E0606]: the generator did not produce '{}'\n", final));
+            rc = 1;
+        }
+    }
+    return rc;
+}
+
+Result<int> runPreservingMtime(const std::vector<std::string>& files, const std::vector<std::string>& argv) {
+    if (argv.empty()) return diag::fail("", "__preserve-mtime: no command given");
+    struct Before {
+        std::string path;
+        std::string content;
+        std::int64_t mtime = 0;
+        bool existed = false;
+    };
+    std::vector<Before> before;
+    for (const auto& f : files) {
+        Before b;
+        b.path = f;
+        const auto st = platform::statFile(platform::fromUtf8(f));
+        if (st.exists) {
+            if (auto c = platform::readFile(platform::fromUtf8(f))) {
+                b.content = std::move(*c);
+                b.mtime = st.mtimeNs;
+                b.existed = true;
+            }
+        }
+        before.push_back(std::move(b));
+    }
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(argv.front());
+    spec.args.assign(argv.begin() + 1, argv.end());
+    spec.captureOutput = true;
+    auto r = platform::runProcess(spec);
+    if (!r) return std::unexpected(r.error());
+    diag::write(diag::Stream::Out, r->output);
+    if (r->exitCode != 0) return r->exitCode;
+    for (const auto& b : before) {
+        if (!b.existed) continue;
+        auto now = platform::readFile(platform::fromUtf8(b.path));
+        if (now && outputsEquivalent(b.content, *now)) {
+            if (auto s = platform::setMtime(platform::fromUtf8(b.path), b.mtime); !s)
+                diag::warn("{}", s.error().message);
+        }
+    }
+    return 0;
+}
+
+}  // namespace cmakeplus::exec

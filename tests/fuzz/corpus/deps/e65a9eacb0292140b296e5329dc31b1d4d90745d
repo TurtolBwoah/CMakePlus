@@ -1,0 +1,2 @@
+ninja explain: output out/a.o older than most recent input src/a.h (2 vs 2)
+ninja explain: out/a.o is d+rt

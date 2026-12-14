@@ -1,0 +1,12 @@
+error[E0110]: [cache] backend "cmakeplus" is built in and takes no 'program'
+ --> 32-cache-own-errors.toml:8:11
+  |
+8 | program = "tools/cache"
+  |           ^^^^^^^^^^^^^
+  = help: remove 'program'
+error[E0110]: [cache].remote 's3://bucket/prefix' is not a URL that cmakeplus can use
+ --> 32-cache-own-errors.toml:9:10
+  |
+9 | remote = "s3://bucket/prefix"
+  |          ^^^^^^^^^^^^^^^^^^^^
+  = help: cmakeplus takes http(s)://host[:port][/prefix] of an HTTP cache (bazel-remote, or a REAPI server's HTTP endpoint)

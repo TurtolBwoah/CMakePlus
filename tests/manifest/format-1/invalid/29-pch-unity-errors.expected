@@ -1,0 +1,50 @@
+error[E0103]: [configs.big].unity.batch must be between 2 and 1000
+ --> 29-pch-unity-errors.toml:7:19
+  |
+7 | unity = { batch = 1, chunks = 3 }
+  |                   ^
+  = help: batch = 16
+error[E0101]: unknown key 'chunks' in [configs.big].unity
+ --> 29-pch-unity-errors.toml:7:22
+  |
+7 | unity = { batch = 1, chunks = 3 }
+  |                      ^^^^^^
+error[E0108]: [configs.big].unity is missing the required key 'enabled'
+ --> 29-pch-unity-errors.toml:7:1
+  |
+7 | unity = { batch = 1, chunks = 3 }
+  | ^^^^^
+  = help: unity = { enabled = true }
+error[E0004]: 'pch' in [target.other].when is part of the format but not implemented yet in this version of cmakeplus
+  --> 29-pch-unity-errors.toml:36:1
+   |
+36 | pch = "win/pch.h"
+   | ^^^
+error[E0004]: 'unity_exclude' in [target.other].when is part of the format but not implemented yet in this version of cmakeplus
+  --> 29-pch-unity-errors.toml:37:1
+   |
+37 | unity_exclude = ["x.cpp"]
+   | ^^^^^^^^^^^^^
+error[E0422]: [target.core] sets both 'pch' and 'pch_reuse_from'
+  --> 29-pch-unity-errors.toml:13:18
+   |
+13 | pch_reuse_from = "app"
+   |                  ^^^^^
+   = help: keep one: its own header, or another target's precompiled header
+error[E0423]: target 'app' reuses the precompiled header of 'plain', which has no 'pch'
+  --> 29-pch-unity-errors.toml:22:18
+   |
+22 | pch_reuse_from = "plain"
+   |                  ^^^^^^^
+   = help: set pch = "..." in [target.plain]
+error[E0423]: target 'tool' cannot reuse its own precompiled header
+  --> 29-pch-unity-errors.toml:27:18
+   |
+27 | pch_reuse_from = "tool"
+   |                  ^^^^^^
+error[E0201]: target 'other' reuses the PCH of unknown target 'cor'
+  --> 29-pch-unity-errors.toml:32:18
+   |
+32 | pch_reuse_from = "cor"
+   |                  ^^^^^
+   = help: did you mean 'core'?

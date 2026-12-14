@@ -1,0 +1,9 @@
+format = 1
+
+[project]
+name = "my_project-2"
+version = "1.2.3"
+
+[target.My_Target-1]
+type = "executable"
+sources = ["main.cpp"]

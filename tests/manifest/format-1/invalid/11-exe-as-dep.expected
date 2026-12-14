@@ -1,0 +1,5 @@
+error[E0203]: 'game' depends on executable 'tool'; only libraries can be linked
+  --> 11-exe-as-dep.toml:11:9
+   |
+11 | deps = ["tool"]
+   |         ^^^^^^

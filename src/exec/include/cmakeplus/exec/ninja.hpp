@@ -1,0 +1,130 @@
+// NinjaExecutor (Doc 4 §4.A.3, Doc 5 §5.13): emits out/<cfg>/build.ninja
+// from the graph and runs the vendored ninja inside a Job Object.
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/graph/graph.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cmakeplus::exec {
+
+using diag::Result;
+
+struct Tools {
+    std::string ninja;  // absolute path to ninja(.exe)
+    std::string self;   // absolute path to cmakeplus(.exe), for internal wrappers
+};
+
+// Finds ninja: next to the cmakeplus executable first (the shipped, pinned
+// copy), then CMAKEPLUS_NINJA, then PATH.
+[[nodiscard]] Result<std::string> findNinja();
+
+// Produces the text of build.ninja. Pure function (golden-tested).
+[[nodiscard]] std::string emitNinja(const graph::Graph& g, const Tools& tools);
+
+struct EmitResult {
+    std::filesystem::path buildNinja;
+    bool changed = false;
+};
+
+// Writes response files and build.ninja (only if its bytes differ, so
+// Ninja's own regeneration logic stays quiet).
+[[nodiscard]] Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools);
+
+// True if every response file the graph needs exists (the no-op path skips
+// writeBuildFiles, so it checks this instead).
+[[nodiscard]] bool responseFilesPresent(const graph::Graph& g);
+
+struct RunOptions {
+    unsigned jobs = 0;          // 0: ninja's default
+    bool keepGoing = false;
+    bool verbose = false;
+    bool explain = false;       // -d explain: ninja prints why each step runs
+    std::vector<std::string> outputs;  // explicit outputs to build; empty: default (all)
+};
+
+// The environment ninja runs with: the captured toolchain environment (or
+// the inherited one), plus the [cache] launcher's variables. nullopt: inherit.
+[[nodiscard]] std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g);
+
+// The sccache server keeps the storage settings it started with, so when the
+// launcher's variables ([cache] remote) differ from the last build's (stamp in
+// out/<cfg>/launcher-env.txt), stops the server; the first compile starts a
+// new one with the new settings. No-op for other launchers.
+void syncLauncherServer(const graph::Graph& g);
+
+// Runs `ninja -f out/<cfg>/build.ninja` from the project root with the
+// toolchain environment. Returns ninja's exit code.
+[[nodiscard]] Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts);
+
+// Runs a ninja tool (`-t <tool> args...`), e.g. cleandead or clean.
+[[nodiscard]] Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,
+                                       const std::vector<std::string>& args = {});
+
+// One action run through CMake+'s own cache: `cmakeplus __cache` (Doc 7 §7.12).
+struct CachedRun {
+    fp::Hash256 identity;  // graph::Action::identity
+    bool direct = false;   // two-level key: K1 over inputs, K2 over discovered headers
+    std::vector<std::string> inputs;    // declared inputs (hashed into K1)
+    std::vector<std::string> outputs;   // stored and restored (the depfile included)
+    std::vector<std::string> preserve;  // keep their mtime when the new content is equivalent
+    std::string depfile;
+    enum class Deps : std::uint8_t { None, Gcc, Msvc } deps = Deps::None;
+    std::string depsPrefix;  // /showIncludes prefix
+    std::string log;         // out/<cfg>/cache.log: one line per action (H hit, R remote hit, S stored,
+                             // U stored and uploaded, M not cacheable, F failed, V verification mismatch,
+                             // Q not cached: quarantined rule class)
+    std::string remote;      // [cache] remote: http(s) base URL, or empty
+    bool remoteWritable = false;
+    bool portable = false;   // [cache] portable: dependency paths and depfiles use $SRC for the root
+};
+// Looks the action up; on a hit restores its outputs and replays its output,
+// otherwise runs it and stores the result. Returns the exit code.
+[[nodiscard]] Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv);
+// Reads `<k> <path>` lines (in/out/preserve) of a cache spec file into `run`.
+[[nodiscard]] Result<void> readCacheSpec(std::string_view text, CachedRun& run);
+// The spec file of a Declared action (its inputs and outputs), or "" for others.
+[[nodiscard]] std::string cacheSpecPath(const graph::Graph& g, const graph::Action& a);
+
+// Counts of out/<cfg>/cache.log, read (and emptied) after a build.
+struct CacheLogCounts {
+    std::size_t hits = 0, remoteHits = 0, stored = 0, uploaded = 0, misses = 0, failed = 0, mismatches = 0;
+    std::size_t remoteErrors = 0;  // actions whose remote lookup or upload failed
+    std::size_t quarantined = 0;   // not cached: their rule class failed verification
+    // One line per cached action of the build: "<code> <first output>", the
+    // codes as in cache.log (H hit, R remote hit, S stored, U uploaded, ...).
+    std::string lines;
+};
+[[nodiscard]] CacheLogCounts takeCacheLog(const graph::Graph& g);
+
+// True if two import libraries (COFF archives) are equal after zeroing the
+// timestamps link.exe writes into member headers, import objects and COFF
+// headers (Doc 5 §5.11 early cutoff on import libraries).
+[[nodiscard]] bool importLibsEquivalent(std::string_view a, std::string_view b);
+// Byte-equal, or equal after zeroing COFF timestamps (archives and objects):
+// what `__preserve-mtime` treats as unchanged.
+[[nodiscard]] bool outputsEquivalent(std::string_view a, std::string_view b);
+
+// Internal wrapper behind `cmakeplus __preserve-mtime <file>... -- <cmd...>`:
+// runs the command and, for each listed file whose new content is equivalent
+// to the old one, restores the old mtime so Ninja's restat prunes consumers.
+// The `__generate` wrapper: runs a generator, then moves each staged output
+// over its final path unless the content is unchanged (or `always`).
+[[nodiscard]] Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs,
+                                       bool always, const std::vector<std::string>& argv);
+
+[[nodiscard]] Result<int> runPreservingMtime(const std::vector<std::string>& files,
+                                             const std::vector<std::string>& argv);
+
+// Escapes a path for a Ninja build line ('$', ' ', ':').
+[[nodiscard]] std::string ninjaEscapePath(std::string_view s);
+// Escapes a variable value ('$').
+[[nodiscard]] std::string ninjaEscapeValue(std::string_view s);
+
+}  // namespace cmakeplus::exec

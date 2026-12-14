@@ -1,0 +1,12 @@
+format = 1
+
+[project]
+name = "cached"
+
+# Compiles run through sccache (found on PATH) until cmakeplus has its own cache.
+[cache]
+backend = "sccache"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

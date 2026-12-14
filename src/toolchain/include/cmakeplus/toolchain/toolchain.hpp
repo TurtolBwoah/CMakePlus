@@ -1,0 +1,268 @@
+// Compiler and linker abstraction (Doc 4 §4.A.7, §4.B.3; Doc 8).
+//
+// A Toolchain maps compiler-neutral options to the exact argv of one
+// discovered compiler/linker installation. It never runs anything during a
+// build; it only produces command lines (the executor runs them).
+#pragma once
+
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/fp/hash.hpp>
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace cmakeplus::toolchain {
+
+using diag::Result;
+
+enum class Family : std::uint8_t { Msvc, ClangCl, Clang, Gcc };
+[[nodiscard]] std::string_view toString(Family) noexcept;
+
+enum class Language : std::uint8_t { C, Cxx };
+enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
+enum class CStd : std::uint8_t { C11, C17, C23 };
+enum class Optimize : std::uint8_t { None, Size, Speed, Max };
+enum class DebugInfo : std::uint8_t { None, Embedded };
+enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
+enum class Warnings : std::uint8_t { Off, Default, High, Max };
+enum class Subsystem : std::uint8_t { Console, Windows };
+
+[[nodiscard]] constexpr bool isDebugRuntime(Runtime r) noexcept {
+    return r == Runtime::DynamicDebug || r == Runtime::StaticDebug;
+}
+
+// How a compile reports the headers it read.
+enum class DepsStyle : std::uint8_t {
+    MsvcShowIncludes,  // /showIncludes on stdout; Ninja `deps = msvc`
+    GccDepfile,        // -MD -MF <file>; Ninja `deps = gcc`
+};
+
+// Response files: MSVC tools accept UTF-16LE with a BOM, which keeps non-ASCII
+// paths intact regardless of the ANSI code page (Doc 8 §8.4).
+enum class RspEncoding : std::uint8_t { Utf8, Utf16LeBom };
+
+struct IncludeDir {
+    std::string path;
+    bool external = false;  // /external:I or -isystem: warnings suppressed
+    friend bool operator==(const IncludeDir&, const IncludeDir&) = default;
+};
+
+// Precompiled header use (Doc 8 §8.6). `header` is the force-included
+// header; `file` the .pch (MSVC) or .gch (GCC/Clang find it next to
+// `header`, so `file` is `header` + ".gch").
+struct PchOptions {
+    enum class Mode : std::uint8_t { Create, Use } mode = Mode::Use;
+    std::string header;
+    std::string file;
+};
+
+// The standard library module (`import std;`, Doc 18 L7). Build compiles the
+// module source to an object and writes the BMI `bmi`; Use makes `import std`
+// read that BMI.
+struct StdModuleOptions {
+    enum class Mode : std::uint8_t { Build, Use } mode = Mode::Use;
+    std::string bmi;
+};
+
+struct CompileOptions {
+    Language language = Language::Cxx;
+    CxxStd cxxStd = CxxStd::Cxx20;
+    std::optional<CStd> cStd;
+    Optimize optimize = Optimize::None;
+    DebugInfo debugInfo = DebugInfo::Embedded;
+    Runtime runtime = Runtime::DynamicDebug;
+    Warnings warnings = Warnings::Default;
+    bool warningsAsErrors = false;
+    bool exceptions = true;
+    bool rtti = true;
+    bool conformance = true;
+    bool utf8 = true;
+    bool deterministic = false;
+    bool positionIndependent = false;  // POSIX: objects that may end up in a shared library
+    std::vector<std::string> defines;  // "NAME" or "NAME=VALUE", final order
+    std::vector<IncludeDir> includes;  // final search order
+    std::vector<std::string> extraFlags;  // compile_options, appended last
+    std::optional<PchOptions> pch;        // C++ only
+    std::optional<StdModuleOptions> stdModule;  // C++ only
+    // Portable cache mode (Doc 7 §7.6): paths under this folder are written
+    // relative to it in the outputs (debug info, __FILE__). Empty: off.
+    std::string pathMapRoot;
+    // Clang -ftime-trace (`build --time-trace`): a <object stem>.json trace
+    // next to each object. Ignored by GCC and MSVC.
+    bool timeTrace = false;
+
+    // The settings that differ from `o`, apart from the language and PCH
+    // (pch_reuse_from requires none), e.g. {"defines", "position-independent code (-fPIC)"}.
+    [[nodiscard]] std::vector<std::string> differencesFrom(const CompileOptions& o) const;
+};
+
+struct CompileRequest {
+    std::string source;
+    std::string object;
+    std::string depfile;  // used by DepsStyle::GccDepfile
+};
+
+struct CompileInvocation {
+    std::vector<std::string> argv;  // argv[0] is the absolute compiler path
+    DepsStyle depsStyle = DepsStyle::GccDepfile;
+};
+
+enum class BinaryKind : std::uint8_t { Executable, SharedLibrary };
+
+struct LinkOptions {
+    BinaryKind kind = BinaryKind::Executable;
+    Optimize optimize = Optimize::None;  // Release-style link opts when != None
+    DebugInfo debugInfo = DebugInfo::Embedded;
+    Runtime runtime = Runtime::DynamicDebug;
+    Subsystem subsystem = Subsystem::Console;
+    bool deterministic = false;
+    bool defaultSystemLibs = true;
+    std::vector<std::string> extraFlags;  // link_options
+};
+
+struct LinkRequest {
+    std::vector<std::string> objects;
+    std::vector<std::string> libraries;  // paths to libraries or bare names ("user32.lib", "m")
+    std::string output;
+    std::string importLib;  // MSVC shared libraries only
+    std::string pdb;        // MSVC only; empty: no PDB
+    std::string soname;     // ELF shared libraries
+};
+
+struct ArchiveRequest {
+    std::vector<std::string> objects;
+    std::string output;
+};
+
+// A tool invocation whose arguments are passed through a response file.
+struct RspInvocation {
+    std::vector<std::string> argv;  // contains "@<rspPath>" where the response file goes
+    std::string rspContent;          // UTF-8; encoded with rspEncoding() when written
+    std::vector<std::string> implicitOutputs;  // e.g. .exp, .ilk
+    bool removeOutputFirst = false;  // ar updates archives in place; start from scratch
+};
+
+struct ToolFingerprint {
+    fp::Hash256 hash;           // covers binaries, version, target, environment
+    std::string version;        // e.g. "19.44.35207" or "13.3.0"
+    std::string targetTriple;   // e.g. "x86_64-pc-windows-msvc"
+};
+
+// File naming conventions of the target platform.
+struct Naming {
+    std::string objectSuffix;      // ".obj" / ".o"
+    std::string executableSuffix;  // ".exe" / ""
+    std::string staticPrefix, staticSuffix;  // "" ".lib" / "lib" ".a"
+    std::string sharedPrefix, sharedSuffix;  // "" ".dll" / "lib" ".so"
+    bool hasImportLibs = false;    // Windows DLLs produce an import library
+    std::string importSuffix;      // ".lib"
+    std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
+    bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link
+};
+
+// What a package manager needs to build dependencies with the same compiler
+// as the project (Doc 9 §9.5).
+struct PackageBuildInfo {
+    std::string cc, cxx;             // absolute compiler paths (cl.exe for MSVC)
+    std::string arch;                // vcpkg architecture: "x64", "arm64", "x86"
+    std::string system;              // "windows", "linux", "osx"
+    std::string msvcToolsetVersion;  // MSVC only: "14.44"
+    std::string vsInstallPath;       // MSVC only
+};
+
+class Toolchain {
+public:
+    virtual ~Toolchain() = default;
+
+    [[nodiscard]] virtual Family family() const noexcept = 0;
+    [[nodiscard]] virtual const ToolFingerprint& fingerprint() const noexcept = 0;
+    [[nodiscard]] virtual const Naming& naming() const noexcept = 0;
+    [[nodiscard]] virtual RspEncoding rspEncoding() const noexcept = 0;
+
+    // The complete environment compile and link processes must run with
+    // (the captured vcvars environment for MSVC). Empty: inherit.
+    [[nodiscard]] virtual const std::vector<std::pair<std::string, std::string>>& environment() const noexcept = 0;
+
+    // The localized /showIncludes prefix (MSVC); empty for other families.
+    [[nodiscard]] virtual std::string showIncludesPrefix() const { return {}; }
+
+    // Human-readable one-line description for `doctor` and logs.
+    [[nodiscard]] virtual PackageBuildInfo packageBuildInfo() const = 0;
+
+    [[nodiscard]] virtual std::string describe() const = 0;
+    // Extra lines for `cmakeplus doctor`.
+    [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> details() const = 0;
+
+    [[nodiscard]] virtual CompileInvocation compile(const CompileOptions&, const CompileRequest&) const = 0;
+    // The source of the standard library module for these options (libc++'s
+    // std.cppm, MSVC's std.ixx), or why this toolchain cannot provide one.
+    [[nodiscard]] virtual std::expected<std::string, std::string> stdModuleSource(const CompileOptions&) const {
+        return std::unexpected("this toolchain does not support import std");
+    }
+    // File suffix of a module interface (BMI): ".pcm" (Clang) or ".ifc" (MSVC).
+    [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }
+    [[nodiscard]] virtual RspInvocation link(const LinkOptions&, const LinkRequest&,
+                                             const std::string& rspPath) const = 0;
+    [[nodiscard]] virtual RspInvocation archive(const ArchiveRequest&, const std::string& rspPath) const = 0;
+};
+
+struct DiscoveryRequest {
+    std::vector<std::string> prefer;     // manifest [toolchain].prefer, may be empty
+    std::filesystem::path stateDir;      // <project>/.cmakeplus (toolchain cache lives here)
+    bool refresh = false;                // ignore cached discovery results
+};
+
+// Finds and fingerprints the toolchain to use (Doc 8 §8.1). Results are cached
+// in `stateDir/toolchains/` and cheaply re-validated by file stats.
+[[nodiscard]] Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req);
+
+// Factories used by discover() and by tests (which construct toolchains with
+// fixed paths and fingerprints so argv golden tests need no installation).
+struct MsvcInstall {
+    std::string clPath, linkPath, libPath;
+    std::string version;  // cl version, e.g. "19.44.35207"
+    std::string vcToolsVersion;
+    std::string windowsSdkVersion;
+    std::string installationPath;
+    std::string showIncludesPrefix = "Note: including file:";
+    std::vector<std::pair<std::string, std::string>> env;
+    fp::Hash256 fingerprint;
+};
+[[nodiscard]] std::unique_ptr<Toolchain> makeMsvc(MsvcInstall install);
+
+// clang-cl (Doc 12 M4): the MSVC environment, headers, libraries and ABI, with
+// LLVM's compiler, and lld-link / llvm-lib where they are installed.
+struct ClangClInstall {
+    MsvcInstall msvc;  // environment, SDK, cl.exe (vcpkg ports keep building with it)
+    std::string clangClPath, linkerPath, archiverPath;
+    bool lldLink = false;  // linkerPath is lld-link (no incremental linking)
+    std::string version;   // clang version, e.g. "19.1.5"
+    fp::Hash256 fingerprint;
+};
+[[nodiscard]] std::unique_ptr<Toolchain> makeClangCl(ClangClInstall install);
+
+struct GccInstall {
+    Family family = Family::Gcc;  // Gcc or Clang
+    std::string cc, cxx, ar;
+    std::string version;
+    std::string targetTriple;
+    fp::Hash256 fingerprint;
+};
+[[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);
+
+// Serializes a response file in the toolchain's encoding.
+// vcpkg architecture and system names for a target triple
+// ("x86_64-pc-windows-msvc" -> {"x64", "windows"}).
+[[nodiscard]] std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view targetTriple);
+
+[[nodiscard]] std::string encodeRsp(std::string_view utf8, RspEncoding enc);
+
+// Quotes one response-file argument (MSVC and GCC both use Windows-style
+// quoting with backslash escapes inside @files; GCC also accepts it).
+[[nodiscard]] std::string rspQuote(std::string_view arg, Family family);
+
+}  // namespace cmakeplus::toolchain

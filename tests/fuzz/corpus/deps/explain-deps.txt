@@ -1,0 +1,4 @@
+out/a.o: #deps 2, deps mtime 1 (VALID)
+    src/a.cpp
+    src/a.h
+

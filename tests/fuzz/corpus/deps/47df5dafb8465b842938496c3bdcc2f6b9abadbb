@@ -1,0 +1,3 @@
+ninja explain: output out/a.o older older than most recent input src/a.h s 2)
+ninja explain: out/)
+ninjX a

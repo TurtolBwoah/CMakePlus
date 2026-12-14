@@ -1,0 +1,25 @@
+format = 1
+
+[project]
+name = "x"
+
+[vcpkg]
+manifest = "owned"
+baseline = "main"
+lnkage = "static"
+
+[dependencies]
+Fmt = "*"
+spdlog = "^1.14"
+glm = 3
+core = "*"
+boost-container = { versoin = "1.86.0", manual = { includes = ["/usr/include"] } }
+
+[target.core]
+type = "static"
+packages = ["fnt", "core", "glm::"]
+
+[target.app]
+type = "executable"
+deps = ["core"]
+public_packages = ["pkg:core", "zlib"]

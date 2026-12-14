@@ -1,0 +1,34 @@
+# Rebuild-oracle corpus (Doc 6 §6.8): a static library, a shared library,
+# an executable and a generated header.
+format = 1
+
+[project]
+name = "oracle_small"
+
+[tools.python]
+find = ["python3", "python"]
+
+[target.core]
+type = "static"
+sources = ["core/src/*.cpp"]
+public.includes = ["core/include"]
+defines = ["CORE_LEVEL=1"]
+
+[[target.core.generate]]
+name = "config"
+tool = "python"
+args = ["${in:scripts/gen_config.py}", "${in:core/config.txt}", "${out:core_config.h}"]
+outputs = ["core_config.h"]
+public_headers = true
+
+[target.gfx]
+type = "shared"
+sources = ["gfx/src/*.cpp"]
+public_deps = ["core"]
+defines = ["GFX_BUILDING"]
+public.includes = ["gfx/include"]
+
+[target.app]
+type = "executable"
+sources = ["app/src/*.cpp"]
+deps = ["gfx"]

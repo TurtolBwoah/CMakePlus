@@ -1,0 +1,1449 @@
+#!/usr/bin/env python3
+"""End-to-end tests for M2 manifest features, on small generated projects.
+
+  when   [[target.X.when]] blocks apply per configuration
+  test   `cmakeplus test`: build + run, filters, timeouts, JUnit, exit codes
+  ws     workspaces: members, cross-member deps, running inside a member
+  gen    [[generate]] steps: [tools] and host_tool generators, generated
+         headers and sources, write-if-changed (restat)
+  cache  [cache] runs compiles (and only compiles) through the launcher
+  explain  `cmakeplus explain` for targets, sources, headers and outputs
+  report   the Chrome trace written by each build and `cmakeplus report`
+  pch      precompiled headers (pch, pch_reuse_from) and unity builds
+  check    `cmakeplus check --unity` finds unity-unsafe code
+  pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
+"""
+import argparse
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+import xml.etree.ElementTree as ET
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+
+
+class Failure(Exception):
+    pass
+
+
+def check(cond, msg):
+    if not cond:
+        raise Failure(msg)
+
+
+def write(root, files):
+    for rel, text in files.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(textwrap.dedent(text).lstrip())
+
+
+def run(cmakeplus, root, *args, expect=0, env=None):
+    p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env)
+    out = p.stdout + p.stderr
+    if p.returncode != expect:
+        raise Failure(f"cmakeplus {' '.join(args)} exited {p.returncode}, expected {expect}:\n{out}")
+    return out
+
+
+def program(root, config, name):
+    p = subprocess.run([os.path.join(root, "out", config, "bin", name + EXE)], capture_output=True, text=True)
+    return p.stdout.strip()
+
+
+def test_when(cmakeplus, work):
+    root = os.path.join(work, "when")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "when"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            defines = ['BASE="base"']
+            [[target.app.when]]
+            cfg = 'config = "release"'
+            defines = ['MODE="release"']
+            [[target.app.when]]
+            cfg = 'debug_assertions'
+            defines = ['MODE="debug"']
+            [[target.app.when]]
+            cfg = 'any(windows, unix)'
+            defines = ['HOST="known"']
+        """,
+        "src/main.cpp": """
+            #include <cstdio>
+            int main() { std::printf("%s %s %s\\n", BASE, MODE, HOST); }
+        """,
+    })
+    run(cmakeplus, root, "build")
+    run(cmakeplus, root, "build", "--config", "release")
+    check(program(root, "debug", "app") == "base debug known", "when: debug defines")
+    check(program(root, "release", "app") == "base release known", "when: release defines")
+    print("ok: [[when]] blocks apply per configuration")
+
+
+def test_tests(cmakeplus, work):
+    root = os.path.join(work, "tests")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "tests"
+            [target.core]
+            type = "static"
+            sources = ["core/*.cpp"]
+            public.includes = ["core"]
+            [target.unit]
+            type = "test"
+            sources = ["tests/unit.cpp"]
+            deps = ["core"]
+            [target.unit.test]
+            args = ["expected-arg"]
+            working_dir = "tests/data"
+            labels = ["fast"]
+            [target.failing]
+            type = "test"
+            sources = ["tests/failing.cpp"]
+            [target.failing.test]
+            labels = ["fast", "broken"]
+            [target.hang]
+            type = "test"
+            sources = ["tests/hang.cpp"]
+            [target.hang.test]
+            timeout = 1
+            labels = ["slow"]
+        """,
+        "core/core.cpp": "int answer() { return 42; }\n",
+        "core/core.hpp": "int answer();\n",
+        "tests/data/input.txt": "data\n",
+        "tests/unit.cpp": """
+            #include "core.hpp"
+            #include <cstdio>
+            #include <cstring>
+            #include <fstream>
+            int main(int argc, char** argv) {
+                std::ifstream in("input.txt");
+                bool ok = answer() == 42 && in.good() && argc >= 2 && std::strcmp(argv[1], "expected-arg") == 0;
+                std::printf("unit: %s argc=%d\\n", ok ? "ok" : "bad", argc);
+                return ok ? 0 : 1;
+            }
+        """,
+        "tests/failing.cpp": """
+            #include <cstdio>
+            int main() { std::puts("assertion failed: 1 == 2"); return 3; }
+        """,
+        "tests/hang.cpp": """
+            #include <chrono>
+            #include <thread>
+            int main() { std::this_thread::sleep_for(std::chrono::seconds(60)); }
+        """,
+    })
+    out = run(cmakeplus, root, "test", "--list")
+    check(out.split() == ["unit", "[fast]", "failing", "[fast,", "broken]", "hang", "[slow]"], f"test --list:\n{out}")
+
+    out = run(cmakeplus, root, "test", "unit")
+    check("PASS" in out and "test result: ok. 1 passed" in out, f"test unit:\n{out}")
+    check(not os.path.exists(os.path.join(root, "out", "debug", "bin", "failing" + EXE)),
+          "test unit built tests that were not selected")
+
+    junit = os.path.join(root, "report.xml")
+    out = run(cmakeplus, root, "test", "--junit", junit, expect=4)
+    check("FAIL" in out and "assertion failed: 1 == 2" in out, f"failure output not shown:\n{out}")
+    check("TIMEOUT" in out and "hang" in out, f"timeout not reported:\n{out}")
+    check("1 passed, 2 failed (3 total)" in out, f"summary:\n{out}")
+    suite = ET.parse(junit).getroot()
+    check(suite.get("tests") == "3" and suite.get("failures") == "2", f"junit counts: {suite.attrib}")
+
+    out = run(cmakeplus, root, "test", "-l", "fast", "--exclude-label", "broken")
+    check("1 passed, 0 failed (1 total)" in out, f"label filter:\n{out}")
+
+    out = run(cmakeplus, root, "test", "units", expect=2)
+    check("did you mean 'unit'?" in out, f"unknown test:\n{out}")
+    out = run(cmakeplus, root, "test", "core", expect=2)
+    check("'core' is not a test target" in out, f"non-test target:\n{out}")
+
+    # `cmakeplus build` builds tests too, and stays a no-op afterwards.
+    run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"build after test is not a no-op:\n{out}")
+    print("ok: cmakeplus test")
+
+
+def test_workspace(cmakeplus, work):
+    root = os.path.join(work, "ws")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "ws"
+            [workspace]
+            members = ["libs/*", "app"]
+        """,
+        "libs/core/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "core"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            public.includes = ["include"]
+            [target.core_tests]
+            type = "test"
+            sources = ["tests/*.cpp"]
+            deps = ["core"]
+        """,
+        "libs/core/include/core/core.hpp": "int core_value();\n",
+        "libs/core/src/core.cpp": '#include "core/core.hpp"\nint core_value() { return 21; }\n',
+        "libs/core/tests/t.cpp": '#include "core/core.hpp"\nint main() { return core_value() == 21 ? 0 : 1; }\n',
+        "app/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "app"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["core"]
+        """,
+        "app/src/main.cpp": '#include <cstdio>\n#include "core/core.hpp"\nint main() { std::printf("%d\\n", core_value() * 2); }\n',
+    })
+    out = run(cmakeplus, root, "build")
+    check("CXX libs/core/src/core.cpp" in out and "CXX app/src/main.cpp" in out, f"workspace build:\n{out}")
+    check(program(root, "debug", "app") == "42", "workspace: app output")
+    check("no work to do" in run(cmakeplus, root, "build"), "workspace: second build is not a no-op")
+
+    # Inside a member: build and test that member, with outputs at the workspace root.
+    out = run(cmakeplus, os.path.join(root, "libs", "core"), "test")
+    check("1 passed" in out and "core_tests" in out, f"test inside member:\n{out}")
+    check(not os.path.exists(os.path.join(root, "libs", "core", "out")), "member build wrote its own out/")
+
+    # A new member directory is noticed without touching the root manifest.
+    write(root, {
+        "libs/extra/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "extra"
+            [target.extra]
+            type = "static"
+            sources = ["src/*.cpp"]
+            deps = ["core"]
+        """,
+        "libs/extra/src/extra.cpp": "int extra() { return 1; }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    check("CXX libs/extra/src/extra.cpp" in out, f"new member not built:\n{out}")
+
+    # Duplicate target names across members are an error.
+    write(root, {"libs/extra/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "extra"
+            [target.core]
+            type = "static"
+        """})
+    out = run(cmakeplus, root, "build", expect=2)
+    check("error[E0501]" in out and "libs/core/cmakeplus.toml" in out, f"E0501 missing:\n{out}")
+    print("ok: workspaces")
+
+
+def steps_of(out):
+    return [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
+
+
+def test_generate(cmakeplus, work):
+    root = os.path.join(work, "gen")
+    python = sys.executable.replace("\\", "/")
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "gen"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.embed]
+            type = "executable"
+            host_tool = true
+            sources = ["tools/embed.cpp"]
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [[target.core.generate]]
+            name = "version"
+            tool = "python"
+            args = ["${{in:scripts/gen_version.py}}", "${{in:VERSION}}", "${{out:version.h}}"]
+            outputs = ["version.h"]
+            public_headers = true
+            [[target.core.generate]]
+            name = "table"
+            tool = "embed"
+            args = ["${{out:table.cpp}}", "${{config}}"]
+            outputs = ["table.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "VERSION": "1.0\n",
+        "scripts/gen_version.py": """
+            import sys
+            v = open(sys.argv[1]).read().strip()
+            open(sys.argv[2], "w").write('#pragma once\\n#define CORE_VERSION "' + v + '"\\n')
+        """,
+        "tools/embed.cpp": """
+            #include <fstream>
+            int main(int, char** argv) {
+                std::ofstream(argv[1]) << "const char* table_config() { return \\"" << argv[2] << "\\"; }\\n";
+            }
+        """,
+        "src/core.cpp": '#include "version.h"\nconst char* core_version() { return CORE_VERSION; }\n',
+        "app/main.cpp": """
+            #include <cstdio>
+            #include "version.h"
+            const char* table_config();
+            int main() { std::printf("%s %s\\n", CORE_VERSION, table_config()); }
+        """,
+    })
+    # The tool is found on PATH: put this Python's directory first.
+    env_path = os.path.dirname(python) + os.pathsep + os.environ.get("PATH", "")
+    def build():
+        p = subprocess.run([cmakeplus, "build"], cwd=root, capture_output=True, text=True,
+                           env={**os.environ, "PATH": env_path})
+        out = p.stdout + p.stderr
+        check(p.returncode == 0, f"gen build failed:\n{out}")
+        return steps_of(out)
+
+    steps = build()
+    check("GEN core/version" in steps and "GEN core/table" in steps, f"generators did not run: {steps}")
+    check(any(s.startswith("CXX") and "gen/core/table.cpp" in s for s in steps), f"generated source not compiled: {steps}")
+    check(program(root, "debug", "app") == "1.0 debug", "gen: wrong program output")
+    check(build() == [], "gen: second build is not a no-op")
+
+    # Rerunning a generator with identical output rebuilds nothing downstream.
+    script = os.path.join(root, "scripts", "gen_version.py")
+    with open(script, "a", encoding="utf-8") as f:
+        f.write("# comment\n")
+    steps = build()
+    check(steps == ["GEN core/version"], f"unchanged generated header caused rebuilds: {steps}")
+
+    # A changed input regenerates and rebuilds the includers in the same build.
+    with open(os.path.join(root, "VERSION"), "w", encoding="utf-8") as f:
+        f.write("2.0\n")
+    steps = build()
+    compiled = sorted(s for s in steps if s.startswith("CXX"))
+    check(compiled == ["CXX app/main.cpp", "CXX src/core.cpp"], f"header change rebuilt {compiled}")
+    check(program(root, "debug", "app") == "2.0 debug", "gen: output after regeneration")
+    print("ok: [[generate]]")
+
+
+def test_cache(cmakeplus, work):
+    if WINDOWS:
+        print("skip: [cache] (the fake launcher is a shell script)")
+        return
+    root = os.path.join(work, "cache")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "cache"
+            [cache]
+            backend = "sccache"
+            program = "tools/fake-sccache"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "tools/fake-sccache": """
+            #!/bin/sh
+            echo "$1" >> "$(dirname "$0")/launches.txt"
+            exec "$@"
+        """,
+        "src/core.cpp": "int core() { return 42; }\n",
+        "app/main.cpp": """
+            #include <cstdio>
+            int core();
+            int main() { std::printf("%d\\n", core()); }
+        """,
+    })
+    launcher = os.path.join(root, "tools", "fake-sccache")
+    os.chmod(launcher, 0o755)
+    log = os.path.join(root, "tools", "launches.txt")
+    run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "42", "cache: program output")
+    with open(log, encoding="utf-8") as f:
+        launches = f.read().split()
+    check(len(launches) == 2, f"cache: expected 2 launched compiles, got {launches}")
+    os.remove(launcher)
+    out = run(cmakeplus, root, "build", expect=2)
+    check("E0801" in out, f"cache: missing launcher should be E0801:\n{out}")
+    print("ok: [cache]")
+
+
+def test_own_cache(cmakeplus, work):
+    """CMake+'s own cache (Doc 7): hits after a clean, shadowing headers,
+    corrupted blobs, failed compiles, the verifier and `cmakeplus cache`."""
+    root = os.path.join(work, "own-cache")
+    shutil.rmtree(root, ignore_errors=True)
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "owncache"
+            [cache]
+            backend = "cmakeplus"
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            public.includes = ["lib/include"]
+            [target.app]
+            type = "executable"
+            sources = ["app/src/*.cpp"]
+            deps = ["lib"]
+        """,
+        "lib/include/lib/lib.h": "#pragma once\nint lib_value();\n#define LIB_EXTRA 0\n",
+        "lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + LIB_EXTRA; }\n',
+        "app/src/main.cpp": '#include <cstdio>\n#include "lib/lib.h"\n'
+                            'int main() { std::printf("value %d extra %d\\n", lib_value(), LIB_EXTRA); }\n',
+    })
+    cache_dir = os.path.join(work, "own-cache-store")
+    shutil.rmtree(cache_dir, ignore_errors=True)
+    saved = os.environ.get("CMAKEPLUS_CACHE_DIR")
+    os.environ["CMAKEPLUS_CACHE_DIR"] = cache_dir
+    try:
+        def build(expect=0):
+            time.sleep(0.15)  # results of files written in the last 100 ms are not stored
+            return run(cmakeplus, root, "build", expect=expect)
+
+        def rebuild_clean():
+            run(cmakeplus, root, "clean", "--all")
+            return build()
+
+        out = build()
+        check("cache: 0 hits, 4 stored" in out, f"own cache: first build should store 4 results:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
+        out = rebuild_clean()
+        check("cache: 4 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
+        # The report and the trace say which steps came from the cache.
+        rep = run(cmakeplus, root, "report")
+        check("cache: 4 steps restored" in rep, f"own cache: report:\n{rep}")
+        with open(os.path.join(root, "out", "debug", "trace.json"), encoding="utf-8") as f:
+            check(f.read().count('"cache": "restored from the cache"') == 4, "own cache: trace lacks cache status")
+
+        # A header that now shadows lib/lib.h for app (quoted includes search
+        # the includer's folder first): the cached object must not be used.
+        write(root, {"app/src/lib/lib.h": "#pragma once\nint lib_value();\n#define LIB_EXTRA 5\n"})
+        out = rebuild_clean()
+        check(program(root, "debug", "app") == "value 7 extra 5", f"own cache: shadowing header ignored:\n{out}")
+        os.remove(os.path.join(root, "app", "src", "lib", "lib.h"))
+        out = rebuild_clean()
+        check(program(root, "debug", "app") == "value 7 extra 0", f"own cache: after removing the shadow:\n{out}")
+        check("cache: 4 hits" in out, f"own cache: the earlier results should be reused:\n{out}")
+
+        # Corrupted blobs are never restored: the build compiles instead.
+        for dirpath, _, files in os.walk(os.path.join(cache_dir, "cas")):
+            for name in files:
+                with open(os.path.join(dirpath, name), "r+b") as f:
+                    f.write(b"\0poison")
+        out = rebuild_clean()
+        check("cache: 0 hits" in out, f"own cache: corrupted blobs must be misses:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program after corruption")
+
+        # A failing compile stores nothing; fixing it brings back the hit.
+        write(root, {"lib/lib.cpp": "int lib_value() { return }\n"})
+        out = build(expect=1)
+        check("cache:" in out and "stored" in out and "0 stored" in out, f"own cache: failed build:\n{out}")
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + LIB_EXTRA; }\n'})
+        out = build()
+        check("cache: 1 hit" in out, f"own cache: restored source should hit again:\n{out}")
+
+        # The verifier rebuilds every hit and finds no difference.
+        os.environ["CMAKEPLUS_CACHE_VERIFY"] = "1"
+        try:
+            out = rebuild_clean()
+        finally:
+            os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
+        check("MISMATCH" not in out and "cache: 4 hits" in out, f"own cache: verifier:\n{out}")
+
+        stats = run(cmakeplus, root, "cache")
+        check("results:" in stats and cache_dir in stats, stats)
+        run(cmakeplus, root, "cache", "clear")
+        check("results:    0" in run(cmakeplus, root, "cache", "stats"), "own cache: clear")
+    finally:
+        if saved is None:
+            os.environ.pop("CMAKEPLUS_CACHE_DIR", None)
+        else:
+            os.environ["CMAKEPLUS_CACHE_DIR"] = saved
+    print("ok: own cache")
+
+
+def test_own_cache_remote(cmakeplus, work):
+    """[cache] backend = "cmakeplus" with an HTTP remote (Doc 7 §7.10):
+    CI uploads, developers download, verify and never upload; a corrupt or
+    unreachable remote only costs time."""
+    import json
+    import urllib.request
+    server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                            "http_cache_server.py"), "--token", "s3cret"],
+                              stdout=subprocess.PIPE, text=True)
+    port = int(server.stdout.readline())
+    base = f"http://127.0.0.1:{port}"
+
+    def stats():
+        with urllib.request.urlopen(base + "/admin/stats") as r:
+            return json.loads(r.read())
+
+    root = os.path.join(work, "own-cache-remote")
+    shutil.rmtree(root, ignore_errors=True)
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "remotecache"
+            [cache]
+            backend = "cmakeplus"
+            remote = "{base}"
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            public.includes = ["lib/include"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["lib"]
+        """,
+        "lib/include/lib/lib.h": "#pragma once\nint lib_value();\n",
+        "lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 42; }\n',
+        "app/main.cpp": '#include <cstdio>\n#include "lib/lib.h"\nint main() { std::printf("%d\\n", lib_value()); }\n',
+    })
+    base_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "CMAKEPLUS_CACHE_MODE")}
+
+    def build(local, ci=False, token="s3cret", clean=True, expect=0):
+        env = dict(base_env, CMAKEPLUS_CACHE_DIR=os.path.join(work, local), CMAKEPLUS_CACHE_TOKEN=token)
+        if ci:
+            env["CI"] = "true"
+        if clean:
+            subprocess.run([cmakeplus, "clean", "--all"], cwd=root, capture_output=True, env=env)
+        time.sleep(0.15)
+        p = subprocess.run([cmakeplus, "build"], cwd=root, capture_output=True, text=True, env=env)
+        out = p.stdout + p.stderr
+        if p.returncode != expect:
+            raise Failure(f"remote cache build exited {p.returncode}:\n{out}")
+        return out
+
+    try:
+        for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4"):
+            shutil.rmtree(os.path.join(work, d), ignore_errors=True)
+        out = build("rc-ci", ci=True)
+        check("4 stored (4 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
+        puts = stats()["put"]
+        check(puts > 0, "remote cache: nothing was uploaded")
+
+        # A developer with an empty local cache downloads everything.
+        out = build("rc-dev")
+        check("cache: 4 hits (4 remote)" in out, f"remote cache: developer should hit the remote:\n{out}")
+        check(program(root, "debug", "app") == "42", "remote cache: restored program")
+        # ... and then hits locally.
+        out = build("rc-dev")
+        check("cache: 4 hits, 0 stored" in out, f"remote cache: second build should hit locally:\n{out}")
+        # Developers never upload (default mode on a non-CI machine).
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
+        out = build("rc-dev", clean=False)
+        check("uploaded" not in out and stats()["put"] == puts, f"remote cache: developer uploaded:\n{out}")
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 42; }\n'})
+
+        # A wrong token is an unreachable remote: the build still works.
+        out = build("rc-dev2", token="wrong")
+        check("remote unreachable" in out and "0 hits" in out, f"remote cache: bad token:\n{out}")
+        check(program(root, "debug", "app") == "42", "remote cache: program after a bad token")
+
+        # Corrupted downloads are rejected (SHA-256) and the build compiles instead.
+        urllib.request.urlopen(urllib.request.Request(base + "/admin/corrupt", data=b"", method="POST")).read()
+        out = build("rc-dev3")
+        check("(4 remote)" not in out and "0 hits" in out, f"remote cache: corrupt blobs accepted:\n{out}")
+        check(program(root, "debug", "app") == "42", "remote cache: program after corrupt downloads")
+    finally:
+        server.kill()
+        server.wait()
+    # The remote is gone: builds go on without it.
+    out = build("rc-dev4")
+    check("remote unreachable" in out and program(root, "debug", "app") == "42", f"remote cache: server down:\n{out}")
+    print("ok: own cache with a remote")
+
+
+def test_cache_remote(cmakeplus, work):
+    if WINDOWS:
+        print("skip: [cache] remote (the fake launcher is a shell script)")
+        return
+    root = os.path.join(work, "cache-remote")
+    manifest = """
+        format = 1
+        [project]
+        name = "team"
+        [cache]
+        backend = "sccache"
+        program = "tools/sccache"
+        remote = "s3://team-bucket/game"
+        [target.app]
+        type = "executable"
+        sources = ["src/*.cpp"]
+    """
+    write(root, {
+        "cmakeplus.toml": manifest,
+        # Named sccache so cmakeplus manages the server; records its settings.
+        "tools/sccache": """
+            #!/bin/sh
+            log="$(dirname "$0")/log.txt"
+            if [ "$1" = "--stop-server" ]; then echo "stop" >> "$log"; exit 0; fi
+            echo "compile bucket=$SCCACHE_BUCKET prefix=$SCCACHE_S3_KEY_PREFIX mode=$SCCACHE_S3_RW_MODE base=$SCCACHE_BASEDIRS" >> "$log"
+            exec "$@"
+        """,
+        "src/main.cpp": "int main() { return 0; }\n",
+    })
+    os.chmod(os.path.join(root, "tools", "sccache"), 0o755)
+    log = os.path.join(root, "tools", "log.txt")
+
+    def lines():
+        with open(log, encoding="utf-8") as f:
+            return f.read().splitlines()
+
+    env = dict(os.environ)
+    for v in ("CI", "TF_BUILD", "JENKINS_URL", "CMAKEPLUS_CACHE_MODE"):
+        env.pop(v, None)
+
+    def build(extra=None):
+        e = dict(env, **(extra or {}))
+        p = subprocess.run([cmakeplus, "build"], cwd=root, capture_output=True, text=True, env=e)
+        if p.returncode != 0:
+            raise Failure(f"cache-remote build failed:\n{p.stdout}{p.stderr}")
+
+    build()
+    got = lines()
+    real = os.path.realpath(root)
+    check(got == ["stop", f"compile bucket=team-bucket prefix=game mode=READ_ONLY base={real}"]
+          or got == ["stop", f"compile bucket=team-bucket prefix=game mode=READ_ONLY base={root}"],
+          f"cache-remote: developer build should read only:\n{got}")
+    # Same settings: no server restart, nothing to compile.
+    build()
+    check(len(lines()) == 2, f"cache-remote: no-op build touched the cache:\n{lines()}")
+    # On CI the plan changes (read-write), the server restarts, and the
+    # next compile writes.
+    with open(os.path.join(root, "src", "main.cpp"), "a", encoding="utf-8") as f:
+        f.write("// edit\n")
+    build({"CI": "true"})
+    got = lines()
+    check(got[2] == "stop" and "mode=READ_WRITE" in got[3], f"cache-remote: CI build should write:\n{got}")
+    print("ok: [cache] remote")
+
+
+def test_ide_vs(cmakeplus, work):
+    import json
+    root = os.path.join(work, "explain")  # reuses the project of test_explain
+    out = run(cmakeplus, root, "ide", "vs")
+    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            data = json.load(f)
+        check(data, f"ide vs: {rel} is empty")
+    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
+        names = [c["name"] for c in json.load(f)["configurations"]]
+    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
+    print("ok: ide vs")
+
+
+def test_explain(cmakeplus, work):
+    root = os.path.join(work, "explain")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "explain"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            public.includes = ["src"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "src/core.h": "int core();\n",
+        "src/core.cpp": '#include "core.h"\nint core() { return 7; }\n',
+        "app/main.cpp": '#include "core.h"\nint main() { return core() == 7 ? 0 : 1; }\n',
+    })
+    run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "explain", "app")
+    check("of target app" in out and "up to date" in out, f"explain app after a build:\n{out}")
+    out = run(cmakeplus, root, "explain", "src/core.cpp")
+    check('sources pattern "src/*.cpp" (cmakeplus.toml:6)' in out, f"explain source provenance:\n{out}")
+    out = run(cmakeplus, root, "explain", "src/core.h")
+    check("a header read by 2 compiles" in out, f"explain header:\n{out}")
+    # Paths relative to the current directory work too.
+    out = run(cmakeplus, os.path.join(root, "src"), "explain", "core.cpp")
+    check("of target core" in out, f"explain from a subdirectory:\n{out}")
+
+    # Change the header: both objects, the library and the executable would rebuild.
+    time.sleep(0.05)
+    with open(os.path.join(root, "src", "core.h"), "a", encoding="utf-8") as f:
+        f.write("// changed\n")
+    out = run(cmakeplus, root, "explain", "app")
+    check("out of date; building it runs 4 steps" in out, f"explain after a header change:\n{out}")
+    # (Compiles use restat for early cutoff, so Ninja compares its recorded time.)
+    check("is older than its input src/core.h" in out or "was built before its input src/core.h last changed" in out,
+          f"explain reason:\n{out}")
+    check("CXX src/core.cpp" in out and "CXX app/main.cpp" in out, f"explain steps:\n{out}")
+    # explain builds nothing.
+    out = run(cmakeplus, root, "explain", "app")
+    check("out of date" in out, "explain must not build")
+    out = run(cmakeplus, root, "build", "--explain")
+    check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
+    # A comment-only header change leaves the objects identical: early cutoff
+    # skips the archive and the link (Doc 18 L4).
+    check("LINK " not in out and "LIB " not in out, f"early cutoff: comment edit relinked:\n{out}")
+    # A real change relinks (and leaves a trace with a link for test_report).
+    time.sleep(0.05)
+    with open(os.path.join(root, "src", "core.cpp"), "w", encoding="utf-8") as f:
+        f.write('#include "core.h"\nint core() { volatile int x = 7; return x; }\n')
+    out = run(cmakeplus, root, "build")
+    check("LINK " in out, f"a code change should relink:\n{out}")
+    out = run(cmakeplus, root, "explain", "nope.cpp", expect=2)
+    check("E0010" in out, f"explain unknown path:\n{out}")
+    print("ok: explain")
+
+
+def test_report(cmakeplus, work):
+    import json
+    root = os.path.join(work, "explain")  # reuses the project built by test_explain
+    trace_path = os.path.join(root, "out", "debug", "trace.json")
+    with open(trace_path, encoding="utf-8") as f:
+        trace = json.load(f)
+    names = [e["name"] for e in trace["traceEvents"] if e.get("ph") == "X"]
+    check("CXX src/core.cpp" in names and any(n.startswith("LINK") for n in names), f"trace events: {names}")
+    # A build with nothing to do keeps the last trace.
+    before = os.path.getmtime(trace_path)
+    run(cmakeplus, root, "build")
+    check(os.path.getmtime(trace_path) == before, "a no-op build rewrote trace.json")
+    out = run(cmakeplus, root, "report", "--top", "3")
+    for needle in ("Last build:", "Slowest compiles", "Time per target", "Critical path of a full build",
+                   "trace.json"):
+        check(needle in out, f"report lacks '{needle}':\n{out}")
+    run(cmakeplus, root, "report", "--top", "x", expect=2)
+    out = run(cmakeplus, root, "report", "--pch")
+    check("No PCH candidates" in out, f"report --pch on a 2-file project:\n{out}")
+    # Flame graph SVG: after a build, or from report, at the default or a given path.
+    svg = os.path.join(root, "out", "debug", "flamegraph.svg")
+    out = run(cmakeplus, root, "build", "--flamegraph")
+    check("flame graph:" in out and os.path.exists(svg), f"build --flamegraph:\n{out}")
+    import xml.etree.ElementTree as ET
+    titles = [t.text for t in ET.parse(svg).getroot().iter("{http://www.w3.org/2000/svg}title")]
+    check(any(t and t.startswith("core.cpp: ") and "CXX src/core.cpp" in t for t in titles), f"flame graph tooltips: {titles}")
+    other = os.path.join(work, "flame.svg")
+    run(cmakeplus, root, "report", f"--flamegraph={other}")
+    check(os.path.exists(other), "report --flamegraph=<file> wrote nothing")
+    run(cmakeplus, root, "build", "--flamegraph=", expect=2)
+    print("ok: report")
+
+
+def test_pch_unity(cmakeplus, work):
+    import json
+    root = os.path.join(work, "pch")
+    files = {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "pch"
+            [configs.fast]
+            inherits = "debug"
+            unity = { enabled = true, batch = 3 }
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp", "src/*.c"]
+            pch = "src/pch.h"
+            unity_exclude = ["src/z_alone.cpp"]
+            [target.extra]
+            type = "static"
+            sources = ["extra/*.cpp"]
+            pch_reuse_from = "core"
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core", "extra"]
+        """,
+        "extra/extra.cpp": "int extra() { return PCH_SEEN; }\n",
+        "src/pch.h": "#pragma once\n#include <string>\n#include <vector>\n#define PCH_SEEN 1\n",
+        # helper1 again: only builds because z_alone.cpp is excluded from unity chunks.
+        "src/z_alone.cpp": "namespace { int helper1() { return 0; } }\nint alone() { return PCH_SEEN + helper1(); }\n",
+        "src/cfile.c": "int cfun(void) { return 2; }\n",
+        "app/main.cpp": 'int sum(); int alone(); int extra(); extern "C" int cfun();\n'
+                        'int main() { return sum() == 28 && alone() == 1 && cfun() == 2 && extra() == 1 ? 0 : 1; }\n',
+    }
+    for i in range(1, 8):
+        files[f"src/f{i}.cpp"] = (f"namespace {{ int helper{i}() {{ return {i}; }} }}\n"
+                                  f"int f{i}() {{ std::vector<int> v{{helper{i}()}}; return v[0]; }}\n")
+    files["src/sum.cpp"] = "".join(f"int f{i}();\n" for i in range(1, 8)) + \
+        "int sum() { return f1() + f2() + f3() + f4() + f5() + f6() + f7(); }\n"
+    write(root, files)
+
+    def steps(out):
+        return [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
+
+    for config in ("debug", "fast"):
+        out = run(cmakeplus, root, "build", "-c", config)
+        check("PCH src/pch.h" in out, f"{config}: no PCH step:\n{out}")
+        check(len([s for s in steps(out) if s.startswith("PCH")]) == 1, f"{config}: extra must reuse core's PCH")
+        check("Winvalid-pch" not in out and "not used because" not in out, f"{config}: PCH not used:\n{out}")
+        p = subprocess.run([os.path.join(root, "out", config, "bin", "app" + EXE)])
+        check(p.returncode == 0, f"{config}: app exited {p.returncode}")
+
+    out = run(cmakeplus, root, "build", "-c", "fast")
+    check("no work to do" in out, f"fast: second build is not a no-op:\n{out}")
+    with open(os.path.join(root, "compile_commands.json"), encoding="utf-8") as f:
+        cc = json.load(f)
+    names = sorted(os.path.basename(e["file"]) for e in cc)
+    check(names == sorted(["cfile.c", "main.cpp", "extra.cpp", "sum.cpp", "z_alone.cpp"] + [f"f{i}.cpp" for i in range(1, 8)]),
+          f"compile_commands.json lists unity members, not chunks: {names}")
+
+    # Editing the PCH header rebuilds the PCH and every C++ compile, not the C file.
+    time.sleep(0.05)
+    with open(os.path.join(root, "src", "pch.h"), "a", encoding="utf-8") as f:
+        f.write("// edited\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    check("PCH src/pch.h" in s and "CC src/cfile.c" not in s, f"after a pch.h edit: {s}")
+    check(any("(unity, " in x for x in s), f"unity chunks did not rebuild: {s}")
+
+    # Adding a source re-chunks locally: most chunks stay as they were.
+    with open(os.path.join(root, "src", "f4b.cpp"), "w", encoding="utf-8") as f:
+        f.write("int f4b() { return 0; }\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    compiles = [x for x in s if x.startswith("CXX")]
+    check(1 <= len(compiles) <= 3, f"adding one file recompiled {compiles}")
+
+    # Edit isolation (Doc 18 L5): an edited unity member leaves its chunk, so
+    # the next edit recompiles only that file.
+    isolated_txt = os.path.join(root, "out", "fast", "unity-isolated.txt")
+    f2 = os.path.join(root, "src", "f2.cpp")
+    time.sleep(0.05)
+    with open(f2, "a", encoding="utf-8") as f:
+        f.write("// edit 1\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    check("CXX src/f2.cpp" in s, f"first edit did not isolate f2.cpp: {s}")
+    time.sleep(0.05)
+    with open(f2, "a", encoding="utf-8") as f:
+        f.write("// edit 2\n")
+    s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+    compiles = [x for x in s if x.startswith("CXX")]
+    check(compiles == ["CXX src/f2.cpp"], f"second edit recompiled {compiles}")
+    with open(isolated_txt, encoding="utf-8") as f:
+        check(f.read().strip().endswith("/src/f2.cpp"), "unity-isolated.txt lacks f2.cpp")
+    p = subprocess.run([os.path.join(root, "out", "fast", "bin", "app" + EXE)])
+    check(p.returncode == 0, "fast: app after isolation")
+
+    # With git: once the file matches HEAD it rejoins its chunk at the next plan.
+    git = shutil.which("git")
+    if git:
+        def g(*args):
+            subprocess.run([git, "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                           check=True, capture_output=True)
+        g("init", "-q")
+        g("add", "-A")
+        g("commit", "-q", "-m", "x")
+        with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+            f.write("# replan\n")
+        s = steps(run(cmakeplus, root, "build", "-c", "fast"))
+        check("CXX src/f2.cpp" not in s, f"committed f2.cpp did not rejoin its chunk: {s}")
+        with open(isolated_txt, encoding="utf-8") as f:
+            check(f.read().strip() == "", "unity-isolated.txt not emptied after commit")
+    print("ok: pch and unity")
+
+
+def test_check_unity(cmakeplus, work):
+    root = os.path.join(work, "check-unity")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "cu"
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+        """,
+        "src/a.cpp": "#include <vector>\nstatic int helper() { return 1; }\nint a() { std::vector<int> v; return helper(); }\n",
+        "src/b.cpp": "static int helper() { return 2; }\nint b() { return helper(); }\n",
+        "src/c.cpp": "int c() { std::vector<int> v; return 3; }\n",
+    })
+    out = run(cmakeplus, root, "check", "--unity", expect=1)
+    check("redefinition" in out and "unity_exclude = [\"src/b.cpp\"]" in out, f"check --unity collision:\n{out}")
+    check("CXX src/c.cpp on its own" in out, f"check --unity hidden dependency:\n{out}")
+    # Fixed code passes.
+    write(root, {
+        "src/b.cpp": "namespace { int helper_b() { return 2; } }\nint b() { return helper_b(); }\n",
+        "src/c.cpp": "#include <vector>\nint c() { std::vector<int> v; return 3; }\n",
+    })
+    out = run(cmakeplus, root, "check", "--unity")
+    check("the code is unity-safe" in out, f"check --unity on fixed code:\n{out}")
+    run(cmakeplus, root, "check", expect=2)
+    print("ok: check --unity")
+
+
+def test_std_pch(cmakeplus, work):
+    """std_pch = true (Doc 18 L6): the standard headers the sources include are
+    precompiled and force-included; `check --std-pch` lists unsafe directives."""
+    root = os.path.join(work, "std_pch")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "stdpch"
+            [defaults]
+            warnings_as_errors = true
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            std_pch = true
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "src/a.cpp": "#include <vector>\n#include \"local.h\"\nint a() { std::vector<int> v{1, 2}; return v[1]; }\n",
+        "src/b.cpp": "#include <string>\n#include <vector>\nint b() { return int(std::string(\"abc\").size()); }\n",
+        "src/local.h": "#pragma once\n",
+        "app/main.cpp": "int a(); int b();\nint main() { return a() + b() == 5 ? 0 : 1; }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    check("PCH std (core)" in out, f"no std PCH step:\n{out}")
+    check(out.count("] PCH") == 1, f"app has no std_pch, core has one PCH:\n{out}")
+    check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+    if os.name == "nt":  # MSVC: one PCH per target
+        wrapper = os.path.join(root, "out", "debug", "obj", "core", "pch", "cmakeplus_pch.hxx")
+    else:  # GCC/Clang: shared std PCHs in out/<cfg>/pch/std-<key>/
+        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+        check(len(found) == 1, f"shared std PCH wrappers: {found}")
+        wrapper = found[0]
+    with open(wrapper, encoding="utf-8") as f:
+        text = f.read()
+    check("#include <string>\n#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
+    p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)])
+    check(p.returncode == 0, f"app exited {p.returncode}")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+
+    out = run(cmakeplus, root, "check", "--std-pch")
+    check("safe for all of them" in out, out)
+
+    # A new file (a replan) with another standard header and a define before it.
+    time.sleep(0.05)
+    write(root, {"src/c.cpp": "#define _USE_MATH_DEFINES\n#include <map>\nint c() { return int(std::map<int, int>{}.size()); }\n"})
+    out = run(cmakeplus, root, "build")
+    check("PCH std (core)" in out, f"the std PCH did not rebuild for <map>:\n{out}")
+    with open(wrapper, encoding="utf-8") as f:
+        check("#include <map>" in f.read(), "wrapper lacks <map>")
+    out = run(cmakeplus, root, "check", "--std-pch", expect=1)
+    check("core (std_pch on):" in out and "src/c.cpp:1: #define _USE_MATH_DEFINES  (before <map>)" in out, out)
+
+    # Another library with std_pch, other include folders and other defines
+    # shares core's PCH (GCC/Clang): one PCH step for both, the union of headers.
+    # A third whose include folder has a file named like a standard header
+    # keeps its own.
+    if os.name != "nt":
+        write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\nint l() { return int(std::deque<int>{1}.size()); }\n",
+                     "lib2/inc/l2.h": "#pragma once\n",
+                     "lib3/s.cpp": "#include <vector>\nint s() { return int(std::vector<int>{}.size()); }\n",
+                     "lib3/inc/vector": "#include_next <vector>\n"})
+        with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+            f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
+                    'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
+                    '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
+        out = run(cmakeplus, root, "build")
+        check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
+        check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
+        check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+        check(len(found) == 1, f"shared std PCH wrappers: {found}")
+        with open(found[0], encoding="utf-8") as f:
+            text = f.read()
+        check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
+        check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "cmakeplus_pch.hxx")), "lib3 PCH")
+
+    # std_pch with pch is E0425.
+    with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[target.other]\ntype = "static"\nsources = ["src/a.cpp"]\nstd_pch = true\npch = "src/local.h"\n')
+    out = run(cmakeplus, root, "build", expect=2)
+    check("E0425" in out, out)
+
+
+def test_import_std(cmakeplus, work):
+    """import_std = true (Doc 18 L7): the std module is built once per flag set
+    and `import std;` works. Linux: Clang with libc++ 17+; Windows: MSVC."""
+    if os.name == "nt":
+        toolchain, flags, link = '["msvc"]', "[]", "[]"
+    else:
+        clang = shutil.which("clang++")
+        if not clang:
+            print("import_std: skipped (no clang++)")
+            return
+        p = subprocess.run([clang, "-stdlib=libc++", "-print-file-name=libc++.modules.json"],
+                           capture_output=True, text=True)
+        if p.returncode != 0 or not os.path.isabs(p.stdout.strip()):
+            print("import_std: skipped (no libc++ std module)")
+            return
+        toolchain, flags, link = '["clang"]', '["-stdlib=libc++"]', '["-stdlib=libc++"]'
+    root = os.path.join(work, "import_std")
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "importstd"
+            cxx_std = "c++23"
+            [toolchain]
+            prefer = {toolchain}
+            [defaults]
+            warnings = "high"
+            warnings_as_errors = true
+            [target.util]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            import_std = true
+            compile_options = {flags}
+            [target.util2]
+            type = "static"
+            sources = ["lib2/*.cpp"]
+            import_std = true
+            compile_options = {flags}
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["util", "util2"]
+            import_std = true
+            compile_options = {flags}
+            link_options = {link}
+        """,
+        "lib/u.cpp": 'import std;\nstd::string greet(int n) { return std::format("hi {}", n); }\n',
+        "lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v); }\n",
+        "src/main.cpp": "import std;\nstd::string greet(int);\nint biggest(const std::vector<int>&);\n"
+                        "int main() { std::vector<int> v{1, 5, 3}; std::println(\"{} {}\", greet(int(v.size())), biggest(v)); }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    std_steps = [l for l in out.splitlines() if "] STD module" in l]
+    # util and util2 share one module; app has its own only if its flags differ (-fPIC on Linux).
+    check(1 <= len(std_steps) <= 2, f"expected the std module once per flag set:\n{out}")
+    check(program(root, "debug", "app") == "hi 3 5", f"app printed {program(root, 'debug', 'app')!r}")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+    time.sleep(0.05)
+    write(root, {"lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v) + 1; }\n"})
+    out = run(cmakeplus, root, "build")
+    check("STD module" not in out and "CXX lib2/v.cpp" in out, f"an edit rebuilt the std module:\n{out}")
+    check(program(root, "debug", "app") == "hi 3 6", "after the edit")
+
+
+def test_own_cache_portable(cmakeplus, work):
+    """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
+    one cache; the second builds entirely from it and gets the same program;
+    its depfiles name its own files, so a header edit there still rebuilds."""
+    if os.name == "nt":
+        return  # MSVC: portable mode waits on spike S6 (E3006)
+    base = os.path.join(work, "portable")
+    cache_dir = os.path.join(base, "cache")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=cache_dir)
+    def go(root, *args, expect=0):
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
+        out = p.stdout + p.stderr
+        check(p.returncode == expect, f"cmakeplus {' '.join(args)} in {root} exited {p.returncode}:\n{out}")
+        return out
+    roots = [os.path.join(base, "one", "a"), os.path.join(base, "two", "deeper", "b")]
+    for root in roots:
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "pt"
+                [cache]
+                backend = "cmakeplus"
+                portable = true
+                [target.lib]
+                type = "static"
+                sources = ["src/l*.cpp"]
+                includes = ["inc"]
+                [target.app]
+                type = "executable"
+                sources = ["src/main.cpp"]
+                deps = ["lib"]
+                includes = ["inc"]
+            """,
+            "inc/h.h": "#pragma once\ninline int base() { return 40; }\n",
+            "src/l1.cpp": '#include "h.h"\nint l1() { return base() + 1; }\n',
+            "src/l2.cpp": '#include "h.h"\nint l2() { return base() + 1; }\n',
+            "src/main.cpp": '#include <cstdio>\nint l1(); int l2();\nint main() { std::printf("%d %s\\n", l1() + l2(), __FILE__); }\n',
+        })
+    time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
+    out = go(roots[0], "build")
+    check("5 stored" in out, f"first checkout:\n{out}")
+    out = go(roots[1], "build")
+    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
+    with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
+        check(f1.read() == f2.read(), "the two checkouts produced different programs")
+    p = subprocess.run([apps[1]], capture_output=True, text=True)
+    check(p.stdout.strip() == "82 src/main.cpp" or p.stdout.strip() == "82 ./src/main.cpp", f"app printed {p.stdout!r}")
+    time.sleep(0.05)
+    write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 50; }\n"})
+    out = go(roots[1], "build")
+    check("CXX src/l1.cpp" in out and "CXX src/l2.cpp" in out, f"a header edit in the second checkout did not rebuild:\n{out}")
+    p = subprocess.run([apps[1]], capture_output=True, text=True)
+    check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
+    out = go(roots[1], "explain", "--cache")
+    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
+    out = go(roots[1], "explain", "app")
+    check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
+
+    # Absolute keys (portable = false): the second checkout shares nothing.
+    for root in roots:
+        with open(os.path.join(root, "cmakeplus.toml"), encoding="utf-8") as f:
+            text = f.read()
+        with open(os.path.join(root, "cmakeplus.toml"), "w", encoding="utf-8") as f:
+            f.write(text.replace("portable = true", "portable = false"))
+        shutil.rmtree(os.path.join(root, "out"))
+    write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 40; }\n"})
+    time.sleep(0.2)
+    go(roots[0], "build")
+    out = go(roots[1], "build")
+    check("cache: 0 hits" in out, f"absolute keys were shared across checkouts:\n{out}")
+
+
+def test_own_cache_pch(cmakeplus, work):
+    """GCC/Clang precompiled headers go into the own cache (Doc 6 §6.6): a
+    clean rebuild restores the PCH, so the compiles that use it hit too."""
+    root = os.path.join(work, "pch_cache")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "pch_cache_store"))
+    def go(*args):
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "pchc"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            pch = "src/pch.h"
+            [cache]
+            backend = "cmakeplus"
+        """,
+        "src/pch.h": "#pragma once\n#include <vector>\n#include <string>\n",
+        "src/a.cpp": '#include "pch.h"\nint a() { return (int)std::vector<std::string>{"x"}.size(); }\n',
+        "src/main.cpp": '#include "pch.h"\nint a();\nint main() { return a() - 1; }\n',
+    })
+    time.sleep(0.2)  # sources older than the cache's 100 ms racy guard
+    out = go("build")
+    check("cache: 0 hits" in out, f"first build:\n{out}")
+    go("clean")
+    out = go("build")
+    with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
+        status = f.read()
+    check(any(l.startswith("H ") and l.endswith(".gch") for l in status.splitlines()), f"PCH not restored:\n{status}\n{out}")
+    check(" 0 stored" in out, f"clean rebuild should be all hits:\n{out}")
+    print("ok: own cache with a PCH")
+
+
+def test_time_trace(cmakeplus, work):
+    """build --time-trace (Doc 4 §4.B.6): Clang -ftime-trace per compile; the
+    report lists the most expensive headers and the flame graph stacks them
+    above each file. Sticky per config until --time-trace=off."""
+    if os.name == "nt" or not shutil.which("clang++"):
+        print("time trace: skipped (needs clang++ on Linux/macOS)")
+        return
+    root = os.path.join(work, "time_trace")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "tt"
+            [toolchain]
+            prefer = ["clang"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [cache]
+            backend = "cmakeplus"
+        """,
+        "src/a.cpp": '#include <map>\n#include <string>\nint a() { return (int)std::map<std::string, int>{{"x", 1}}.size(); }\n',
+        "src/main.cpp": '#include <string>\nint a();\nint main() { return a() - 1; }\n',
+    })
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "time_trace_store"))
+    env.pop("CMAKEPLUS_TOOLCHAIN", None)
+    out = run(cmakeplus, root, "build", "--time-trace", "--flamegraph", env=env)
+    check("not cached while it is on" in out, out)
+    obj = os.path.join(root, "out", "debug", "obj", "app")
+    traces = [f for f in os.listdir(obj) if f.endswith(".json")]
+    check(len(traces) == 2, f"expected two trace files: {os.listdir(obj)}")
+    report = run(cmakeplus, root, "report", env=env)
+    check("Most expensive headers (2 traced compiles" in report, report)
+    check("/string" in report, report)
+    with open(os.path.join(root, "out", "debug", "flamegraph.svg"), encoding="utf-8") as f:
+        svg = f.read()
+    check('data-n="(codegen)"' in svg and "/map: " in svg, "flame graph without includes")
+    # Sticky: a plain build (and report) keeps tracing, nothing rebuilds.
+    out = run(cmakeplus, root, "build", env=env)
+    check("no work to do" in out, out)
+    # Off: compiles rebuild without -ftime-trace and the report drops the table.
+    out = run(cmakeplus, root, "build", "--time-trace=off", env=env)
+    check("CXX src/a.cpp" in out, out)
+    report = run(cmakeplus, root, "report", env=env)
+    check("Most expensive headers" not in report, report)
+    print("ok: build --time-trace")
+
+
+def test_cacheable_generate(cmakeplus, work):
+    """[[generate]] cacheable = true with the own cache: a clean rebuild takes
+    the generated file from the cache instead of running the generator."""
+    root = os.path.join(work, "gen_cache")
+    python = sys.executable.replace("\\", "/")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "gen_cache_store"))
+    def go(*args):
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "gencache"
+            [cache]
+            backend = "cmakeplus"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [[target.app.generate]]
+            name = "version"
+            tool = "python"
+            args = ["${{in:gen.py}}", "${{in:VERSION}}", "${{out:version.h}}"]
+            outputs = ["version.h"]
+            cacheable = true
+        """,
+        "VERSION": "1.0\n",
+        "gen.py": """
+            import sys
+            open("runs.txt", "a").write("run\\n")
+            v = open(sys.argv[1]).read().strip()
+            open(sys.argv[2], "w").write('#pragma once\\n#define V "' + v + '"\\n')
+        """,
+        "src/main.cpp": '#include <cstdio>\n#include "version.h"\nint main() { std::puts(V); }\n',
+    })
+    runs = lambda: open(os.path.join(root, "runs.txt")).read().count("run")
+    time.sleep(0.2)
+    out = go("build")
+    check(runs() == 1, "the generator did not run once")
+    # A compile that includes the freshly generated header is stored too.
+    check("cache: 0 hits, 3 stored" in out, out)
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build")
+    check(runs() == 1, f"a clean rebuild ran the cacheable generator again:\n{out}")
+    check(program(root, "debug", "app") == "1.0", "app after a cache hit")
+    time.sleep(0.05)
+    write(root, {"VERSION": "2.0\n"})
+    go("build")
+    check(runs() == 2 and program(root, "debug", "app") == "2.0", "a changed input did not rerun the generator")
+    time.sleep(0.05)
+    write(root, {"VERSION": "1.0\n"})
+    go("build")
+    check(runs() == 2 and program(root, "debug", "app") == "1.0", "the earlier result was not restored from the cache")
+    out = go("explain", "--cache")
+    check("cached (all declared inputs)" in out, out)
+
+
+def test_cache_quarantine(cmakeplus, work):
+    """The sampling verifier (Doc 7 §7.5): a cached output that differs from a
+    fresh run turns caching off for that kind of step, keeps both copies for
+    a bug report, and `cache clear` turns it back on."""
+    root = os.path.join(work, "quarantine")
+    python = sys.executable.replace("\\", "/")
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "quarantine_store"))
+    def go(*args, verify=None):
+        e = dict(env)
+        if verify is not None:
+            e["CMAKEPLUS_CACHE_VERIFY"] = verify
+        p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=e)
+        check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "quarantine"
+            [cache]
+            backend = "cmakeplus"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [[target.app.generate]]
+            name = "stamp"
+            tool = "python"
+            args = ["${{in:gen.py}}", "${{out:stamp.h}}"]
+            outputs = ["stamp.h"]
+            cacheable = true
+        """,
+        # Not reproducible: what the key cannot see changes the output.
+        "gen.py": """
+            import os, sys
+            open(sys.argv[1], "w").write("#pragma once\\n#define STAMP 0x" + os.urandom(4).hex() + "\\n")
+        """,
+        "src/main.cpp": '#include "stamp.h"\nint main() { return STAMP == 0 ? 1 : 0; }\n',
+    })
+    time.sleep(0.2)
+    go("build", verify="0")
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build", verify="1")
+    check("verification mismatch for" in out and "-> .h" in out and "VERIFICATION MISMATCH" in out, out)
+    stats = go("cache")
+    check("Not cached after a verification mismatch" in stats and "-> .h" in stats and "stamp.h" in stats, stats)
+    copies = stats.split("copies: ")[1].splitlines()[0].strip()
+    check(sorted(os.listdir(copies)) == ["cached-stamp.h", "fresh-stamp.h", "what"], str(os.listdir(copies)))
+    # Quarantined: the generator runs on every clean build, compiles still hit.
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build", verify="0")
+    check("1 not cached after a verification mismatch" in out and "GEN" in out, out)
+    go("cache", "clear")
+    shutil.rmtree(os.path.join(root, "out"))
+    out = go("build", verify="0")
+    check("not cached after" not in out and "stored" in out, out)
+    print("ok: cache verification quarantine")
+
+
+def test_undeclared_generated_input(cmakeplus, work):
+    """E2101 (Doc 5 §5.4): a compile that reads a build-folder file it does not
+    wait for fails the build, every time, until the manifest is fixed."""
+    root = os.path.join(work, "e2101")
+    python = sys.executable.replace("\\", "/")
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "e2101"
+            [tools.python]
+            find = ["{os.path.basename(python)}"]
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [[target.core.generate]]
+            name = "hdr"
+            tool = "python"
+            args = ["${{in:gen.py}}", "${{out:a.h}}"]
+            outputs = ["a.h"]
+            [target.user]
+            type = "static"
+            sources = ["u/*.cpp"]
+            includes = ["out/debug/gen/core"]
+        """,
+        "gen.py": """
+            import os, sys
+            open(sys.argv[1], "w").write("#pragma once\\n#define A 1\\n")
+            gen = os.path.dirname(os.path.dirname(sys.argv[1]))
+            open(os.path.join(gen, "side.h"), "w").write("#pragma once\\n#define SIDE 2\\n")
+        """,
+        "src/c.cpp": '#include "a.h"\nint c() { return A; }\n',
+        "u/u.cpp": "int u() { return 0; }\n",
+    })
+    time.sleep(0.2)
+    run(cmakeplus, root, "build")
+    # core now reads the generator's side output, and user reads core's
+    # generated header without depending on core.
+    time.sleep(0.05)
+    write(root, {"src/c.cpp": '#include "a.h"\n#include "side.h"\nint c() { return A + SIDE; }\n',
+                 "u/u.cpp": '#include "a.h"\nint u() { return A; }\n'})
+    out = run(cmakeplus, root, "build", expect=1)
+    check("E2101" in out and "read out/debug/gen/core/side.h" in out and "no step declares it" in out, out)
+    check("read out/debug/gen/core/a.h" in out and "not ordered after" in out, out)
+    out = run(cmakeplus, root, "build", expect=1)
+    check(out.count("error[E2101]") == 2, f"the error did not persist:\n{out}")
+
+
+def test_pch_apply(cmakeplus, work):
+    root = os.path.join(work, "pch-apply")
+    files = {"cmakeplus.toml": """
+        format = 1
+        [project]
+        name = "pa"
+
+        [target.lib]   # the library
+        type = "static"
+        sources = ["lib/src/*.cpp"]
+        public.includes = ["lib/include"]
+    """, "lib/include/lib/own.h": "#pragma once\nint own();\n"}
+    for i in range(4):
+        files[f"lib/src/f{i}.cpp"] = ("#include <vector>\n#include <string>\n#include <lib/own.h>\n"
+                                      f"int f{i}() {{ std::vector<std::string> v{{\"a\"}}; return (int)v.size(); }}\n")
+    write(root, files)
+    run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "pch", "lib")
+    check("#include <vector>" in out and "own.h" not in out and "--apply" in out, f"pch lib:\n{out}")
+    out = run(cmakeplus, root, "pch", "lib", "--apply")
+    check('set pch = "lib/src/pch.h" in [target.lib] (cmakeplus.toml:6)' in out, f"pch --apply:\n{out}")
+    with open(os.path.join(root, "lib", "src", "pch.h"), encoding="utf-8") as f:
+        header = f.read()
+    check("#include <string>\n#include <vector>\n" in header and "own.h" not in header, f"pch.h:\n{header}")
+    out = run(cmakeplus, root, "build")
+    check("PCH lib/src/pch.h" in out, f"build after --apply:\n{out}")
+    out = run(cmakeplus, root, "pch", "lib", "--apply")
+    check("already sets pch" in out, f"second --apply:\n{out}")
+    run(cmakeplus, root, "pch", expect=2)
+    print("ok: pch --apply")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cmakeplus", required=True)
+    ap.add_argument("--work", required=True)
+    a = ap.parse_args()
+    shutil.rmtree(a.work, ignore_errors=True)
+    os.makedirs(a.work)
+    # The sampling verifier rebuilds 1% of cache hits by default; tests that
+    # count runs must not depend on it (test_own_cache and the quarantine
+    # test turn it on themselves).
+    os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
+    test_when(a.cmakeplus, a.work)
+    test_tests(a.cmakeplus, a.work)
+    test_workspace(a.cmakeplus, a.work)
+    test_generate(a.cmakeplus, a.work)
+    test_cache(a.cmakeplus, a.work)
+    test_cache_remote(a.cmakeplus, a.work)
+    test_own_cache(a.cmakeplus, a.work)
+    test_own_cache_remote(a.cmakeplus, a.work)
+    test_explain(a.cmakeplus, a.work)
+    test_report(a.cmakeplus, a.work)
+    test_ide_vs(a.cmakeplus, a.work)
+    test_pch_unity(a.cmakeplus, a.work)
+    test_check_unity(a.cmakeplus, a.work)
+    test_pch_apply(a.cmakeplus, a.work)
+    test_std_pch(a.cmakeplus, a.work)
+    test_import_std(a.cmakeplus, a.work)
+    test_own_cache_portable(a.cmakeplus, a.work)
+    test_own_cache_pch(a.cmakeplus, a.work)
+    test_time_trace(a.cmakeplus, a.work)
+    test_cacheable_generate(a.cmakeplus, a.work)
+    test_cache_quarantine(a.cmakeplus, a.work)
+    test_undeclared_generated_input(a.cmakeplus, a.work)
+    print("all feature checks passed")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Failure as e:
+        print(f"FAILED: {e}", file=sys.stderr)
+        sys.exit(1)

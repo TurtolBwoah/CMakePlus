@@ -1,0 +1,6 @@
+vcpkg_cmake_configure(SOURCE_PATH "${CMAKE_CURRENT_LIST_DIR}/src")
+vcpkg_cmake_install()
+vcpkg_cmake_config_fixup(PACKAGE_NAME hello CONFIG_PATH share/hello)
+file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
+file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/copyright" "test")
+file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/usage" "hello provides CMake targets:\n\n  find_package(hello CONFIG REQUIRED)\n  target_link_libraries(main PRIVATE hello::hello)\n")

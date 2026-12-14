@@ -1,0 +1,11 @@
+format = 1
+
+[project]
+name = "bad-backend"
+
+[cache]
+backend = "buildcache"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

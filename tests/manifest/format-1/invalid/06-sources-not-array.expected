@@ -1,0 +1,6 @@
+error[E0102]: [target.game].sources must be an array of strings, found string
+ --> 06-sources-not-array.toml:8:11
+  |
+8 | sources = "src/*.cpp"
+  |           ^^^^^^^^^^^
+  = help: sources = ["src/*.cpp"]

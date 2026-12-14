@@ -1,0 +1,1 @@
+${in:scripts/gen.py} ${out:x.h} ${gen_dir}

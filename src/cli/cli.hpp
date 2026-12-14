@@ -1,0 +1,137 @@
+// Private to the cli module.
+#pragma once
+
+#include <cmakeplus/diag/codes.hpp>
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/diag/render.hpp>
+#include <cmakeplus/graph/graph.hpp>
+#include <cmakeplus/manifest/manifest.hpp>
+#include <cmakeplus/pkg/probe.hpp>
+#include <cmakeplus/profile/profile.hpp>
+#include <cmakeplus/toolchain/toolchain.hpp>
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace cmakeplus::cli {
+
+enum ExitCode : int { kOk = 0, kBuildFailed = 1, kUsage = 2, kInternal = 3, kTestsFailed = 4 };
+
+struct GlobalOptions {
+    std::filesystem::path directory;  // -C
+    bool color = false;
+    bool refreshToolchain = false;
+};
+
+struct BuildOptions {
+    std::optional<std::string> config;
+    unsigned jobs = 0;
+    bool keepGoing = false;
+    bool verbose = false;
+    bool explain = false;  // ninja -d explain
+    // --flamegraph[=<file>]: write a flame graph of step times after the
+    // build for Flamegrapher (an empty string means out/<config>/build.flamegraph;
+    // a .svg/.html/.png/.json name is converted with `flamegrapher convert`).
+    std::optional<std::string> flamegraph;
+    // --install-flamegrapher: install Flamegrapher without asking when
+    // --flamegraph needs it and it is missing.
+    bool installFlamegrapher = false;
+    std::vector<std::string> targets;
+};
+
+struct TestOptions {
+    BuildOptions build;  // build.targets: test names to run (empty = all)
+    std::vector<std::string> labels;
+    std::vector<std::string> excludeLabels;
+    std::vector<std::string> extraArgs;  // after "--": passed to every test
+    std::optional<std::filesystem::path> junit;
+    bool noBuild = false;
+    bool list = false;
+};
+
+// Shared state of one invocation: the loaded manifest and how to report.
+struct Session {
+    GlobalOptions global;
+    std::filesystem::path root;
+    std::string memberDir;     // workspace member we were started in, relative to root ("" = root)
+    std::string manifestText;  // every manifest read, framed (part of the no-op key)
+    std::optional<manifest::Manifest> manifest;
+    diag::SourceMap sources;
+    // build --time-trace / --time-trace=off: Clang -ftime-trace for every
+    // compile. Sticky per config (.cmakeplus/<config>/time-trace); unset keeps
+    // what the last build used.
+    std::optional<bool> timeTrace;
+
+    void report(const diag::Error& e) const;
+    void report(const diag::Diagnostics& d) const;
+};
+
+// The code of the first error reported in this run that has an entry in the
+// error index ("" if none); main() ends with a pointer to `cmakeplus explain`.
+std::string& firstIndexedCode();
+
+// Finds the project root (the nearest directory with cmakeplus.toml, starting
+// at -C or the current directory) and loads the manifest. Reports problems.
+[[nodiscard]] bool loadProject(Session& s);
+// Only locates the project root (for commands that work with a broken manifest).
+[[nodiscard]] bool findRoot(Session& s);
+
+struct Prepared {
+    std::unique_ptr<toolchain::Toolchain> toolchain;
+    std::optional<graph::Graph> graph;
+    bool regenerated = false;
+};
+
+// Resolve + plan, or reuse graph.bin when nothing changed (the no-op fast path).
+[[nodiscard]] std::optional<Prepared> prepare(Session& s, const std::string& config);
+
+// Targets that `build`/`test` act on when none are named: the targets of
+// the workspace member we were started in, else of [workspace]
+// default_members; empty means all.
+[[nodiscard]] std::vector<std::string> defaultTargets(const Session& s);
+
+// Runs ninja for `outputs` (empty: everything) of a prepared graph.
+int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
+                 std::vector<std::string> outputs);
+
+// Installs [dependencies] with vcpkg (when their inputs changed) and resolves
+// every package reference. An empty set when there are no dependencies;
+// nullopt after reporting an error.
+[[nodiscard]] std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc,
+                                                                 bool force);
+
+int cmdBuild(Session& s, const BuildOptions& o);
+// Clang -ftime-trace files of the graph's compiles (empty unless built with --time-trace).
+std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g);
+// Writes the .flamegraph file when `requested` (see BuildOptions::flamegraph).
+void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested);
+// Flamegrapher (the viewer for --flamegraph): its executable on PATH or in
+// its installers' default folders.
+std::optional<std::filesystem::path> findFlamegrapher();
+// Before a --flamegraph build: when Flamegrapher is missing, asks to install
+// it (installs without asking with `install`, or FLAMEGRAPHER_AUTO_INSTALL=1).
+// Returns kOk to go on, kUsage when it is declined or cannot be installed.
+int ensureFlamegrapher(bool install);
+int cmdDeps(Session& s, const std::string& action);
+int cmdTest(Session& s, const TestOptions& o);
+int cmdClean(Session& s, std::optional<std::string> config, bool all);
+int cmdDoctor(Session& s);
+int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args);
+// PCH candidates per target (report --pch, pch --apply).
+[[nodiscard]] std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const std::vector<profile::Step>& latest);
+int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch,
+              const std::optional<std::string>& flamegraph = std::nullopt);
+int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs);
+int cmdCheckStdPch(Session& s, std::optional<std::string> config);
+int cmdExplainCache(Session& s, std::optional<std::string> config);
+int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std::string>& args, bool apply);
+int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
+int cmdIde(Session& s, const std::vector<std::string>& args);
+int cmdCache(Session& s, const std::vector<std::string>& args);
+int cmdImport(Session& s, const std::vector<std::string>& args, const std::optional<std::string>& output,
+              bool force);
+
+}  // namespace cmakeplus::cli

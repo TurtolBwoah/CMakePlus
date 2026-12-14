@@ -1,0 +1,59 @@
+# Benchmark scenarios (Doc 13 §13.3) run by bench.py. Each scenario runs
+# `reps` times; tools are interleaved per repetition (ABAB...).
+
+[project]
+# The synthetic project (gen_synthetic.py). A real project can be used instead
+# with `bench.py --project <dir>`; it needs a cmakeplus.toml and a CMakeLists.txt.
+libs = 10
+tus = 20
+headers = 10
+fanout = 3
+empty = false
+
+[defaults]
+reps = 5
+config = "debug"
+
+[[scenario]]
+id = "1"
+kind = "clean"           # delete the build dir, build everything (CMake: configure + build)
+
+[[scenario]]
+id = "2"
+kind = "noop"            # build again with nothing changed
+
+[[scenario]]
+id = "3a"
+kind = "edit"            # append a comment to one source of the last library
+file = "leaf_source"
+text = "comment"
+
+[[scenario]]
+id = "3b"
+kind = "edit"            # append a function to the same source (the object changes)
+file = "leaf_source"
+text = "code"
+
+[[scenario]]
+id = "3c"
+kind = "edit"            # change a source of the first library (everything relinks)
+file = "core_source"
+text = "code"
+
+[[scenario]]
+id = "4a"
+kind = "edit"            # a header every TU includes
+file = "wide_header"
+text = "comment"
+
+[[scenario]]
+id = "4b"
+kind = "edit"            # a header one TU includes
+file = "narrow_header"
+text = "code"
+
+[[scenario]]
+id = "6"
+kind = "clean"           # parallel scaling
+jobs = [1, 2, 4]
+reps = 1

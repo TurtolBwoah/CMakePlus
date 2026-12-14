@@ -1,0 +1,6 @@
+error[E0101]: unknown key 'include' in [target.game]
+ --> 05-unknown-target-key.toml:8:1
+  |
+8 | include = ["inc"]
+  | ^^^^^^^
+  = help: did you mean 'includes'?

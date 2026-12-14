@@ -1,0 +1,9 @@
+format = 1
+
+[project]
+name = "ex"
+
+[target.t]
+type = "executable"
+sources = ["src/**/*.cpp"]
+exclude = ["src/platform/**", "src/**/*_test.cpp"]

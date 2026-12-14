@@ -1,0 +1,528 @@
+// Plans the action graph for a project model (Doc 16 §16.7).
+#include <cmakeplus/graph/graph.hpp>
+
+#include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/platform/fs.hpp>
+
+#include <algorithm>
+#include <format>
+#include <map>
+#include <set>
+
+namespace cmakeplus::graph {
+
+namespace {
+
+bool isRegularFile(const std::string& p) {
+    const auto st = platform::statFile(platform::fromUtf8(p));
+    return st.exists && !st.isDirectory;
+}
+
+#ifdef _WIN32
+constexpr bool kCaseInsensitive = true;
+#else
+constexpr bool kCaseInsensitive = false;
+#endif
+
+// std_pch sharing (Doc 18 L6): the compile settings a standard-library PCH
+// depends on. Include folders are left out (the standard headers do not come
+// from them; see shadowsStdHeader), and so are defines that a standard
+// library cannot test: it reads only reserved names (_X, __x) and NDEBUG.
+toolchain::CompileOptions stdPchOptions(const toolchain::CompileOptions& c) {
+    toolchain::CompileOptions o = c;
+    o.language = toolchain::Language::Cxx;
+    o.includes.clear();
+    std::erase_if(o.defines, [](const std::string& d) {
+        const std::string_view name = std::string_view(d).substr(0, d.find('='));
+        return !(name.starts_with('_') || name == "NDEBUG");
+    });
+    o.pch.reset();
+    o.stdModule.reset();
+    return o;
+}
+
+// True when one of the target's include folders holds a file named like one
+// of the standard headers its PCH would include: then <name> may resolve to
+// that file for this target, and it keeps a PCH of its own.
+bool shadowsStdHeader(const toolchain::CompileOptions& c, const std::vector<std::string>& headers) {
+    for (const auto& dir : c.includes)
+        for (const auto& h : headers)
+            if (isRegularFile(fp::joinPath(dir.path, h))) return true;
+    return false;
+}
+
+std::string stemOf(std::string_view path) {
+    auto slash = path.find_last_of('/');
+    std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
+    auto dot = name.find_last_of('.');
+    return std::string(dot == std::string_view::npos ? name : name.substr(0, dot));
+}
+
+}  // namespace
+
+Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc) {
+    GraphMeta meta;
+    meta.projectName = pm.projectName;
+    meta.config = pm.config.name;
+    meta.root = fp::normalizePath(platform::toUtf8(pm.root));
+    meta.buildDir = fp::joinPath(meta.root, "out/" + pm.config.name);
+    meta.family = tc.family();
+    meta.rspEncoding = tc.rspEncoding();
+    meta.showIncludesPrefix = tc.showIncludesPrefix();
+    meta.toolchainFingerprint = tc.fingerprint().hash;
+    meta.env = tc.environment();
+    meta.compilerLauncher = pm.compilerLauncher;
+    meta.launcherEnv = pm.launcherEnv;
+    meta.ownCache = pm.ownCache;
+    meta.cacheRemote = pm.cacheRemote;
+    meta.cacheRemoteWritable = pm.cacheRemoteWritable;
+    meta.cachePortable = pm.cachePortable;
+
+    const std::string bd = meta.buildDir;
+    const auto& nm = tc.naming();
+    GraphBuilder b(meta, kCaseInsensitive);
+
+    // The standard library module (Doc 18 L7), one per distinct set of
+    // compile flags: key -> {BMI, object}.
+    std::map<std::string, std::pair<ArtifactId, ArtifactId>> stdModules;
+
+    // Per target: the artifact other targets link against.
+    std::vector<ArtifactId> linkArtifact(pm.targets.size());
+    std::vector<ArtifactId> primary(pm.targets.size());
+
+    auto rspPathFor = [&](std::string_view content, std::string_view salt) {
+        // Named by content; portable mode leaves the root out, so the
+        // command line (and the cache identity) match across checkouts.
+        const std::string_view root = meta.cachePortable ? std::string_view(meta.root) : std::string_view();
+        fp::Hasher h;
+        h.field("rsp", fp::mapRoot(content, root, "$SRC"));
+        h.field("salt", fp::mapRoot(salt, root, "$SRC"));
+        return std::format("{}/rsp/{}.rsp", bd, h.finish().hexPrefix(16));
+    };
+
+    // Shared std_pch (Doc 18 L6). With GCC and Clang, std_pch targets whose
+    // standard-library PCH would be compiled with the same command share one
+    // PCH of the union of their headers, in out/<cfg>/pch/std-<key>/. MSVC's
+    // /Yc PCH carries an object and /Yu is stricter about mismatches, so
+    // there each target keeps its own.
+    struct SharedStdPch {
+        std::set<std::string> headers;
+        std::vector<std::string> users;  // target names, plan order
+        std::string dir;
+        bool planned = false;
+    };
+    std::map<std::string, SharedStdPch> sharedStd;
+    std::vector<std::string> stdPchKey(pm.targets.size());  // by target id; empty: not shared
+    if (!nm.pchHasObject) {
+        for (const auto& t : pm.targets) {
+            if (!t.pch || !t.pch->header.empty() || t.pch->owner.v != t.id.v) continue;
+            if (shadowsStdHeader(t.compile, t.pch->stdHeaders)) continue;
+            toolchain::CompileOptions o = stdPchOptions(t.compile);
+            o.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, "HDR", "PCH"};
+            std::string keyText;
+            for (const auto& x : tc.compile(o, toolchain::CompileRequest{"HDR", "PCH", "PCH.d"}).argv) keyText += x + "\n";
+            const std::string key = fp::hashBytes(keyText).hexPrefix(12);
+            auto& s = sharedStd[key];
+            s.headers.insert(t.pch->stdHeaders.begin(), t.pch->stdHeaders.end());
+            s.users.push_back(t.name);
+            s.dir = std::format("{}/pch/std-{}", bd, key);
+            stdPchKey[t.id.v] = key;
+        }
+    }
+
+    for (const auto& t : pm.targets) {
+        TargetInfo info;
+        info.name = t.name;
+        info.kind = t.kind;
+        info.test = t.test;
+
+        // ---- generate (Doc 10 §10.6, Doc 5 §5.4)
+        for (const auto& ga : t.generates) {
+            Action a;
+            a.kind = ActionKind::Generate;
+            a.target = t.id.v;
+            a.description = std::format("GEN {}/{}", t.name, ga.name);
+            if (ga.toolTarget) {
+                const ArtifactId exe = primary[ga.toolTarget->v];
+                a.argv.push_back(b.artifactPath(exe));
+                a.implicitInputs.push_back(exe);
+            } else {
+                a.argv.push_back(ga.tool);
+                a.implicitInputs.push_back(b.artifact(ga.tool, ArtifactKind::Source));
+            }
+            a.argv.insert(a.argv.end(), ga.args.begin(), ga.args.end());
+            for (const auto& in : ga.inputs) a.inputs.push_back(b.artifact(in, ArtifactKind::Source));
+            for (const auto& out : ga.outputs) {
+                a.outputs.push_back(b.artifact(out, ArtifactKind::Generated));
+                const std::string rel = fp::relativeTo(out, t.genDir, kCaseInsensitive);
+                a.stagedOutputs.push_back(fp::joinPath(t.genDir + "/.new", rel));
+            }
+            a.restat = ga.restat;
+            a.cacheable = ga.cacheable;
+            // Restored from the cache, unchanged outputs keep their mtime too.
+            if (ga.cacheable && ga.restat) a.preserveIfEquivalent = a.outputs;
+            b.addAction(std::move(a));
+        }
+        std::vector<ArtifactId> genHeaders;
+        for (const auto& h : t.genHeaderDeps) genHeaders.push_back(b.artifact(h, ArtifactKind::Generated));
+
+        // ---- precompiled header (Doc 8 §8.6, Doc 6 §6.6)
+        const bool anyCxx = std::ranges::any_of(t.sources, [](const model::SourceFile& f) {
+            return f.language == toolchain::Language::Cxx;
+        });
+        const bool msvcPch = nm.pchHasObject;
+        std::optional<toolchain::PchOptions> pchUse;
+        ArtifactId pchFile, pchObject;
+        if (t.pch && anyCxx && !stdPchKey[t.pch->owner.v].empty()) {
+            auto& shared = sharedStd.at(stdPchKey[t.pch->owner.v]);
+            const std::string wrapper = shared.dir + "/cmakeplus_pch.hxx";
+            const std::string file = wrapper + nm.pchSuffix;
+            pchFile = b.artifact(file, ArtifactKind::Aux);
+            pchUse = toolchain::PchOptions{toolchain::PchOptions::Mode::Use, wrapper, file};
+            if (!shared.planned) {
+                shared.planned = true;
+                std::string users;
+                for (const auto& u : shared.users) users += (users.empty() ? "" : ", ") + u;
+                std::string text = std::format("// Generated by cmakeplus: the std_pch of targets {}.\n", users);
+                for (const auto& h : shared.headers) text += std::format("#include <{}>\n", h);
+                b.addFile(wrapper, text);
+                toolchain::CompileOptions opts = stdPchOptions(t.compile);
+                opts.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, wrapper, file};
+                toolchain::CompileRequest req{wrapper, file, file + ".d"};
+                auto inv = tc.compile(opts, req);
+                Action a;
+                a.kind = ActionKind::Pch;
+                a.target = t.id.v;
+                a.description = shared.users.size() == 1
+                                    ? std::format("PCH std ({})", shared.users.front())
+                                    : std::format("PCH std ({} +{})", shared.users.front(), shared.users.size() - 1);
+                a.argv = std::move(inv.argv);
+                a.depsStyle = inv.depsStyle;
+                a.hasDeps = true;
+                if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
+                a.inputs.push_back(b.artifact(wrapper, ArtifactKind::Source));
+                a.outputs.push_back(pchFile);
+                b.addAction(std::move(a));
+            }
+        } else if (t.pch && anyCxx) {
+            const auto& owner = pm.targets[t.pch->owner.v];
+            const std::string dir = std::format("{}/obj/{}/pch", bd, owner.name);
+            const std::string wrapper = dir + "/cmakeplus_pch.hxx";
+            const std::string file = msvcPch ? std::format("{}/{}.pch", dir, owner.name) : wrapper + nm.pchSuffix;
+            const std::string object = dir + "/cmakeplus_pch" + nm.objectSuffix;
+            pchFile = b.artifact(file, ArtifactKind::Aux);
+            if (msvcPch) pchObject = b.artifact(object, ArtifactKind::Object);
+            pchUse = toolchain::PchOptions{toolchain::PchOptions::Mode::Use, wrapper, file};
+            if (owner.id == t.id) {
+                std::string text = std::format("// Generated by cmakeplus: the precompiled header of target {}.\n", t.name);
+                if (t.pch->header.empty()) {
+                    text += "// std_pch: the standard headers its sources include.\n";
+                    for (const auto& h : t.pch->stdHeaders) text += std::format("#include <{}>\n", h);
+                } else {
+                    text += std::format("#include \"{}\"\n", t.pch->header);
+                }
+                b.addFile(wrapper, text);
+                std::string source = wrapper;
+                if (msvcPch) {
+                    source = dir + "/cmakeplus_pch.cxx";
+                    b.addFile(source, std::format("// Generated by cmakeplus: builds the precompiled header of "
+                                                                "target {} (/Yc with /FI).\n", t.name));
+                }
+                toolchain::CompileOptions opts = t.compile;
+                opts.language = toolchain::Language::Cxx;
+                opts.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, wrapper, file};
+                const std::string out = msvcPch ? object : file;
+                toolchain::CompileRequest req{source, out, out + ".d"};
+                auto inv = tc.compile(opts, req);
+                Action a;
+                a.kind = ActionKind::Pch;
+                a.target = t.id.v;
+                a.description = t.pch->header.empty()
+                                    ? std::format("PCH std ({})", t.name)
+                                    : std::format("PCH {}", fp::relativeTo(t.pch->header, meta.root, kCaseInsensitive));
+                a.argv = std::move(inv.argv);
+                a.depsStyle = inv.depsStyle;
+                a.hasDeps = true;
+                if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
+                a.inputs.push_back(b.artifact(source, ArtifactKind::Source));
+                if (!t.pch->header.empty()) a.implicitInputs.push_back(b.artifact(t.pch->header, ArtifactKind::Source));
+                if (msvcPch && source != wrapper) a.implicitInputs.push_back(b.artifact(wrapper, ArtifactKind::Source));
+                a.orderOnly = genHeaders;
+                if (msvcPch) {
+                    a.outputs.push_back(pchObject);
+                    a.implicitOutputs.push_back(pchFile);
+                } else {
+                    a.outputs.push_back(pchFile);
+                }
+                b.addAction(std::move(a));
+            }
+        }
+
+        // ---- the std module (import_std): built once per flag set and shared
+        std::optional<toolchain::StdModuleOptions> stdUse;
+        ArtifactId stdBmi, stdObject;
+        if (t.importStd && anyCxx) {
+            toolchain::CompileOptions so = t.compile;
+            so.language = toolchain::Language::Cxx;
+            so.pch.reset();
+            so.includes.clear();  // the std module sees only the standard library
+            so.warnings = toolchain::Warnings::Off;
+            so.warningsAsErrors = false;
+            auto source = tc.stdModuleSource(so);
+            if (!source) {
+                diag::Error e = diag::makeError("E3005", std::format("target '{}' sets import_std, but {}", t.name, source.error()));
+                e.notes.push_back(std::format("toolchain: {}", tc.describe()));
+                return std::unexpected(std::move(e));
+            }
+            // The key is the command line with placeholder paths: same flags, same module.
+            so.stdModule = toolchain::StdModuleOptions{toolchain::StdModuleOptions::Mode::Build, "BMI"};
+            std::string keyText = *source;
+            for (const auto& x : tc.compile(so, toolchain::CompileRequest{*source, "OBJ", "OBJ.d"}).argv) keyText += "\n" + x;
+            const std::string key = fp::hashBytes(keyText).hexPrefix(12);
+            const std::string dir = std::format("{}/std/{}", bd, key);
+            const std::string bmi = dir + "/std" + tc.bmiSuffix();
+            auto it = stdModules.find(key);
+            if (it == stdModules.end()) {
+                const std::string object = dir + "/std" + nm.objectSuffix;
+                so.stdModule->bmi = bmi;
+                toolchain::CompileRequest req{*source, object, object + ".d"};
+                auto inv = tc.compile(so, req);
+                Action a;
+                a.kind = ActionKind::Pch;  // a precompiled interface: path-bound, never cached
+                a.target = t.id.v;
+                a.description = std::format("STD module ({})", key.substr(0, 8));
+                a.argv = std::move(inv.argv);
+                a.depsStyle = inv.depsStyle;
+                a.hasDeps = true;
+                if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
+                a.inputs.push_back(b.artifact(*source, ArtifactKind::Source));
+                const ArtifactId objId = b.artifact(object, ArtifactKind::Object);
+                const ArtifactId bmiId = b.artifact(bmi, ArtifactKind::Aux);
+                a.outputs.push_back(objId);
+                a.implicitOutputs.push_back(bmiId);
+                b.addAction(std::move(a));
+                it = stdModules.emplace(key, std::pair{bmiId, objId}).first;
+            }
+            stdBmi = it->second.first;
+            stdObject = it->second.second;
+            stdUse = toolchain::StdModuleOptions{toolchain::StdModuleOptions::Mode::Use, bmi};
+        }
+
+        // ---- compile units: one per source, or unity chunks (Doc 8 §8.7)
+        struct Unit {
+            std::string path;  // what the compiler compiles
+            std::string rel;   // for the object name
+            toolchain::Language language;
+            std::vector<std::string> members;  // unity: the sources it includes
+        };
+        std::vector<Unit> units;
+        {
+            std::vector<const model::SourceFile*> pool;
+            for (const auto& src : t.sources) {
+                if (pm.config.unity && src.language == toolchain::Language::Cxx && !src.unityExcluded &&
+                    !pm.unityIsolated.contains(src.path))
+                    pool.push_back(&src);
+                else
+                    units.push_back(Unit{src.path, src.relPath, src.language, {}});
+            }
+            std::vector<std::string> rels;
+            for (const auto* p : pool) rels.push_back(p->relPath);
+            std::size_t at = 0;
+            for (std::size_t n : unityChunks(rels, pm.config.unityBatch)) {
+                if (n == 1) {
+                    units.push_back(Unit{pool[at]->path, pool[at]->relPath, toolchain::Language::Cxx, {}});
+                } else {
+                    const std::string first = pool[at]->relPath;
+                    const std::string path = std::format("{}/obj/{}/unity/unity_{}.cxx", bd, t.name, fp::hashBytes(first).hexPrefix(8));
+                    std::string content = std::format("// Generated by cmakeplus: a unity chunk of target {} ({} files).\n", t.name, n);
+                    Unit u{path, fp::relativeTo(path, meta.root, kCaseInsensitive), toolchain::Language::Cxx, {}};
+                    for (std::size_t i = at; i < at + n; ++i) {
+                        content += std::format("#include \"{}\"\n", pool[i]->path);
+                        u.members.push_back(pool[i]->path);
+                    }
+                    b.addFile(path, std::move(content));
+                    units.push_back(std::move(u));
+                }
+                at += n;
+            }
+            std::ranges::stable_sort(units, [](const Unit& x, const Unit& y) { return x.rel < y.rel; });
+        }
+
+        // ---- compile
+        std::vector<ArtifactId> objects;
+        std::vector<std::string> objPaths;
+        for (const auto& src : units) {
+            const std::string rel = src.rel;
+            const std::string obj = std::format("{}/obj/{}/{}_{}{}", bd, t.name,
+                                                fp::hashBytes(rel).hexPrefix(8), stemOf(rel), nm.objectSuffix);
+            toolchain::CompileOptions opts = t.compile;
+            opts.language = src.language;
+            if (src.language == toolchain::Language::Cxx) {
+                opts.pch = pchUse;
+                opts.stdModule = stdUse;
+            }
+            toolchain::CompileRequest req{src.path, obj, obj + ".d"};
+            auto inv = tc.compile(opts, req);
+            Action a;
+            a.kind = ActionKind::Compile;
+            a.target = t.id.v;
+            const char* lang = src.language == toolchain::Language::C ? "CC" : "CXX";
+            if (src.members.empty())
+                a.description = std::format("{} {}", lang, fp::relativeTo(src.path, meta.root, kCaseInsensitive));
+            else
+                a.description = std::format("{} {} (unity, {} files)", lang,
+                                            fp::relativeTo(src.members.front(), meta.root, kCaseInsensitive), src.members.size());
+            a.argv = std::move(inv.argv);
+            a.depsStyle = inv.depsStyle;
+            a.hasDeps = true;
+            a.unity = !src.members.empty();
+            if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
+            a.inputs.push_back(b.artifact(src.path, ArtifactKind::Source));
+            for (const auto& m : src.members) a.implicitInputs.push_back(b.artifact(m, ArtifactKind::Source));
+            if (opts.pch) a.implicitInputs.push_back(pchFile);
+            if (opts.stdModule) a.implicitInputs.push_back(stdBmi);
+            a.orderOnly = genHeaders;
+            const ArtifactId objId = b.artifact(obj, ArtifactKind::Object);
+            a.outputs.push_back(objId);
+            // Early cutoff (Doc 18 L4): an unchanged object keeps its mtime.
+            a.preserveIfEquivalent.push_back(objId);
+            a.restat = true;
+            b.addAction(std::move(a));
+            objects.push_back(objId);
+            objPaths.push_back(obj);
+        }
+        // The std module's object holds its initializer, which importers call.
+        if (stdUse) {
+            objects.push_back(stdObject);
+            objPaths.push_back(b.artifactPath(stdObject));
+        }
+        // MSVC: the /Yc object carries the PCH's debug types; every user links it.
+        if (pchUse && pchObject.valid()) {
+            objects.push_back(pchObject);
+            objPaths.push_back(b.artifactPath(pchObject));
+        }
+
+        if (t.kind == model::TargetKind::StaticLibrary) {
+            const std::string out = std::format("{}/lib/{}{}{}", bd, nm.staticPrefix, t.outputName, nm.staticSuffix);
+            toolchain::ArchiveRequest req{objPaths, out};
+            auto inv = tc.archive(req, "");  // rsp path filled below (depends on content)
+            const std::string rsp = rspPathFor(inv.rspContent, out);
+            inv = tc.archive(req, rsp);
+            Action a;
+            a.kind = ActionKind::Archive;
+            a.target = t.id.v;
+            a.description = std::format("LIB {}", fp::relativeTo(out, meta.root, kCaseInsensitive));
+            a.argv = std::move(inv.argv);
+            a.rspPath = rsp;
+            a.rspContent = std::move(inv.rspContent);
+            a.removeOutputFirst = inv.removeOutputFirst;
+            a.inputs = objects;
+            const ArtifactId outId = b.artifact(out, ArtifactKind::StaticLib);
+            a.outputs.push_back(outId);
+            b.addAction(std::move(a));
+            linkArtifact[t.id.v] = outId;
+            primary[t.id.v] = outId;
+            info.primaryOutput = outId;
+            info.outputs.push_back(outId);
+            b.addTarget(std::move(info));
+            continue;
+        }
+
+        // ---- link (executable or shared library)
+        const bool shared = t.kind == model::TargetKind::SharedLibrary;
+        const std::string out = shared
+            ? std::format("{}/bin/{}{}{}", bd, nm.sharedPrefix, t.outputName, nm.sharedSuffix)
+            : std::format("{}/bin/{}{}", bd, t.outputName, nm.executableSuffix);
+        toolchain::LinkRequest req;
+        req.objects = objPaths;
+        req.output = out;
+        if (shared && nm.hasImportLibs)
+            req.importLib = std::format("{}/lib/{}{}", bd, t.outputName, nm.importSuffix);
+        if (shared && !nm.hasImportLibs) req.soname = std::format("{}{}{}", nm.sharedPrefix, t.outputName, nm.sharedSuffix);
+        if ((tc.family() == toolchain::Family::Msvc || tc.family() == toolchain::Family::ClangCl) &&
+            t.link.debugInfo == toolchain::DebugInfo::Embedded)
+            req.pdb = std::format("{}/bin/{}.pdb", bd, t.outputName);
+
+        std::vector<ArtifactId> libInputs;
+        for (auto dep : t.linkDeps) libInputs.push_back(linkArtifact[dep.v]);
+        // Resolve library paths (artifacts were created by earlier targets, which
+        // come first in the model's topological order).
+        for (auto dep : t.linkDeps) {
+            const auto& depT = pm.targets[dep.v];
+            if (depT.kind == model::TargetKind::StaticLibrary)
+                req.libraries.push_back(std::format("{}/lib/{}{}{}", bd, nm.staticPrefix, depT.outputName, nm.staticSuffix));
+            else if (nm.hasImportLibs)
+                req.libraries.push_back(std::format("{}/lib/{}{}", bd, depT.outputName, nm.importSuffix));
+            else
+                req.libraries.push_back(std::format("{}/bin/{}{}{}", bd, nm.sharedPrefix, depT.outputName, nm.sharedSuffix));
+        }
+        req.libraries.insert(req.libraries.end(), t.linkLibraries.begin(), t.linkLibraries.end());
+
+        auto inv = tc.link(t.link, req, "");
+        const std::string rsp = rspPathFor(inv.rspContent, out);
+        inv = tc.link(t.link, req, rsp);
+        Action a;
+        a.kind = ActionKind::Link;
+        a.target = t.id.v;
+        a.description = std::format("LINK {}", fp::relativeTo(out, meta.root, kCaseInsensitive));
+        a.argv = std::move(inv.argv);
+        a.rspPath = rsp;
+        a.rspContent = std::move(inv.rspContent);
+        a.pool = "link";
+        a.inputs = objects;
+        a.inputs.insert(a.inputs.end(), libInputs.begin(), libInputs.end());
+        // Prebuilt libraries named by absolute path (package link items, Doc 9
+        // §9.6) are inputs too: a rebuilt dependency relinks.
+        for (const auto& lib : t.linkLibraries)
+            if (!lib.starts_with('-') && fp::isAbsolutePath(lib) && isRegularFile(lib))
+                a.inputs.push_back(b.artifact(lib, ArtifactKind::Source));
+        const ArtifactId outId = b.artifact(out, shared ? ArtifactKind::SharedLib : ArtifactKind::Executable);
+        a.outputs.push_back(outId);
+        info.primaryOutput = outId;
+        info.outputs.push_back(outId);
+        ArtifactId linkAgainst = outId;
+        if (!req.importLib.empty()) {
+            const ArtifactId imp = b.artifact(req.importLib, ArtifactKind::ImportLib);
+            a.implicitOutputs.push_back(imp);
+            a.preserveIfEquivalent.push_back(imp);
+            a.restat = true;  // early cutoff: consumers relink only if the import lib changed
+            linkAgainst = imp;
+            info.outputs.push_back(imp);
+        }
+        for (const auto& extra : inv.implicitOutputs) {
+            const auto kind = extra.ends_with(".pdb") ? ArtifactKind::Pdb : ArtifactKind::Aux;
+            a.implicitOutputs.push_back(b.artifact(extra, kind));
+        }
+        // Executables need the shared libraries they load to exist at run time;
+        // they all live in bin/, so an order-only edge is enough.
+        for (auto dep : t.linkDeps) {
+            if (pm.targets[dep.v].kind == model::TargetKind::SharedLibrary && nm.hasImportLibs)
+                a.orderOnly.push_back(primary[dep.v]);
+        }
+        b.addAction(std::move(a));
+        // Copy the package DLLs the image imports next to it (Doc 9 §9.6.1).
+        if (!t.runtimeSearchDirs.empty()) {
+            Action d;
+            d.kind = ActionKind::Deploy;
+            d.target = t.id.v;
+            d.description = std::format("DLLS {}", fp::relativeTo(out, meta.root, kCaseInsensitive));
+            d.argv = t.runtimeSearchDirs;
+            d.inputs.push_back(outId);
+            const std::string stamp = std::format("{}/obj/{}/deploy.stamp", bd, t.name);
+            const ArtifactId stampId = b.artifact(stamp, ArtifactKind::Stamp);
+            d.outputs.push_back(stampId);
+            d.depfile = stamp + ".d";
+            d.hasDeps = true;
+            d.restat = true;
+            info.outputs.push_back(stampId);
+            b.addAction(std::move(d));
+        }
+        linkArtifact[t.id.v] = linkAgainst;
+        primary[t.id.v] = outId;
+        b.addTarget(std::move(info));
+    }
+
+    return std::move(b).freeze();
+}
+
+}  // namespace cmakeplus::graph

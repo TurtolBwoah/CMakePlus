@@ -1,0 +1,25 @@
+format = 1
+
+[project]
+name = "with-tests"
+
+[target.core]
+type = "static"
+sources = ["src/**/*.cpp"]
+public.includes = ["include"]
+
+[target.core_tests]
+type = "test"
+sources = ["tests/**/*.cpp"]
+deps = ["core"]
+
+[target.core_tests.test]
+args = ["--reporter", "compact"]
+timeout = 120
+working_dir = "tests/data"
+labels = ["unit"]
+
+[target.smoke]
+type = "test"
+sources = ["smoke/main.cpp"]
+deps = ["core"]

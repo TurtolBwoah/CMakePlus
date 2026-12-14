@@ -2,3 +2,7 @@
 site/
 spikes/s2/work/
 __pycache__/
+/build/
+/out/
+.cmakeplus/
+compile_commands.json

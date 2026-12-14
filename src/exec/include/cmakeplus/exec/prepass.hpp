@@ -1,0 +1,62 @@
+// The input pre-pass that keeps Ninja builds correct when a file changes
+// without its mtime moving past its outputs' (Doc 6 §6.4): a file replaced
+// by an older copy, `cp -p`, archive extraction, some VCS operations.
+//
+// After a successful build, the signature (size, mtime, change time, file id)
+// of every input is recorded, including the header dependencies Ninja
+// discovered. Before the next build, any input whose signature differs gets
+// the outputs of the actions that read it deleted, so Ninja rebuilds them.
+#pragma once
+
+#include <cstdint>
+#include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/graph/graph.hpp>
+
+#include <cstddef>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cmakeplus::exec {
+
+using diag::Result;
+
+// Ninja's .ninja_deps (format version 4): output path -> discovered inputs,
+// both as Ninja wrote them (relative to the build's working directory, or
+// absolute). Returns an empty map for a missing or unreadable log.
+[[nodiscard]] std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file);
+[[nodiscard]] std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view bytes);
+
+struct PrepassStats {
+    std::size_t inputs = 0;       // signatures compared
+    std::size_t changed = 0;      // inputs whose signature changed
+    std::size_t invalidated = 0;  // outputs deleted
+};
+
+// E2101 (Doc 5 §5.4): a compile read a file in the build folder that no step
+// it is ordered after produces. Either nothing declares it (a generator wrote
+// it as a side effect) or its producer may still be running (a race).
+struct UndeclaredInput {
+    std::string output;    // the compile's output (absolute)
+    std::string input;     // the file in the build folder (absolute)
+    bool declared = false; // some step produces it, but not one this compile waits for
+};
+// Checks the dependency log of the last build.
+[[nodiscard]] std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g);
+
+// Before running Ninja.
+[[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g);
+// Just before running Ninja: a file-system timestamp for "now" (the mtime of
+// a marker file, so it has the file system's clock and granularity).
+[[nodiscard]] std::int64_t buildStartStamp(const graph::Graph& g);
+// After a successful build. An input outside the build folder whose mtime or
+// change time is after `startStamp` changed while the build ran
+// (Doc 6 §6.5.3): it is recorded as racy, so the next build reruns its
+// consumers whatever the timestamps say. 0 disables the check.
+// `ranActions`, when given, are the actions this build ran: inputs that only
+// other actions read keep their recorded line without a stat.
+[[nodiscard]] Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp = 0,
+                                                 const std::vector<graph::ActionId>* ranActions = nullptr);
+
+}  // namespace cmakeplus::exec

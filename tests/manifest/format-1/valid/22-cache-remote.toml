@@ -1,0 +1,15 @@
+format = 1
+
+[project]
+name = "team-cache"
+
+# A shared sccache backend (Doc 18 L2). With mode = "auto" (the default), CI
+# machines read and write; developer machines only read.
+[cache]
+backend = "sccache"
+remote = "s3://acme-build-cache/game"
+mode = "auto"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

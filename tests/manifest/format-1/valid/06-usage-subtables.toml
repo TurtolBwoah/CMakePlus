@@ -1,0 +1,20 @@
+format = 1
+
+[project]
+name = "usage"
+
+[target.a]
+type = "static"
+sources = ["a/*.cpp"]
+
+[target.a.public]
+includes = ["a/include"]
+defines = ["A_PUBLIC"]
+link_libraries = ["user32.lib"]
+
+[target.a.private]
+defines = ["A_PRIVATE"]
+compile_options = ["/bigobj"]
+
+[target.a.interface]
+defines = ["A_CONSUMER_ONLY"]

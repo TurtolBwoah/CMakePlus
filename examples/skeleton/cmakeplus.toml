@@ -1,0 +1,34 @@
+# The M1 walking-skeleton example (Doc 16 §16.10): a static library, a shared
+# library that publicly depends on it, and an executable.
+format = 1
+
+[project]
+name = "skeleton"
+version = "0.1.0"
+cxx_std = "c++20"
+
+[defaults]
+warnings = "high"
+warnings_as_errors = true
+
+[target.mathlib]
+type = "static"
+sources = ["mathlib/src/**/*.cpp"]
+
+[target.mathlib.public]
+includes = ["mathlib/include"]
+
+[target.render]
+type = "shared"
+sources = ["render/src/**/*.cpp"]
+public_deps = ["mathlib"]
+defines = ["RENDER_BUILDING"]          # private: only while compiling render itself
+includes = ["render/src"]              # private headers
+
+[target.render.public]
+includes = ["render/include"]
+
+[target.app]
+type = "executable"
+sources = ["app/src/*.cpp"]
+deps = ["render"]

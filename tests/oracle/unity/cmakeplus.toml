@@ -1,0 +1,44 @@
+# Rebuild-oracle corpus for unity builds and precompiled headers (Doc 6 §6.8,
+# Doc 6 §6.6, roadmap M3 acceptance): the small corpus plus 36 more core
+# sources, a PCH for core and gfx, and unity builds in both configs.
+format = 1
+
+[project]
+name = "oracle_small"
+
+[configs.debug]
+unity = { enabled = true, batch = 6 }
+
+[configs.release]
+unity = { enabled = true, batch = 6 }
+
+[tools.python]
+find = ["python3", "python"]
+
+[target.core]
+type = "static"
+sources = ["core/src/*.cpp"]
+public.includes = ["core/include"]
+defines = ["CORE_LEVEL=1"]
+pch = "core/include/core/pch.h"
+unity_exclude = ["core/src/scale.cpp"]
+
+[[target.core.generate]]
+name = "config"
+tool = "python"
+args = ["${in:scripts/gen_config.py}", "${in:core/config.txt}", "${out:core_config.h}"]
+outputs = ["core_config.h"]
+public_headers = true
+
+[target.gfx]
+type = "shared"
+sources = ["gfx/src/*.cpp"]
+public_deps = ["core"]
+defines = ["GFX_BUILDING"]
+pch = "gfx/include/gfx/pch.h"
+public.includes = ["gfx/include"]
+
+[target.app]
+type = "executable"
+sources = ["app/src/*.cpp"]
+deps = ["gfx"]

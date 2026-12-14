@@ -1,0 +1,28 @@
+format = 1
+
+[project]
+name = "std-pch-errors"
+
+[target.both]
+type = "static"
+sources = ["src/*.cpp"]
+pch = "src/pch.h"
+std_pch = true
+
+[target.text]
+type = "static"
+sources = ["text/*.cpp"]
+std_pch = "yes"
+
+[target.cond]
+type = "static"
+sources = ["cond/*.cpp"]
+pch_reuse_from = "both"
+
+[[target.cond.when]]
+cfg = "windows"
+std_pch = true
+
+[[target.cond.when]]
+cfg = "linux"
+import_std = true

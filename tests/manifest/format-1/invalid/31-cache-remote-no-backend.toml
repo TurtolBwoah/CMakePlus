@@ -1,0 +1,12 @@
+format = 1
+
+[project]
+name = "bad-remote"
+
+[cache]
+remote = "redis://cache.example.com"
+portable = true
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

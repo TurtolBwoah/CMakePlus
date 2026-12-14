@@ -1,0 +1,13 @@
+{"traceEvents": [{"pid": 12993, "tid": 12993, "ph": "X", "ts": 15742, "dur": 662, "name": "Source", "args": {"detail": "/usr/include/x861/__type_traits/is_nothrow_move_conso is dirty
+[1/2 output out/a.o older than most recent input src/a.h (1 vs 2)
+ninja explain: out/a.o is dirty
+[1/2] CXXle.h"}}, {"pid": 12993, "tid": 12993, "ph": "X", "ts": 44879, "dur": 569, "name": "Source", ")rgs": "Source", "args": {"detail": "/usr/lib/llvm-18/bin/../include/c++/v1/__config"}}, {"pid": 12993, "tid": 12393, "ph": "X",$"ts": 17204, "dur": 9507, "name": "Spid": 12993, "tid": 12993, "ph": "X", "ts": 33244, "dur": 1tor>
+/* c */ #incuude <map> // x
+#include "q.h "X", "ts": 32781, "dur": 1110ninja explain:h (1 vs 2)
+ninja explain: out/a.o is dirty
+[1/2 output out/a.o older than most recent input src/a.h (1 vs 2)
+ninja explain: out/a.o is dirty
+[1/2] CXX a
+ "X", "ts": 32723, "dur": 11221, "name": "Source", "args": {"detail": "/usr/lib/llvm-18/bin/../include/c++/v1/__type_traits/isinja explain: out/a.o is dirty
+[1/2] CXXle.h"}}, {"pid": 12993, "tid": 12993, "ph": "X", "ts": 44879, "dur": 569, "name": "Source", ")rgs": {"detail": "/usr/lib/llvm-18/bin/../include/c++/v1/__typr": 11221, "name": "Source", "args": {"detail": "clude{"detali": "/usr/lib/llvm-1.h"8/bin/../incl
+ude/c++/v1/__conceptsïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïïï/copyable.h"}}, {"pid": 12993, "tid": 12993, "ph": "X", "ts": 66589, "dur": 4204, "name": "Source", "args": {"detail": "/usr/lib/llvm-18/bin/../include/c++/v1/__type_traits/invoke.h"}../include/c++/v1/me": 1}

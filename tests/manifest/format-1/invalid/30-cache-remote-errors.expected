@@ -1,0 +1,11 @@
+error[E0103]: [cache].mode = "sometimes"; expected one of: auto, read-only, read-write
+ --> 30-cache-remote-errors.toml:9:8
+  |
+9 | mode = "sometimes"
+  |        ^^^^^^^^^^^
+error[E0110]: [cache].remote 's3://bucket/prefix' is not a URL that ccache can use
+ --> 30-cache-remote-errors.toml:8:10
+  |
+8 | remote = "s3://bucket/prefix"
+  |          ^^^^^^^^^^^^^^^^^^^^
+  = help: ccache takes http(s)://host/path, redis://host, or file:///path

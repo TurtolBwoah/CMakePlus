@@ -1,0 +1,14 @@
+format = 1
+
+[project]
+name = "x"
+cxx_std = "c++14"
+
+[defaults]
+warnings_as_errors = "yes"
+warnings = "loud"
+
+[target.t]
+type = "executable"
+sources = ["a.cpp", 3]
+public = "nope"

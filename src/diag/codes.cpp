@@ -1,0 +1,329 @@
+#include <cmakeplus/diag/codes.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+
+namespace cmakeplus::diag {
+
+namespace {
+
+// Sorted by code (checked by the unit test).
+constexpr std::array kIndex = std::to_array<CodeInfo>({
+    // ---- E00xx: the manifest as a whole
+    {"E0001", "Missing or unsupported format",
+     "Every cmakeplus.toml starts with `format = 1`. The number says which version of the file format the\n"
+     "manifest uses, so that a newer cmakeplus can read old manifests and an older one refuses new ones.\n"
+     "Fix: add `format = 1`, or upgrade cmakeplus if the manifest asks for a newer format."},
+    {"E0002", "Key requires a newer format",
+     "The key exists, but only from a later format version (for example 'modules' needs format = 2).\n"
+     "Fix: remove the key, or raise `format` once your cmakeplus supports that version."},
+    {"E0004", "Part of the format, not implemented yet",
+     "The key or value is reserved by the format, but this version of cmakeplus does not implement it.\n"
+     "Fix: remove it for now; it is accepted as soon as a cmakeplus release implements it."},
+    {"E0005", "Invalid TOML",
+     "cmakeplus.toml is not valid TOML (a missing quote or bracket, a duplicate key, ...). The message\n"
+     "points at where the parser stopped. Fix the syntax there; see https://toml.io for the rules."},
+    {"E0006", "No cmakeplus.toml found",
+     "cmakeplus looks for cmakeplus.toml in the current folder and its parents (or in the folder given\n"
+     "with -C). Fix: run it inside a project, pass -C <folder>, or create one with a cmakeplus.toml\n"
+     "(`cmakeplus import cmake <build-dir>` drafts one from a CMake build)."},
+    {"E0010", "Not part of the build",
+     "`cmakeplus explain` was given a file or target name that the build of this config does not know.\n"
+     "Check the spelling and the config (-c); a source excluded by a [[when]] block or a glob is not part\n"
+     "of the build either."},
+
+    // ---- E01xx: keys and values
+    {"E0101", "Unknown key",
+     "Unknown keys are errors, not warnings, so that a typo such as 'include' for 'includes' cannot be\n"
+     "silently ignored. The help line suggests the closest known key. Fix the spelling, or remove the key."},
+    {"E0102", "Wrong type",
+     "The key has a value of the wrong TOML type, for example a string where an array of strings is\n"
+     "expected (`sources = \"a.cpp\"` instead of `sources = [\"a.cpp\"]`). The help line shows the expected form."},
+    {"E0103", "Invalid value",
+     "The value is not one of those the key accepts, or is out of range. The message lists the accepted\n"
+     "values, for example `runtime = \"dynamic\" | \"dynamic-debug\" | \"static\" | \"static-debug\"`."},
+    {"E0104", "Invalid name",
+     "Names of tools, packages (vcpkg ports) and features have a restricted alphabet: tools use letters,\n"
+     "digits, '_' and '-'; vcpkg ports and features use lowercase letters, digits and '-'. Rename it."},
+    {"E0105", "Config inherits from an unknown config",
+     "`[configs.<name>] inherits = \"<base>\"` must name a config that exists: one declared in [configs],\n"
+     "or the built-in debug and release. Fix the name, or declare the base config."},
+    {"E0106", "Cyclic config inheritance",
+     "A config inherits from itself, directly or through other configs. Break the cycle so that every\n"
+     "chain of 'inherits' ends at a config that inherits from nothing."},
+    {"E0107", "Unknown config",
+     "The config named with -c (or by a command) does not exist. The help line lists the known configs:\n"
+     "those declared in [configs] plus the built-in debug and release."},
+    {"E0108", "Missing required key",
+     "A table is missing a key it cannot do without: [project] itself, 'members' in [workspace], 'find'\n"
+     "in a [tools.<name>] table, and so on. The help line shows an example to add."},
+    {"E0109", "[test] on a target that is not a test",
+     "The [target.<name>.test] table (arguments, labels, timeout of a test run) is only allowed on targets\n"
+     "with type = \"test\". Set the type to \"test\", or remove the table."},
+    {"E0110", "Invalid version or path",
+     "A package version must be a vcpkg version such as \"1.14.1\" (a minimum) or \"*\"; ranges are not\n"
+     "supported. Paths in a manual package must be relative to its installed triplet folder. [cache]\n"
+     "backend = \"cmakeplus\" is built in and takes no 'program'."},
+
+    // ---- E02xx: references between targets and packages
+    {"E0201", "Unknown target",
+     "A 'deps' entry, pch_reuse_from or a test name refers to a target that does not exist (in this\n"
+     "manifest or, in a workspace, any member). The help line suggests the closest name."},
+    {"E0202", "Name is both a target and a package",
+     "The name in 'deps' or 'packages' matches a local target and a package, so it is ambiguous. Write\n"
+     "'pkg:<name>' for the package, or rename the target."},
+    {"E0203", "Linking an executable or a test",
+     "Only libraries can be linked. To run an executable during the build, use it as the tool of a\n"
+     "[[generate]] step (its target needs host_tool = true)."},
+    {"E0204", "Package not in [dependencies]",
+     "A target uses a package that is not declared in [dependencies]. Declare it there (with a version or\n"
+     "\"*\"), so that it is installed and its version recorded."},
+
+    // ---- E03xx: sources and files
+    {"E0310", "Glob matches build outputs",
+     "A sources pattern reaches into out/ or a generated folder. Generated files change during the build,\n"
+     "so they must be declared by the step that writes them: use [[target.<name>.generate]]."},
+    {"E0311", "Sources pattern outside the project",
+     "Sources patterns are relative to the folder of the manifest and may not leave the project (no\n"
+     "absolute paths, no leading '..'). Move the files into the project, or use a workspace member."},
+    {"E0312", "File type cmakeplus cannot compile yet",
+     "Sources may be C and C++ files (.c, .cpp, .cc, .cxx; headers are allowed and not compiled).\n"
+     "Other types (assembly, resources, module interface units) are not supported yet: add the file to\n"
+     "'exclude', or narrow the glob."},
+    {"E0314", "PCH header does not exist",
+     "The 'pch' key must name an existing header, relative to the manifest's folder. Fix the path, or\n"
+     "create it with `cmakeplus pch <target> --apply`."},
+
+    // ---- E04xx: conditions and merging
+    {"E0401", "Invalid cfg expression",
+     "A [[when]] cfg expression could not be parsed. Use all(...), any(...), not(...), or a key such as\n"
+     "windows, linux, or config = \"release\"; strings are quoted."},
+    {"E0402", "Unknown cfg key",
+     "The cfg expression uses a key cmakeplus does not know. Known keys: os, arch, config, toolchain, and\n"
+     "the flags windows, linux, macos, unix, debug_assertions."},
+    {"E0411", "'type' in a conditional block",
+     "A target's type is the same for every configuration and platform, so it cannot be set in a [[when]]\n"
+     "block or a config override. Set it once, at the top of the target."},
+    {"E0420", "Conflicting values from two [[when]] blocks",
+     "Two [[when]] blocks that both match set the same scalar key to different values. cmakeplus treats\n"
+     "this as an error instead of letting the last one win. Make the conditions exclusive."},
+    {"E0421", "A define with two values",
+     "`NAME` and `NAME=value` (or two different values) are defined at the same level. Keep one, or move\n"
+     "one into a [[when]] block or another visibility (public / private)."},
+    {"E0422", "Both 'pch' and 'pch_reuse_from'",
+     "A target either has its own precompiled header ('pch') or reuses another target's\n"
+     "('pch_reuse_from'), not both. Remove one."},
+    {"E0423", "Invalid pch_reuse_from",
+     "pch_reuse_from must name another target that has a 'pch'. A target cannot reuse its own header."},
+    {"E0424", "PCH reuse with different compile flags",
+     "A precompiled header can only be used by compiles with the same flags (defines, standard, warnings,\n"
+     "-fPIC, ...). The message lists what differs. Align the settings, or give the target its own 'pch'.\n"
+     "On Linux an executable cannot reuse a library's PCH because -fPIC differs."},
+    {"E0425", "std_pch with pch or pch_reuse_from",
+     "std_pch = true makes a precompiled header of the standard headers a target includes; it cannot be\n"
+     "combined with 'pch' or 'pch_reuse_from'. Put the standard headers into your own pch.h instead."},
+    {"E0426", "import_std needs C++23",
+     "`import std;` is part of C++23. Set cxx_standard = 23 (or later) on the target, or remove import_std."},
+
+    // ---- E05xx: workspaces
+    {"E0501", "Duplicate target name in a workspace",
+     "Target names must be unique across all workspace members, because deps refer to targets by name.\n"
+     "Rename one of them."},
+    {"E0502", "Root-only setting in a workspace member",
+     "[workspace], [configs], [toolchain], [tools], [dependencies], [vcpkg] and [cache] are chosen once for\n"
+     "the whole build, in the workspace root's manifest. Move the setting there."},
+    {"E0503", "Workspace member has no manifest",
+     "A folder listed in [workspace] members has no cmakeplus.toml. Add one, or remove the folder from\n"
+     "the list."},
+    {"E0504", "Default member is not a member",
+     "Every entry of [workspace] default_members must also be matched by 'members'."},
+    {"E0505", "Workspace member outside the root",
+     "Members are folders inside the workspace root, given as relative paths (globs allowed). Absolute\n"
+     "paths and '..' are not allowed."},
+
+    // ---- E06xx: generated files
+    {"E0601", "Invalid [[generate]] outputs or placeholders",
+     "A generate step's outputs are relative to the target's generated folder, and every ${out:...} in\n"
+     "its arguments must name one of them. Fix the path or add the file to 'outputs'."},
+    {"E0602", "Unknown generate tool",
+     "The tool of a [[generate]] step must be declared in [tools] (a program found on PATH) or be an\n"
+     "executable target with host_tool = true."},
+    {"E0603", "Tool not found",
+     "A [tools.<name>] program was not found on PATH under any of the names in 'find'. Install it, add\n"
+     "its folder to PATH, or list the name it has on this machine (for example python3 and python)."},
+    {"E0604", "Two generate steps with the same name",
+     "Generate step names must be unique within a target. Rename one."},
+    {"E0605", "host_tool on a target that is not an executable",
+     "Only executables can run during the build. Remove host_tool, or make the target an executable."},
+    {"E0606", "Generator did not produce an output",
+     "A [[generate]] step finished successfully but did not write one of its declared outputs. Check the\n"
+     "${out:...} argument the tool writes to, or remove the file from 'outputs'."},
+
+    // ---- E07xx: packages and ABI settings
+    {"E0701", "Contradictory ABI settings",
+     "A config's runtime library does not match what [vcpkg] requires, for example release_in_debug = true\n"
+     "with a debug runtime. Change the config's runtime, or the [vcpkg] setting."},
+    {"E0702", "Version without a baseline",
+     "A dependency has a version constraint, but [vcpkg] has no baseline (the registry commit that\n"
+     "versions are resolved against). Set [vcpkg] baseline, or write \"*\" to use the vcpkg checkout's ports."},
+    {"E0703", "Condition vcpkg cannot express",
+     "A [[when]] condition on a dependency could not be translated into a vcpkg platform expression.\n"
+     "Use os/arch conditions, or move the dependency out of the conditional block."},
+    {"E0704", "Configs need different vcpkg triplets",
+     "Two configs use different runtime kinds (static and dynamic), so they need different vcpkg\n"
+     "triplets. Build them separately (-c), or give them the same runtime kind."},
+
+    // ---- E08xx: cache
+    {"E0801", "[cache] program not found",
+     "The [cache] backend (sccache or ccache) or its 'program' was not found. Install it, fix the path,\n"
+     "or use backend = \"cmakeplus\" (the built-in cache)."},
+
+    // ---- E2xxx: the build graph
+    {"E2001", "Dependency cycle",
+     "Targets (or build steps) depend on each other in a cycle, so there is no order to build them in.\n"
+     "The message lists the cycle; remove one of the dependencies."},
+    {"E2002", "Two steps write the same file",
+     "Every file in the build has exactly one step that writes it. Two targets or generate steps produce\n"
+     "the same path; rename one output."},
+    {"E2101", "Undeclared generated input",
+     "A compile read a file in the build folder that no step declares, or that its target is not ordered\n"
+     "after. It may have worked by luck (the file happened to exist), but the next clean or parallel build\n"
+     "can fail or use a stale copy. Declare the file in the outputs of the [[generate]] step that writes\n"
+     "it, and make the reading target depend on the target that generates it."},
+
+    // ---- E3xxx: toolchains and packages
+    {"E3001", "No C++ toolchain found",
+     "No usable compiler was found: GCC or Clang on PATH (Linux, macOS), or Visual Studio with the C++\n"
+     "tools (Windows). `cmakeplus doctor` shows what was found; [toolchain] prefer or CMAKEPLUS_TOOLCHAIN\n"
+     "chooses among several."},
+    {"E3002", "Visual Studio not found",
+     "cmakeplus uses vswhere.exe to find a Visual Studio installation with the \"Desktop development with\n"
+     "C++\" workload (x64 tools). Install it, or the Build Tools for Visual Studio."},
+    {"E3003", "MSVC environment setup failed",
+     "Running vcvarsall.bat failed or did not define the expected variables. Repair the Visual Studio\n"
+     "installation; `cmakeplus doctor` shows which installation was used."},
+    {"E3004", "Compiler probe failed",
+     "A test compile (or --version) with the selected compiler failed. The output is shown; it is usually\n"
+     "a broken installation or a missing component."},
+    {"E3005", "import std is not available",
+     "The toolchain has no std module source: Clang needs libc++ (-stdlib=libc++ in compile_options and\n"
+     "link_options); GCC is not supported yet; MSVC needs Visual Studio 2022 17.5 or later."},
+    {"E3006", "Portable cache keys not supported by this toolchain",
+     "[cache] portable = true needs reliable path mapping in the compiler (-ffile-prefix-map on GCC and\n"
+     "Clang). It is refused for toolchains without it rather than silently falling back."},
+    {"E3100", "vcpkg not found",
+     "Dependencies are installed with vcpkg. Set VCPKG_ROOT, or [vcpkg] root, to a vcpkg checkout."},
+    {"E3101", "vcpkg install failed",
+     "vcpkg could not install a port. Its output is shown; the build log of the failing port is in the\n"
+     "vcpkg buildtrees folder it names."},
+    {"E3102", "Dependency missing from vcpkg.json",
+     "With [vcpkg] manifest = \"user\" you maintain vcpkg.json yourself, and every [dependencies] entry must\n"
+     "be listed there. Add it, or let cmakeplus generate vcpkg.json."},
+    {"E3103", "vcpkg.json conflict",
+     "cmakeplus generates vcpkg.json unless [vcpkg] manifest = \"user\". A vcpkg.json that it did not\n"
+     "generate is never overwritten: set manifest = \"user\" to keep yours, or delete it."},
+    {"E3110", "Package does not export the CMake target",
+     "The package's CMake config does not define the target named in the dependency's 'targets'. The\n"
+     "message lists the targets it does define."},
+    {"E3111", "Package usage could not be resolved",
+     "None of the alternatives in the package's usage file resolved, and it has no CMake config to read.\n"
+     "Describe it by hand with includes / libs in [dependencies.<name>]."},
+    {"E3112", "CMake File API error",
+     "cmakeplus reads CMake's File API replies (for package probes and `import cmake`). The build tree has\n"
+     "no reply, or the query could not be written. Re-run cmake on that build tree."},
+    {"E3113", "cmake not found",
+     "cmake is needed once to read the usage of some packages, and by `import cmake`. Install it or add it\n"
+     "to PATH; the result is cached, so later builds do not need it."},
+    {"E3114", "Package not resolved",
+     "A target uses a package that the dependency step did not resolve, usually after an earlier error.\n"
+     "Fix the first error, or run `cmakeplus deps` to see the packages."},
+    {"E3120", "Invalid CPS file",
+     "A Common Package Specification (.cps) file could not be used: invalid JSON, or missing required\n"
+     "fields (name, components, cps_path or prefix)."},
+    {"E3130", "Not a configured CMake build tree",
+     "`cmakeplus import cmake <dir>` needs a CMake build folder (with CMakeCache.txt) that was configured."},
+    {"E3131", "File already exists",
+     "`cmakeplus import cmake` does not overwrite an existing cmakeplus.toml. Pass --force, or -o to write\n"
+     "elsewhere (- for the terminal)."},
+    {"E3190", "Invalid JSON",
+     "A JSON file cmakeplus reads (vcpkg.json, CPS, File API replies) is not valid JSON. The offset of the\n"
+     "problem is in the message."},
+    {"E3200", "Invalid library file",
+     "A library (.lib or .a) of a dependency could not be read as an archive. It may be truncated or not\n"
+     "a library at all."},
+    {"E3201", "Dependency built with another runtime library",
+     "MSVC: a dependency's objects were compiled for another C runtime (/MD, /MDd, /MT, /MTd) than this\n"
+     "config uses. Linking them causes LNK2038 errors or crashes. Rebuild the dependency for this config\n"
+     "(vcpkg: the triplet), or change the config's runtime."},
+    {"E3202", "Dependency built with another _ITERATOR_DEBUG_LEVEL",
+     "MSVC: debug and release standard library types have different layouts. A dependency was built\n"
+     "with another _ITERATOR_DEBUG_LEVEL than this config. Use the matching debug or release build of it."},
+    {"E3204", "Dependency built for another machine type",
+     "A dependency's objects are for another architecture (for example x86 instead of x64). Use a vcpkg\n"
+     "triplet for this architecture."},
+
+    // ---- E4xxx: running the build
+    {"E4001", "ninja not found",
+     "cmakeplus runs builds with Ninja, which ships next to cmakeplus. Reinstall cmakeplus, or put ninja\n"
+     "on PATH."},
+    {"E4002", "ninja tool failed",
+     "A ninja query that `explain` uses failed. Its output is shown; a broken build.ninja is rewritten by\n"
+     "the next `cmakeplus build`."},
+    {"E4101", "Invalid PE image",
+     "Windows: a DLL or executable to be deployed next to a program could not be read. It may be\n"
+     "truncated or not a Windows binary."},
+
+    // ---- E7xxx: the build cache
+    {"E7001", "Cache folder problem",
+     "CMake+'s own cache could not use its folder: none could be determined, or a file could not be\n"
+     "created or removed. Set CMAKEPLUS_CACHE_DIR to a writable folder."},
+
+    // ---- Warnings
+    {"W0301", "Sources glob matched nothing",
+     "A sources pattern matched no file. It is often a typo in the pattern or the folder; a target with no\n"
+     "sources at all is still built."},
+    {"W0302", "Cache keys stay absolute",
+     "With a shared [cache] remote, only checkouts at the same path share entries, because this toolchain's\n"
+     "keys contain absolute paths. Build at a fixed path on every machine, or use a toolchain with path\n"
+     "mapping and [cache] portable = true."},
+    {"W0501", "Workspace pattern matched nothing",
+     "A [workspace] members pattern matched no folder that has a cmakeplus.toml."},
+    {"W3200", "Library not checked",
+     "A dependency's library could not be read for the ABI checks (E3201-E3204); the build goes on without\n"
+     "them for that library."},
+    {"W3203", "Dependency uses link-time code generation",
+     "MSVC: the library contains /GL objects. The linker then restarts with /LTCG, which is slow and needs\n"
+     "the same toolset version that compiled them. Prefer a dependency build without /GL."},
+});
+
+constexpr bool sortedIndex() {
+    for (std::size_t i = 1; i < kIndex.size(); ++i)
+        if (!(kIndex[i - 1].code < kIndex[i].code)) return false;
+    return true;
+}
+static_assert(sortedIndex(), "keep the error index sorted by code");
+
+}  // namespace
+
+std::span<const CodeInfo> codeIndex() noexcept { return kIndex; }
+
+bool looksLikeCode(std::string_view s) noexcept {
+    if (s.size() != 5) return false;
+    const char k = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    if (k != 'E' && k != 'W') return false;
+    return std::all_of(s.begin() + 1, s.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+const CodeInfo* findCode(std::string_view code) noexcept {
+    if (!looksLikeCode(code)) return nullptr;
+    char key[5];
+    key[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(code[0])));
+    std::copy(code.begin() + 1, code.end(), key + 1);
+    const std::string_view k(key, 5);
+    const auto it = std::lower_bound(kIndex.begin(), kIndex.end(), k,
+                                     [](const CodeInfo& c, std::string_view v) { return c.code < v; });
+    return it != kIndex.end() && it->code == k ? &*it : nullptr;
+}
+
+}  // namespace cmakeplus::diag

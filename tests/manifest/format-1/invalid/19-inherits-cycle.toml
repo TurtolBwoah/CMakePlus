@@ -1,0 +1,10 @@
+format = 1
+
+[project]
+name = "x"
+
+[configs.a]
+inherits = "b"
+
+[configs.b]
+inherits = "a"

@@ -1,0 +1,6 @@
+error[E0105]: [configs.profile] inherits from unknown config 'relase'
+ --> 18-unknown-inherits.toml:7:12
+  |
+7 | inherits = "relase"
+  |            ^^^^^^^^
+  = help: did you mean 'release'?

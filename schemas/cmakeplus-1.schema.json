@@ -1,0 +1,1000 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/TurtolBwoah/CMakePlus/blob/main/schemas/cmakeplus-1.schema.json",
+  "title": "cmakeplus.toml (format 1)",
+  "description": "The CMake+ project manifest, format 1 (Doc 10). Keys the parser reserves for later formats are not listed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "project"
+  ],
+  "properties": {
+    "format": {
+      "const": 1,
+      "description": "Manifest format version"
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Project name",
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "version": {
+          "type": "string",
+          "description": "Project version"
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "c",
+              "c++"
+            ]
+          },
+          "description": "Languages used"
+        },
+        "cxx_std": {
+          "type": "string",
+          "enum": [
+            "c++17",
+            "c++20",
+            "c++23",
+            "c++26"
+          ],
+          "description": "C++ standard"
+        },
+        "c_std": {
+          "type": "string",
+          "enum": [
+            "c11",
+            "c17",
+            "c23"
+          ],
+          "description": "C standard"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "configs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/config"
+      },
+      "description": "Build configurations; debug and release exist by default",
+      "propertyNames": {
+        "pattern": "^[a-z0-9_-]+$"
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "warnings": {
+          "type": "string",
+          "enum": [
+            "off",
+            "default",
+            "high",
+            "max"
+          ],
+          "description": "Warning level"
+        },
+        "warnings_as_errors": {
+          "type": "boolean",
+          "description": "Treat warnings as errors"
+        },
+        "exceptions": {
+          "type": "boolean",
+          "description": "C++ exceptions (default true)"
+        },
+        "rtti": {
+          "type": "boolean",
+          "description": "RTTI (default true)"
+        },
+        "conformance": {
+          "type": "boolean",
+          "description": "Standard conformance mode (default true)"
+        },
+        "utf8": {
+          "type": "boolean",
+          "description": "Source and execution character set UTF-8 (default true)"
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "toolchain": {
+      "type": "object",
+      "properties": {
+        "prefer": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "msvc",
+              "clang-cl",
+              "gcc",
+              "clang"
+            ]
+          },
+          "description": "Toolchain families in order of preference"
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/target"
+      },
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Member folders, each with a cmakeplus.toml"
+        },
+        "default_members": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Members built when none is named"
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "find": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Program names to look for on PATH"
+          },
+          "extra_inputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files whose change re-runs steps that use this tool"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "find"
+        ],
+        "patternProperties": {
+          "^x-": {
+            "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+          }
+        }
+      },
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/dependency"
+      }
+    },
+    "vcpkg": {
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "type": "string",
+          "enum": [
+            "generated",
+            "user"
+          ],
+          "description": "Who writes vcpkg.json"
+        },
+        "baseline": {
+          "type": "string",
+          "description": "vcpkg registry baseline commit"
+        },
+        "root": {
+          "type": "string",
+          "description": "vcpkg folder (default: VCPKG_ROOT)"
+        },
+        "binary_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "vcpkg binary cache sources"
+        },
+        "linkage": {
+          "type": "string",
+          "enum": [
+            "static",
+            "dynamic"
+          ],
+          "description": "Library linkage of the ports"
+        },
+        "release_in_debug": {
+          "type": "boolean",
+          "description": "Use release builds of every port in debug configs"
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "cache": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "none",
+            "sccache",
+            "ccache",
+            "cmakeplus"
+          ],
+          "description": "Compile cache"
+        },
+        "program": {
+          "type": "string",
+          "description": "Path of the cache program (sccache/ccache)"
+        },
+        "remote": {
+          "type": "string",
+          "description": "Shared cache URL"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "read-only",
+            "read-write"
+          ],
+          "description": "Who writes to the remote (auto: CI only)"
+        },
+        "portable": {
+          "type": "boolean",
+          "description": "cmakeplus backend: keys and outputs relative to the project root, so checkouts at other paths share entries (default: on with a remote; GCC/Clang)"
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "usage": {
+      "type": "object",
+      "properties": {
+        "includes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Include folders, relative to this manifest"
+        },
+        "defines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Preprocessor definitions: NAME or NAME=value"
+        },
+        "compile_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw compiler options"
+        },
+        "link_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw linker options"
+        },
+        "link_libraries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw link items, e.g. user32.lib or m"
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Source globs, relative to this manifest",
+          "examples": [
+            [
+              "src/**/*.cpp"
+            ]
+          ]
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs removed from sources"
+        },
+        "deps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Private dependencies: local targets, or packages"
+        },
+        "public_deps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Dependencies whose usage requirements propagate to dependents"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Private package references: \"port\", \"port::Target\" or \"pkg:port[::Target]\""
+        },
+        "public_packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Public package references"
+        },
+        "output_name": {
+          "type": "string",
+          "description": "File name of the output without prefix and suffix"
+        },
+        "subsystem": {
+          "type": "string",
+          "enum": [
+            "console",
+            "windows"
+          ],
+          "description": "Windows subsystem of an executable"
+        },
+        "public": {
+          "$ref": "#/definitions/usage",
+          "description": "Usage requirements for this target and its dependents"
+        },
+        "private": {
+          "$ref": "#/definitions/usage",
+          "description": "Usage requirements for this target only"
+        },
+        "interface": {
+          "$ref": "#/definitions/usage",
+          "description": "Usage requirements for dependents only"
+        },
+        "includes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Include folders, relative to this manifest"
+        },
+        "defines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Preprocessor definitions: NAME or NAME=value"
+        },
+        "compile_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw compiler options"
+        },
+        "link_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw linker options"
+        },
+        "link_libraries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw link items, e.g. user32.lib or m"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "executable",
+            "static",
+            "shared",
+            "test"
+          ],
+          "description": "Target kind"
+        },
+        "when": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/when"
+          }
+        },
+        "generate": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/generate"
+          }
+        },
+        "test": {
+          "$ref": "#/definitions/test"
+        },
+        "host_tool": {
+          "type": "boolean",
+          "description": "This executable may be used as a [[generate]] tool"
+        },
+        "pch": {
+          "type": "string",
+          "description": "Header to precompile and force-include, relative to this manifest"
+        },
+        "pch_reuse_from": {
+          "type": "string",
+          "description": "Use another target's precompiled header (same compile flags)"
+        },
+        "std_pch": {
+          "type": "boolean",
+          "description": "Precompile the standard library headers the sources include"
+        },
+        "import_std": {
+          "type": "boolean",
+          "description": "Sources may `import std;` (needs cxx_std = \"c++23\"; MSVC, or Clang with libc++)"
+        },
+        "unity_exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Sources compiled on their own in unity builds"
+        }
+      },
+      "additionalProperties": false,
+      "description": "A build target",
+      "required": [
+        "type"
+      ],
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "when": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Source globs, relative to this manifest",
+          "examples": [
+            [
+              "src/**/*.cpp"
+            ]
+          ]
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs removed from sources"
+        },
+        "deps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Private dependencies: local targets, or packages"
+        },
+        "public_deps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Dependencies whose usage requirements propagate to dependents"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Private package references: \"port\", \"port::Target\" or \"pkg:port[::Target]\""
+        },
+        "public_packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Public package references"
+        },
+        "output_name": {
+          "type": "string",
+          "description": "File name of the output without prefix and suffix"
+        },
+        "subsystem": {
+          "type": "string",
+          "enum": [
+            "console",
+            "windows"
+          ],
+          "description": "Windows subsystem of an executable"
+        },
+        "public": {
+          "$ref": "#/definitions/when_usage",
+          "description": "Usage requirements for this target and its dependents"
+        },
+        "private": {
+          "$ref": "#/definitions/when_usage",
+          "description": "Usage requirements for this target only"
+        },
+        "interface": {
+          "$ref": "#/definitions/when_usage",
+          "description": "Usage requirements for dependents only"
+        },
+        "includes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Include folders, relative to this manifest"
+        },
+        "defines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Preprocessor definitions: NAME or NAME=value"
+        },
+        "compile_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw compiler options"
+        },
+        "link_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw linker options"
+        },
+        "link_libraries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw link items, e.g. user32.lib or m"
+        },
+        "cfg": {
+          "type": "string",
+          "description": "cfg expression, e.g. 'all(windows, config = \"release\")'"
+        },
+        "std_pch": {
+          "type": "boolean",
+          "description": "Precompile the standard library headers the sources include"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Target keys that apply when cfg matches",
+      "required": [
+        "cfg"
+      ],
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        },
+        "^=(compile_options|defines|deps|exclude|includes|link_libraries|link_options|packages|public_deps|public_packages|sources)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "\"=key\" replaces the list instead of appending to it"
+        }
+      }
+    },
+    "generate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Step name"
+        },
+        "tool": {
+          "type": "string",
+          "description": "A [tools] entry or a host_tool target"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments; ${in:path}, ${out:path}, ${gen_dir} placeholders"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Files written, relative to the target's generated folder"
+        },
+        "public_headers": {
+          "type": "boolean",
+          "description": "Dependents may include the outputs"
+        },
+        "restat": {
+          "type": "boolean",
+          "description": "Keep unchanged outputs untouched (default true)"
+        },
+        "cacheable": {
+          "type": "boolean",
+          "description": "The step is deterministic and may be cached"
+        }
+      },
+      "additionalProperties": false,
+      "description": "A generated-source step (Doc 10 \u00a710.6)",
+      "required": [
+        "name",
+        "tool",
+        "outputs"
+      ],
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments passed to the test program"
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds (default 1500)"
+        },
+        "working_dir": {
+          "type": "string",
+          "description": "Working folder, relative to this manifest"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Labels for cmakeplus test -L"
+        }
+      },
+      "additionalProperties": false,
+      "description": "How cmakeplus test runs this test target",
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "unity": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Compile C++ sources in unity chunks"
+        },
+        "batch": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 1000,
+          "description": "Files per chunk (default 16)"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Unity builds",
+      "required": [
+        "enabled"
+      ],
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "inherits": {
+          "type": "string",
+          "description": "Base config: debug, release or another declared config"
+        },
+        "optimize": {
+          "type": "string",
+          "enum": [
+            "none",
+            "size",
+            "speed",
+            "max"
+          ],
+          "description": "Optimization level"
+        },
+        "debug_info": {
+          "type": "string",
+          "enum": [
+            "none",
+            "embedded"
+          ],
+          "description": "Debug information"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "dynamic",
+            "dynamic-debug",
+            "static",
+            "static-debug"
+          ],
+          "description": "C runtime"
+        },
+        "determinism": {
+          "type": "string",
+          "enum": [
+            "off",
+            "strict"
+          ],
+          "description": "Reproducible outputs"
+        },
+        "defines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Defines for every compile in this config"
+        },
+        "unity": {
+          "$ref": "#/definitions/unity"
+        }
+      },
+      "additionalProperties": false,
+      "description": "A build configuration",
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        }
+      }
+    },
+    "dependency": {
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "Version requirement, e.g. \"*\" or \">=1.2\""
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string",
+              "description": "Version requirement"
+            },
+            "features": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "vcpkg features"
+            },
+            "default_features": {
+              "type": "boolean",
+              "description": "Enable the port's default features"
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "CMake targets to use"
+            },
+            "release_in_debug": {
+              "type": "boolean",
+              "description": "Use the release build in debug configs"
+            },
+            "platform": {
+              "type": "string",
+              "description": "cfg expression: where this dependency applies"
+            },
+            "manual": {
+              "type": "object",
+              "properties": {
+                "includes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "defines": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "libs": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "debug": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "release": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^x-": {
+                          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "description": "A prebuilt library described by hand",
+              "patternProperties": {
+                "^x-": {
+                  "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+                }
+              }
+            }
+          },
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {
+              "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+            }
+          }
+        }
+      ]
+    },
+    "when_usage": {
+      "type": "object",
+      "properties": {
+        "includes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Include folders, relative to this manifest"
+        },
+        "defines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Preprocessor definitions: NAME or NAME=value"
+        },
+        "compile_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw compiler options"
+        },
+        "link_options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw linker options"
+        },
+        "link_libraries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw link items, e.g. user32.lib or m"
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+        },
+        "^=(compile_options|defines|includes|link_libraries|link_options)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "\"=key\" replaces the list instead of appending to it"
+        }
+      }
+    }
+  },
+  "patternProperties": {
+    "^x-": {
+      "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+    }
+  }
+}

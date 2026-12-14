@@ -1,0 +1,1 @@
+v1.12.1 (https://github.com/ninja-build/ninja/tree/v1.12.1): CMakeLists.txt, COPYING, windows/ninja.manifest and the non-test sources of src/. Fetched by tools/vendor_ninja.py.

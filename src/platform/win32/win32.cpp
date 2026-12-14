@@ -1,0 +1,460 @@
+// Windows implementation of the platform layer.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include "../detail/sys.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cwctype>
+#include <format>
+#include <thread>
+
+namespace cmakeplus::platform {
+
+namespace {
+
+std::wstring widen(std::string_view s) {
+    if (s.empty()) return {};
+    const int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<std::size_t>(n), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+std::string narrow(std::wstring_view w) {
+    if (w.empty()) return {};
+    const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0,
+                                        nullptr, nullptr);
+    std::string s(static_cast<std::size_t>(n), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr,
+                          nullptr);
+    return s;
+}
+
+std::string lastErrorMessage(DWORD err = ::GetLastError()) {
+    wchar_t* buf = nullptr;
+    const DWORD n = ::FormatMessageW(
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, err, 0, reinterpret_cast<wchar_t*>(&buf), 0, nullptr);
+    std::string msg = n ? narrow(std::wstring_view(buf, n)) : std::format("error {}", err);
+    if (buf) ::LocalFree(buf);
+    while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r' || msg.back() == '.'))
+        msg.pop_back();
+    return msg;
+}
+
+// RAII owner of a Win32 HANDLE.
+class UniqueHandle {
+public:
+    UniqueHandle() = default;
+    explicit UniqueHandle(HANDLE h) : h_(h) {}
+    UniqueHandle(const UniqueHandle&) = delete;
+    UniqueHandle& operator=(const UniqueHandle&) = delete;
+    UniqueHandle(UniqueHandle&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {}
+    UniqueHandle& operator=(UniqueHandle&& o) noexcept {
+        if (this != &o) {
+            reset();
+            h_ = std::exchange(o.h_, nullptr);
+        }
+        return *this;
+    }
+    ~UniqueHandle() { reset(); }
+    void reset() noexcept {
+        if (h_ && h_ != INVALID_HANDLE_VALUE) ::CloseHandle(h_);
+        h_ = nullptr;
+    }
+    [[nodiscard]] HANDLE get() const noexcept { return h_; }
+    [[nodiscard]] explicit operator bool() const noexcept { return h_ && h_ != INVALID_HANDLE_VALUE; }
+
+private:
+    HANDLE h_ = nullptr;
+};
+
+// A Job Object that kills every process in it when the last handle closes.
+class JobObject {
+public:
+    static Result<JobObject> create() {
+        JobObject j;
+        j.h_ = UniqueHandle(::CreateJobObjectW(nullptr, nullptr));
+        if (!j.h_) return diag::fail("", "CreateJobObject failed: " + lastErrorMessage());
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!::SetInformationJobObject(j.h_.get(), JobObjectExtendedLimitInformation, &info,
+                                       sizeof info))
+            return diag::fail("", "SetInformationJobObject failed: " + lastErrorMessage());
+        return j;
+    }
+    [[nodiscard]] HANDLE get() const noexcept { return h_.get(); }
+    void terminate(UINT code) noexcept { ::TerminateJobObject(h_.get(), code); }
+
+private:
+    UniqueHandle h_;
+};
+
+std::wstring buildCommandLine(const std::wstring& exe, const std::vector<std::string>& args) {
+    std::string cmd = quoteArgWindows(narrow(exe));
+    for (const auto& a : args) {
+        cmd += ' ';
+        cmd += quoteArgWindows(a);
+    }
+    return widen(cmd);
+}
+
+std::wstring buildEnvBlock(const Environment& env) {
+    // CreateProcessW requires the block sorted case-insensitively by name.
+    std::vector<std::wstring> entries;
+    for (const auto& [k, v] : env) entries.push_back(widen(k) + L"=" + widen(v));
+    std::ranges::sort(entries, [](const std::wstring& a, const std::wstring& b) {
+        return ::CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    });
+    std::wstring block;
+    for (const auto& e : entries) {
+        block += e;
+        block.push_back(L'\0');
+    }
+    block.push_back(L'\0');
+    return block;
+}
+
+std::optional<std::wstring> resolveExe(const fs::path& exe) {
+    if (exe.has_parent_path()) return exe.wstring();
+    auto found = findOnPath(narrow(exe.wstring()));
+    if (!found) return std::nullopt;
+    return found->wstring();
+}
+
+struct Child {
+    UniqueHandle process;
+    UniqueHandle readPipe;
+    JobObject job;
+};
+
+// Spawns suspended, assigns to a fresh Job Object, then resumes, so no
+// grandchild can escape the job (Doc 16 §16.2). Only the explicitly listed
+// handles are inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST).
+Result<Child> spawn(const ProcessSpec& spec, bool capture, bool inheritStdio) {
+    auto exe = resolveExe(spec.exe);
+    if (!exe) return diag::fail("", std::format("program '{}' not found on PATH", toUtf8(spec.exe)));
+    auto job = JobObject::create();
+    if (!job) return std::unexpected(job.error());
+
+    UniqueHandle readPipe, writePipe, nulIn;
+    std::vector<HANDLE> inherit;
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof si;
+    if (capture) {
+        SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+        HANDLE r = nullptr, w = nullptr;
+        if (!::CreatePipe(&r, &w, &sa, 0)) return diag::fail("", "CreatePipe failed: " + lastErrorMessage());
+        readPipe = UniqueHandle(r);
+        writePipe = UniqueHandle(w);
+        ::SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
+        nulIn = UniqueHandle(::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                           &sa, OPEN_EXISTING, 0, nullptr));
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = nulIn.get();
+        si.StartupInfo.hStdOutput = w;
+        si.StartupInfo.hStdError = w;
+        inherit = {nulIn.get(), w};
+    } else if (inheritStdio) {
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+        si.StartupInfo.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
+        si.StartupInfo.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+        for (HANDLE h : {si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput, si.StartupInfo.hStdError}) {
+            if (h && h != INVALID_HANDLE_VALUE && std::ranges::find(inherit, h) == inherit.end()) {
+                DWORD flags = 0;
+                // Console pseudo-handles are not inheritable kernel handles; skip them.
+                if (::GetHandleInformation(h, &flags)) inherit.push_back(h);
+            }
+        }
+    }
+
+    SIZE_T attrSize = 0;
+    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+    std::vector<std::byte> attrBuf(attrSize);
+    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+    bool haveAttrs = false;
+    if (!inherit.empty() && ::InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize)) {
+        haveAttrs = ::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                                inherit.data(), inherit.size() * sizeof(HANDLE),
+                                                nullptr, nullptr) != FALSE;
+        if (haveAttrs) si.lpAttributeList = attrs;
+    }
+
+    std::wstring cmdLine = buildCommandLine(*exe, spec.args);
+    std::wstring envBlock;
+    if (spec.env) envBlock = buildEnvBlock(*spec.env);
+    const std::wstring cwd = spec.cwd.empty() ? std::wstring() : spec.cwd.wstring();
+
+    PROCESS_INFORMATION pi{};
+    DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
+    if (haveAttrs) flags |= EXTENDED_STARTUPINFO_PRESENT;
+    const BOOL ok = ::CreateProcessW(exe->c_str(), cmdLine.data(), nullptr, nullptr,
+                                     inherit.empty() ? FALSE : TRUE, flags,
+                                     spec.env ? envBlock.data() : nullptr,
+                                     cwd.empty() ? nullptr : cwd.c_str(), &si.StartupInfo, &pi);
+    const DWORD err = ::GetLastError();
+    if (haveAttrs) ::DeleteProcThreadAttributeList(attrs);
+    if (!ok)
+        return diag::fail("", std::format("cannot start '{}': {}", narrow(*exe), lastErrorMessage(err)));
+    UniqueHandle process(pi.hProcess), thread(pi.hThread);
+    if (!::AssignProcessToJobObject(job->get(), pi.hProcess)) {
+        ::TerminateProcess(pi.hProcess, 1);
+        return diag::fail("", "AssignProcessToJobObject failed: " + lastErrorMessage());
+    }
+    ::ResumeThread(pi.hThread);
+    writePipe.reset();  // the child owns the write end now
+    return Child{std::move(process), std::move(readPipe), std::move(*job)};
+}
+
+std::atomic<int> g_interrupts{0};
+
+BOOL WINAPI ctrlHandler(DWORD type) {
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
+        g_interrupts.fetch_add(1);
+        return TRUE;  // we handle it; the child (same console) receives its own event
+    }
+    return FALSE;
+}
+
+}  // namespace
+
+namespace detail {
+
+unsigned long currentProcessId() noexcept { return ::GetCurrentProcessId(); }
+
+diag::Result<void> replaceFile(const std::filesystem::path& from, const std::filesystem::path& to) {
+    const auto src = longPathSafe(from).wstring();
+    const auto dst = longPathSafe(to).wstring();
+    // Antivirus scanners or indexers can hold the target briefly; retry a few times.
+    for (int attempt = 0;; ++attempt) {
+        if (::MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return {};
+        const DWORD err = ::GetLastError();
+        if ((err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION) || attempt >= 20)
+            return diag::fail("", std::format("cannot replace '{}': {}", toUtf8(to), lastErrorMessage(err)));
+        ::Sleep(static_cast<DWORD>(10 * (attempt + 1)));
+    }
+}
+
+}  // namespace detail
+
+fs::path longPathSafe(const fs::path& p) {
+    const std::wstring& w = p.native();
+    if (w.size() < MAX_PATH - 12 || !p.is_absolute()) return p;
+    if (w.starts_with(L"\\\\?\\")) return p;
+    std::wstring s = p.lexically_normal().make_preferred().native();
+    if (s.starts_with(L"\\\\")) return fs::path(L"\\\\?\\UNC\\" + s.substr(2));
+    return fs::path(L"\\\\?\\" + s);
+}
+
+FileSig fileSignature(const fs::path& p) noexcept {
+    FileSig s;
+    // No access rights needed for attributes; BACKUP_SEMANTICS allows directories.
+    HANDLE h = ::CreateFileW(longPathSafe(p).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return s;
+    UniqueHandle guard(h);
+    FILE_BASIC_INFO basic{};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!::GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic) ||
+        !::GetFileInformationByHandle(h, &info))
+        return s;
+    s.exists = true;
+    s.size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+    s.mtimeNs = basic.LastWriteTime.QuadPart * 100;
+    s.changeNs = basic.ChangeTime.QuadPart * 100;
+    s.fileId = ((static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow) ^
+               (static_cast<std::uint64_t>(info.dwVolumeSerialNumber) << 40);
+    return s;
+}
+
+Result<fs::path> executableDir() {
+    auto p = executablePath();
+    if (!p) return p;
+    return p->parent_path();
+}
+
+Result<fs::path> executablePath() {
+    std::wstring buf(MAX_PATH, L'\0');
+    while (true) {
+        const DWORD n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (n == 0) return diag::fail("", "GetModuleFileName failed: " + lastErrorMessage());
+        if (n < buf.size()) {
+            buf.resize(n);
+            break;
+        }
+        buf.resize(buf.size() * 2);
+    }
+    return fs::path(buf);
+}
+
+std::optional<fs::path> userCacheDir() {
+    if (auto l = getEnv("LOCALAPPDATA"); l && !l->empty()) return fromUtf8(*l) / "cmakeplus";
+    return std::nullopt;
+}
+
+std::optional<std::string> getEnv(std::string_view name) {
+    const std::wstring wname = widen(name);
+    const DWORD n = ::GetEnvironmentVariableW(wname.c_str(), nullptr, 0);
+    if (n == 0) return std::nullopt;
+    std::wstring v(n, L'\0');
+    const DWORD m = ::GetEnvironmentVariableW(wname.c_str(), v.data(), n);
+    v.resize(m);
+    return narrow(v);
+}
+
+Environment currentEnvironment() {
+    Environment env;
+    wchar_t* block = ::GetEnvironmentStringsW();
+    if (!block) return env;
+    for (const wchar_t* p = block; *p; p += std::wcslen(p) + 1) {
+        std::wstring_view kv(p);
+        // Entries such as "=C:=C:\dir" (per-drive cwd) start with '='; skip them.
+        if (kv.empty() || kv.front() == L'=') continue;
+        auto eq = kv.find(L'=');
+        if (eq == std::wstring_view::npos) continue;
+        env.emplace_back(narrow(kv.substr(0, eq)), narrow(kv.substr(eq + 1)));
+    }
+    ::FreeEnvironmentStringsW(block);
+    std::ranges::sort(env);
+    return env;
+}
+
+std::optional<fs::path> findOnPath(std::string_view name) {
+    std::vector<std::wstring> exts{L""};
+    fs::path n = fromUtf8(name);
+    if (!n.has_extension()) {
+        std::string pathext = getEnv("PATHEXT").value_or(".COM;.EXE;.BAT;.CMD");
+        exts.clear();
+        std::string_view rest = pathext;
+        while (!rest.empty()) {
+            auto semi = rest.find(';');
+            exts.push_back(widen(rest.substr(0, semi)));
+            if (semi == std::string_view::npos) break;
+            rest.remove_prefix(semi + 1);
+        }
+    }
+    auto tryDir = [&](const fs::path& dir) -> std::optional<fs::path> {
+        for (const auto& ext : exts) {
+            fs::path cand = dir.empty() ? n : dir / n;
+            if (!ext.empty()) cand += ext;
+            std::error_code ec;
+            if (fs::is_regular_file(cand, ec)) return cand;
+        }
+        return std::nullopt;
+    };
+    if (n.has_parent_path()) return tryDir(fs::path());
+    auto path = getEnv("PATH");
+    if (!path) return std::nullopt;
+    std::string_view rest = *path;
+    while (true) {
+        auto semi = rest.find(';');
+        std::string_view dir = rest.substr(0, semi);
+        if (!dir.empty()) {
+            if (auto r = tryDir(fromUtf8(dir))) return r;
+        }
+        if (semi == std::string_view::npos) break;
+        rest.remove_prefix(semi + 1);
+    }
+    return std::nullopt;
+}
+
+Result<ProcessResult> runProcess(const ProcessSpec& spec) {
+    auto child = spawn(spec, spec.captureOutput, /*inheritStdio=*/false);
+    if (!child) return std::unexpected(child.error());
+    ProcessResult result;
+    // Read on a helper thread so the wait below can time out even while the
+    // child (or a grandchild holding the pipe) keeps it open.
+    std::thread reader;
+    if (child->readPipe) {
+        reader = std::thread([&result, h = child->readPipe.get()] {
+            char buf[65536];
+            DWORD n = 0;
+            while (::ReadFile(h, buf, sizeof buf, &n, nullptr) && n > 0) result.output.append(buf, n);
+        });
+    }
+    DWORD waitMs = INFINITE;
+    if (spec.timeout)
+        waitMs = static_cast<DWORD>(std::clamp<std::int64_t>(spec.timeout->count(), 0, INFINITE - 1));
+    if (::WaitForSingleObject(child->process.get(), waitMs) == WAIT_TIMEOUT) {
+        result.timedOut = true;
+        child->job.terminate(1);
+        ::WaitForSingleObject(child->process.get(), INFINITE);
+    } else {
+        // Leftover grandchildren would keep the pipe (and the reader) alive.
+        child->job.terminate(1);
+    }
+    if (reader.joinable()) reader.join();
+    DWORD code = 1;
+    ::GetExitCodeProcess(child->process.get(), &code);
+    result.exitCode = static_cast<int>(code);
+    // Closing the job (end of scope) kills any leftover grandchildren.
+    return result;
+}
+
+Result<int> runInteractive(const ProcessSpec& spec) {
+    g_interrupts = 0;
+    ::SetConsoleCtrlHandler(ctrlHandler, TRUE);
+    auto child = spawn(spec, false, /*inheritStdio=*/true);
+    if (!child) {
+        ::SetConsoleCtrlHandler(ctrlHandler, FALSE);
+        return std::unexpected(child.error());
+    }
+    bool killed = false;
+    while (::WaitForSingleObject(child->process.get(), 100) == WAIT_TIMEOUT) {
+        if (g_interrupts.load() >= 2 && !killed) {
+            child->job.terminate(STATUS_CONTROL_C_EXIT);
+            killed = true;
+        }
+    }
+    DWORD code = 1;
+    ::GetExitCodeProcess(child->process.get(), &code);
+    ::SetConsoleCtrlHandler(ctrlHandler, FALSE);
+    return static_cast<int>(code);
+}
+
+namespace {
+
+void consoleSink(diag::Stream s, std::string_view text) {
+    HANDLE h = ::GetStdHandle(s == diag::Stream::Out ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    if (::GetConsoleMode(h, &mode)) {
+        const std::wstring w = widen(text);
+        DWORD written = 0;
+        ::WriteConsoleW(h, w.data(), static_cast<DWORD>(w.size()), &written, nullptr);
+    } else {
+        // Redirected to a file or pipe: write the UTF-8 bytes as they are.
+        DWORD written = 0;
+        ::WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    }
+}
+
+}  // namespace
+
+bool stdinIsTerminal() noexcept {
+    DWORD mode = 0;
+    return ::GetConsoleMode(::GetStdHandle(STD_INPUT_HANDLE), &mode) != FALSE;
+}
+
+bool installConsoleSink() {
+    diag::setSink(consoleSink);
+    HANDLE h = ::GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    if (!::GetConsoleMode(h, &mode)) return false;
+    if (getEnv("NO_COLOR")) return false;
+    return ::SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != FALSE;
+}
+
+}  // namespace cmakeplus::platform

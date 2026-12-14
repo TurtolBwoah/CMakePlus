@@ -1,0 +1,151 @@
+# CMake+ user guide
+
+CMake+ builds C and C++ projects from one declarative file, `cmakeplus.toml`. There is no
+configure step and no scripting language: you list targets, their sources and their
+dependencies, and `cmakeplus build` does the rest. It is built for Windows with MSVC and
+vcpkg first, and also runs with GCC and Clang on Linux.
+
+| Page | What it covers |
+|---|---|
+| [Getting started](#getting-started) (below) | Install, a first project, build, run, test |
+| [Manifest reference](manifest.md) | Every key of `cmakeplus.toml` |
+| [Commands](commands.md) | Every `cmakeplus` command, its options, exit codes and environment variables |
+| [Dependencies with vcpkg](dependencies.md) | Using vcpkg packages and prebuilt libraries |
+| [Build caching](caching.md) | sccache, ccache, CMake+'s own cache and a shared team cache |
+| [Faster builds](faster-builds.md) | Precompiled headers, unity builds, `import std`, and finding where time goes |
+| [Migrating from CMake](migrating-from-cmake.md) | `cmakeplus import cmake` and how CMake concepts map |
+
+When something goes wrong, every error has a code such as `E0101`.
+`cmakeplus explain E0101` says what it means and how to fix it.
+
+## Getting started
+
+### Install
+
+Download the zip for your platform from the project's releases, unpack it anywhere and put
+its `bin` folder on `PATH`. It holds `cmakeplus` and the `ninja` it runs. To build CMake+
+from source instead, see the [README](https://github.com/TurtolBwoah/CMakePlus#building-cmake).
+
+Check what it found:
+
+```console
+> cmakeplus doctor
+```
+
+On Windows, CMake+ finds Visual Studio 2022 (or its Build Tools) through `vswhere`, so you
+don't need a developer command prompt. On Linux it uses `g++` or `clang++` from `PATH`.
+
+### A first project
+
+Make a folder with two files:
+
+```text
+hello/
+  cmakeplus.toml
+  src/main.cpp
+```
+
+```toml
+format = 1
+
+[project]
+name = "hello"
+cxx_std = "c++20"
+
+[target.hello]
+type = "executable"
+sources = ["src/*.cpp"]
+```
+
+```cpp
+// src/main.cpp
+#include <cstdio>
+
+int main() { std::puts("hello from CMake+"); }
+```
+
+Build it from the `hello` folder:
+
+```console
+> cmakeplus build
+building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 10.0.26100.0)
+[1/2] CXX src/main.cpp
+[2/2] LINK out/debug/bin/hello.exe
+> out\debug\bin\hello.exe
+hello from CMake+
+```
+
+`cmakeplus` with no command is the same as `cmakeplus build`. A second build with nothing
+changed does no work. `cmakeplus build -c release` builds the release configuration into
+`out/release/`.
+
+### Where things go
+
+| Path | Content |
+|---|---|
+| `out/<config>/bin/` | Programs, tests and DLLs (`.so` files on Linux) |
+| `out/<config>/lib/` | Static libraries and import libraries |
+| `out/<config>/obj/<target>/` | Object files |
+| `out/<config>/gen/<target>/` | Generated sources and headers |
+| `out/vcpkg_installed/` | vcpkg packages |
+| `.cmakeplus/` | CMake+'s own state; safe to delete |
+| `compile_commands.json` | Written at the project root for clangd and other tools |
+
+Add `out/` and `.cmakeplus/` to `.gitignore`.
+
+### A library and a test
+
+Targets depend on each other with `deps`. A library's `public` settings reach every target
+that depends on it:
+
+```toml
+format = 1
+
+[project]
+name = "calc"
+cxx_std = "c++20"
+
+[target.calc]
+type = "static"
+sources = ["lib/*.cpp"]
+public.includes = ["include"]
+
+[target.calc-cli]
+type = "executable"
+output_name = "calc"
+sources = ["app/*.cpp"]
+deps = ["calc"]
+
+[target.calc-tests]
+type = "test"
+sources = ["tests/*.cpp"]
+deps = ["calc"]
+```
+
+`cmakeplus build` builds all three. `cmakeplus test` builds the test targets and runs them
+in parallel; a test passes when its program exits with 0.
+
+```console
+> cmakeplus test
+running 1 test
+[1/1] PASS    calc-tests (0.00s)
+
+test result: ok. 1 passed, 0 failed (1 total) in 0.00s
+```
+
+### Editor support
+
+- **clangd and VS Code:** clangd reads the `compile_commands.json` that every build writes.
+- **Visual Studio:** `cmakeplus ide vs` writes "Open Folder" files. Open the folder in Visual
+  Studio; Build runs cmakeplus and F5 debugs any program or test.
+- **Completion in `cmakeplus.toml`:** put
+  `#:schema https://raw.githubusercontent.com/TurtolBwoah/CMakePlus/main/schemas/cmakeplus-1.schema.json`
+  on the first line. Editors with Taplo (Even Better TOML in VS Code) then complete and check
+  every key.
+
+### Next steps
+
+- Add packages from vcpkg: [Dependencies](dependencies.md).
+- Different settings per platform or configuration: [`[[target.X.when]]`](manifest.md#when-blocks).
+- Several folders with their own manifests: [workspaces](manifest.md#workspace).
+- Make builds faster: [caching](caching.md) and [faster builds](faster-builds.md).

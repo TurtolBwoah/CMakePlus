@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+project(hello CXX)
+# Windows DLL triplets: export everything, so hello.h needs no export macro.
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+add_library(hello hello.cpp)
+target_include_directories(hello PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}> $<INSTALL_INTERFACE:include>)
+target_compile_definitions(hello PUBLIC HELLO_LIB=1)
+install(TARGETS hello EXPORT helloTargets ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+install(FILES hello.h DESTINATION include)
+install(EXPORT helloTargets NAMESPACE hello:: DESTINATION share/hello)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/helloConfig.cmake "include(\${CMAKE_CURRENT_LIST_DIR}/helloTargets.cmake)\n")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/helloConfig.cmake DESTINATION share/hello)

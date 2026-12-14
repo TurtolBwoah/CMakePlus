@@ -1,0 +1,4 @@
+in src/a.o
+in src/b.o
+out lib/a.a
+preserve lib/a.a

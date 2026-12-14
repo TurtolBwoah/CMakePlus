@@ -1,0 +1,662 @@
+// The build pipeline: resolve -> plan -> execute (Doc 3 §3.4).
+#include "cli.hpp"
+
+#include <cmakeplus/cache/cache.hpp>
+
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/exec/prepass.hpp>
+#include <cmakeplus/export/export.hpp>
+#include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/model/model.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+#include <cmakeplus/profile/profile.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <format>
+#include <set>
+
+namespace cmakeplus::cli {
+
+namespace fs = std::filesystem;
+
+std::string& firstIndexedCode() {
+    static std::string code;
+    return code;
+}
+
+void Session::report(const diag::Error& e) const {
+    diag::RenderOptions ro;
+    ro.color = global.color;
+    diag::write(diag::Stream::Err, diag::render(e, &sources, ro));
+    if (firstIndexedCode().empty() && e.severity == diag::Severity::Error && diag::findCode(e.code))
+        firstIndexedCode() = e.code;
+}
+
+void Session::report(const diag::Diagnostics& d) const {
+    for (const auto& e : d.items()) report(e);
+}
+
+bool findRoot(Session& s) {
+    std::error_code ec;
+    fs::path dir = s.global.directory.empty() ? fs::current_path(ec) : fs::absolute(s.global.directory, ec);
+    if (ec) {
+        s.report(diag::makeError("", "cannot determine the current directory"));
+        return false;
+    }
+    const fs::path start = dir;
+    while (true) {
+        if (fs::is_regular_file(dir / manifest::kManifestName, ec)) break;
+        if (!s.global.directory.empty() || !dir.has_parent_path() || dir.parent_path() == dir) {
+            diag::Error e = diag::makeError(
+                "E0006", std::format("no {} found in '{}'{}", manifest::kManifestName, platform::toUtf8(start),
+                                     s.global.directory.empty() ? " or any parent directory" : ""));
+            e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
+                             "    [target.hello]\n    type = \"executable\"\n    sources = [\"src/*.cpp\"]");
+            s.report(e);
+            return false;
+        }
+        dir = dir.parent_path();
+    }
+    s.root = dir;
+    // Inside a workspace member: the build happens at the workspace root.
+    if (auto ws = manifest::findWorkspaceRoot(dir)) {
+        s.memberDir = fp::relativeTo(fp::normalizePath(platform::toUtf8(dir)), fp::normalizePath(platform::toUtf8(*ws)),
+#ifdef _WIN32
+                                     true);
+#else
+                                     false);
+#endif
+        s.root = *ws;
+        diag::verbose("workspace root: {} (member '{}')", platform::toUtf8(s.root), s.memberDir);
+    }
+    return true;
+}
+
+bool loadProject(Session& s) {
+    if (!findRoot(s)) return false;
+    diag::Diagnostics diags;
+    std::vector<manifest::LoadedFile> files;
+    s.manifest = manifest::loadWorkspace(s.root, diags, files);
+    s.manifestText.clear();
+    for (const auto& f : files) {
+        s.sources.add(f.displayPath, f.text);
+        s.manifestText += std::format("{}\n{}\n{}\n", f.displayPath, f.text.size(), f.text);
+    }
+    s.report(diags);
+    return s.manifest.has_value();
+}
+
+std::vector<std::string> defaultTargets(const Session& s) {
+    std::vector<std::string> out;
+    const auto& m = *s.manifest;
+    auto addMember = [&](std::string_view rel) {
+        for (const auto& mem : m.members)
+            if (mem.relDir == rel) out.insert(out.end(), mem.targets.begin(), mem.targets.end());
+    };
+    if (!s.memberDir.empty()) {
+        addMember(s.memberDir);
+    } else if (m.workspace && !m.workspace->defaultMembers.empty()) {
+        for (const auto& t : m.targets)
+            if (!t.origin) out.push_back(t.name.value);  // the root's own targets
+        for (const auto& d : m.workspace->defaultMembers) addMember(fp::normalizePath(d.value));
+    }
+    return out;
+}
+
+namespace {
+
+std::string versionString() { return CMAKEPLUS_VERSION; }
+
+fs::path stateDir(const Session& s) { return s.root / ".cmakeplus"; }
+
+struct DirStamp {
+    std::string path;
+    std::int64_t mtime = 0;
+};
+
+std::vector<DirStamp> readGlobDirs(const fs::path& file) {
+    std::vector<DirStamp> v;
+    auto text = platform::readFile(file);
+    if (!text) return v;
+    std::string_view rest = *text;
+    while (!rest.empty()) {
+        auto nl = rest.find('\n');
+        std::string_view line = rest.substr(0, nl);
+        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+        if (line.empty()) continue;
+        v.push_back({std::string(line), 0});
+    }
+    return v;
+}
+
+// Key of everything the planned graph depends on (other than file contents,
+// which Ninja tracks): our version, the manifest bytes, the config, the
+// toolchain fingerprint, and the mtimes of every directory a glob listed
+// (adding or removing a file changes its directory's mtime).
+fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolchain::Toolchain& tc,
+                      const std::vector<std::string>& globDirs, const fp::Hash256& packagesKey,
+                      const std::string& compilerLauncher, const std::set<std::string>& unityIsolated,
+                      bool timeTrace) {
+    fp::Hasher h;
+    h.field("cmakeplus", versionString());
+    h.field("time-trace", static_cast<std::uint64_t>(timeTrace));
+    // The binary itself, so a rebuilt cmakeplus (same version string) re-plans.
+    if (auto self = platform::executablePath()) {
+        const auto st = platform::statFile(*self);
+        h.field("self", platform::toUtf8(*self));
+        h.field("mtime", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
+    }
+    h.field("manifest", s.manifestText);
+    h.field("config", config);
+    h.field("toolchain", tc.fingerprint().hash);
+    h.field("packages", packagesKey);
+    // [cache] remote: whether this machine writes depends on the environment (CI).
+    h.field("cache-writable", static_cast<std::uint64_t>(model::cacheRemoteWritable(manifest::CacheMode::Auto)));
+    if (!compilerLauncher.empty()) {
+        // A removed or upgraded [cache] launcher re-plans (and reports E0801 if gone).
+        const auto st = platform::statFile(platform::fromUtf8(compilerLauncher));
+        h.field("launcher", compilerLauncher);
+        h.field("mtime", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
+    }
+    for (const auto& f : unityIsolated) h.field("isolated", f);
+    for (const auto& d : globDirs) {
+        const auto st = platform::statFile(platform::fromUtf8(d));
+        h.field("dir", d);
+        h.field("mtime", static_cast<std::uint64_t>(st.exists ? st.mtimeNs : -1));
+    }
+    return h.finish();
+}
+
+// ---- unity edit isolation (Doc 18 L5)
+// Sources being worked on leave their unity chunk and compile on their own,
+// so an edit recompiles one file instead of a chunk. "Being worked on" means
+// edited since its chunk was last compiled, or (where git is available)
+// different from HEAD. The set lives in out/<cfg>/unity-isolated.txt, so
+// `cmakeplus clean` resets it, and it is part of the no-op key.
+
+std::set<std::string> readIsolated(const fs::path& file) {
+    std::set<std::string> out;
+    if (auto text = platform::readFile(file)) {
+        std::string_view v = *text;
+        while (!v.empty()) {
+            const auto nl = v.find('\n');
+            if (auto line = v.substr(0, nl); !line.empty()) out.emplace(line);
+            if (nl == std::string_view::npos) break;
+            v.remove_prefix(nl + 1);
+        }
+    }
+    return out;
+}
+
+// Unity members modified after their chunk's object was written.
+std::set<std::string> editedUnityMembers(const graph::Graph& g) {
+    std::set<std::string> out;
+    for (const auto& a : g.actions()) {
+        if (!a.unity || a.outputs.empty()) continue;
+        const auto obj = platform::statFile(platform::fromUtf8(g.artifact(a.outputs.front()).path));
+        if (!obj.exists) continue;
+        for (auto id : a.implicitInputs) {
+            const auto& art = g.artifact(id);
+            if (art.kind != graph::ArtifactKind::Source) continue;
+            const auto st = platform::statFile(platform::fromUtf8(art.path));
+            if (st.exists && st.mtimeNs > obj.mtimeNs) out.insert(art.path);
+        }
+    }
+    return out;
+}
+
+bool hasUnity(const graph::Graph& g) {
+    return std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
+}
+
+// Tracked files that equal HEAD (relative to the project root), or nullopt
+// when git or a repository is missing.
+std::optional<std::set<std::string>> gitUnmodified(const fs::path& root) {
+    const auto git = platform::findOnPath("git");
+    if (!git) return std::nullopt;
+    auto list = [&](std::vector<std::string> args) -> std::optional<std::set<std::string>> {
+        platform::ProcessSpec spec;
+        spec.exe = *git;
+        spec.args = {"-C", platform::toUtf8(root)};
+        spec.args.insert(spec.args.end(), args.begin(), args.end());
+        spec.captureOutput = true;
+        spec.timeout = std::chrono::milliseconds(10'000);
+        auto r = platform::runProcess(spec);
+        if (!r || r->exitCode != 0) return std::nullopt;
+        std::set<std::string> out;
+        const std::string base = fp::normalizePath(platform::toUtf8(root));
+        std::string_view v = r->output;
+        while (!v.empty()) {
+            const auto z = v.find('\0');
+            if (auto name = v.substr(0, z); !name.empty()) out.insert(fp::joinPath(base, name));
+            if (z == std::string_view::npos) break;
+            v.remove_prefix(z + 1);
+        }
+        return out;
+    };
+    auto tracked = list({"ls-files", "-z"});
+    auto modified = list({"diff", "--name-only", "-z", "--relative", "HEAD"});
+    if (!tracked || !modified) return std::nullopt;
+    for (const auto& m : *modified) tracked->erase(m);
+    return tracked;
+}
+
+void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
+    std::string text;
+    for (const auto& f : set) text += f + "\n";
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    if (set.empty() && !platform::statFile(file).exists) return;
+    (void)platform::writeIfChanged(file, text);
+}
+
+}  // namespace
+
+std::optional<Prepared> prepare(Session& s, const std::string& config) {
+    const auto t0 = std::chrono::steady_clock::now();
+    Prepared p;
+    toolchain::DiscoveryRequest req;
+    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
+    req.stateDir = stateDir(s);
+    req.refresh = s.global.refreshToolchain;
+    auto tc = toolchain::discover(req);
+    if (!tc) {
+        s.report(tc.error());
+        return std::nullopt;
+    }
+    p.toolchain = std::move(*tc);
+    diag::verbose("toolchain: {}", p.toolchain->describe());
+
+    // ---- --time-trace (Clang -ftime-trace), sticky per config
+    const fs::path traceStamp = stateDir(s) / config / "time-trace";
+    bool timeTrace = s.timeTrace.value_or(platform::statFile(traceStamp).exists);
+    if (timeTrace && p.toolchain->family() != toolchain::Family::Clang &&
+        p.toolchain->family() != toolchain::Family::ClangCl) {
+        if (s.timeTrace) diag::warn("--time-trace needs Clang or clang-cl ({} has no per-header trace); ignored",
+                                    toolchain::toString(p.toolchain->family()));
+        timeTrace = false;
+    }
+    if (s.timeTrace) {
+        std::error_code ec;
+        if (timeTrace) {
+            fs::create_directories(traceStamp.parent_path(), ec);
+            (void)platform::writeIfChanged(traceStamp, "on\n");
+        } else {
+            fs::remove(traceStamp, ec);
+        }
+    }
+
+    if (auto cfg = model::resolveConfig(*s.manifest, config); !cfg) {
+        s.report(cfg.error());
+        return std::nullopt;
+    }
+
+    // ---- packages (Doc 9 §9.4): cheap when nothing changed (stamp + probe cache)
+    auto packages = resolveDependencies(s, *p.toolchain, false);
+    if (!packages) return std::nullopt;
+
+    const fs::path cfgState = stateDir(s) / config;
+    const fs::path graphBin = cfgState / "graph.bin";
+    const fs::path globFile = cfgState / "globdirs.txt";
+
+    const fs::path isolatedFile = s.root / "out" / config / "unity-isolated.txt";
+    std::set<std::string> isolated = readIsolated(isolatedFile);
+
+    // ---- the no-op fast path
+    std::optional<graph::Graph> previous;
+    if (auto bytes = platform::readFile(graphBin)) {
+        fp::Hash256 storedKey;
+        if (auto g = graph::Graph::deserialize(*bytes, storedKey)) {
+            std::vector<std::string> dirs;
+            for (const auto& d : readGlobDirs(globFile)) dirs.push_back(d.path);
+            bool newlyEdited = false;
+            if (hasUnity(*g)) {
+                for (auto& f : editedUnityMembers(*g)) newlyEdited |= isolated.insert(f).second;
+                if (newlyEdited) diag::verbose("unity: isolating files edited since the last build");
+            }
+            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, isolated, timeTrace);
+            if (!newlyEdited && key == storedKey && exec::responseFilesPresent(*g) &&
+                platform::statFile(platform::fromUtf8(g->meta().buildDir) / "build.ninja").exists) {
+                diag::debug("graph.bin is current; skipping resolve and plan ({} us)",
+                            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+                p.graph = std::move(*g);
+                return p;
+            }
+            previous = std::move(*g);
+        } else {
+            diag::debug("{}", g.error().message);
+        }
+    }
+
+    // ---- plan
+    diag::Diagnostics diags;
+    auto pm = model::buildModel(*s.manifest, *p.toolchain, config, diags, &*packages);
+    s.report(diags);
+    if (!pm) return std::nullopt;
+    if (pm->config.unity) {
+        std::set<std::string> edited;
+        if (previous && hasUnity(*previous)) edited = editedUnityMembers(*previous);
+        // Tracked files back at their committed state rejoin their chunk;
+        // files just edited and files git does not track stay out.
+        if (!isolated.empty())
+            if (auto clean = gitUnmodified(s.root))
+                std::erase_if(isolated, [&](const std::string& f) { return clean->contains(f) && !edited.contains(f); });
+        isolated.insert(edited.begin(), edited.end());
+        pm->unityIsolated = isolated;
+    } else {
+        isolated.clear();
+    }
+    writeIsolated(isolatedFile, isolated);
+    if (timeTrace) {
+        // Traced compiles write a .json the caches do not know about, and the
+        // timings should be real compiles: no caching in a traced build.
+        for (auto& t : pm->targets) t.compile.timeTrace = true;
+        if (pm->ownCache || !pm->compilerLauncher.empty()) diag::info("time trace: compiles are not cached while it is on");
+        pm->ownCache = false;
+        pm->compilerLauncher.clear();
+        pm->launcherEnv.clear();
+    }
+    auto g = graph::plan(*pm, *p.toolchain);
+    if (!g) {
+        s.report(g.error());
+        return std::nullopt;
+    }
+
+    auto ninja = exec::findNinja();
+    if (!ninja) {
+        s.report(ninja.error());
+        return std::nullopt;
+    }
+    exec::Tools tools{*ninja, ""};
+    // build.ninja runs this very binary for its wrappers, whatever it is named.
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
+
+    // A different compiler or environment invalidates every output, but Ninja
+    // only sees command lines. Remove the old outputs so everything rebuilds
+    // (see docs/design/adr-004).
+    if (previous && previous->meta().toolchainFingerprint != g->meta().toolchainFingerprint) {
+        diag::info("toolchain changed; cleaning '{}' before rebuilding", config);
+        if (platform::statFile(platform::fromUtf8(previous->meta().buildDir) / "build.ninja").exists)
+            (void)exec::runNinjaTool(*previous, tools, "clean");
+    }
+
+    auto emitted = exec::writeBuildFiles(*g, tools);
+    if (!emitted) {
+        s.report(emitted.error());
+        return std::nullopt;
+    }
+    if (auto cc = exporter::writeCompileCommands(*g); !cc) s.report(cc.error());
+    // Unity sources and PCH wrappers the new graph no longer writes (Ninja's
+    // cleandead only knows build outputs).
+    if (previous) {
+        std::set<std::string> now;
+        for (const auto& [path, content] : g->meta().files) now.insert(path);
+        for (const auto& [path, content] : previous->meta().files)
+            if (!now.contains(path)) {
+                std::error_code ec;
+                fs::remove(platform::fromUtf8(path), ec);
+            }
+    }
+    // Delete outputs that the new graph no longer produces (Doc 16 §16.8).
+    if (emitted->changed && fs::exists(platform::fromUtf8(g->meta().buildDir) / ".ninja_log"))
+        (void)exec::runNinjaTool(*g, tools, "cleandead");
+
+    // Persist graph.bin last: it is only valid once build.ninja matches it.
+    std::vector<std::string> keyDirs = pm->globDirs;
+    keyDirs.insert(keyDirs.end(), s.manifest->listedDirs.begin(), s.manifest->listedDirs.end());
+    std::string dirs;
+    for (const auto& d : keyDirs) dirs += d + "\n";
+    if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
+    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, isolated, timeTrace);
+    if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
+    // Keep .cmakeplus and out out of version control without asking the user to.
+    (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");
+    (void)platform::writeIfChanged(s.root / "out" / ".gitignore", "*\n");
+
+    diag::debug("planned {} actions in {} ms", g->actions().size(),
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    p.graph = std::move(*g);
+    p.regenerated = true;
+    return p;
+}
+
+// Writes the Chrome trace of the steps this build ran, next to build.ninja
+// (Doc 4 §4.B.6), and returns those steps' actions (nullopt when the log
+// cannot tell which ran).
+std::optional<std::vector<graph::ActionId>> writeTrace(const graph::Graph& g, const fs::path& ninjaLog,
+                                                       std::uint64_t sizeBefore, const std::string& cacheLines) {
+    const auto st = platform::statFile(ninjaLog);
+    if (!st.exists || st.size <= sizeBefore) return std::nullopt;
+    auto text = platform::readFile(ninjaLog);
+    if (!text) return std::nullopt;
+    auto steps = profile::stepsOf(g, profile::lastRun(*text, sizeBefore));
+    if (steps.empty()) return std::nullopt;
+    // The cache status of this build's steps, for the trace and for later
+    // `report` and `--flamegraph` runs.
+    const fs::path statusFile = platform::fromUtf8(g.meta().buildDir) / "cache-status.txt";
+    std::error_code ec;
+    if (cacheLines.empty()) fs::remove(statusFile, ec);
+    else (void)platform::atomicWrite(statusFile, cacheLines);
+    profile::applyCacheStatus(g, steps, cacheLines);
+    const fs::path trace = platform::fromUtf8(g.meta().buildDir) / "trace.json";
+    if (auto w = platform::atomicWrite(trace, profile::chromeTrace(g, steps)); !w) diag::debug("{}", w.error().message);
+    else diag::verbose("trace: {}", platform::toUtf8(trace));
+    std::vector<graph::ActionId> ran;
+    ran.reserve(steps.size());
+    for (const auto& s : steps) ran.push_back(s.action);
+    return ran;
+}
+
+std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g) {
+    std::map<std::uint32_t, profile::CompileTrace> out;
+    for (std::uint32_t i = 0; i < g.actions().size(); ++i) {
+        const auto file = profile::timeTracePath(g, g.actions()[i]);
+        if (file.empty()) continue;
+        if (auto text = platform::readFile(platform::fromUtf8(file)))
+            if (auto t = profile::parseTimeTrace(*text)) out.emplace(i, std::move(*t));
+    }
+    return out;
+}
+
+void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& requested) {
+    if (!requested) return;
+    const fs::path buildDir = platform::fromUtf8(g.meta().buildDir);
+    std::string text;
+    if (auto t = platform::readFile(buildDir / ".ninja_log")) text = std::move(*t);
+    const auto latest = profile::stepsOf(g, profile::latestPerOutput(profile::parseNinjaLog(text)));
+    if (latest.empty()) {
+        diag::info("flame graph: no step timings yet (build first)");
+        return;
+    }
+    auto last = profile::stepsOf(g, profile::lastRun(text));
+    if (auto c = platform::readFile(buildDir / "cache-status.txt")) profile::applyCacheStatus(g, last, *c);
+    const fs::path file = requested->empty() ? buildDir / "build.flamegraph" : platform::fromUtf8(*requested);
+    std::string ext = platform::toUtf8(file.extension());
+    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // Other formats: write the .flamegraph next to it, then let Flamegrapher convert.
+    const bool convert = ext == ".svg" || ext == ".html" || ext == ".png" || ext == ".json";
+    fs::path data = file;
+    if (convert) data.replace_extension(".flamegraph");
+    const std::string bytes = profile::flameGraphFile(g, latest, last, loadTimeTraces(g));
+    if (bytes.empty()) {
+        diag::info("flame graph: could not encode the .flamegraph file");
+        return;
+    }
+    if (auto w = platform::atomicWrite(data, bytes); !w) {
+        diag::info("flame graph: {}", w.error().message);
+        return;
+    }
+    const auto viewer = findFlamegrapher();
+    if (convert) {
+        if (!viewer) {
+            diag::info("flame graph: {} (install Flamegrapher to convert it to {})", platform::toUtf8(data), ext.substr(1));
+            return;
+        }
+        platform::ProcessSpec spec;
+        spec.exe = *viewer;
+        spec.args = {"convert", platform::toUtf8(data), ext.substr(1), "-o", platform::toUtf8(file)};
+        spec.captureOutput = true;
+        auto r = platform::runProcess(spec);
+        if (!r || r->exitCode != 0) {
+            diag::info("flame graph: {} (flamegrapher convert failed{}{})", platform::toUtf8(data), r ? ": " : "",
+                       r ? r->output : std::string());
+            return;
+        }
+        diag::info("flame graph: {} (data: {})", platform::toUtf8(file), platform::toUtf8(data));
+        return;
+    }
+    diag::info("flame graph: {} (open it with: flamegrapher {})", platform::toUtf8(file),
+               platform::quoteArg(platform::toUtf8(file)));
+}
+
+// One line about CMake+'s own cache after a build, and a garbage collection
+// at most once an hour when the build stored something (Doc 7 §7.4).
+void reportCache(const exec::CacheLogCounts& c) {
+    const std::size_t total = c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
+    if (total == 0) return;
+    std::string line = std::format("cache: {} hit{}", c.hits, c.hits == 1 ? "" : "s");
+    if (c.remoteHits) line += std::format(" ({} remote)", c.remoteHits);
+    line += std::format(", {} stored", c.stored);
+    if (c.uploaded) line += std::format(" ({} uploaded)", c.uploaded);
+    if (c.remoteErrors) line += std::format(", remote unreachable for {} step{}", c.remoteErrors, c.remoteErrors == 1 ? "" : "s");
+    if (c.misses) line += std::format(", {} not cacheable", c.misses);
+    if (c.mismatches) line += std::format(", {} VERIFICATION MISMATCH{}", c.mismatches, c.mismatches == 1 ? "" : "ES");
+    if (c.quarantined)
+        line += std::format(", {} not cached after a verification mismatch (see `cmakeplus cache`)", c.quarantined);
+    diag::info("{}", line);
+    if (c.stored == 0) return;
+    const auto root = cache::defaultRoot();
+    if (!root) return;
+    const fs::path stamp = *root / "gc.stamp";
+    std::error_code ec;
+    const auto last = fs::last_write_time(stamp, ec);
+    if (!ec && fs::file_time_type::clock::now() - last < std::chrono::hours(1)) return;
+    (void)platform::atomicWrite(stamp, "");
+    cache::Store store(*root);
+    const auto r = store.gc(cache::quotaBytes());
+    if (r.entriesRemoved || r.blobsRemoved)
+        diag::info("cache: trimmed to {} MiB (removed {} entries, {} blobs)", r.bytesAfter >> 20, r.entriesRemoved,
+                   r.blobsRemoved);
+}
+
+int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
+                 std::vector<std::string> outputs) {
+    auto ninja = exec::findNinja();
+    if (!ninja) {
+        s.report(ninja.error());
+        return kUsage;
+    }
+    exec::Tools tools{*ninja, ""};
+    exec::RunOptions ro;
+    ro.jobs = o.jobs;
+    ro.keepGoing = o.keepGoing;
+    ro.verbose = o.verbose;
+    ro.explain = o.explain;
+    ro.outputs = std::move(outputs);
+    diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
+    // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
+    // Phase timings for `--log=debug` (where CMake+'s own time goes around Ninja).
+    auto phase = [t = std::chrono::steady_clock::now()](std::string_view what) mutable {
+        const auto now = std::chrono::steady_clock::now();
+        diag::debug("time: {} {} us", what, std::chrono::duration_cast<std::chrono::microseconds>(now - t).count());
+        t = now;
+    };
+    const auto pre = exec::invalidateChangedInputs(*p.graph);
+    if (!pre) s.report(pre.error());
+    phase("pre-pass");
+    const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
+    const auto logBefore = platform::statFile(ninjaLog);
+    exec::syncLauncherServer(*p.graph);
+    const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
+    auto rc = exec::runNinja(*p.graph, tools, ro);
+    phase("ninja");
+    exec::CacheLogCounts cacheLog;
+    if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
+    const auto ranActions = writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0, cacheLog.lines);
+    phase("trace");
+    if (p.graph->meta().ownCache) reportCache(cacheLog);
+    writeFlameGraph(*p.graph, o.flamegraph);
+    if (!rc) {
+        s.report(rc.error());
+        return kInternal;
+    }
+    if (*rc != 0) return kBuildFailed;
+    // Nothing ran (the log did not grow): the recorded signatures still hold,
+    // unless an input changed without anything to redo (a touch): then they
+    // are refreshed so later no-op builds take the fast path again.
+    const auto logAfter = platform::statFile(ninjaLog);
+    const bool ranSteps = !logBefore.exists || !logAfter.exists || logAfter.size != logBefore.size;
+    if (!ranSteps && pre && pre->changed > 0 && pre->invalidated == 0) {
+        if (auto rec = exec::recordInputSignatures(*p.graph, startStamp); !rec) s.report(rec.error());
+    }
+    if (ranSteps) {
+        if (auto rec = exec::recordInputSignatures(*p.graph, startStamp, ranActions ? &*ranActions : nullptr); !rec)
+            s.report(rec.error());
+        phase("signatures");
+        // E2101 (Doc 5 §5.4): a compile read a build-folder file it does not wait for.
+        const auto bad = exec::undeclaredGeneratedInputs(*p.graph);
+        phase("E2101 check");
+        const std::string& root = p.graph->meta().root;
+#ifdef _WIN32
+        constexpr bool kWindowsPaths = true;
+#else
+        constexpr bool kWindowsPaths = false;
+#endif
+        for (const auto& u : bad) {
+            const std::string in = fp::relativeTo(u.input, root, kWindowsPaths);
+            const std::string out = fp::relativeTo(u.output, root, kWindowsPaths);
+            diag::Error e = diag::makeError("E2101", std::format("undeclared generated input: {} read {}", out, in));
+            if (u.declared) {
+                e.notes.push_back("a step produces it, but this compile is not ordered after that step, so a clean "
+                                  "or parallel build can read it before it exists or while it is written");
+                e.help.push_back("make the target depend on the target that generates it, or set public_headers = true on that [[generate]] step");
+            } else {
+                e.notes.push_back("no step declares it as an output: a generator wrote it as a side effect, or it was copied there by hand");
+                e.help.push_back("list it in the outputs of the [[generate]] step that writes it");
+            }
+            s.report(e);
+            // Rebuilt next time, so the error stays until it is fixed.
+            std::error_code ec;
+            fs::remove(platform::fromUtf8(u.output), ec);
+        }
+        if (!bad.empty()) return kBuildFailed;
+    }
+    return kOk;
+}
+
+int cmdBuild(Session& s, const BuildOptions& o) {
+    const auto names = model::configNames(*s.manifest);
+    const std::string config = o.config.value_or(names.front());
+    auto p = prepare(s, config);
+    if (!p) return kUsage;
+
+    std::vector<std::string> outputs;
+    const auto selected = o.targets.empty() ? defaultTargets(s) : o.targets;
+    if (o.targets.empty() && !selected.empty())
+        diag::verbose("building the default targets: {}", [&] {
+            std::string l;
+            for (const auto& t : selected) l += (l.empty() ? "" : " ") + t;
+            return l;
+        }());
+    for (const auto& name : selected) {
+        const auto targets = p->graph->targets();
+        auto it = std::ranges::find_if(targets, [&](const graph::TargetInfo& t) { return t.name == name; });
+        if (it == targets.end()) {
+            std::vector<std::string> all;
+            for (const auto& t : targets) all.push_back(t.name);
+            diag::Error e = diag::makeError("E0201", std::format("unknown target '{}'", name));
+            if (auto d = diag::didYouMean(name, all)) e.help.push_back(std::format("did you mean '{}'?", *d));
+            s.report(e);
+            return kUsage;
+        }
+        for (auto out : it->outputs) outputs.push_back(p->graph->artifact(out).path);
+    }
+    return buildOutputs(s, *p, config, o, std::move(outputs));
+}
+
+}  // namespace cmakeplus::cli
