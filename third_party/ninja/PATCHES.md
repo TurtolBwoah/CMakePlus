@@ -19,3 +19,8 @@ clean copy: re-apply these after updating.
    and backslash escapes only) are spawned directly with `posix_spawnp`
    instead of through `/bin/sh -c` (Doc 19 P4c); anything else, or a spawn
    failure, still goes through the shell.
+5. `src/build.cc` (`Plan::ComputeCriticalPath`), `src/build.h`: critical-path
+   scheduling weighs each edge by its duration in `.ninja_log` (Doc 19 P7)
+   instead of 1, so the longest chain (a big translation unit, then its
+   link) starts first. Edges with no record yet weigh the mean of the
+   recorded ones.

@@ -22,6 +22,8 @@
 
 #include <climits>
 #include <functional>
+#include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 
 #ifndef _WIN32
@@ -528,9 +530,32 @@ void Plan::ComputeCriticalPath() {
 
   const auto& sorted_edges = topo_sort.result();
 
-  // First, reset all weights to 1.
+  // CMake+ (PATCHES.md): an edge weighs what it took last time (.ninja_log,
+  // in ms), so long compiles and links on the critical path start first.
+  // Edges without a record weigh the mean of those with one; with no
+  // records at all every edge weighs 1, as upstream.
+  std::unordered_map<Edge*, int64_t> own_weight;  // -1: no record yet
+  {
+    BuildLog* log = builder_ ? builder_->build_log() : NULL;
+    int64_t known_sum = 0, known = 0;
+    for (Edge* edge : sorted_edges) {
+      int64_t w = EdgeWeightHeuristic(edge) ? -1 : 0;
+      if (w && log && !edge->outputs_.empty()) {
+        BuildLog::LogEntry* e = log->LookupByOutput(edge->outputs_[0]->path());
+        if (e && e->end_time >= e->start_time) {
+          w = int64_t(e->end_time - e->start_time) + 1;
+          known_sum += w;
+          ++known;
+        }
+      }
+      own_weight[edge] = w;
+    }
+    const int64_t fallback = known ? std::max<int64_t>(1, known_sum / known) : 1;
+    for (auto& ew : own_weight)
+      if (ew.second < 0) ew.second = fallback;
+  }
   for (Edge* edge : sorted_edges)
-    edge->set_critical_path_weight(EdgeWeightHeuristic(edge));
+    edge->set_critical_path_weight(own_weight[edge]);
 
   // Second propagate / increment weidghts from
   // children to parents. Scan the list
@@ -546,7 +571,7 @@ void Plan::ComputeCriticalPath() {
         continue;
 
       int64_t producer_weight = producer->critical_path_weight();
-      int64_t candidate_weight = edge_weight + EdgeWeightHeuristic(producer);
+      int64_t candidate_weight = edge_weight + own_weight[producer];
       if (candidate_weight > producer_weight)
         producer->set_critical_path_weight(candidate_weight);
     }
