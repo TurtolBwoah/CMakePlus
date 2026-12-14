@@ -98,10 +98,17 @@ Applies to every target of this manifest.
 | Key | Type | Meaning |
 |---|---|---|
 | `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"` |
+| `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"` or `"bfd"` |
 
 Without `prefer`, CMake+ uses MSVC on Windows, and GCC, then Clang, on Linux. The environment
 variable `CMAKEPLUS_TOOLCHAIN` overrides it on one machine, e.g.
 `CMAKEPLUS_TOOLCHAIN=clang-cl`.
+
+With `linker = "auto"`, GCC and Clang link with the fastest linker that links a probe program:
+mold, then lld, then gold, then the compiler's default (GNU ld). mold and lld link 5 to 7 times
+faster than GNU ld. `CMAKEPLUS_LINKER=bfd` overrides the choice on one machine. `cmakeplus doctor`
+shows which linker is used. Static libraries are thin archives: they list their objects instead
+of copying them.
 
 ## `[target.<name>]`
 

@@ -214,6 +214,9 @@ struct DiscoveryRequest {
     std::vector<std::string> prefer;     // manifest [toolchain].prefer, may be empty
     std::filesystem::path stateDir;      // <project>/.cmakeplus (toolchain cache lives here)
     bool refresh = false;                // ignore cached discovery results
+    // GCC/Clang on ELF (manifest [toolchain].linker, env CMAKEPLUS_LINKER):
+    // "auto"/"" probes mold, lld, gold in that order; "bfd" keeps the compiler default.
+    std::string linker;
 };
 
 // Finds and fingerprints the toolchain to use (Doc 8 §8.1). Results are cached
@@ -250,6 +253,7 @@ struct GccInstall {
     std::string cc, cxx, ar;
     std::string version;
     std::string targetTriple;
+    std::string linker;  // -fuse-ld value ("mold", "lld", "gold"); empty: the compiler default
     fp::Hash256 fingerprint;
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);

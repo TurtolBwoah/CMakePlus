@@ -76,6 +76,7 @@ int cmdDoctor(Session& s) {
     diag::write(diag::Stream::Out, "\ntoolchain\n");
     toolchain::DiscoveryRequest req;
     for (const auto& p : s.manifest->toolchain.prefer) req.prefer.push_back(p.value);
+    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
     req.stateDir = s.root / ".cmakeplus";
     req.refresh = s.global.refreshToolchain;
     auto tc = toolchain::discover(req);

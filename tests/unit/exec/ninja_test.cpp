@@ -81,18 +81,19 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
         CHECK(contains(text, "--log out/debug/cache.log"));
         CHECK_FALSE(contains(text, "__preserve-mtime"));
-        // Archives and links: declared inputs in a spec file.
+        // Links: declared inputs in a spec file. Thin archives are not cached.
         std::size_t specs = 0;
         for (const auto& a : g.actions()) {
             if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
-            if (a.kind == graph::ActionKind::Archive || a.kind == graph::ActionKind::Link) {
+            if (a.kind == graph::ActionKind::Archive) CHECK(a.cache == graph::ActionCache::None);
+            if (a.kind == graph::ActionKind::Link) {
                 CHECK(a.cache == graph::ActionCache::Declared);
                 const std::string spec = exec::cacheSpecPath(g, a);
                 CHECK(contains(text, "--spec " + spec.substr(g.meta().root.size() + 1)));
                 ++specs;
             }
         }
-        CHECK(specs == 3);
+        CHECK(specs == 2);
         // graph.bin keeps the policy.
         fp::Hash256 key;
         auto back = graph::Graph::deserialize(g.serialize(key), key);

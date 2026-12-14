@@ -262,6 +262,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     Prepared p;
     toolchain::DiscoveryRequest req;
     for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
+    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
     req.stateDir = stateDir(s);
     req.refresh = s.global.refreshToolchain;
     auto tc = toolchain::discover(req);

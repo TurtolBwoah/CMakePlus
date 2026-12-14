@@ -48,6 +48,7 @@ public:
         return {{"c compiler", install_.cc},
                 {"c++ compiler", install_.cxx},
                 {"archiver", install_.ar},
+                {"linker", install_.linker.empty() ? "default (bfd)" : install_.linker},
                 {"version", install_.version},
                 {"target", install_.targetTriple},
                 {"fingerprint", fp_.hash.hexPrefix(16)}};
@@ -172,6 +173,7 @@ public:
             args.push_back("-shared");
             if (!r.soname.empty()) args.push_back("-Wl,-soname," + r.soname);
         }
+        if (!install_.linker.empty()) args.push_back("-fuse-ld=" + install_.linker);
         // Executables and shared libraries find sibling shared libraries.
         args.push_back("-Wl,-rpath,$ORIGIN");
         if (o.debugInfo == DebugInfo::Embedded) args.push_back("-g");
@@ -194,7 +196,11 @@ public:
         RspInvocation inv;
         // D: deterministic (zero timestamps/uids). ar updates in place, so the
         // executor deletes the old archive first.
-        inv.argv = {install_.ar, "qcsD", r.output, "@" + rspPath};
+        // T/--thin (Doc 19 P12): the archive lists member paths instead of
+        // copying them. CMake+ never installs archives, so every one is internal.
+        const bool llvm = std::filesystem::path(install_.ar).filename().string().find("llvm-ar") != std::string::npos;
+        inv.argv = llvm ? std::vector<std::string>{install_.ar, "qcsD", "--thin", r.output, "@" + rspPath}
+                        : std::vector<std::string>{install_.ar, "qcsDT", r.output, "@" + rspPath};
         inv.removeOutputFirst = true;
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, install_.family) + "\n";
         return inv;

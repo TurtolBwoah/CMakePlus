@@ -164,7 +164,9 @@ ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts,
         case ActionKind::Compile:
             if (hasArg("/Zi") || hasArg("/ZI") || hasArg("-Zi") || hasArg("-ZI")) return ActionCache::None;
             return ActionCache::Direct;
-        case ActionKind::Archive: return ActionCache::Declared;
+        // Thin archives (Doc 19 P12) hold member paths, not members: nothing
+        // worth storing, and the paths belong to this checkout.
+        case ActionKind::Archive: return hasArg("qcsDT") || hasArg("--thin") ? ActionCache::None : ActionCache::Declared;
         // GCC/Clang precompiled headers and std module BMIs embed absolute
         // paths (Doc 6 §6.6): cacheable when keys keep the paths (not portable).
         case ActionKind::Pch:

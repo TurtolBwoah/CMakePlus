@@ -266,6 +266,46 @@ std::optional<std::string> resolveTool(const char* envVar, std::string_view fall
     return platform::toUtf8(std::filesystem::absolute(*p));
 }
 
+// The -fuse-ld value to link with (Doc 19 P1): the first of mold, lld, gold
+// that links and runs a probe program, or `want` itself; "" keeps the
+// compiler default (GNU ld). Probing costs a few compiles once per toolchain
+// cache refresh.
+std::string pickLinker(const std::string& cxx, std::string want, const std::filesystem::path& dir) {
+#if defined(_WIN32) || defined(__APPLE__)
+    (void)cxx; (void)want; (void)dir;
+    return {};  // ELF linkers only
+#else
+    if (want == "bfd") return {};
+    std::vector<std::string> candidates{"mold", "lld", "gold"};
+    if (!want.empty() && want != "auto") candidates = {want};
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const auto src = dir / "probe.cpp";
+    if (!platform::atomicWrite(src, "int main() { return 0; }\n")) return {};
+    for (const auto& ld : candidates) {
+        const auto exe = dir / ("probe-" + ld);
+        platform::ProcessSpec spec;
+        spec.exe = platform::fromUtf8(cxx);
+        spec.args = {"-fuse-ld=" + ld, platform::toUtf8(src), "-o", platform::toUtf8(exe)};
+        spec.captureOutput = true;
+        auto r = platform::runProcess(spec);
+        if (r && r->exitCode == 0) {
+            platform::ProcessSpec run;
+            run.exe = exe;
+            run.captureOutput = true;
+            if (auto rr = platform::runProcess(run); rr && rr->exitCode == 0) {
+                std::filesystem::remove(exe, ec);
+                return ld;
+            }
+        }
+        std::filesystem::remove(exe, ec);
+        if (want == ld) diag::warn("[toolchain].linker = \"{}\" does not work with {}; using the compiler's default linker", ld, cxx);
+        else diag::debug("linker {} not usable with {}", ld, cxx);
+    }
+    return {};
+#endif
+}
+
 }  // namespace
 
 diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req) {
@@ -307,10 +347,13 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!ar && clang) ar = resolveTool(nullptr, "llvm-ar");
     if (!ar) ar = resolveTool(nullptr, "ar");
     if (!ar) return diag::fail("E3001", "'ar' was not found on PATH");
+    std::string wantLinker = req.linker;
+    if (auto env = platform::getEnv("CMAKEPLUS_LINKER"); env && !env->empty()) wantLinker = *env;
 
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
-                                             rec->field("cc") == *cc && rec->field("ar") == *ar) {
+                                             rec->field("cc") == *cc && rec->field("ar") == *ar &&
+                                             rec->field("linker-request") == wantLinker) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -318,6 +361,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             gi.ar = *ar;
             gi.version = rec->field("version");
             gi.targetTriple = rec->field("target");
+            gi.linker = rec->field("linker");
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
                 return makeGcc(std::move(gi));
@@ -329,14 +373,21 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!version) return std::unexpected(version.error());
     auto target = runCapture(*cxx, {"-dumpmachine"});
     if (!target) return std::unexpected(target.error());
-    auto fph = fingerprintFiles({*cxx, *cc, *ar}, {{"version", *version}, {"target", *target}});
+    const std::string linker = pickLinker(*cxx, wantLinker, req.stateDir / "toolchains" / "probe");
+    std::vector<std::string> files{*cxx, *cc, *ar};
+    // The linker binary is part of the toolchain identity when it is on PATH
+    // (Clang may also find ld.lld next to itself).
+    if (!linker.empty())
+        if (auto p = resolveTool(nullptr, "ld." + linker)) files.push_back(*p);
+    auto fph = fingerprintFiles(files, {{"version", *version}, {"target", *target}, {"linker", linker}});
     if (!fph) return std::unexpected(fph.error());
 
     CacheRecord rec;
-    for (const auto& f : {*cxx, *cc, *ar})
+    for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},
-                  {"target", *target}, {"fingerprint", fph->hex()}};
+                  {"target", *target}, {"fingerprint", fph->hex()},
+                  {"linker", linker}, {"linker-request", wantLinker}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
 
     GccInstall gi;
@@ -346,6 +397,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.ar = *ar;
     gi.version = *version;
     gi.targetTriple = *target;
+    gi.linker = linker;
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
 }

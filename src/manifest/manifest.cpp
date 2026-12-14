@@ -878,9 +878,16 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
 void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manifest& m) {
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
-    static const std::vector<std::string> kKeys{"prefer"};
+    static const std::vector<std::string> kKeys{"prefer", "linker"};
     for (auto [kp, np] : ordered(*t)) {
-        if (kp->str() == "prefer") {
+        if (kp->str() == "linker") {
+            m.toolchain.linker = getString(*kp, *np, "[toolchain]");
+            if (m.toolchain.linker && !std::set<std::string_view>{"auto", "bfd", "gold", "lld", "mold"}.contains(m.toolchain.linker->value))
+                error("E0103",
+                      std::format("[toolchain].linker is \"{}\"; expected one of: auto, bfd, gold, lld, mold",
+                                  m.toolchain.linker->value),
+                      m.toolchain.linker->loc);
+        } else if (kp->str() == "prefer") {
             if (getStringList(*kp, *np, "[toolchain]", m.toolchain.prefer)) {
                 for (const auto& p : m.toolchain.prefer) {
                     if (p.value != "msvc" && p.value != "clang-cl" && p.value != "clang" &&

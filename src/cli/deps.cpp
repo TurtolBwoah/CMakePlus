@@ -99,6 +99,7 @@ std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::
 int cmdDeps(Session& s, const std::string& action) {
     toolchain::DiscoveryRequest req;
     for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
+    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
     req.stateDir = s.root / ".cmakeplus";
     req.refresh = s.global.refreshToolchain;
     auto tc = toolchain::discover(req);

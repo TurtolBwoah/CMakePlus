@@ -206,11 +206,11 @@ std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& d
                               std::format("[configs] in a workspace member; configurations are defined once, in {}",
                                           rootDisplay),
                               mm->configs.front().name.loc));
-        if (!mm->toolchain.prefer.empty())
+        if (!mm->toolchain.prefer.empty() || mm->toolchain.linker)
             diags.add(errorAt("E0502",
                               std::format("[toolchain] in a workspace member; the toolchain is chosen once, in {}",
                                           rootDisplay),
-                              mm->toolchain.prefer.front().loc));
+                              mm->toolchain.linker ? mm->toolchain.linker->loc : mm->toolchain.prefer.front().loc));
 
         if (!mm->tools.empty())
             diags.add(errorAt("E0502",

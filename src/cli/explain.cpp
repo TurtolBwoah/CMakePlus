@@ -86,6 +86,7 @@ std::string cachePolicyText(const graph::Graph& g, const graph::Action& a) {
             for (auto o : a.implicitOutputs)
                 if (g.artifact(o).path.ends_with(".ilk")) return "not cached: incremental link (.ilk history)";
             return has("/debug:fastlink") ? "not cached: /DEBUG:FASTLINK points into the objects' PDBs" : "not cached";
+        case ActionKind::Archive: return "not cached: a thin archive only lists its objects (re-created in milliseconds)";
         default: return std::format("not cached: {} steps are not cacheable", graph::toString(a.kind));
     }
 }

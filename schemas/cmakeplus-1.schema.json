@@ -131,6 +131,16 @@
             ]
           },
           "description": "Toolchain families in order of preference"
+        },
+        "linker": {
+          "enum": [
+            "auto",
+            "bfd",
+            "gold",
+            "lld",
+            "mold"
+          ],
+          "description": "GCC/Clang on Linux: the linker (-fuse-ld). auto picks the fastest that works: mold, lld, gold, bfd"
         }
       },
       "additionalProperties": false,

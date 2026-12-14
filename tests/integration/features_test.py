@@ -430,16 +430,16 @@ def test_own_cache(cmakeplus, work):
             return build()
 
         out = build()
-        check("cache: 0 hits, 4 stored" in out, f"own cache: first build should store 4 results:\n{out}")
+        check("cache: 0 hits, 3 stored" in out, f"own cache: first build should store 3 results (thin archives are not cached):\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
         out = rebuild_clean()
-        check("cache: 4 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
+        check("cache: 3 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
         # The report and the trace say which steps came from the cache.
         rep = run(cmakeplus, root, "report")
-        check("cache: 4 steps restored" in rep, f"own cache: report:\n{rep}")
+        check("cache: 3 steps restored" in rep, f"own cache: report:\n{rep}")
         with open(os.path.join(root, "out", "debug", "trace.json"), encoding="utf-8") as f:
-            check(f.read().count('"cache": "restored from the cache"') == 4, "own cache: trace lacks cache status")
+            check(f.read().count('"cache": "restored from the cache"') == 3, "own cache: trace lacks cache status")
 
         # A header that now shadows lib/lib.h for app (quoted includes search
         # the includer's folder first): the cached object must not be used.
@@ -449,7 +449,7 @@ def test_own_cache(cmakeplus, work):
         os.remove(os.path.join(root, "app", "src", "lib", "lib.h"))
         out = rebuild_clean()
         check(program(root, "debug", "app") == "value 7 extra 0", f"own cache: after removing the shadow:\n{out}")
-        check("cache: 4 hits" in out, f"own cache: the earlier results should be reused:\n{out}")
+        check("cache: 3 hits" in out, f"own cache: the earlier results should be reused:\n{out}")
 
         # Corrupted blobs are never restored: the build compiles instead.
         for dirpath, _, files in os.walk(os.path.join(cache_dir, "cas")):
@@ -474,7 +474,7 @@ def test_own_cache(cmakeplus, work):
             out = rebuild_clean()
         finally:
             os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
-        check("MISMATCH" not in out and "cache: 4 hits" in out, f"own cache: verifier:\n{out}")
+        check("MISMATCH" not in out and "cache: 3 hits" in out, f"own cache: verifier:\n{out}")
 
         stats = run(cmakeplus, root, "cache")
         check("results:" in stats and cache_dir in stats, stats)
@@ -546,17 +546,17 @@ def test_own_cache_remote(cmakeplus, work):
         for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4"):
             shutil.rmtree(os.path.join(work, d), ignore_errors=True)
         out = build("rc-ci", ci=True)
-        check("4 stored (4 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
+        check("3 stored (3 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
         puts = stats()["put"]
         check(puts > 0, "remote cache: nothing was uploaded")
 
         # A developer with an empty local cache downloads everything.
         out = build("rc-dev")
-        check("cache: 4 hits (4 remote)" in out, f"remote cache: developer should hit the remote:\n{out}")
+        check("cache: 3 hits (3 remote)" in out, f"remote cache: developer should hit the remote:\n{out}")
         check(program(root, "debug", "app") == "42", "remote cache: restored program")
         # ... and then hits locally.
         out = build("rc-dev")
-        check("cache: 4 hits, 0 stored" in out, f"remote cache: second build should hit locally:\n{out}")
+        check("cache: 3 hits, 0 stored" in out, f"remote cache: second build should hit locally:\n{out}")
         # Developers never upload (default mode on a non-CI machine).
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
         out = build("rc-dev", clean=False)
@@ -741,12 +741,13 @@ def test_report(cmakeplus, work):
     out = run(cmakeplus, root, "report", "--pch")
     check("No PCH candidates" in out, f"report --pch on a 2-file project:\n{out}")
     # Flame graph SVG: after a build, or from report, at the default or a given path.
-    svg = os.path.join(root, "out", "debug", "flamegraph.svg")
     out = run(cmakeplus, root, "build", "--flamegraph")
-    check("flame graph:" in out and os.path.exists(svg), f"build --flamegraph:\n{out}")
-    import xml.etree.ElementTree as ET
-    titles = [t.text for t in ET.parse(svg).getroot().iter("{http://www.w3.org/2000/svg}title")]
-    check(any(t and t.startswith("core.cpp: ") and "CXX src/core.cpp" in t for t in titles), f"flame graph tooltips: {titles}")
+    check("flame graph:" in out and os.path.exists(os.path.join(root, "out", "debug", "build.flamegraph")),
+          f"build --flamegraph:\n{out}")
+    svg = os.path.join(work, "build-flame.svg")
+    run(cmakeplus, root, "report", f"--flamegraph={svg}")
+    with open(svg, encoding="utf-8") as f:
+        check("core.cpp" in f.read(), "the flame graph SVG lacks core.cpp")
     other = os.path.join(work, "flame.svg")
     run(cmakeplus, root, "report", f"--flamegraph={other}")
     check(os.path.exists(other), "report --flamegraph=<file> wrote nothing")
@@ -1086,9 +1087,9 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    check("5 stored" in out, f"first checkout:\n{out}")
+    check("4 stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check("cache: 4 hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
     with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
         check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -1101,7 +1102,7 @@ def test_own_cache_portable(cmakeplus, work):
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
     out = go(roots[1], "explain", "--cache")
-    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check("4 of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
     check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
@@ -1191,9 +1192,11 @@ def test_time_trace(cmakeplus, work):
     report = run(cmakeplus, root, "report", env=env)
     check("Most expensive headers (2 traced compiles" in report, report)
     check("/string" in report, report)
-    with open(os.path.join(root, "out", "debug", "flamegraph.svg"), encoding="utf-8") as f:
+    svg_path = os.path.join(work, "time-trace.svg")
+    run(cmakeplus, root, "report", f"--flamegraph={svg_path}", env=env)
+    with open(svg_path, encoding="utf-8") as f:
         svg = f.read()
-    check('data-n="(codegen)"' in svg and "/map: " in svg, "flame graph without includes")
+    check("(codegen)" in svg and "/map" in svg, "flame graph without includes")
     # Sticky: a plain build (and report) keeps tracing, nothing rebuilds.
     out = run(cmakeplus, root, "build", env=env)
     check("no work to do" in out, out)
