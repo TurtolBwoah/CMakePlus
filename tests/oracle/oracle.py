@@ -300,6 +300,19 @@ class Oracle:
                         f'\n#include "core/{name}"\nint core_use_{n}() {{ return CORE_EXTRA_{n}; }}\n', "\n")
         return f"delete header {name} and its include"
 
+    def op_delete_output(self, rng):
+        # Delete a build output by hand and change nothing else: the no-op
+        # fast path (Doc 19 P4a) must notice and let Ninja rebuild it.
+        base = self.path(os.path.join("out", self.config))
+        outs = sorted(os.path.relpath(os.path.join(d, f), base) for top in ("bin", "lib", "obj")
+                      for d, _, fs in os.walk(os.path.join(base, top)) for f in fs
+                      if f.endswith((".o", ".obj", ".a", ".lib", ".so", ".dll", ".exe", ".dwo")) or "." not in f)
+        if not outs:
+            return None
+        rel = rng.choice(outs)
+        os.remove(os.path.join(base, rel))
+        return f"delete output {rel.replace(os.sep, '/')}"
+
     # Operators for gaps the plan schedules but that are not implemented yet;
     # run with --known-gaps to see them fail. (Empty right now.)
     KNOWN_GAPS = []
@@ -308,7 +321,7 @@ class Oracle:
                  "op_add_source", "op_remove_source", "op_generator_same_output", "op_generator_new_output",
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
-                 "op_delete_header", "op_modify_during_build"]
+                 "op_delete_header", "op_modify_during_build", "op_delete_output"]
 
     # ---- comparison
     def outputs(self, root):
@@ -395,7 +408,8 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_edit_unity_member", "op_edit_unity_member", "op_edit_pch_header",
                  "op_edit_header", "op_change_define", "op_kill_build", "op_corrupt_log",
                  "op_add_header_include", "op_delete_header", "op_kill_build", "op_corrupt_log",
-                 "op_modify_during_build", "op_modify_during_build", "op_modify_during_build"]
+                 "op_modify_during_build", "op_modify_during_build", "op_modify_during_build",
+                 "op_delete_output", "op_edit_cpp", "op_delete_output"]
 
 
 def main():

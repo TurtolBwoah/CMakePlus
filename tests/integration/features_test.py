@@ -1417,6 +1417,43 @@ def test_pch_apply(cmakeplus, work):
     print("ok: pch --apply")
 
 
+def test_noop_fast_path(cmakeplus, work):
+    """Doc 19 P4a: Ninja is skipped only when the last build provably made
+    the requested outputs and nothing changed since."""
+    root = os.path.join(work, "noop")
+    shutil.rmtree(root, ignore_errors=True)
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "noop"
+            [target.lib]
+            type = "static"
+            sources = ["lib.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["lib"]
+        """,
+        "lib.cpp": "int lib_value() { return 1; }\n",
+        "main.cpp": "#include <cstdio>\nint lib_value();\nint main() { std::printf(\"%d\\n\", lib_value()); }\n",
+    })
+    run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out and "ninja" not in out, f"no-op build ran Ninja:\n{out}")
+    # A partial build after an edit does not prove the other targets up to date.
+    time.sleep(0.05)
+    write(root, {"lib.cpp": "int lib_value() { return 2; }\n"})
+    run(cmakeplus, root, "build", "lib")
+    out = run(cmakeplus, root, "build")
+    check("LINK" in out and program(root, "debug", "app") == "2", f"full build after a partial one:\n{out}")
+    # An output deleted by hand is rebuilt.
+    os.remove(os.path.join(root, "out", "debug", "bin", "app"))
+    out = run(cmakeplus, root, "build")
+    check("LINK" in out and program(root, "debug", "app") == "2", f"deleted output not rebuilt:\n{out}")
+    print("ok: no-op fast path")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -1450,6 +1487,7 @@ def main():
     test_cacheable_generate(a.cmakeplus, a.work)
     test_cache_quarantine(a.cmakeplus, a.work)
     test_undeclared_generated_input(a.cmakeplus, a.work)
+    test_noop_fast_path(a.cmakeplus, a.work)
     print("all feature checks passed")
 
 

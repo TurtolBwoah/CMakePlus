@@ -32,6 +32,7 @@ struct PrepassStats {
     std::size_t inputs = 0;       // signatures compared
     std::size_t changed = 0;      // inputs whose signature changed
     std::size_t invalidated = 0;  // outputs deleted
+    bool haveSignatures = false;  // a previous build recorded signatures to compare with
 };
 
 // E2101 (Doc 5 §5.4): a compile read a file in the build folder that no step
@@ -47,6 +48,17 @@ struct UndeclaredInput {
 
 // Before running Ninja.
 [[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g);
+
+// Skipping Ninja on a proven no-op (Doc 19 P4a). After a successful build of
+// `outputs` (empty: everything), recordUpToDate notes the graph, Ninja's files
+// and the signature of every output. provenUpToDate then holds while the
+// pre-pass found no changed input (`pre`), the graph and Ninja's files are the
+// same, `outputs` were part of that build, and no output changed or vanished.
+// forgetUpToDate drops the note before Ninja runs.
+[[nodiscard]] bool provenUpToDate(const graph::Graph& g, const PrepassStats& pre,
+                                  const std::vector<std::string>& outputs);
+void forgetUpToDate(const graph::Graph& g);
+[[nodiscard]] Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs);
 // Just before running Ninja: a file-system timestamp for "now" (the mtime of
 // a marker file, so it has the file system's clock and granularity).
 [[nodiscard]] std::int64_t buildStartStamp(const graph::Graph& g);

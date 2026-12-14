@@ -267,6 +267,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     const fs::path sigFile = platform::fromUtf8(g.meta().buildDir) / kSigFile;
     auto text = platform::readFile(sigFile);
     if (!text || !std::string_view(*text).starts_with(kSigHeader)) return st;  // first build: Ninja decides
+    st.haveSignatures = true;
     // Fast path (the no-op build): stat every recorded file and directory, and
     // only when one changed load Ninja's deps log to find the actions to redo.
     {
@@ -363,6 +364,55 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     if (st.changed)
         diag::verbose("pre-pass: {} changed inputs; removed {} outputs", st.changed, st.invalidated);
     return st;
+}
+
+namespace {
+
+constexpr std::string_view kUpToDateFile = "uptodate.sig";
+
+// Everything provenUpToDate compares, minus the requested outputs.
+std::string upToDateState(const graph::Graph& g) {
+    const std::string& bd = g.meta().buildDir;
+    std::string s = std::format("cmakeplus-uptodate 1\nG\t{}\n", g.contentHash().hex());
+    for (const char* f : {"build.ninja", ".ninja_log", ".ninja_deps"})
+        s += std::format("N\t{}\t{}\n", f, sigText(platform::fileSignature(platform::fromUtf8(bd) / f)));
+    for (const auto& a : g.artifacts())
+        if (a.producer.valid()) s += std::format("O\t{}\t{}\n", a.path, sigText(platform::fileSignature(platform::fromUtf8(a.path))));
+    return s;
+}
+
+}  // namespace
+
+bool provenUpToDate(const graph::Graph& g, const PrepassStats& pre, const std::vector<std::string>& outputs) {
+    if (!pre.haveSignatures || pre.changed != 0 || pre.invalidated != 0) return false;
+    const auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile);
+    if (!text) return false;
+    // "T\t<output>" lines (or "T\t*" for everything) come after the state.
+    const auto at = text->find("\nT\t");
+    if (at == std::string::npos || std::string_view(*text).substr(0, at + 1) != upToDateState(g)) return false;
+    std::set<std::string_view> built;
+    std::string_view rest = std::string_view(*text).substr(at + 1);
+    while (!rest.empty()) {
+        const auto nl = rest.find('\n');
+        const auto line = rest.substr(0, nl);
+        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+        if (line.starts_with("T\t")) built.insert(line.substr(2));
+    }
+    if (built.contains("*")) return true;
+    if (outputs.empty()) return false;
+    return std::ranges::all_of(outputs, [&](const std::string& o) { return built.contains(o); });
+}
+
+void forgetUpToDate(const graph::Graph& g) {
+    std::error_code ec;
+    fs::remove(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, ec);
+}
+
+Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs) {
+    std::string s = upToDateState(g);
+    if (outputs.empty()) s += "T\t*\n";
+    for (const auto& o : outputs) s += std::format("T\t{}\n", o);
+    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, s);
 }
 
 std::int64_t buildStartStamp(const graph::Graph& g) {

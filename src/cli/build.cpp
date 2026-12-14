@@ -572,6 +572,15 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     phase("pre-pass");
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
     const auto logBefore = platform::statFile(ninjaLog);
+    // Doc 19 P4a: nothing changed since a build that made these outputs, so
+    // Ninja would only re-stat the same files and say so.
+    if (pre && !ro.explain && exec::provenUpToDate(*p.graph, *pre, ro.outputs)) {
+        phase("up-to-date check");
+        diag::info("no work to do");
+        writeFlameGraph(*p.graph, o.flamegraph);
+        return kOk;
+    }
+    exec::forgetUpToDate(*p.graph);
     exec::syncLauncherServer(*p.graph);
     const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
     auto rc = exec::runNinja(*p.graph, tools, ro);
@@ -627,6 +636,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         }
         if (!bad.empty()) return kBuildFailed;
     }
+    if (auto w = exec::recordUpToDate(*p.graph, ro.outputs); !w) diag::debug("{}", w.error().message);
     return kOk;
 }
 
