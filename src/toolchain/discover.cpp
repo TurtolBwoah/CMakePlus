@@ -308,19 +308,28 @@ std::string pickLinker(const std::string& cxx, std::string want, const std::file
 
 }  // namespace
 
-diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req) {
+diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
+                                                     const std::filesystem::path* binDir) {
     const bool clang = family == Family::Clang;
     const std::filesystem::path cacheFile =
-        req.stateDir / "toolchains" / (clang ? "clang.txt" : "gcc.txt");
+        req.stateDir / "toolchains" / (binDir ? "cmakeplus-clang.txt" : clang ? "clang.txt" : "gcc.txt");
 
-    // Compilers named by CC/CXX are honored only if they belong to the requested family.
-    auto cxx = resolveTool(nullptr, clang ? "clang++" : "g++");
-    auto cc = resolveTool(nullptr, clang ? "clang" : "gcc");
-    if (auto envCxx = platform::getEnv("CXX"); envCxx && !envCxx->empty()) {
+    // binDir (CMake+ Clang): only the compilers in that folder; CC/CXX do not apply.
+    auto inBin = [&](const char* name) -> std::optional<std::string> {
+        const auto p = *binDir / name;
+        if (!platform::statFile(p).exists) return std::nullopt;
+        return platform::toUtf8(p);
+    };
+    auto cxx = binDir ? inBin("clang++") : resolveTool(nullptr, clang ? "clang++" : "g++");
+    auto cc = binDir ? inBin("clang") : resolveTool(nullptr, clang ? "clang" : "gcc");
+    if (binDir && (!cxx || !cc))
+        return diag::fail("E3001", std::format("CMake+ Clang is not installed in {} (run `cmakeplus toolchain install`)",
+                                               platform::toUtf8(binDir->parent_path())));
+    if (auto envCxx = platform::getEnv("CXX"); !binDir && envCxx && !envCxx->empty()) {
         const bool envIsClang = envCxx->find("clang") != std::string::npos;
         if (envIsClang == clang) cxx = resolveTool("CXX", "");
     }
-    if (auto envCc = platform::getEnv("CC"); envCc && !envCc->empty()) {
+    if (auto envCc = platform::getEnv("CC"); !binDir && envCc && !envCc->empty()) {
         const bool envIsClang = envCc->find("clang") != std::string::npos;
         if (envIsClang == clang) cc = resolveTool("CC", "");
     }
@@ -332,7 +341,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     // LLVMgold installed, ~14 ms per archive); gcc-ar names GCC's LTO plugin
     // instead, which also makes GCC LTO archives work.
     std::optional<std::string> ar;
-    if (auto envAr = platform::getEnv("AR"); envAr && !envAr->empty()) ar = resolveTool("AR", "");
+    if (binDir) ar = inBin("llvm-ar");
+    if (auto envAr = platform::getEnv("AR"); !ar && envAr && !envAr->empty()) ar = resolveTool("AR", "");
     if (!ar) {
         const std::string base = std::filesystem::path(platform::fromUtf8(*cxx)).filename().string();
         const std::string_view driver = clang ? "clang++" : "g++";
@@ -405,8 +415,25 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
 
 }  // namespace detail
 
-Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
-    std::vector<std::string> order = req.prefer;
+bool tunedClangOffered() noexcept {
+#if defined(__linux__) && defined(__x86_64__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::optional<std::filesystem::path> tunedClangDir() {
+    if (auto d = platform::getEnv("CMAKEPLUS_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
+    std::filesystem::path base;
+    if (auto x = platform::getEnv("XDG_DATA_HOME"); x && !x->empty()) base = platform::fromUtf8(*x);
+    else if (auto h = platform::getEnv("HOME"); h && !h->empty()) base = platform::fromUtf8(*h) / ".local" / "share";
+    else return std::nullopt;
+    return base / "cmakeplus" / "clang" / std::string(kTunedClangVersion);
+}
+
+std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) {
+    std::vector<std::string> order = prefer;
     // CMAKEPLUS_TOOLCHAIN=clang-cl (one family, or a comma-separated list)
     // overrides [toolchain] prefer for one shell or CI job.
     if (auto env = platform::getEnv("CMAKEPLUS_TOOLCHAIN"); env && !env->empty()) {
@@ -425,8 +452,14 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
         order = {"msvc"};
 #else
         order = {"gcc", "clang"};
+        if (tunedClangOffered()) order.insert(order.begin(), "cmakeplus-clang");
 #endif
     }
+    return order;
+}
+
+Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
+    const std::vector<std::string> order = discoveryOrder(req.prefer);
     std::vector<std::string> failures;
     for (const auto& name : order) {
         Result<std::unique_ptr<Toolchain>> r = diag::fail("", "");
@@ -441,6 +474,14 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
             r = detail::discoverGcc(Family::Gcc, req);
         } else if (name == "clang") {
             r = detail::discoverGcc(Family::Clang, req);
+        } else if (name == "cmakeplus-clang") {
+            const auto dir = tunedClangDir();
+            if (!dir) {
+                failures.push_back("cmakeplus-clang: no home folder to install it in");
+                continue;
+            }
+            const auto bin = *dir / "bin";
+            r = detail::discoverGcc(Family::Clang, req, &bin);
         } else if (name == "clang-cl") {
             r = detail::discoverClangCl(req);
         } else {
