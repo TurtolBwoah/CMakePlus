@@ -7,11 +7,13 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
-#include <fstream>
+#include <atomic>
 #include <charconv>
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <set>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -381,18 +383,32 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     // Fast path (the no-op build): stat every recorded file and directory, and
     // only when one changed load Ninja's deps log to find the actions to redo.
     {
-        bool any = false;
+        std::vector<std::string_view> lines;
         std::string_view rest = std::string_view(*text).substr(kSigHeader.size());
-        while (!any && !rest.empty()) {
+        while (!rest.empty()) {
             const auto nl = rest.find('\n');
             const std::string_view line = rest.substr(0, nl);
             rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
-            if (!(line.starts_with("F\t") || line.starts_with("D\t"))) continue;
-            const auto t1 = line.find('\t', 2);
-            if (t1 == std::string_view::npos) continue;
-            const std::string path(line.substr(2, t1 - 2));
-            any = sigText(platform::fileSignature(platform::fromUtf8(path))) != line.substr(t1 + 1);
+            if ((line.starts_with("F\t") || line.starts_with("D\t")) && line.find('\t', 2) != std::string_view::npos)
+                lines.push_back(line);
         }
+        // Doc 19 P10: the stats run on several threads (the kernel serves them
+        // in parallel; large trees spend most of a no-op build here).
+        std::atomic<bool> any{false};
+        auto scan = [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to && !any.load(std::memory_order_relaxed); ++i) {
+                const auto t1 = lines[i].find('\t', 2);
+                const std::string path(lines[i].substr(2, t1 - 2));
+                if (sigText(platform::fileSignature(platform::fromUtf8(path))) != lines[i].substr(t1 + 1)) any = true;
+            }
+        };
+        constexpr std::size_t kPerThread = 512;
+        const std::size_t n = std::clamp<std::size_t>(lines.size() / kPerThread, 1, std::max(1u, std::thread::hardware_concurrency()));
+        std::vector<std::thread> pool;
+        for (std::size_t t = 1; t < n; ++t)
+            pool.emplace_back(scan, lines.size() * t / n, lines.size() * (t + 1) / n);
+        scan(0, lines.size() / n);
+        for (auto& t : pool) t.join();
         if (!any) return st;
     }
     const auto inputs = collectInputs(g, absoluteDeps(g));
