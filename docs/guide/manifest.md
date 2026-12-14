@@ -118,7 +118,8 @@ Target names may contain letters, digits, `_` and `-`.
 | `subsystem` | string | Windows programs: `"console"` (default) or `"windows"` |
 
 A target without sources is allowed. It carries settings to its dependents, like an
-interface library in CMake.
+interface library in CMake. As a `"static"` target it builds nothing: there is no
+archive to link, and `cmakeplus build <name>` says so.
 
 ### Dependencies
 

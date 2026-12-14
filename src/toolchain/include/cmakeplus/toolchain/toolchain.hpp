@@ -58,6 +58,10 @@ struct PchOptions {
     enum class Mode : std::uint8_t { Create, Use } mode = Mode::Use;
     std::string header;
     std::string file;
+    // A std_pch shared by targets whose include folders and (non-reserved)
+    // defines differ (Doc 18 L6). MSVC users get /wd4605: their extra /D is
+    // fine after the PCH, but /Wall would warn about it on every compile.
+    bool shared = false;
 };
 
 // The standard library module (`import std;`, Doc 18 L7). Build compiles the

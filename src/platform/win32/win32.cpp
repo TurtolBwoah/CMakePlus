@@ -273,8 +273,10 @@ FileSig fileSignature(const fs::path& p) noexcept {
         return s;
     s.exists = true;
     s.size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
-    s.mtimeNs = basic.LastWriteTime.QuadPart * 100;
-    s.changeNs = basic.ChangeTime.QuadPart * 100;
+    // 100 ns ticks from 1601; counted from 1970, as from 1601 nanoseconds overflow int64.
+    constexpr std::int64_t kTicks1601To1970 = 116444736000000000;
+    s.mtimeNs = (basic.LastWriteTime.QuadPart - kTicks1601To1970) * 100;
+    s.changeNs = (basic.ChangeTime.QuadPart - kTicks1601To1970) * 100;
     s.fileId = ((static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow) ^
                (static_cast<std::uint64_t>(info.dwVolumeSerialNumber) << 40);
     return s;

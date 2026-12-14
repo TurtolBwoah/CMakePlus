@@ -3,6 +3,7 @@
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/export/export.hpp>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -199,7 +200,8 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         CHECK(get("SCCACHE_REDIS_RW_MODE") == "READ_ONLY");
         CHECK(get("SCCACHE_BASEDIRS") != "<unset>");
         if (g.meta().env.empty()) CHECK(env->size() > 3);  // the inherited environment is kept
-        else CHECK(env->size() == g.meta().env.size() + 3);
+        else
+            for (const auto& [k, v] : g.meta().env) CHECK(get(k) == v);
         CHECK(std::ranges::is_sorted(*env));
         fp::Hash256 key{}, back{};
         auto g2 = graph::Graph::deserialize(g.serialize(key), back);
@@ -207,6 +209,44 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         CHECK(g2->meta().launcherEnv == g.meta().launcherEnv);
     }
     CHECK_FALSE(exec::ninjaEnvironment(skeleton(false)));  // nothing to add: inherit
+}
+
+TEST_CASE("ninjaEnvironment: the toolchain environment keeps what CMake+'s own cache reads") {
+    // MSVC: Ninja runs with the captured environment, not the current one
+    // (ADR-004); `cmakeplus __cache` still needs to find the cache.
+    const auto put = [](const char* k, const char* v) {
+#ifdef _WIN32
+        REQUIRE(_putenv_s(k, v) == 0);
+#else
+        REQUIRE(setenv(k, v, 1) == 0);
+#endif
+    };
+    put("CMAKEPLUS_CACHE_DIR", "/caches/here");
+    put("CMAKEPLUS_NOT_A_TOOL_FLAG", "1");
+    put("CL", "/DFROM_THE_SHELL");  // read by cl.exe: stays out
+    graph::GraphMeta meta;
+    meta.env = {{"INCLUDE", "C:/VS/include"}, {"PATH", "C:/VS/bin"}};
+    auto g = graph::GraphBuilder(meta, true).freeze();
+    REQUIRE(g);
+    const auto env = exec::ninjaEnvironment(*g);
+    REQUIRE(env);
+    const auto get = [&](std::string_view k) -> std::string {
+        for (const auto& [n, v] : *env)
+            if (n == k) return v;
+        return "<unset>";
+    };
+    CHECK(get("CMAKEPLUS_CACHE_DIR") == "/caches/here");
+    CHECK(get("CMAKEPLUS_NOT_A_TOOL_FLAG") == "1");
+    CHECK(get("CL") == "<unset>");
+    CHECK(get("INCLUDE") == "C:/VS/include");
+    CHECK(get("PATH") == "C:/VS/bin");  // the toolchain's, not the current one
+    if (const auto l = platform::getEnv("LOCALAPPDATA")) CHECK(get("LOCALAPPDATA") == *l);
+    CHECK(std::ranges::is_sorted(*env));
+#ifdef _WIN32
+    for (const char* k : {"CMAKEPLUS_CACHE_DIR", "CMAKEPLUS_NOT_A_TOOL_FLAG", "CL"}) (void)_putenv_s(k, "");
+#else
+    for (const char* k : {"CMAKEPLUS_CACHE_DIR", "CMAKEPLUS_NOT_A_TOOL_FLAG", "CL"}) (void)unsetenv(k);
+#endif
 }
 
 TEST_CASE("Visual Studio Open Folder files") {
@@ -312,8 +352,11 @@ TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent")
     const auto old = fs::last_write_time(f) - std::chrono::hours(1);
     fs::last_write_time(f, old);
 #ifdef _WIN32
-    const std::vector<std::string> same{"cmd.exe", "/d", "/c", "copy /y " + f.string() + " " + f.string() + ".tmp >nul && move /y " + f.string() + ".tmp " + f.string() + " >nul"};
-    const std::vector<std::string> diff{"cmd.exe", "/d", "/c", "echo changed> " + f.string()};
+    // Native separators, and type, not copy: copy reads '+' (as in a CMake+
+    // checkout) as "append" and '/' as a switch.
+    const std::string p = fs::path(f).make_preferred().string();
+    const std::vector<std::string> same{"cmd.exe", "/d", "/c", "type " + p + " > " + p + ".tmp && move /y " + p + ".tmp " + p + " >nul"};
+    const std::vector<std::string> diff{"cmd.exe", "/d", "/c", "echo changed> " + p};
 #else
     const std::vector<std::string> same{"/bin/sh", "-c", "cp '" + f.string() + "' t.tmp && mv t.tmp '" + f.string() + "'"};
     const std::vector<std::string> diff{"/bin/sh", "-c", "echo changed > '" + f.string() + "'"};

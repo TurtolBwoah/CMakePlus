@@ -369,12 +369,7 @@ Result<std::string> findNinja() {
 
 std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g) {
     const auto& extra = g.meta().launcherEnv;
-    if (extra.empty()) {
-        if (g.meta().env.empty()) return std::nullopt;
-        return platform::Environment(g.meta().env.begin(), g.meta().env.end());
-    }
-    platform::Environment env = g.meta().env.empty() ? platform::currentEnvironment()
-                                                     : platform::Environment(g.meta().env.begin(), g.meta().env.end());
+    if (g.meta().env.empty() && extra.empty()) return std::nullopt;  // inherit everything
     const auto same = [](std::string_view a, std::string_view b) {
         if constexpr (kWindows)  // environment names are case-insensitive there
             return std::ranges::equal(a, b, [](char x, char y) {
@@ -382,10 +377,24 @@ std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g) {
             });
         return a == b;
     };
-    for (const auto& [k, v] : extra) {
+    platform::Environment env;
+    const auto set = [&](const std::string& k, const std::string& v) {
         std::erase_if(env, [&](const platform::EnvVar& e) { return same(e.first, k); });
         env.emplace_back(k, v);
+    };
+    if (g.meta().env.empty()) {
+        env = platform::currentEnvironment();
+    } else {
+        env.assign(g.meta().env.begin(), g.meta().env.end());
+        // CMake+'s own steps (`cmakeplus __cache`) find the cache folder and
+        // its settings through these, which the toolchain environment
+        // (ADR-004) leaves out. No compiler or linker reads them.
+        for (const auto& [k, v] : platform::currentEnvironment()) {
+            const std::string name = fp::asciiLower(k);
+            if (name.starts_with("cmakeplus_") || name == "localappdata") set(k, v);
+        }
     }
+    for (const auto& [k, v] : extra) set(k, v);
     std::ranges::sort(env);
     return env;
 }

@@ -292,7 +292,8 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
             ts.labels = r.strs();
             t.test = std::move(ts);
         }
-        if (t.primaryOutput.v >= nart) return bad();
+        // Invalid for a static library without objects (no archive, no outputs).
+        if (t.primaryOutput.valid() && t.primaryOutput.v >= nart) return bad();
         g.targets_.push_back(std::move(t));
     }
     if (!r.ok() || !r.atEnd()) return bad();

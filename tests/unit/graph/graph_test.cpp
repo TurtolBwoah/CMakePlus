@@ -408,6 +408,170 @@ TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is
     }
 }
 
+namespace {
+
+// std_pch targets a, b and app differ in include folders and defines; d sets a
+// reserved define (the standard library reads those), so its PCH differs.
+// flags has no sources: it only passes on a define.
+model::ProjectModel stdPchModel(const toolchain::Toolchain& tc) {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "std-pch";
+    fs::remove_all(root);
+    const std::pair<const char*, const char*> files[] = {
+        {"a/a.cpp", "#include <vector>\nint a() { return 0; }\n"},
+        {"a/inc/a.h", "int a();\n"},
+        {"b/b.cpp", "#include <string>\nint b() { return 0; }\n"},
+        {"b/inc/b.h", "int b();\n"},
+        {"app/main.cpp", "#include <map>\n#include <vector>\nint main() {}\n"},
+        {"d/d.cpp", "#include <vector>\nint d() { return 0; }\n"},
+    };
+    for (const auto& [f, text] : files) {
+        fs::create_directories((root / f).parent_path());
+        std::ofstream(root / f) << text;
+    }
+    diag::Diagnostics d;
+    auto m = manifest::parse(R"(format = 1
+[project]
+name = "sp"
+[target.flags]
+type = "static"
+public.defines = ["FLAGS_ON=1"]
+[target.a]
+type = "static"
+sources = ["a/*.cpp"]
+std_pch = true
+public.includes = ["a/inc"]
+public.defines = ["A_API=1"]
+[target.b]
+type = "static"
+sources = ["b/*.cpp"]
+std_pch = true
+includes = ["b/inc"]
+defines = ["B_BUILD=1"]
+deps = ["a"]
+[target.d]
+type = "static"
+sources = ["d/*.cpp"]
+std_pch = true
+defines = ["_ITERATOR_DEBUG_LEVEL=0"]
+[target.app]
+type = "executable"
+sources = ["app/*.cpp"]
+std_pch = true
+deps = ["b", "flags"]
+)", "cmakeplus.toml", d);
+    for (const auto& e : d.items()) UNSCOPED_INFO(e.message);
+    REQUIRE(m);
+    m->dir = root;
+    auto pm = model::buildModel(*m, tc, "debug", d);
+    for (const auto& e : d.items()) UNSCOPED_INFO(e.message);
+    REQUIRE(pm);
+    return std::move(*pm);
+}
+
+bool consumes(const Action& a, ArtifactId id) {
+    return std::ranges::find(a.inputs, id) != a.inputs.end() ||
+           std::ranges::find(a.implicitInputs, id) != a.implicitInputs.end();
+}
+
+}  // namespace
+
+TEST_CASE("plan: MSVC shares the std_pch of targets whose includes and defines differ") {
+    auto tc = fakeMsvc();
+    const auto pm = stdPchModel(*tc);
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    CHECK(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 2);
+
+    // One PCH for a, b and app, built without their include folders and defines.
+    const Action* pch = findAction(*g, "PCH std (a +2)");
+    REQUIRE(pch);
+    const std::string object = g->artifact(pch->outputs.at(0)).path;
+    REQUIRE(object.ends_with("/cmakeplus_pch.obj"));
+    const std::string dir = object.substr(0, object.size() - std::string_view("/cmakeplus_pch.obj").size());
+    CHECK(dir.starts_with(g->meta().buildDir + "/pch/std-"));
+    CHECK(g->artifact(pch->implicitOutputs.at(0)).path == dir + "/std.pch");
+    CHECK(has(pch->argv, "/Yc" + dir + "/cmakeplus_pch.hxx"));
+    CHECK(has(pch->argv, "/Fp" + dir + "/std.pch"));
+    CHECK(has(pch->argv, dir + "/cmakeplus_pch.cxx"));
+    CHECK(std::ranges::none_of(pch->argv, [](const std::string& x) { return x.starts_with("/I"); }));
+    for (const char* def : {"/DA_API=1", "/DB_BUILD=1", "/DFLAGS_ON=1"}) CHECK_FALSE(has(pch->argv, def));
+    CHECK_FALSE(has(pch->argv, "/wd4605"));
+    std::string wrapper;
+    for (const auto& [path, content] : g->meta().files)
+        if (path == dir + "/cmakeplus_pch.hxx") wrapper = content;
+    for (const char* h : {"#include <map>\n", "#include <string>\n", "#include <vector>\n"})
+        CHECK(wrapper.find(h) != std::string::npos);
+
+    // Each user keeps its own folders and defines, after the PCH.
+    for (const char* src : {"CXX a/a.cpp", "CXX b/b.cpp", "CXX app/main.cpp"}) {
+        const Action* cxx = findAction(*g, src);
+        REQUIRE(cxx);
+        INFO(src);
+        CHECK(has(cxx->argv, "/Yu" + dir + "/cmakeplus_pch.hxx"));
+        CHECK(has(cxx->argv, "/Fp" + dir + "/std.pch"));
+        CHECK(has(cxx->argv, "/wd4605"));
+        CHECK(consumes(*cxx, pch->implicitOutputs[0]));
+    }
+    CHECK(has(findAction(*g, "CXX b/b.cpp")->argv, "/DB_BUILD=1"));  // found above
+    CHECK(has(findAction(*g, "CXX app/main.cpp")->argv, "/DFLAGS_ON=1"));
+
+    // The /Yc object goes into every user's archive or link.
+    for (const char* step : {"LIB out/debug/lib/a.lib", "LIB out/debug/lib/b.lib", "LINK out/debug/bin/app.exe"}) {
+        const Action* a = findAction(*g, step);
+        REQUIRE(a);
+        INFO(step);
+        CHECK(consumes(*a, pch->outputs[0]));
+    }
+
+    // d's reserved define reaches its PCH, which is d's alone.
+    const Action* dPch = findAction(*g, "PCH std (d)");
+    REQUIRE(dPch);
+    CHECK(has(dPch->argv, "/D_ITERATOR_DEBUG_LEVEL=0"));
+    CHECK(dPch->outputs.at(0) != pch->outputs[0]);
+    const Action* dCxx = findAction(*g, "CXX d/d.cpp");
+    REQUIRE(dCxx);
+    CHECK(consumes(*dCxx, dPch->implicitOutputs.at(0)));
+    CHECK_FALSE(consumes(*dCxx, pch->implicitOutputs[0]));
+}
+
+TEST_CASE("plan: a static library without sources builds nothing and is not linked") {
+    std::vector<std::unique_ptr<toolchain::Toolchain>> tcs;
+    tcs.push_back(fakeMsvc());
+    tcs.push_back(fakeGcc());
+    for (const auto& tc : tcs) {
+        INFO(tc->describe());
+        const auto pm = stdPchModel(*tc);
+        auto g = plan(pm, *tc);
+        REQUIRE(g);
+        CHECK(std::ranges::none_of(g->actions(),
+                                   [](const Action& a) { return a.description.find("flags") != std::string::npos; }));
+        const auto flags = std::ranges::find(g->targets(), std::string("flags"), &TargetInfo::name);
+        REQUIRE(flags != g->targets().end());
+        CHECK_FALSE(flags->primaryOutput.valid());
+        CHECK(flags->outputs.empty());
+        // Its define still reaches the program, which links everything else.
+        const Action* cxx = findAction(*g, "CXX app/main.cpp");
+        REQUIRE(cxx);
+        CHECK(std::ranges::any_of(cxx->argv, [](const std::string& x) { return x.ends_with("FLAGS_ON=1"); }));
+        const Action* link = findAction(*g, "LINK out/debug/bin/app");
+        REQUIRE(link);
+        CHECK(link->rspContent.find("flags") == std::string::npos);
+        CHECK(std::ranges::none_of(link->argv, [](const std::string& x) { return x.find("flags") != std::string::npos; }));
+        CHECK(std::ranges::any_of(link->inputs, [&](ArtifactId id) { return g->artifact(id).kind == ArtifactKind::StaticLib; }));
+
+        // graph.bin keeps it (a target without a primary output is valid).
+        const auto key = fp::hashBytes("k");
+        const std::string bytes = g->serialize(key);
+        fp::Hash256 back;
+        auto g2 = Graph::deserialize(bytes, back);
+        REQUIRE(g2);
+        const auto flags2 = std::ranges::find(g2->targets(), std::string("flags"), &TargetInfo::name);
+        REQUIRE(flags2 != g2->targets().end());
+        CHECK_FALSE(flags2->primaryOutput.valid());
+        CHECK(g2->serialize(key) == bytes);
+    }
+}
+
 TEST_CASE("plan: unity chunks C++ sources, keeps excluded and C files separate") {
     auto tc = fakeGcc();
     const auto pm = pchUnityModel(*tc, true);

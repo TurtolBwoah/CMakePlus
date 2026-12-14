@@ -178,6 +178,14 @@ int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<
 
     // A target name means its primary output.
     std::string query = args.front();
+    for (const auto& t : g.targets())
+        if (t.name == query && t.outputs.empty()) {
+            diag::write(diag::Stream::Out,
+                        std::format("{}: a static library without sources; it builds nothing and only passes on its "
+                                    "includes, defines and options to the targets that depend on it\n",
+                                    query));
+            return kOk;
+        }
     std::string abs;
     for (const auto& t : g.targets())
         if (t.name == query && t.primaryOutput.valid()) abs = g.artifact(t.primaryOutput).path;

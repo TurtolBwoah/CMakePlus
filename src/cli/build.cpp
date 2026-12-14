@@ -656,6 +656,15 @@ int cmdBuild(Session& s, const BuildOptions& o) {
         }
         for (auto out : it->outputs) outputs.push_back(p->graph->artifact(out).path);
     }
+    // Only static libraries without sources: they build nothing (and with no
+    // outputs Ninja would build everything instead).
+    if (!selected.empty() && outputs.empty()) {
+        std::string l;
+        for (const auto& t : selected) l += (l.empty() ? "" : ", ") + t;
+        diag::info("nothing to build: {} {} no sources and only pass{} on includes, defines and options", l,
+                   selected.size() == 1 ? "has" : "have", selected.size() == 1 ? "es" : "");
+        return kOk;
+    }
     return buildOutputs(s, *p, config, o, std::move(outputs));
 }
 

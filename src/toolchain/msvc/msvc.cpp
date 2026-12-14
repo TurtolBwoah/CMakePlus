@@ -173,6 +173,10 @@ public:
             a.push_back((create ? "/Yc" : "/Yu") + o.pch->header);
             a.push_back("/Fp" + o.pch->file);
             a.push_back("/FI" + o.pch->header);
+            // C4605: a /D of this compile was not given when the shared PCH was
+            // built. Off by default (on with /Wall); expected with a shared
+            // std_pch, whose key leaves out defines the standard library cannot test.
+            if (!create && o.pch->shared && !clang_) a.push_back("/wd4605");
         }
         a.push_back("/c");
         a.push_back(r.source);

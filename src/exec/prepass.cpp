@@ -26,7 +26,8 @@ constexpr bool kCaseInsensitive = false;
 #endif
 
 constexpr std::string_view kSigFile = "inputs.sig";
-constexpr std::string_view kSigHeader = "cmakeplus-inputs 2\n";
+// 3: Windows times count from 1970 (version 2 stored them overflowed).
+constexpr std::string_view kSigHeader = "cmakeplus-inputs 3\n";
 // The signature field of an input that changed while the build ran.
 constexpr std::string_view kRacy = "R";
 

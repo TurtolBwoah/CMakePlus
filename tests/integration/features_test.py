@@ -12,6 +12,7 @@
   pch      precompiled headers (pch, pch_reuse_from) and unity builds
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
+  usage    a static target without sources builds nothing and is not linked
 """
 import argparse
 import glob
@@ -924,12 +925,10 @@ def test_std_pch(cmakeplus, work):
     check("PCH std (core)" in out, f"no std PCH step:\n{out}")
     check(out.count("] PCH") == 1, f"app has no std_pch, core has one PCH:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-    if os.name == "nt":  # MSVC: one PCH per target
-        wrapper = os.path.join(root, "out", "debug", "obj", "core", "pch", "cmakeplus_pch.hxx")
-    else:  # GCC/Clang: shared std PCHs in out/<cfg>/pch/std-<key>/
-        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
-        check(len(found) == 1, f"shared std PCH wrappers: {found}")
-        wrapper = found[0]
+    # Shared std PCHs live in out/<cfg>/pch/std-<key>/ (with MSVC too).
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+    check(len(found) == 1, f"shared std PCH wrappers: {found}")
+    wrapper = found[0]
     with open(wrapper, encoding="utf-8") as f:
         text = f.read()
     check("#include <string>\n#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
@@ -951,34 +950,86 @@ def test_std_pch(cmakeplus, work):
     check("core (std_pch on):" in out and "src/c.cpp:1: #define _USE_MATH_DEFINES  (before <map>)" in out, out)
 
     # Another library with std_pch, other include folders and other defines
-    # shares core's PCH (GCC/Clang): one PCH step for both, the union of headers.
-    # A third whose include folder has a file named like a standard header
-    # keeps its own.
-    if os.name != "nt":
-        write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\nint l() { return int(std::deque<int>{1}.size()); }\n",
-                     "lib2/inc/l2.h": "#pragma once\n",
-                     "lib3/s.cpp": "#include <vector>\nint s() { return int(std::vector<int>{}.size()); }\n",
-                     "lib3/inc/vector": "#include_next <vector>\n"})
-        with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
-            f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
-                    'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
-                    '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
-        out = run(cmakeplus, root, "build")
-        check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
-        check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
-        check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
-        check(len(found) == 1, f"shared std PCH wrappers: {found}")
-        with open(found[0], encoding="utf-8") as f:
-            text = f.read()
-        check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
-        check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "cmakeplus_pch.hxx")), "lib3 PCH")
+    # shares core's PCH: one PCH step for both, the union of headers. Its own
+    # define still applies (after the PCH). A third whose include folder has a
+    # file named like a standard header keeps its own. app links core and lib2,
+    # which (with MSVC) both carry the shared PCH's object.
+    write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\n#include \"l2.h\"\n"
+                               "#if LIB2_BUILD != 1\n#error LIB2_BUILD is not set\n#endif\n"
+                               "int l() { return int(std::deque<int>{1}.size()); }\n",
+                 "lib2/inc/l2.h": "#pragma once\n",
+                 "lib3/s.cpp": "#include <vector>\nint s() { return LIB3_VECTOR - 1; }\n",
+                 "lib3/inc/vector": "#pragma once\n#define LIB3_VECTOR 1\n",
+                 "app/main.cpp": "int a(); int b(); int l(); int s();\n"
+                                 "int main() { return a() + b() + l() + s() == 6 ? 0 : 1; }\n"})
+    with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
+                'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
+                '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
+    with open(os.path.join(root, "cmakeplus.toml"), encoding="utf-8") as f:
+        manifest = f.read()
+    with open(os.path.join(root, "cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(manifest.replace('deps = ["core"]', 'deps = ["core", "lib2", "lib3"]'))
+    out = run(cmakeplus, root, "build")
+    check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
+    check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
+    check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+    check(len(found) == 1, f"shared std PCH wrappers: {found}")
+    with open(found[0], encoding="utf-8") as f:
+        text = f.read()
+    check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
+    check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "cmakeplus_pch.hxx")), "lib3 PCH")
+    p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)])
+    check(p.returncode == 0, f"app (core, lib2, lib3) exited {p.returncode}")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build with lib2 and lib3 is not a no-op")
 
     # std_pch with pch is E0425.
     with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
         f.write('\n[target.other]\ntype = "static"\nsources = ["src/a.cpp"]\nstd_pch = true\npch = "src/local.h"\n')
     out = run(cmakeplus, root, "build", expect=2)
     check("E0425" in out, out)
+
+
+def test_usage_only_library(cmakeplus, work):
+    """A static target without sources (header-only, or flags only) builds
+    nothing and is not linked (lib.exe would not even write an empty
+    archive); its includes and defines still reach the targets that use it."""
+    root = os.path.join(work, "usage_only")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "usage"
+            [target.hdr]
+            type = "static"
+            public.includes = ["hdr/include"]
+            public.defines = ["HDR_VALUE=3"]
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            public_deps = ["hdr"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["lib", "hdr"]
+        """,
+        "hdr/include/hdr.h": "#pragma once\ninline int twice(int x) { return 2 * x; }\n",
+        "lib/l.cpp": "#include <hdr.h>\nint l() { return twice(HDR_VALUE); }\n",
+        "app/main.cpp": "#include <hdr.h>\nint l();\nint main() { return l() == twice(HDR_VALUE) ? 0 : 1; }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    steps = steps_of(out)
+    check(not any(s.startswith("LIB") and "hdr" in s for s in steps), f"hdr was archived:\n{out}")
+    check(any(s.startswith("LINK") for s in steps), f"app was not linked:\n{out}")
+    p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)])
+    check(p.returncode == 0, f"app exited {p.returncode}")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+    out = run(cmakeplus, root, "build", "hdr")
+    check("nothing to build: hdr has no sources" in out and not steps_of(out), f"build hdr:\n{out}")
+    out = run(cmakeplus, root, "explain", "hdr")
+    check("a static library without sources" in out, f"explain hdr:\n{out}")
+    print("ok: a static library without sources")
 
 
 def test_import_std(cmakeplus, work):
@@ -1431,6 +1482,7 @@ def main():
     test_check_unity(a.cmakeplus, a.work)
     test_pch_apply(a.cmakeplus, a.work)
     test_std_pch(a.cmakeplus, a.work)
+    test_usage_only_library(a.cmakeplus, a.work)
     test_import_std(a.cmakeplus, a.work)
     test_own_cache_portable(a.cmakeplus, a.work)
     test_own_cache_pch(a.cmakeplus, a.work)

@@ -11,6 +11,19 @@
 
 namespace cmakeplus::platform {
 
+namespace {
+
+// File times count from 1970 with MSVC's STL too: its file clock counts 100 ns
+// ticks from 1601, which overflow int64 nanoseconds (after 1893), so setMtime
+// could not give a time back. Other file clocks fit as they are.
+#ifdef _MSVC_STL_VERSION
+constexpr fs::file_time_type::duration kFileClockTo1970{116444736000000000LL};
+#else
+constexpr fs::file_time_type::duration kFileClockTo1970{};
+#endif
+
+}  // namespace
+
 std::string toUtf8(const fs::path& p) {
     auto u8 = p.generic_u8string();
     return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
@@ -88,14 +101,15 @@ FileStat statFile(const fs::path& p) noexcept {
     }
     const auto t = fs::last_write_time(lp, ec);
     if (!ec)
-        st.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+        st.mtimeNs =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch() - kFileClockTo1970).count();
     return st;
 }
 
 Result<void> setMtime(const fs::path& p, std::int64_t mtimeNs) {
     std::error_code ec;
-    const auto d = std::chrono::duration_cast<fs::file_time_type::duration>(
-        std::chrono::nanoseconds(mtimeNs));
+    const auto d = std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::nanoseconds(mtimeNs)) +
+                   kFileClockTo1970;
     fs::last_write_time(longPathSafe(p), fs::file_time_type(d), ec);
     if (ec)
         return diag::fail("", std::format("cannot set mtime of '{}': {}", toUtf8(p), ec.message()));
