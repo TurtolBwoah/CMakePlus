@@ -48,7 +48,8 @@ struct CacheRecord {
 [[nodiscard]] diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req);
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& req);
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest& req);
-[[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req);
+[[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
+                                                                   const std::filesystem::path* binDir = nullptr);
 
 // Parses a captured `set` listing ("KEY=VALUE" lines) into a sorted environment.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> parseSetOutput(std::string_view text);

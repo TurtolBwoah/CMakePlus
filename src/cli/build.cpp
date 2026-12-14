@@ -265,6 +265,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
     req.stateDir = stateDir(s);
     req.refresh = s.global.refreshToolchain;
+    offerTunedClang(req.prefer);
     auto tc = toolchain::discover(req);
     if (!tc) {
         s.report(tc.error());

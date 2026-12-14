@@ -205,6 +205,23 @@ cmakeplus graph [-c <config>] [--dot]
 Prints the planned steps, or with `--dot` the target graph in Graphviz format
 (`cmakeplus graph --dot | dot -Tsvg -o graph.svg`).
 
+## `toolchain install`
+
+```text
+cmakeplus toolchain install [--force]
+```
+
+Downloads CMake+ Clang, the tuned Clang that CMake+ uses by default on Linux x64, into
+`~/.local/share/cmakeplus/clang/<version>` (or `CMAKEPLUS_CLANG_DIR`), after checking its
+SHA-256. It is upstream Clang built with profile-guided optimization, ThinLTO and the mimalloc allocator: the
+same compiler and the same output, only faster. `--force` reinstalls it.
+
+When a build would use CMake+ Clang and it is missing, `cmakeplus build` in a terminal offers to
+install it, and asks once more ("are you sure?") before building without it. A "no" is remembered.
+Scripts and CI fall back to the system compiler quietly; set `CMAKEPLUS_CLANG_AUTO_INSTALL=1` to
+install it there. To opt out for a project, set `[toolchain] prefer`; for one shell, set
+`CMAKEPLUS_TOOLCHAIN=gcc`.
+
 ## `doctor`
 
 Shows the selected toolchain and Ninja and, on Windows, whether Defender real-time scanning
@@ -228,7 +245,9 @@ Prints the version.
 
 | Variable | Meaning |
 |---|---|
-| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`) |
+| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`; default on Linux `cmakeplus-clang,gcc,clang`) |
+| `CMAKEPLUS_CLANG_DIR` | Where CMake+ Clang is installed (default `~/.local/share/cmakeplus/clang/<version>`) |
+| `CMAKEPLUS_CLANG_AUTO_INSTALL` | `1`: install CMake+ Clang without asking when a build would use it |
 | `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold` or `bfd` (overrides `[toolchain] linker`) |
 | `CMAKEPLUS_TOKEN_CUTOFF` | `0` turns off skipping compiles after comment-only edits |
 | `CMAKEPLUS_NINJA` | The Ninja to use when none sits next to cmakeplus |

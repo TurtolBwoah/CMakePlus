@@ -91,6 +91,9 @@ commands:
       -c, --config <name>
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
+  toolchain install    download CMake+ Clang, the tuned Clang that CMake+ uses
+                       by default (Linux x64), into ~/.local/share/cmakeplus
+      --force                reinstall it
   doctor               show the selected toolchain and environment
   version              print the version
 
@@ -102,7 +105,10 @@ global options:
   -h, --help           show this help
 
 environment:
-  CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer)
+  CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
+                       the default is cmakeplus-clang,gcc,clang on Linux
+  CMAKEPLUS_CLANG_DIR  where CMake+ Clang is installed
+  CMAKEPLUS_CLANG_AUTO_INSTALL=1  install CMake+ Clang without asking when it is missing
   CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)
   CMAKEPLUS_NINJA      ninja to use when none sits next to cmakeplus
   CMAKEPLUS_CACHE_DIR  folder of the cmakeplus cache (default: the user cache folder)
@@ -273,6 +279,7 @@ int run(std::vector<std::string> argv) {
     bool pchApply = false;
     std::optional<std::string> importOutput;
     bool importForce = false;
+    bool force = false;
     while (a.more()) {
         const std::string x = a.next();
         auto value = [&](std::string_view what) -> std::optional<std::string> {
@@ -314,6 +321,8 @@ int run(std::vector<std::string> argv) {
             importOutput = *v;
         } else if (command == "import" && x == "--force") {
             importForce = true;
+        } else if (command == "toolchain" && x == "--force") {
+            force = true;
         } else if (command == "check" && x == "--unity") {
             checkUnity = true;
         } else if (command == "explain" && x == "--cache") {
@@ -359,11 +368,16 @@ int run(std::vector<std::string> argv) {
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch")
+        command != "watch" && command != "toolchain")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
     if (command == "cache") return cmdCache(s, bo.targets);
+    if (command == "toolchain") {
+        if (bo.targets.size() != 1 || bo.targets.front() != "install")
+            return usageError("usage: cmakeplus toolchain install [--force]");
+        return installTunedClang(force);
+    }
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
         if (!findRoot(s)) return kUsage;

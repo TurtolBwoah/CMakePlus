@@ -280,7 +280,7 @@ struct CacheSettings {
 };
 
 struct ToolchainPrefs {
-    StringList prefer;  // "msvc", "clang-cl", "clang", "gcc"
+    StringList prefer;  // "msvc", "clang-cl", "clang", "gcc", "cmakeplus-clang"
     // GCC/Clang on ELF: "auto" (default: mold, then lld, then gold, then bfd), or one of them.
     std::optional<Located<std::string>> linker;
 };

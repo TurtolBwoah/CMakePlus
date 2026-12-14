@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Packs CMake+ Clang: bin/clang (+ clang++, clang-cpp), llvm-ar (+ llvm-ranlib),
+# Clang's resource headers and the LLVM license, as a reproducible tar.xz.
+#   package.sh <work-dir> <version> <clang-binary> <llvm-build-dir>
+set -euo pipefail
+W=$1 VERSION=$2 CLANG=$3 BUILD=$4
+NAME=cmakeplus-clang-$VERSION-linux-x64
+ROOT="$W/pkg/$NAME"
+MAJOR=${VERSION%%.*}
+rm -rf "$W/pkg" && mkdir -p "$ROOT/bin" "$ROOT/lib/clang/$MAJOR"
+install -m755 "$CLANG" "$ROOT/bin/clang"
+install -m755 "$(readlink -f "$BUILD/bin/llvm-ar")" "$ROOT/bin/llvm-ar"
+strip --strip-unneeded "$ROOT/bin/clang" "$ROOT/bin/llvm-ar"
+ln -s clang "$ROOT/bin/clang++"
+ln -s clang "$ROOT/bin/clang-cpp"
+ln -s llvm-ar "$ROOT/bin/llvm-ranlib"
+cp -r "$BUILD/lib/clang/$MAJOR/include" "$ROOT/lib/clang/$MAJOR/"
+cp "$W/src/llvm/LICENSE.TXT" "$ROOT/LICENSE.TXT"
+cp "$W/mimalloc/LICENSE" "$ROOT/LICENSE.mimalloc.txt"
+cat > "$ROOT/README.txt" <<TXT
+CMake+ Clang $VERSION: upstream LLVM/Clang $VERSION, source unmodified, built
+with profile-guided optimization and ThinLTO, with the mimalloc allocator
+linked in, so it compiles faster.
+Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
+TXT
+"$ROOT/bin/clang++" --version | head -1
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$W/pkg" -cf - "$NAME" | xz -T0 -9 > "$W/$NAME.tar.xz"
+(cd "$W" && sha256sum "$NAME.tar.xz" > "$NAME.tar.xz.sha256" && cat "$NAME.tar.xz.sha256")
+ls -la "$W/$NAME.tar.xz"

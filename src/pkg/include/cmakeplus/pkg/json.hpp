@@ -13,6 +13,10 @@
 
 namespace cmakeplus::pkg::json {
 
+// An object member. Not std::pair: pair<string, Value> inside Value needs a
+// complete Value, which Clang with libstdc++ enforces (vector allows incomplete).
+struct Member;
+
 struct Value {
     enum class Kind : std::uint8_t { Null, Bool, Number, String, Array, Object };
     Kind kind = Kind::Null;
@@ -20,7 +24,7 @@ struct Value {
     double number = 0;
     std::string string;
     std::vector<Value> array;
-    std::vector<std::pair<std::string, Value>> object;  // in document order
+    std::vector<Member> object;  // in document order
 
     [[nodiscard]] bool isNull() const noexcept { return kind == Kind::Null; }
     [[nodiscard]] bool isString() const noexcept { return kind == Kind::String; }
@@ -32,6 +36,11 @@ struct Value {
     [[nodiscard]] std::string_view str(std::string_view key) const noexcept;
     // Array elements, or an empty range if not an array.
     [[nodiscard]] const std::vector<Value>& items() const noexcept;
+};
+
+struct Member {
+    std::string first;  // key
+    Value second;
 };
 
 // Parses a complete JSON document. Errors carry code E3190 and the byte

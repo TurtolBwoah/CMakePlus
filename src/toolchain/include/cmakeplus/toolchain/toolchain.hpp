@@ -222,6 +222,20 @@ struct DiscoveryRequest {
     std::string linker;
 };
 
+// CMake+ Clang: the tuned Clang build that CMake+ ships (tools/clang-fork):
+// upstream Clang source, built with PGO + ThinLTO and the mimalloc allocator, so it compiles
+// faster and produces the same code. Family Clang; toolchain name
+// "cmakeplus-clang". It comes first in the default order where it is offered.
+inline constexpr std::string_view kTunedClangVersion = "23.1.7";
+// True on hosts with a published CMake+ Clang (Linux x64).
+[[nodiscard]] bool tunedClangOffered() noexcept;
+// Its install folder (holding bin/clang++): $CMAKEPLUS_CLANG_DIR, else
+// $XDG_DATA_HOME/cmakeplus/clang/<version> (~/.local/share/...).
+[[nodiscard]] std::optional<std::filesystem::path> tunedClangDir();
+// The toolchain families discover() tries, in order: [toolchain] prefer,
+// overridden by $CMAKEPLUS_TOOLCHAIN, else the platform default.
+[[nodiscard]] std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer);
+
 // Finds and fingerprints the toolchain to use (Doc 8 §8.1). Results are cached
 // in `stateDir/toolchains/` and cheaply re-validated by file stats.
 [[nodiscard]] Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req);

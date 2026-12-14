@@ -127,7 +127,8 @@
               "msvc",
               "clang-cl",
               "gcc",
-              "clang"
+              "clang",
+              "cmakeplus-clang"
             ]
           },
           "description": "Toolchain families in order of preference"

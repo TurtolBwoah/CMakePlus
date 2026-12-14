@@ -115,6 +115,12 @@ std::optional<std::filesystem::path> findFlamegrapher();
 // it (installs without asking with `install`, or FLAMEGRAPHER_AUTO_INSTALL=1).
 // Returns kOk to go on, kUsage when it is declined or cannot be installed.
 int ensureFlamegrapher(bool install);
+// CMake+ Clang: `cmakeplus toolchain install` (reinstalls with `force`).
+int installTunedClang(bool force);
+// Before toolchain discovery: when CMake+ Clang comes first but is missing,
+// offers to install it (asking again before going without it). Never fails;
+// discovery then falls back to the next toolchain.
+void offerTunedClang(const std::vector<std::string>& prefer);
 int cmdDeps(Session& s, const std::string& action);
 int cmdFetch(Session& s, std::optional<std::string> config);
 int cmdWatch(Session& s, const BuildOptions& o);

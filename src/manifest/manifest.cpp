@@ -896,10 +896,10 @@ void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manife
             if (getStringList(*kp, *np, "[toolchain]", m.toolchain.prefer)) {
                 for (const auto& p : m.toolchain.prefer) {
                     if (p.value != "msvc" && p.value != "clang-cl" && p.value != "clang" &&
-                        p.value != "gcc")
+                        p.value != "gcc" && p.value != "cmakeplus-clang")
                         error("E0103",
                               std::format("[toolchain].prefer contains \"{}\"; expected one of: msvc, "
-                                          "clang-cl, clang, gcc",
+                                          "clang-cl, clang, gcc, cmakeplus-clang",
                                           p.value),
                               p.loc);
                 }
