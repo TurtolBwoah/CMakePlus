@@ -148,6 +148,18 @@ cmakeplus cache [stats|gc|clear]
 For `[cache] backend = "cmakeplus"`. `stats` (the default) shows the cache's size and any
 quarantined step kinds, `gc` trims it to its quota, and `clear` empties it.
 
+## `watch`
+
+```text
+cmakeplus watch [-c <config>] [-j N] [-k] [targets...]
+```
+
+Builds, then builds again whenever a file in the project changes (it waits until nothing has
+changed for 200 ms, so an editor's save is one change), until you stop it with Ctrl+C. Each
+round is an ordinary `cmakeplus build` run at low CPU priority, so a later `cmakeplus build`
+finds the work done. Files in `out/` and in folders whose name starts with a dot are not
+watched. A save during a build starts another build once that one ends.
+
 ## `fetch`
 
 ```text

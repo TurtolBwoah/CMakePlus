@@ -117,6 +117,7 @@ std::optional<std::filesystem::path> findFlamegrapher();
 int ensureFlamegrapher(bool install);
 int cmdDeps(Session& s, const std::string& action);
 int cmdFetch(Session& s, std::optional<std::string> config);
+int cmdWatch(Session& s, const BuildOptions& o);
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);

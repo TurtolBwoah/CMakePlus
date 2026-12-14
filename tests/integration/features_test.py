@@ -1466,6 +1466,57 @@ def test_noop_fast_path(cmakeplus, work):
     print("ok: no-op fast path")
 
 
+def test_watch(cmakeplus, work):
+    """`cmakeplus watch` (Doc 19 P11): builds, then rebuilds after a save."""
+    root = os.path.join(work, "watch")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "watch"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/main.cpp": "int main() { return 3; }\n",
+    })
+    import queue
+    import threading
+    p = subprocess.Popen([cmakeplus, "watch"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(l) for l in p.stdout], daemon=True).start()
+
+    def wait_for(text, timeout=60):
+        seen = []
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                continue
+            seen.append(line)
+            if text in line:
+                return seen
+        raise Failure(f"watch: no '{text}' in:\n{''.join(seen)}")
+
+    try:
+        wait_for("watching for changes")
+        check(program_rc(root, "debug", "app") == 3, "watch: first build")
+        time.sleep(0.3)
+        write(root, {"src/main.cpp": "int main() { return 4; }\n"})
+        out = "".join(wait_for("watching for changes"))
+        check("CXX src/main.cpp" in out and program_rc(root, "debug", "app") == 4, f"watch: rebuild:\n{out}")
+    finally:
+        p.kill()
+        p.wait()
+    print("ok: watch")
+
+
+def program_rc(root, config, name):
+    exe = os.path.join(root, "out", config, "bin", name + (".exe" if WINDOWS else ""))
+    return subprocess.run([exe]).returncode
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -1499,6 +1550,7 @@ def main():
     test_cacheable_generate(a.cmakeplus, a.work)
     test_cache_quarantine(a.cmakeplus, a.work)
     test_undeclared_generated_input(a.cmakeplus, a.work)
+    test_watch(a.cmakeplus, a.work)
     test_noop_fast_path(a.cmakeplus, a.work)
     print("all feature checks passed")
 

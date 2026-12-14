@@ -55,6 +55,8 @@ commands:
                        .vs/launch.vs.json, CppProperties.json)
   cache [stats|gc|clear]  CMake+'s own build cache ([cache] backend = "cmakeplus"):
                        show its size, trim it to the quota, or empty it
+  watch [targets...]   build whenever a file of the project changes, at low
+                       priority, until stopped (Ctrl+C); takes build's -c, -j, -k
   fetch                download the remote cache's results for out-of-date
                        steps, without building (e.g. in a git post-merge hook)
       -c, --config <name>
@@ -345,7 +347,8 @@ int run(std::vector<std::string> argv) {
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
-        command != "ide" && command != "import" && command != "cache" && command != "fetch")
+        command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
+        command != "watch")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
@@ -370,6 +373,7 @@ int run(std::vector<std::string> argv) {
         if (const int rc = ensureFlamegrapher(bo.installFlamegrapher); rc != kOk) return rc;
     if (!loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
+    if (command == "watch") return cmdWatch(s, bo);
     if (command == "test") {
         to.build = bo;
         return cmdTest(s, to);
