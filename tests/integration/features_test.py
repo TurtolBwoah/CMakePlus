@@ -912,7 +912,7 @@ def test_check_unity(cmakeplus, work):
         "src/c.cpp": "int c() { std::vector<int> v; return 3; }\n",
     })
     out = run(cmakeplus, root, "check", "--unity", expect=1)
-    check("redefinition" in out and "unity_exclude = [\"src/b.cpp\"]" in out, f"check --unity collision:\n{out}")
+    check(("redefinition" in out or "already has a body" in out) and "unity_exclude = [\"src/b.cpp\"]" in out, f"check --unity collision:\n{out}")
     check("CXX src/c.cpp on its own" in out, f"check --unity hidden dependency:\n{out}")
     # Fixed code passes.
     write(root, {
