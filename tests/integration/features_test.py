@@ -492,7 +492,7 @@ def test_own_cache(cmakeplus, work):
         check("MISMATCH" not in out and "cache: 3 hits" in out, f"own cache: verifier:\n{out}")
 
         stats = run(cmakeplus, root, "cache")
-        check("results:" in stats and cache_dir in stats, stats)
+        check("results:" in stats and cache_dir.replace("\\", "/") in stats.replace("\\", "/"), stats)
         run(cmakeplus, root, "cache", "clear")
         check("results:    0" in run(cmakeplus, root, "cache", "stats"), "own cache: clear")
     finally:

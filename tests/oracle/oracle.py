@@ -294,9 +294,15 @@ class Oracle:
                 started += 1
                 if started == k:
                     # No sleep: the edit must land while the build runs.
-                    with open(self.path(rel), "a", encoding="utf-8", newline="\n") as f:
-                        f.write(f"\nint oracle_racy_{n}_{started}() {{ return {n + 1}; }}\n" if rel.endswith(".cpp")
-                                else f"\ninline int oracle_racy_{n}() {{ return {n + 1}; }}\n")
+                    text = (f"\nint oracle_racy_{n}_{started}() {{ return {n + 1}; }}\n" if rel.endswith(".cpp")
+                            else f"\ninline int oracle_racy_{n}() {{ return {n + 1}; }}\n")
+                    for attempt in range(200):  # Windows: a running compiler can hold the file open
+                        try:
+                            with open(self.path(rel), "a", encoding="utf-8", newline="\n") as f:
+                                f.write(text)
+                            break
+                        except PermissionError:
+                            time.sleep(0.01)
         p.stdout.read()
         p.wait()
         return f"edit {rel} after action {k} of a running build"
