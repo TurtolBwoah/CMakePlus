@@ -433,6 +433,12 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
             deps = cache::parseDepfile(*text);
         } else if (run.deps == CachedRun::Deps::Msvc) {
             deps = cache::parseShowIncludes(pr->output, run.depsPrefix);
+            // /FC prints absolute paths; inputs and search dirs are relative
+            // to the build folder, and a shadowing check needs them to match.
+            std::error_code hereEc;
+            const std::string here = platform::toUtf8(fs::current_path(hereEc));
+            if (!hereEc)
+                for (auto& d : deps) d = fp::relativeTo(d, here, /*caseInsensitive=*/true);
         }
         std::ranges::sort(deps);
         deps.erase(std::unique(deps.begin(), deps.end()), deps.end());
