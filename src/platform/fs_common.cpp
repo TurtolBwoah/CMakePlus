@@ -87,16 +87,22 @@ FileStat statFile(const fs::path& p) noexcept {
         if (ec) st.size = 0;
     }
     const auto t = fs::last_write_time(lp, ec);
+    // Nanoseconds since the Unix epoch: MSVC's file clock counts from 1601,
+    // which overflows int64 nanoseconds.
     if (!ec)
-        st.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+        st.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         fs::file_time_type::clock::to_sys(t).time_since_epoch())
+                         .count();
     return st;
 }
 
 Result<void> setMtime(const fs::path& p, std::int64_t mtimeNs) {
     std::error_code ec;
-    const auto d = std::chrono::duration_cast<fs::file_time_type::duration>(
-        std::chrono::nanoseconds(mtimeNs));
-    fs::last_write_time(longPathSafe(p), fs::file_time_type(d), ec);
+    const std::chrono::sys_time<std::chrono::nanoseconds> sys{std::chrono::nanoseconds(mtimeNs)};
+    fs::last_write_time(longPathSafe(p),
+                        std::chrono::time_point_cast<fs::file_time_type::duration>(
+                            fs::file_time_type::clock::from_sys(sys)),
+                        ec);
     if (ec)
         return diag::fail("", std::format("cannot set mtime of '{}': {}", toUtf8(p), ec.message()));
     return {};

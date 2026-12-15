@@ -126,16 +126,20 @@ TEST_CASE("the process tree is killed when the child exits (Job Object / process
     ProcessSpec spec;
 #ifdef _WIN32
     // `start /b` leaves a grandchild running after cmd exits; it would create
-    // the marker after ~2 seconds unless the job kills it.
+    // the marker after ~2 seconds unless the job kills it. A script, because
+    // cmd does not read the \" quoting that the command line uses.
+    const fs::path script = marker.parent_path() / "grandchild.cmd";
+    REQUIRE(atomicWrite(script, "@ping -n 3 127.0.0.1 >nul\r\n@echo x> " + marker.string() + "\r\n"));
     spec.exe = "cmd.exe";
-    spec.args = {"/d", "/c", "start \"\" /b cmd /d /c \"ping -n 3 127.0.0.1 >nul & echo x> " +
-                                 marker.string() + "\""};
+    spec.args = {"/d", "/c", "start /b cmd /d /c " + script.string()};
 #else
     spec.exe = "/bin/sh";
     spec.args = {"-c", "(sleep 2; echo x > '" + marker.string() + "') >/dev/null 2>&1 &"};
 #endif
+    spec.timeout = std::chrono::seconds(20);  // a broken command must fail, not hang the suite
     auto r = runProcess(spec);
     REQUIRE(r);
+    CHECK_FALSE(r->timedOut);
     std::this_thread::sleep_for(std::chrono::milliseconds(3500));
     CHECK_FALSE(fs::exists(marker));
 }
@@ -164,7 +168,7 @@ TEST_CASE("runProcess returns when the child exits even if a grandchild holds th
     ProcessSpec spec;
 #ifdef _WIN32
     spec.exe = "cmd.exe";
-    spec.args = {"/d", "/c", "start \"\" /b ping -n 30 127.0.0.1& echo done"};
+    spec.args = {"/d", "/c", "start /b ping -n 30 127.0.0.1& echo done"};
 #else
     spec.exe = "/bin/sh";
     spec.args = {"-c", "sleep 30 & echo done"};

@@ -273,8 +273,10 @@ FileSig fileSignature(const fs::path& p) noexcept {
         return s;
     s.exists = true;
     s.size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
-    s.mtimeNs = basic.LastWriteTime.QuadPart * 100;
-    s.changeNs = basic.ChangeTime.QuadPart * 100;
+    // FILETIME counts 100 ns from 1601: shift to the Unix epoch first, or * 100 overflows.
+    constexpr std::int64_t kUnixEpoch = 116444736000000000LL;
+    s.mtimeNs = (basic.LastWriteTime.QuadPart - kUnixEpoch) * 100;
+    s.changeNs = (basic.ChangeTime.QuadPart - kUnixEpoch) * 100;
     s.fileId = ((static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow) ^
                (static_cast<std::uint64_t>(info.dwVolumeSerialNumber) << 40);
     return s;
