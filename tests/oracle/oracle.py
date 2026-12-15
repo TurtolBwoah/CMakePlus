@@ -84,8 +84,10 @@ class Oracle:
             with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
                 f.write('\n[cache]\nbackend = "cmakeplus"\n')
         if component:  # Doc 19 P8: static libraries built as shared ones, interface cutoff
-            with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
-                f.write('\n[configs.debug]\nlink_mode = "component"\n')
+            text = open(self.path("cmakeplus.toml"), encoding="utf-8").read()
+            text = text.replace("[configs.debug]\n", '[configs.debug]\nlink_mode = "component"\n', 1)
+            with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
         self.hits = 0
 
     # ---- helpers
@@ -440,9 +442,10 @@ class Oracle:
                 raise Divergence(f"output sets differ after '{desc}':\n  only incremental: "
                                  f"{sorted(set(inc) - set(clean))}\n  only clean: {sorted(set(clean) - set(inc))}")
             # Precompiled headers are not byte-reproducible (GCC and MSVC embed
-            # addresses and paths; Doc 6 §6.6), so only their presence counts.
+            # addresses and paths; Doc 6 §6.6), nor are PDBs even with /Brepro,
+            # so only their presence counts.
             differing = [k for k in sorted(inc)
-                         if not k.endswith((".gch", ".pch")) and not filecmp.cmp(inc[k], clean[k], shallow=False)]
+                         if not k.endswith((".gch", ".pch", ".pdb")) and not filecmp.cmp(inc[k], clean[k], shallow=False)]
             if differing:
                 raise Divergence(f"stale outputs after '{desc}': {differing}\n  incremental steps: {incremental_steps}")
             if self.run_app(self.aside) != self.run_app(self.root):

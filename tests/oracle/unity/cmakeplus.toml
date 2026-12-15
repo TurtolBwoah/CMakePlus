@@ -8,9 +8,11 @@ name = "oracle_small"
 
 [configs.debug]
 unity = { enabled = true, batch = 6 }
+determinism = "strict"  # MSVC stamps objects unless /Brepro
 
 [configs.release]
 unity = { enabled = true, batch = 6 }
+determinism = "strict"
 
 [tools.python]
 find = ["python3", "python"]

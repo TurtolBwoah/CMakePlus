@@ -324,8 +324,9 @@ TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent")
     const auto old = fs::last_write_time(f) - std::chrono::hours(1);
     fs::last_write_time(f, old);
 #ifdef _WIN32
-    const std::vector<std::string> same{"cmd.exe", "/d", "/c", "copy /y " + f.string() + " " + f.string() + ".tmp >nul && move /y " + f.string() + ".tmp " + f.string() + " >nul"};
-    const std::vector<std::string> diff{"cmd.exe", "/d", "/c", "echo changed> " + f.string()};
+    const std::string w = fs::path(f).make_preferred().string();  // copy reads "/a" as a switch
+    const std::vector<std::string> same{"cmd.exe", "/d", "/c", "copy /y " + w + " " + w + ".tmp >nul && move /y " + w + ".tmp " + w + " >nul"};
+    const std::vector<std::string> diff{"cmd.exe", "/d", "/c", "echo changed> " + w};
 #else
     const std::vector<std::string> same{"/bin/sh", "-c", "cp '" + f.string() + "' t.tmp && mv t.tmp '" + f.string() + "'"};
     const std::vector<std::string> diff{"/bin/sh", "-c", "echo changed > '" + f.string() + "'"};
