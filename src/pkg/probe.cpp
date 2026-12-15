@@ -444,6 +444,7 @@ std::map<std::string, std::string> readKeyValues(const fs::path& f) {
     std::istringstream in(*text);
     std::string line;
     while (std::getline(in, line)) {
+        if (line.ends_with('\r')) line.pop_back();  // Windows CMake writes CRLF
         const auto eq = line.find('=');
         if (eq != std::string::npos) out[line.substr(0, eq)] = line.substr(eq + 1);
     }

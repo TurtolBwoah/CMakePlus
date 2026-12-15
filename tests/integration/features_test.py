@@ -148,6 +148,7 @@ def test_tests(cmakeplus, work):
         """,
     })
     out = run(cmakeplus, root, "test", "--list")
+    out = "\n".join(l for l in out.splitlines() if not l.startswith("capturing the MSVC environment"))
     check(out.split() == ["unit", "[fast]", "failing", "[fast,", "broken]", "hang", "[slow]"], f"test --list:\n{out}")
 
     out = run(cmakeplus, root, "test", "unit")

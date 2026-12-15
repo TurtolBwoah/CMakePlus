@@ -8,11 +8,14 @@ import argparse
 import hashlib
 import os
 import platform
-import pty
 import select
 import shutil
 import subprocess
 import sys
+
+if sys.platform != "linux":
+    sys.exit(77)  # the tuned Clang is Linux x64 only; pty is POSIX-only
+import pty  # noqa: E402
 import tarfile
 
 VERSION = "23.1.7-2"
