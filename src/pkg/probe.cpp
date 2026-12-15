@@ -739,7 +739,7 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
             PackageSet probeSet;
             probeSet.refs = resolved;
             (void)platform::atomicWrite(cacheFile, serialize(probeSet));
-            for (auto& r : resolved) set.refs.push_back(std::move(r));
+            for (auto& ref : resolved) set.refs.push_back(std::move(ref));
         }
     }
     std::ranges::sort(set.refs, {}, &ResolvedRef::ref);

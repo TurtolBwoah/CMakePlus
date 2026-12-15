@@ -203,28 +203,44 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
     }
 
     if (is_deps) {
-      assert(size % 4 == 0);
+      // A damaged log (crash, full disk) must not index past nodes_: treat a
+      // record that does not fit as the end of the readable log (CMake+ patch).
+      if (size % 4 != 0 || size < 12) {
+        read_failed = true;
+        break;
+      }
       int* deps_data = reinterpret_cast<int*>(buf);
       int out_id = deps_data[0];
+      if (out_id < 0 || out_id >= (int)nodes_.size()) {
+        read_failed = true;
+        break;
+      }
       TimeStamp mtime;
       mtime = (TimeStamp)(((uint64_t)(unsigned int)deps_data[2] << 32) |
                           (uint64_t)(unsigned int)deps_data[1]);
       deps_data += 3;
       int deps_count = (size / 4) - 3;
 
-      Deps* deps = new Deps(mtime, deps_count);
-      for (int i = 0; i < deps_count; ++i) {
-        assert(deps_data[i] < (int)nodes_.size());
-        assert(nodes_[deps_data[i]]);
-        deps->nodes[i] = nodes_[deps_data[i]];
+      bool bad_id = false;
+      for (int i = 0; i < deps_count; ++i)
+        bad_id |= deps_data[i] < 0 || deps_data[i] >= (int)nodes_.size() || !nodes_[deps_data[i]];
+      if (bad_id) {
+        read_failed = true;
+        break;
       }
+      Deps* deps = new Deps(mtime, deps_count);
+      for (int i = 0; i < deps_count; ++i)
+        deps->nodes[i] = nodes_[deps_data[i]];
 
       total_dep_record_count++;
       if (!UpdateDeps(out_id, deps))
         ++unique_dep_record_count;
     } else {
       int path_size = size - 4;
-      assert(path_size > 0);  // CanonicalizePath() rejects empty paths.
+      if (path_size <= 0) {  // CanonicalizePath() rejects empty paths.
+        read_failed = true;
+        break;
+      }
       // There can be up to 3 bytes of padding.
       if (buf[path_size - 1] == '\0') --path_size;
       if (buf[path_size - 1] == '\0') --path_size;
@@ -249,7 +265,10 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
         break;
       }
 
-      assert(node->id() < 0);
+      if (node->id() >= 0) {  // the same path twice: damaged
+        read_failed = true;
+        break;
+      }
       node->set_id(id);
       nodes_.push_back(node);
     }

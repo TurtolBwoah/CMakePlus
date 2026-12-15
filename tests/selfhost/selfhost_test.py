@@ -6,7 +6,10 @@ Copies the sources that cmakeplus.toml needs into a work directory, then:
            builds CMake+ from cmakeplus.toml in release and runs its unit tests;
   stage 3: the stage 2 binary cleans and builds the same tree again.
 Under the release config's deterministic flags, stage 2 and stage 3 must be
-bitwise identical, and both must pass the unit tests.
+bitwise identical, and both must pass the unit tests. On ELF the comparison
+leaves out debug info and the build ID (a hash that covers it): GCC's .gch
+files are not reproducible, so DWARF from sources that use the shared std PCH
+varies between builds, while the code does not.
 """
 import argparse
 import filecmp
@@ -28,6 +31,20 @@ def run(cmd, cwd):
         print(p.stdout + p.stderr)
         sys.exit(f"FAILED: {' '.join(cmd)} exited {p.returncode}")
     return p.stdout + p.stderr
+
+
+def same_binary(a, b, work):
+    if filecmp.cmp(a, b, shallow=False):
+        return True
+    objcopy = shutil.which("objcopy")
+    if os.name == "nt" or not objcopy:
+        return False
+    stripped = []
+    for i, path in enumerate((a, b)):
+        out = os.path.join(work, f"stripped{i}")
+        run([objcopy, "--strip-debug", "--remove-section=.note.gnu.build-id", path, out], work)
+        stripped.append(out)
+    return filecmp.cmp(*stripped, shallow=False)
 
 
 def main():
@@ -62,7 +79,7 @@ def main():
     run([stage2, "clean", "-c", "release"], a.work)
     run([stage2, "build", "-c", "release", *jobs], a.work)
     run([stage2, "test", "-c", "release", "--no-build"], a.work)
-    if not filecmp.cmp(stage2, built, shallow=False):
+    if not same_binary(stage2, built, a.work):
         sys.exit("FAILED: stage 2 and stage 3 binaries differ")
     print("ok: stage 3 is bitwise identical to stage 2")
 

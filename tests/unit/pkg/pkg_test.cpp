@@ -227,8 +227,9 @@ TEST_CASE("usage files split into alternative blocks") {
 TEST_CASE("File API fragments split into arguments") {
     CHECK(pkg::splitFragment(R"T(  -a "b c"  d\e "" )T") == std::vector<std::string>{"-a", "b c", "d\\e", ""});
     CHECK(pkg::splitFragment("") .empty());
-    CHECK(pkg::splitFragment(R"T("C:\Program Files\x.lib" kernel32.lib)T") ==
-          std::vector<std::string>{"C:\\Program Files\\x.lib", "kernel32.lib"});
+    // Outside CHECK: MSVC's preprocessor mis-reads this raw string as a macro argument.
+    const std::string_view quoted = R"T("C:\Program Files\x.lib" kernel32.lib)T";
+    CHECK(pkg::splitFragment(quoted) == std::vector<std::string>{"C:\\Program Files\\x.lib", "kernel32.lib"});
 }
 
 TEST_CASE("installed ports and config packages from vcpkg's database") {

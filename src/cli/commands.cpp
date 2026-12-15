@@ -1,11 +1,5 @@
 #include "cli.hpp"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/resource.h>
-#endif
-
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/export/export.hpp>
@@ -273,11 +267,7 @@ int cmdWatch(Session& s, const BuildOptions& o) {
         return kInternal;
     }
     // Background builds give way to the editor and the user's own work.
-#ifdef _WIN32
-    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-#else
-    (void)setpriority(PRIO_PROCESS, 0, 10);
-#endif
+    platform::lowerPriority();
     // Each round is an ordinary `cmakeplus build` (no state of its own).
     platform::ProcessSpec spec;
     spec.exe = *self;

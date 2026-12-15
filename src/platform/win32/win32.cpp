@@ -457,4 +457,6 @@ bool installConsoleSink() {
     return ::SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != FALSE;
 }
 
+void lowerPriority() noexcept { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
+
 }  // namespace cmakeplus::platform

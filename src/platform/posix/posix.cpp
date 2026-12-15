@@ -19,6 +19,7 @@
 #include <spawn.h>
 #if defined(__linux__)
 #include <sys/personality.h>
+#include <sys/resource.h>
 #endif
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -343,5 +344,7 @@ bool installConsoleSink() {
     const char* term = std::getenv("TERM");
     return ::isatty(2) && term && std::string_view(term) != "dumb" && !std::getenv("NO_COLOR");
 }
+
+void lowerPriority() noexcept { (void)setpriority(PRIO_PROCESS, 0, 10); }
 
 }  // namespace cmakeplus::platform

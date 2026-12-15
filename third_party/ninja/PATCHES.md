@@ -24,3 +24,8 @@ clean copy: re-apply these after updating.
    instead of 1, so the longest chain (a big translation unit, then its
    link) starts first. Edges with no record yet weigh the mean of the
    recorded ones.
+6. `src/deps_log.cc` (`DepsLog::Load`): records are checked before use (size,
+   output and dependency ids in range, no empty or repeated path). Upstream
+   only `assert`s these, so a `.ninja_deps` with a damaged tail (crash, full
+   disk) made a release Ninja index past its node table and crash; now the
+   log is truncated at the first bad record, as for a short read.
