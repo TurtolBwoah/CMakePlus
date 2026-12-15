@@ -103,6 +103,41 @@ TEST_CASE("plan: MSVC skeleton graph") {
     CHECK(link.rspPath.find("/out/debug/rsp/") != std::string::npos);
 }
 
+TEST_CASE("plan: a static library without sources is not archived or linked (MSVC writes no .lib)") {
+    auto tc = fakeMsvc();
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "flagsonly";
+    fs::remove_all(root);
+    fs::create_directories(root / "a");
+    std::ofstream(root / "a/main.cpp") << "int main() {}\n";
+    diag::Diagnostics d;
+    auto m = manifest::parse(R"(format = 1
+[project]
+name = "flagsonly"
+[target.flags]
+type = "static"
+public.compile_options = ["/utf-8"]
+[target.app]
+type = "executable"
+sources = ["a/main.cpp"]
+deps = ["flags"]
+)", "cmakeplus.toml", d);
+    REQUIRE(m);
+    m->dir = root;
+    auto pm = model::buildModel(*m, *tc, "debug", d);
+    REQUIRE(pm);
+    auto g = plan(*pm, *tc);
+    REQUIRE(g);
+    for (const auto& a : g->actions()) CHECK(a.kind != ActionKind::Archive);
+    const auto& app = find(*g, "LINK out/debug/bin/app.exe");
+    CHECK(app.rspContent.find("flags.lib") == std::string::npos);
+    for (auto in : app.inputs) CHECK_FALSE(g->artifact(in).path.ends_with("flags.lib"));
+    // The flags still reach the compile, and graph.bin round-trips.
+    const auto& cxx = find(*g, "CXX a/main.cpp");
+    CHECK((std::ranges::find(cxx.argv, "/utf-8") != cxx.argv.end() || cxx.rspContent.find("/utf-8") != std::string::npos));
+    fp::Hash256 key;
+    CHECK(Graph::deserialize(g->serialize(fp::hashBytes("inputs")), key));
+}
+
 TEST_CASE("plan: clang-cl gets PDBs, import libraries and early cutoff like MSVC") {
     toolchain::ClangClInstall ci;
     ci.msvc.clPath = "C:/VS/cl.exe";
