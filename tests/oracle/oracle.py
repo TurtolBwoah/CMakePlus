@@ -438,6 +438,8 @@ class Oracle:
             if code != 0:
                 raise Divergence(f"clean build failed after '{desc}':\n{out}")
             inc, clean = self.outputs(self.aside), self.outputs(self.root)
+            # A killed linker leaves its temp file (lld-link: app.pdb.tmp1234abc).
+            inc = {k: v for k, v in inc.items() if not re.search(r"\.tmp[0-9a-f]+$", k)}
             if set(inc) != set(clean):
                 raise Divergence(f"output sets differ after '{desc}':\n  only incremental: "
                                  f"{sorted(set(inc) - set(clean))}\n  only clean: {sorted(set(clean) - set(inc))}")

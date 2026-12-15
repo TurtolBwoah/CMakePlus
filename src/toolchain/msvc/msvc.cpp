@@ -227,7 +227,9 @@ public:
         }
         if (release) {
             args.insert(args.end(), {"/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF"});
-        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink)) {
+        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink) && !o.deterministic) {
+            // An incremental link depends on the previous one, so strict
+            // determinism links in full (below).
             args.insert(args.end(), {"/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF"});
             std::string ilk = r.output;
             const auto dot = ilk.find_last_of('.');
@@ -260,6 +262,7 @@ public:
     RspInvocation archive(const ArchiveRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
         inv.argv = {archiver_, "/nologo", "@" + rspPath};
+        if (!clang_) inv.argv.insert(inv.argv.begin() + 2, "/Brepro");  // lib.exe stamps members with the time
         inv.rspContent = rspQuote("/OUT:" + r.output, Family::Msvc) + "\r\n";
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, Family::Msvc) + "\r\n";
         return inv;

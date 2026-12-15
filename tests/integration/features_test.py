@@ -431,6 +431,11 @@ def test_own_cache(cmakeplus, work):
             return build()
 
         out = build()
+        if "cache: 0 hits, 3 stored" not in out:
+            ninja_file = os.path.join(root, "out", "debug", "build.ninja")
+            wrapped = [l for l in open(ninja_file, encoding="utf-8").read().splitlines() if "__cache" in l] \
+                if os.path.exists(ninja_file) else ["(no build.ninja)"]
+            out += "\nbuild.ninja lines with __cache:\n" + "\n".join(wrapped[:4])
         check("cache: 0 hits, 3 stored" in out, f"own cache: first build should store 3 results (thin archives are not cached):\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
         out = rebuild_clean()

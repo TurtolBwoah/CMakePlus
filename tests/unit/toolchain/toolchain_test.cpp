@@ -156,6 +156,11 @@ TEST_CASE("MSVC link: debug DLL with import library") {
         "/OUT:bin/r.dll\r\n/MACHINE:X64\r\n/DLL\r\n/IMPLIB:lib/r.lib\r\n/DEBUG:FULL\r\n/PDB:bin/r.pdb\r\n"
         "/INCREMENTAL\r\n/OPT:NOREF\r\n/OPT:NOICF\r\no/a.obj\r\nlib/m.lib\r\nkernel32.lib\r\n"));
     CHECK(inv.implicitOutputs == std::vector<std::string>{"lib/r.exp", "bin/r.pdb", "bin/r.ilk"});
+    // Strict determinism: an incremental link depends on the previous one.
+    o.deterministic = true;
+    const auto strict = tc->link(o, r, "rsp/x.rsp");
+    CHECK(strict.rspContent.find("/INCREMENTAL:NO\r\n/OPT:NOREF\r\n/OPT:NOICF\r\n") != std::string::npos);
+    CHECK(strict.implicitOutputs == std::vector<std::string>{"lib/r.exp", "bin/r.pdb"});
 }
 
 TEST_CASE("MSVC link: release exe, windows subsystem, deterministic") {
@@ -176,7 +181,7 @@ TEST_CASE("MSVC link: release exe, windows subsystem, deterministic") {
 
 TEST_CASE("MSVC archive") {
     auto inv = msvc()->archive({{"a.obj", "b.obj"}, "lib/x.lib"}, "r.rsp");
-    CHECK(join(inv.argv) == "C:\\VS\\lib.exe /nologo @r.rsp");
+    CHECK(join(inv.argv) == "C:\\VS\\lib.exe /nologo /Brepro @r.rsp");
     CHECK(inv.rspContent == "/OUT:lib/x.lib\r\na.obj\r\nb.obj\r\n");
     CHECK_FALSE(inv.removeOutputFirst);
 }
