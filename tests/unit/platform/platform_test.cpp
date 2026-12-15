@@ -45,7 +45,11 @@ TEST_CASE("atomicWrite, readFile and writeIfChanged") {
     CHECK(first.exists);
     CHECK(first.size == 5);
     // Unchanged content: not rewritten, mtime preserved.
-    REQUIRE(setMtime(f, first.mtimeNs - 10'000'000'000LL));
+    {
+        const auto r = setMtime(f, first.mtimeNs - 10'000'000'000LL);
+        INFO((r ? std::string() : r.error().message));
+        REQUIRE(r);
+    }
     auto older = statFile(f);
     CHECK(writeIfChanged(f, "hello").value() == false);
     CHECK(statFile(f).mtimeNs == older.mtimeNs);

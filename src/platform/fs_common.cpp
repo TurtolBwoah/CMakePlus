@@ -11,20 +11,23 @@
 
 namespace cmakeplus::platform {
 
-// MSVC's file_clock has no to_sys/from_sys members (it offers to_utc);
-// libc++ and libstdc++ have no clock_cast for it in all versions we support.
-static auto toSys(fs::file_time_type t) {
+// File times as nanoseconds since the Unix epoch. MSVC's file clock counts
+// 100 ns ticks from 1601 (int64 ns from 1601 overflows) and has no to_sys.
+static std::int64_t toUnixNs(fs::file_time_type t) {
 #ifdef _MSC_VER
-    return std::chrono::clock_cast<std::chrono::system_clock>(t);
+    return (t.time_since_epoch().count() - 116444736000000000LL) * 100;
 #else
-    return fs::file_time_type::clock::to_sys(t);
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               fs::file_time_type::clock::to_sys(t).time_since_epoch())
+        .count();
 #endif
 }
-static auto fromSys(std::chrono::sys_time<std::chrono::nanoseconds> t) {
+static fs::file_time_type fromUnixNs(std::int64_t ns) {
 #ifdef _MSC_VER
-    return std::chrono::clock_cast<fs::file_time_type::clock>(t);
+    return fs::file_time_type(fs::file_time_type::duration(ns / 100 + 116444736000000000LL));
 #else
-    return fs::file_time_type::clock::from_sys(t);
+    const std::chrono::sys_time<std::chrono::nanoseconds> sys{std::chrono::nanoseconds(ns)};
+    return std::chrono::time_point_cast<fs::file_time_type::duration>(fs::file_time_type::clock::from_sys(sys));
 #endif
 }
 
@@ -104,22 +107,13 @@ FileStat statFile(const fs::path& p) noexcept {
         if (ec) st.size = 0;
     }
     const auto t = fs::last_write_time(lp, ec);
-    // Nanoseconds since the Unix epoch: MSVC's file clock counts from 1601,
-    // which overflows int64 nanoseconds.
-    if (!ec)
-        st.mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                         toSys(t).time_since_epoch())
-                         .count();
+    if (!ec) st.mtimeNs = toUnixNs(t);
     return st;
 }
 
 Result<void> setMtime(const fs::path& p, std::int64_t mtimeNs) {
     std::error_code ec;
-    const std::chrono::sys_time<std::chrono::nanoseconds> sys{std::chrono::nanoseconds(mtimeNs)};
-    fs::last_write_time(longPathSafe(p),
-                        std::chrono::time_point_cast<fs::file_time_type::duration>(
-                            fromSys(sys)),
-                        ec);
+    fs::last_write_time(longPathSafe(p), fromUnixNs(mtimeNs), ec);
     if (ec)
         return diag::fail("", std::format("cannot set mtime of '{}': {}", toUtf8(p), ec.message()));
     return {};
