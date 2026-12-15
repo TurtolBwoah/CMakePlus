@@ -736,7 +736,9 @@ def test_explain(cmakeplus, work):
     check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
     # An unused macro leaves the objects identical: early cutoff skips the
     # archive and the link (Doc 18 L4).
-    check("LINK " not in out and "LIB " not in out, f"early cutoff: unused macro relinked:\n{out}")
+    # Not with MSVC: /Z7 debug info records the header's checksum (as in skeleton A3a).
+    if not WINDOWS:
+        check("LINK " not in out and "LIB " not in out, f"early cutoff: unused macro relinked:\n{out}")
     # A real change relinks (and leaves a trace with a link for test_report).
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.cpp"), "w", encoding="utf-8") as f:

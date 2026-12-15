@@ -24,7 +24,8 @@ jobs:
   # capture), so the tests do not run inside a developer prompt.
   windows:
     runs-on: windows-2022
-    timeout-minutes: 90
+    # The rebuild-oracle tests take 11-13 minutes each on this runner.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -32,7 +33,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure --timeout 900 -LE slow
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 1500 -LE slow
       - name: Doctor
         run: build\bin\Release\cmakeplus.exe -C examples\skeleton doctor
       # M4: the runner image ships LLVM, so ctest above also ran the
