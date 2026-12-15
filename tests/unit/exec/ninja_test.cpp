@@ -3,6 +3,7 @@
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/export/export.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -211,7 +212,7 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         CHECK(get("SCCACHE_REDIS_RW_MODE") == "READ_ONLY");
         CHECK(get("SCCACHE_BASEDIRS") != "<unset>");
         if (g.meta().env.empty()) CHECK(env->size() > 3);  // the inherited environment is kept
-        else CHECK(env->size() == g.meta().env.size() + 3);
+        else CHECK(env->size() >= g.meta().env.size() + 3);
         CHECK(std::ranges::is_sorted(*env));
         fp::Hash256 key{}, back{};
         auto g2 = graph::Graph::deserialize(g.serialize(key), back);
@@ -219,6 +220,17 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         CHECK(g2->meta().launcherEnv == g.meta().launcherEnv);
     }
     CHECK_FALSE(exec::ninjaEnvironment(skeleton(false)));  // nothing to add: inherit
+}
+
+TEST_CASE("ninjaEnvironment: CMake+'s own variables come from now, not the saved toolchain environment") {
+    graph::GraphMeta meta;
+    meta.env = {{"CMAKEPLUS_STALE_SETTING", "1"}, {"PATH", "C:/msvc/bin"}};
+    auto g = graph::GraphBuilder(meta, false).freeze();
+    REQUIRE(g);
+    const auto env = exec::ninjaEnvironment(*g);
+    REQUIRE(env);
+    CHECK(std::ranges::none_of(*env, [](const auto& e) { return e.first == "CMAKEPLUS_STALE_SETTING"; }));
+    CHECK(std::ranges::count(*env, std::pair<std::string, std::string>{"PATH", "C:/msvc/bin"}) == 1);
 }
 
 TEST_CASE("Visual Studio Open Folder files") {
