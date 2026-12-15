@@ -8,7 +8,8 @@ function(cmakeplus_test module)
     CMAKEPLUS_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     CMAKEPLUS_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}/tmp/${module}")
   cmakeplus_warnings(test_${module})
-  add_test(NAME unit.${module} COMMAND test_${module})
+  # --durations: after a timeout, the last case listed is the one before the hang.
+  add_test(NAME unit.${module} COMMAND test_${module} --durations yes)
 endfunction()
 
 cmakeplus_test(diag SOURCES diag_test.cpp DEPS cmakeplus::diag)

@@ -66,14 +66,23 @@ TEST_CASE("atomicWrite under concurrent readers never exposes a partial file") {
     std::thread reader([&] {
         while (!stop) {
             auto r = readFile(f);
+#ifdef _WIN32
+            // An open reader blocks MoveFileEx onto the file; a reader that never
+            // lets go would make every replace fail, which is not the race tested here.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
             if (!r) continue;  // Windows: the file can be briefly unavailable during the replace
             ++reads;
             if (*r != a && *r != b) ++bad;
         }
     });
-    for (int i = 0; i < 50; ++i) REQUIRE(atomicWrite(f, i % 2 ? a : b));
+    // Count failures instead of REQUIRE: a throw here would destroy a joinable
+    // thread, and std::terminate on a Windows runner can hang on an abort dialog.
+    int failed = 0;
+    for (int i = 0; i < 50; ++i) failed += atomicWrite(f, i % 2 ? a : b) ? 0 : 1;
     stop = true;
     reader.join();
+    CHECK(failed == 0);
     CHECK(bad == 0);
     CHECK(reads > 0);
 }

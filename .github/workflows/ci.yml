@@ -24,6 +24,7 @@ jobs:
   # capture), so the tests do not run inside a developer prompt.
   windows:
     runs-on: windows-2022
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -31,7 +32,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure -LE slow
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 900 -LE slow
       - name: Doctor
         run: build\bin\Release\cmakeplus.exe -C examples\skeleton doctor
       # M4: the runner image ships LLVM, so ctest above also ran the
@@ -52,6 +53,7 @@ jobs:
   # portable and lets CMake+ build itself on GCC and Clang.
   linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +74,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: ctest --test-dir build --output-on-failure -LE slow
+        run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow
 
   # Doc 11 §11.2 stage B2: the B0 binary builds CMake+ from cmakeplus.toml,
   # that binary builds it again, and the two must be bitwise identical.
@@ -82,6 +84,7 @@ jobs:
       matrix:
         os: [windows-2022, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -96,10 +99,11 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Self-host
-        run: ctest --test-dir build -C Release --output-on-failure -L slow
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 1800 -L slow
 
   layering:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -111,6 +115,7 @@ jobs:
   oracle-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - name: Build
