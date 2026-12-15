@@ -6,6 +6,12 @@ LLVM/Clang 23.1.7 with **no source changes**, built so that it compiles faster:
 - **PGO**: an instrumented Clang builds CMake+ itself (Debug and Release; C++23, the
   standard library, C in zstd and BLAKE3, the Catch2 amalgamation). Clang is then rebuilt
   with that profile.
+- **Context-sensitive PGO** (since build 2): that PGO-optimized Clang is instrumented again
+  after inlining, builds CMake+ once more, and the two profiles are merged. Branch and
+  layout decisions then see each inlined copy of a function separately.
+- **Hot/cold splitting** (since build 2): `-fsplit-machine-functions` moves the never-run
+  blocks of hot functions out of line, and the linker groups hot functions together, so
+  the code Clang actually runs takes fewer cache lines and pages.
 - **ThinLTO** across all of Clang.
 - **mimalloc** linked in as the allocator. Clang allocates a lot, and mimalloc alone
   saves 10-13% compile time.
@@ -19,6 +25,39 @@ A no is asked once more ("are you sure? it is heavily recommended") and then rem
 See `docs/guide/commands.md`.
 
 ## Results
+
+### Build 2 (23.1.7-2) vs build 1 (23.1.7)
+
+This VM's run-to-run noise on a full build is 5-8%, larger than the differences between
+the candidates, so they were compared on single compiles instead: 4 heavy files (CMake+'s
+`manifest.cpp` and the Catch2 amalgamation, fmt's `chrono-test.cc` and `format-test.cc`,
+which training never saw), each at `-O3` and at `-O0 -g`, one compile at a time, all
+compilers interleaved, 15 rounds. CPU seconds, minimum over rounds, geometric mean over the
+8 compiles, against two references with build 1's recipe (the published archive and a
+fresh rebuild, which agree within 0.5%):
+
+| Candidate | vs build 1 |
+|---|---|
+| **Context-sensitive PGO + hot/cold splitting** (shipped) | **-5.5%** (median: -5.0%) |
+| Context-sensitive PGO alone | -3.0% |
+| mimalloc 3.7.2 instead of 2.2.4 | -3.6%, but nothing on top of the shipped pair (10 more rounds) |
+| Hot/cold splitting alone | +5% (5 rounds) |
+| mimalloc 2.2.7 | +6% (5 rounds) |
+| `-march=x86-64-v3` (AVX2) | -0.6% (median +1%): no gain, so no per-CPU builds |
+
+Full clean builds, build 1 vs build 2, best of 3, wall seconds (noisy, see above):
+
+| Project | Config | Build 1 | **Build 2** | |
+|---|---|---|---|---|
+| fmt 12.1.0 (tests) | Debug | 16.0 | **15.9** | -1% |
+| fmt 12.1.0 (tests) | Release | 30.9 | **29.5** | -5% |
+| CMake+ | Debug | 39.5 | **37.5** | -5% |
+| CMake+ | Release | 56.6 | **52.3** | -8% |
+
+Same output: all 152 Release objects of CMake+ and all 50 of fmt are byte-identical
+between the two builds.
+
+### Build 1 vs other compilers
 
 Same 4-core Linux VM, clean builds with Ninja, best of 2 runs, wall seconds.
 
@@ -47,19 +86,22 @@ For scale, GCC 13.3 (what CMake+ falls back to on Linux) builds the fmt tests in
 ## How it is built
 
 ```sh
-tools/clang-fork/build.sh /tmp/llvm      # ~3 h on 4 cores, ~30 GB disk, 15 GB RAM
+tools/clang-fork/build.sh /tmp/llvm      # ~4 h on 4 cores, ~40 GB disk, 15 GB RAM
 tools/clang-fork/bench.sh /tmp/bench 2 plain=/tmp/llvm/s1/bin mine=/tmp/llvm/s3/bin
 BENCH_SRC=/path/to/fmt tools/clang-fork/bench.sh /tmp/bench-fmt 2 ...
 ```
 
-`build.sh` runs resumable stages (`s1` plain, `s2` instrumented, training, mimalloc, `s3`
-PGO + ThinLTO + mimalloc, packaging) and writes
-`cmakeplus-clang-23.1.7-linux-x64.tar.xz` and its `.sha256`. The archive holds `clang`
+`build.sh` runs resumable stages (`s1` plain, `s2` instrumented, training, `s2cs`
+context-sensitive instrumented, second training, mimalloc, `s3` CS-PGO + ThinLTO +
+splitting + mimalloc, packaging) and writes `cmakeplus-clang-23.1.7-2-linux-x64.tar.xz`
+and its `.sha256`. The `-2` is our build number of LLVM 23.1.7 (`BUILD` in `build.sh`);
+bump it whenever the recipe changes, so installs of the old build are not reused. The archive holds `clang`
 (also as `clang++` and `clang-cpp`), `llvm-ar`/`llvm-ranlib`, Clang's resource headers, and
 the LLVM and mimalloc licenses. It uses the system's libstdc++ and linker, like the official
 release.
 
-Publishing a new version: upload the archive to a GitHub release named `clang-<version>`,
+Publishing a new version: upload the archive to a GitHub release named
+`clang-<version>-<build>` (e.g. `clang-23.1.7-2`),
 then set `kTunedClangVersion` (`src/toolchain/include/cmakeplus/toolchain/toolchain.hpp`)
 and `kSha256` (`src/cli/clang.cpp`). `CMAKEPLUS_CLANG_URL` and `CMAKEPLUS_CLANG_SHA256`
 override both for testing.
@@ -70,6 +112,12 @@ override both for testing.
   killed). Sampling-based BOLT works without that, but this VM has no hardware branch
   sampling (LBR), and BOLT from plain time samples made Clang 3-8% *slower*. Worth
   another try on hardware with LBR (`perf record -b`), on top of what is here.
+- **Control height reduction (CHR)** is turned off in the final link: with the
+  context-sensitive profile it ran for over 25 minutes on one ThinLTO module without
+  finishing. Off, the link takes the usual ~20 minutes, and the measurements above are
+  with it off.
+- **Per-CPU (AVX2) builds**: no measurable gain (table above); Clang's hot code is branchy
+  and does not vectorize.
 - **Source patches to Clang**. Each one has to be carried to every new LLVM version, and
   the build changes above give the large gains without any.
 

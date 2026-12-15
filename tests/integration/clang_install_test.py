@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tarfile
 
-VERSION = "23.1.7"
+VERSION = "23.1.7-2"
 
 
 class Failure(Exception):

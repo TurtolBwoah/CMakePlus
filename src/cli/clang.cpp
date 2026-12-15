@@ -22,7 +22,7 @@ namespace {
 constexpr std::string_view kUrl =
     "https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-{0}/cmakeplus-clang-{0}-linux-x64.tar.xz";
 // SHA-256 of the published archive; CMAKEPLUS_CLANG_SHA256 overrides it.
-constexpr std::string_view kSha256 = "03eec1afb4410abd94828d06b45b5740389f399fcb43e47b63121e7455341455";
+constexpr std::string_view kSha256 = "401fe6cb15d41a09775b21555fef2a25f4f009fba4803c367f83bc7a3e58031e";
 // Measured in tools/clang-fork/README.md (clean builds of fmt and CMake+).
 constexpr std::string_view kSpeedup = "about twice as fast as GCC and 30% faster than a plain Clang build";
 

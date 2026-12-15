@@ -223,10 +223,10 @@ struct DiscoveryRequest {
 };
 
 // CMake+ Clang: the tuned Clang build that CMake+ ships (tools/clang-fork):
-// upstream Clang source, built with PGO + ThinLTO and the mimalloc allocator, so it compiles
+// upstream Clang source, built with CS-PGO + ThinLTO and the mimalloc allocator, so it compiles
 // faster and produces the same code. Family Clang; toolchain name
 // "cmakeplus-clang". It comes first in the default order where it is offered.
-inline constexpr std::string_view kTunedClangVersion = "23.1.7";
+inline constexpr std::string_view kTunedClangVersion = "23.1.7-2";
 // True on hosts with a published CMake+ Clang (Linux x64).
 [[nodiscard]] bool tunedClangOffered() noexcept;
 // Its install folder (holding bin/clang++): $CMAKEPLUS_CLANG_DIR, else
