@@ -489,6 +489,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         a.argv = std::move(inv.argv);
         a.rspPath = rsp;
         a.rspContent = std::move(inv.rspContent);
+        a.removeOutputFirst = inv.removeOutputFirst;
         a.pool = "link";
         a.inputs = objects;
         a.inputs.insert(a.inputs.end(), libInputs.begin(), libInputs.end());

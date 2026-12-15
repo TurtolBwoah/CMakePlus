@@ -124,6 +124,12 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
     }
     if (a.kind == ActionKind::Compile && !g.meta().compilerLauncher.empty())
         argv.push_back(g.meta().compilerLauncher);  // [cache] backend, e.g. sccache
+    if (kWindows && a.removeOutputFirst) {  // no shell for commandFor's `rm -f`
+        argv.insert(argv.end(), {tools.self, "__remove-first"});
+        for (const auto* list : {&a.outputs, &a.implicitOutputs})
+            for (auto id : *list) argv.push_back(rel(g, g.artifact(id).path));
+        argv.push_back("--");
+    }
     const std::size_t toolIndex = argv.size();
     argv.insert(argv.end(), a.argv.begin(), a.argv.end());
     // Paths under the root are written relative to it: shorter command lines,

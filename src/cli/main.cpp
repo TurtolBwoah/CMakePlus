@@ -156,6 +156,22 @@ int run(std::vector<std::string> argv) {
         return *r;
     }
 
+    // Windows stand-in for `rm -f outputs && tool` (RspInvocation::removeOutputFirst).
+    if (a.more() && a.peek() == "__remove-first") {
+        a.next();
+        std::vector<std::string> cmd;
+        std::error_code ec;
+        while (a.more() && a.peek() != "--") std::filesystem::remove(platform::fromUtf8(a.next()), ec);
+        if (a.more()) a.next();
+        while (a.more()) cmd.push_back(a.next());
+        auto r = exec::runPreservingMtime({}, cmd);
+        if (!r) {
+            s.report(r.error());
+            return kInternal;
+        }
+        return *r;
+    }
+
     // Prints the token-position hash of each file (Doc 19 P3), for tests.
     if (a.more() && a.peek() == "__token-hash") {
         a.next();

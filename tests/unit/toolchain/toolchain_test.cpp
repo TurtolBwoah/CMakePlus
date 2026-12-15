@@ -161,6 +161,8 @@ TEST_CASE("MSVC link: debug DLL with import library") {
     const auto strict = tc->link(o, r, "rsp/x.rsp");
     CHECK(strict.rspContent.find("/INCREMENTAL:NO\r\n/OPT:NOREF\r\n/OPT:NOICF\r\n") != std::string::npos);
     CHECK(strict.implicitOutputs == std::vector<std::string>{"lib/r.exp", "bin/r.pdb"});
+    CHECK(strict.removeOutputFirst);  // link.exe would update the old PDB
+    CHECK_FALSE(inv.removeOutputFirst);
 }
 
 TEST_CASE("MSVC link: release exe, windows subsystem, deterministic") {

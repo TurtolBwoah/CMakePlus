@@ -242,6 +242,8 @@ public:
             if (o.debugInfo != DebugInfo::None) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
         }
         if (o.deterministic) args.insert(args.end(), {"/Brepro", "/PDBALTPATH:%_PDB%"});
+        // link.exe updates an existing PDB (and the age the binary records).
+        inv.removeOutputFirst = o.deterministic && !(clang_ && clang_->lldLink);
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.insert(args.end(), r.objects.begin(), r.objects.end());
         args.insert(args.end(), r.libraries.begin(), r.libraries.end());
