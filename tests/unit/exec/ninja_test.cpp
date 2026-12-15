@@ -152,8 +152,13 @@ TEST_CASE("emitNinja: GCC depfiles") {
     // unchanged objects' mtimes itself (Doc 19 P4b).
     CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
     CHECK(contains(n, ": compile_restat "));
+#ifdef _WIN32
+    // Windows always uses the wrapper (the vendored Ninja's preserve is POSIX-only).
+    CHECK(contains(n, "__preserve-mtime"));
+#else
     CHECK(contains(n, "  preserve = 1\n"));
     CHECK_FALSE(contains(n, "__preserve-mtime"));
+#endif
     // Another Ninja: the mtime-preserving wrapper.
     const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
     CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
