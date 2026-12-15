@@ -377,8 +377,16 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
                 }
             }
             // Equivalent is not always equal (MSVC stamps objects without
-            // /Brepro): keep the cached bytes so later steps' keys match a hit.
-            if (auto r = restore(*hit, *fetched, run, map); !r) return std::unexpected(r.error());
+            // /Brepro): put the cached bytes back, mtime unchanged, so later
+            // steps' keys match what a plain hit would give.
+            for (std::size_t i = 0; i < hit->outputs.size(); ++i) {
+                const fs::path p = platform::fromUtf8(hit->outputs[i].path);
+                if (hit->outputs[i].path == run.depfile) continue;  // compared in portable form above
+                const auto st = platform::statFile(p);
+                if (auto now = platform::readFile(p); now && *now == fetched->contents[i]) continue;
+                if (auto w = platform::atomicWrite(p, fetched->contents[i]); !w) return std::unexpected(w.error());
+                if (st.exists) (void)platform::setMtime(p, st.mtimeNs);
+            }
             appendLog(run.log, 'H', run);
             return 0;
         }
