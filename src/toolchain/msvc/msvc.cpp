@@ -2,6 +2,7 @@
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <tuple>
@@ -115,7 +116,12 @@ public:
         }
         if (o.utf8) a.push_back("/utf-8");
 
-        switch (o.warnings) {
+        // A warning level in compile_options (e.g. /w for third-party code) replaces
+        // ours; passing both makes cl print D9025 for every file.
+        const bool ownLevel = std::ranges::any_of(o.extraFlags, [](const std::string& f) {
+            return f == "/w" || f == "/Wall" || (f.size() == 3 && f.starts_with("/W") && f[2] >= '0' && f[2] <= '4');
+        });
+        if (!ownLevel) switch (o.warnings) {
             case Warnings::Off: a.push_back("/W0"); break;
             case Warnings::Default: a.push_back("/W3"); break;
             case Warnings::High: a.push_back("/W4"); break;

@@ -89,6 +89,18 @@ TEST_CASE("MSVC compile argv: release, strict determinism, C source") {
           "/W4 /WX /O2 /Ob2 /Gy /Gw /Z7 /MD /DNDEBUG /Brepro /c a.c /Foa.obj");
 }
 
+TEST_CASE("MSVC: a warning level in compile_options replaces the default one (no D9025)") {
+    auto tc = msvc();
+    CompileOptions o;
+    o.warnings = Warnings::High;
+    o.extraFlags = {"/w"};
+    const std::string argv = join(tc->compile(o, {"a.c", "a.obj", ""}).argv);
+    CHECK(argv.find("/W4") == std::string::npos);
+    CHECK(argv.find(" /w ") != std::string::npos);
+    o.extraFlags = {"/wd4996"};  // not a level: the default stays
+    CHECK(join(tc->compile(o, {"a.c", "a.obj", ""}).argv).find("/W4") != std::string::npos);
+}
+
 TEST_CASE("MSVC option permutations map one-to-one") {
     auto tc = msvc();
     auto has = [&](const CompileOptions& o, std::string_view flag) {
