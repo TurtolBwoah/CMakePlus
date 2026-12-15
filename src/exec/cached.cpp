@@ -376,6 +376,9 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
                     return 0;
                 }
             }
+            // Equivalent is not always equal (MSVC stamps objects without
+            // /Brepro): keep the cached bytes so later steps' keys match a hit.
+            if (auto r = restore(*hit, *fetched, run, map); !r) return std::unexpected(r.error());
             appendLog(run.log, 'H', run);
             return 0;
         }
