@@ -82,8 +82,8 @@ DepsLog parseDepsLog(std::string_view d) {
         } else {
             std::size_t n = size - 4;
             while (n > 0 && rec[n - 1] == '\0') --n;
-            const std::uint32_t checksum = u32At(rec, size - 4);
-            if (~checksum != nodes.size()) break;
+            const std::uint32_t id = ~u32At(rec, size - 4);
+            if (id != nodes.size()) break;
             nodes.emplace_back(rec.substr(0, n));
         }
     }

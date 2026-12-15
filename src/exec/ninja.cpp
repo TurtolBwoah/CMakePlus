@@ -43,7 +43,8 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
 // per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
 // whose timestamps the wrapper ignores.
 bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
-    if (kWindows || tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
+    if constexpr (kWindows) return false;
+    if (tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
         a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
         return false;
     if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
