@@ -1466,7 +1466,9 @@ def test_noop_fast_path(cmakeplus, work):
     out = run(cmakeplus, root, "build")
     check("no work to do" in out and "ninja" not in out, f"no-op build ran Ninja:\n{out}")
     # A partial build after an edit does not prove the other targets up to date.
-    time.sleep(0.05)
+    # (link.exe /INCREMENTAL compares library members by 1-second time stamps,
+    # so an edit within the same second as the last build can go unnoticed.)
+    time.sleep(1.1 if WINDOWS else 0.05)
     write(root, {"lib.cpp": "int lib_value() { return 2; }\n"})
     run(cmakeplus, root, "build", "lib")
     out = run(cmakeplus, root, "build")
