@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Windows x64 build of CMake+ Clang (clang-cl), the same recipe as build.sh:
+# upstream Clang, unmodified source, instrumented PGO plus context-sensitive
+# PGO trained on CMake+ builds, ThinLTO, and a faster allocator. Differences:
+# rpmalloc (LLVM's in-tree LLVM_ENABLE_RPMALLOC) replaces the Windows CRT heap
+# instead of mimalloc, and there is no hot/cold function splitting (ELF only).
+#
+# Runs in Git Bash inside a Visual Studio x64 developer environment, one stage
+# per call so each fits a CI job (.github/workflows/clang-fork-windows.yml):
+#   build-windows.sh <work-dir> s1     plain clang-cl + lld + profile runtime, built by VS's clang-cl
+#   build-windows.sh <work-dir> pgo    instrumented clang-cl builds CMake+ -> clang.profdata
+#   build-windows.sh <work-dir> cs     PGO + ThinLTO, context-sensitive training -> clang-cs.profdata
+#   build-windows.sh <work-dir> final  CS-PGO + ThinLTO + rpmalloc clang-cl, then the .zip
+# Each stage needs the previous stages' outputs in <work-dir>: s1/ (the tools),
+# clang.profdata, clang-cs.profdata.
+set -euo pipefail
+
+VERSION=23.1.7
+BUILD=2   # matches build.sh's build number: the same release
+SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cygpath -m "$(cd "$HERE/../.." && pwd)")
+mkdir -p "${1:?usage: build-windows.sh <work-dir> <stage>}"
+W=$(cygpath -m "$(cd "$1" && pwd)")
+STAGE=${2:?stage: s1, pgo, cs or final}
+JOBS=${JOBS:-$(nproc)}
+MAJOR=${VERSION%%.*}
+S1="$W/s1"
+COMMON=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=X86
+  -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF
+  -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_ZLIB=OFF
+  -DLLVM_ENABLE_LIBXML2=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_ARCMT=OFF
+  -DLLVM_PARALLEL_LINK_JOBS=2)
+# Stages after s1 are built by s1's clang-cl and linked by its lld-link.
+WITH_S1=(-DCMAKE_C_COMPILER="$S1/bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="$S1/bin/clang-cl.exe"
+  -DCMAKE_LINKER="$S1/bin/lld-link.exe" -DCMAKE_AR="$S1/bin/llvm-lib.exe")
+
+step() { echo; echo "==== $* ($(date +%H:%M:%S))"; }
+
+source_tree() {
+  [ -f "$W/src/llvm/CMakeLists.txt" ] && return
+  step "source llvm-project $VERSION"
+  local tarball="$W/llvm-project-$VERSION.src.tar.xz"
+  [ -f "$tarball" ] || curl -fsSL -o "$tarball" \
+    "https://github.com/llvm/llvm-project/releases/download/llvmorg-$VERSION/llvm-project-$VERSION.src.tar.xz"
+  echo "$SRC_SHA256  $tarball" | sha256sum -c -
+  # Only what the build reads; tests hold symlinks Windows cannot create.
+  mkdir -p "$W/src"
+  local p=llvm-project-$VERSION.src
+  tar -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' \
+    "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind"
+}
+
+# The CMake+ build that trains the profiles (as train.sh, with clang-cl).
+train() {
+  local bin=$1 dir=$2
+  for cfg in Debug Release; do
+    rm -rf "$dir/$cfg"
+    cmake -S "$REPO" -B "$dir/$cfg" -G Ninja -DCMAKE_BUILD_TYPE="$cfg" \
+      -DCMAKE_C_COMPILER="$bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="$bin/clang-cl.exe" >/dev/null
+    ninja -C "$dir/$cfg" -j"$JOBS" >/dev/null
+  done
+}
+
+case "$STAGE" in
+s1)
+  source_tree
+  step "s1: plain Release clang-cl, built by Visual Studio's clang-cl"
+  HOST="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"
+  cmake -S "$W/src/llvm" -B "$W/b1" "${COMMON[@]}" -DCMAKE_C_COMPILER="$HOST/clang-cl.exe" \
+    -DCMAKE_CXX_COMPILER="$HOST/clang-cl.exe" -DCMAKE_LINKER="$HOST/lld-link.exe" \
+    -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_ENABLE_RUNTIMES=compiler-rt \
+    -DCOMPILER_RT_BUILD_SANITIZERS=OFF -DCOMPILER_RT_BUILD_XRAY=OFF -DCOMPILER_RT_BUILD_LIBFUZZER=OFF \
+    -DCOMPILER_RT_BUILD_MEMPROF=OFF -DCOMPILER_RT_BUILD_ORC=OFF -DCOMPILER_RT_BUILD_CTX_PROFILE=OFF \
+    -DCMAKE_INSTALL_PREFIX="$S1"
+  ninja -C "$W/b1" -j"$JOBS" clang lld llvm-lib llvm-ar llvm-profdata runtimes
+  # Just the tools later stages use, plus clang's resource dir (headers, profile runtime).
+  mkdir -p "$S1/bin" "$S1/lib/clang"
+  for t in clang-cl clang lld-link llvm-lib llvm-ar llvm-profdata; do cp "$W/b1/bin/$t.exe" "$S1/bin/"; done
+  cp -r "$W/b1/lib/clang/$MAJOR" "$S1/lib/clang/"
+  ls "$S1/lib/clang/$MAJOR/lib/windows"
+  "$S1/bin/clang-cl.exe" --version
+  ;;
+pgo)
+  source_tree
+  step "s2: instrumented clang-cl"
+  cmake -S "$W/src/llvm" -B "$W/b2" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
+    -DLLVM_BUILD_INSTRUMENTED=IR
+  ninja -C "$W/b2" -j"$JOBS" clang
+  step "train: instrumented clang-cl builds CMake+"
+  rm -rf "$W/profraw"
+  LLVM_PROFILE_FILE="$W/profraw/%m-%p.profraw" train "$W/b2/bin" "$W/train-pgo"
+  "$S1/bin/llvm-profdata.exe" merge -o "$W/clang.profdata" "$W"/profraw/*.profraw
+  ls -la "$W/clang.profdata"
+  ;;
+cs)
+  source_tree
+  step "s2cs: PGO + ThinLTO clang-cl with context-sensitive instrumentation"
+  cmake -S "$W/src/llvm" -B "$W/b2cs" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
+    -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang.profdata" -DLLVM_BUILD_INSTRUMENTED=CSIR
+  ninja -C "$W/b2cs" -j"$JOBS" clang
+  step "trcs: context-sensitive training"
+  rm -rf "$W/csraw"
+  LLVM_PROFILE_FILE="$W/csraw/%m-%p.profraw" train "$W/b2cs/bin" "$W/train-cs"
+  "$S1/bin/llvm-profdata.exe" merge -o "$W/clang-cs.profdata" "$W"/csraw/*.profraw "$W/clang.profdata"
+  ls -la "$W/clang-cs.profdata"
+  ;;
+final)
+  source_tree
+  step "s3: CS-PGO + ThinLTO clang-cl with rpmalloc"
+  # LLVM_ENABLE_RPMALLOC links the in-tree rpmalloc in place of the CRT heap
+  # (and the static CRT, which that needs).
+  cmake -S "$W/src/llvm" -B "$W/b3" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
+    -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang-cs.profdata" -DLLVM_ENABLE_RPMALLOC=ON
+  ninja -C "$W/b3" -j"$JOBS" clang
+  step "pkg"
+  NAME=cmakeplus-clang-$VERSION-$BUILD-windows-x64
+  ROOT="$W/pkg/$NAME"
+  rm -rf "$W/pkg" && mkdir -p "$ROOT/bin" "$ROOT/lib/clang/$MAJOR"
+  cp "$W/b3/bin/clang-cl.exe" "$ROOT/bin/"
+  cp -r "$W/b3/lib/clang/$MAJOR/include" "$ROOT/lib/clang/$MAJOR/"
+  cp "$W/src/llvm/LICENSE.TXT" "$ROOT/LICENSE.TXT"
+  cat > "$ROOT/README.txt" <<TXT
+CMake+ Clang $VERSION-$BUILD for Windows: clang-cl from upstream LLVM/Clang $VERSION,
+source unmodified, built with profile-guided optimization (plain and
+context-sensitive), ThinLTO and the rpmalloc allocator, so it compiles faster.
+It uses the Visual Studio (or Build Tools) headers, libraries and linker.
+Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
+TXT
+  "$ROOT/bin/clang-cl.exe" --version | head -1
+  (cd "$W/pkg" && rm -f "$W/$NAME.zip" && 7z a -tzip -mx=9 "$W/$NAME.zip" "$NAME" >/dev/null)
+  (cd "$W" && sha256sum "$NAME.zip" > "$NAME.zip.sha256" && cat "$NAME.zip.sha256")
+  ls -la "$W/$NAME.zip"
+  ;;
+*) echo "unknown stage $STAGE"; exit 2 ;;
+esac
