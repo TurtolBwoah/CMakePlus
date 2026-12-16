@@ -1283,7 +1283,8 @@ def test_cacheable_generate(cmakeplus, work):
     out = go("build")
     check(runs() == 1, "the generator did not run once")
     # A compile that includes the freshly generated header is stored too.
-    check("cache: 0 hits, 3 stored" in out, out)
+    # MSVC Debug links write an .ilk and are not cached (Doc 7 §7.1).
+    check(f"cache: 0 hits, {2 if WINDOWS else 3} stored" in out, out)
     shutil.rmtree(os.path.join(root, "out"))
     out = go("build")
     check(runs() == 1, f"a clean rebuild ran the cacheable generator again:\n{out}")
@@ -1471,7 +1472,7 @@ def test_noop_fast_path(cmakeplus, work):
     out = run(cmakeplus, root, "build")
     check("LINK" in out and program(root, "debug", "app") == "2", f"full build after a partial one:\n{out}")
     # An output deleted by hand is rebuilt.
-    os.remove(os.path.join(root, "out", "debug", "bin", "app"))
+    os.remove(os.path.join(root, "out", "debug", "bin", "app" + EXE))
     out = run(cmakeplus, root, "build")
     check("LINK" in out and program(root, "debug", "app") == "2", f"deleted output not rebuilt:\n{out}")
     print("ok: no-op fast path")
