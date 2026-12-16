@@ -12,7 +12,7 @@ add_library(cmakeplus_third_party_blake3 STATIC ${b3}/blake3.c ${b3}/blake3_disp
 target_include_directories(cmakeplus_third_party_blake3 SYSTEM PUBLIC ${b3})
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$")
   target_sources(cmakeplus_third_party_blake3 PRIVATE ${b3}/blake3_sse2.c ${b3}/blake3_sse41.c ${b3}/blake3_avx2.c ${b3}/blake3_avx512.c)
-  if(MSVC)
+  if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")  # clang-cl takes the -m flags
     set_source_files_properties(${b3}/blake3_avx2.c PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     set_source_files_properties(${b3}/blake3_avx512.c PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
   else()
