@@ -106,7 +106,7 @@ cs)
   # (-lto-..., not /lto-...: Git Bash would turn /lto-... into a path.)
   cmake -S "$W/src/llvm" -B "$W/b2cs" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
     -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang.profdata" -DLLVM_BUILD_INSTRUMENTED=CSIR \
-    -DCMAKE_EXE_LINKER_FLAGS="-lto-cs-profile-generate"
+    -DCMAKE_EXE_LINKER_FLAGS="-lto-cs-profile-generate $S1/lib/clang/$MAJOR/lib/windows/clang_rt.profile-x86_64.lib"
   ninja -C "$W/b2cs" -j"$JOBS" clang
   step "trcs: context-sensitive training"
   rm -rf "$W/csraw"
