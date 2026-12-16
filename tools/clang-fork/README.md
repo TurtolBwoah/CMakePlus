@@ -116,7 +116,21 @@ result against the official LLVM release and Visual Studio's clang-cl with `benc
 checks that the objects match the official release. It uploads
 `cmakeplus-clang-23.1.7-2-windows-x64.zip` (only `clang-cl.exe` and the resource headers; it uses
 the MSVC linker and librarian) as a workflow artifact, which goes into the same GitHub release as the
-Linux archive. Its checksum goes in the Windows `kSha256` in `src/cli/clang.cpp`.
+Linux archive. Its checksum goes in the Windows `kSha256` in `src/cli/clang.cpp`. Dispatching
+the workflow with `resume_run=<run id>` starts at the `cs` stage with that run's artifacts, and
+`measure_run=<run id>` only measures that run's zip again.
+
+Windows results (GitHub `windows-2022` runner, 4 vCPUs, two measuring runs; clean Release build
+of CMake+ with CMake, and four heavy CMake+ files compiled alone, best of 9):
+
+| | official LLVM 23.1.7 | CMake+ Clang 23.1.7-2 | VS 2022 clang-cl 19.1.5 |
+|---|---|---|---|
+| clean build (s) | 127.8 / 186.1 | 103.0 / 138.3 (-19% / -26%) | 118.2 / 165.7 |
+| single compiles (s) | 22.0 / 28.4 | 18.0 / 22.3 (-18% / -22%) | 20.9 / 26.6 |
+
+With `/Brepro`, the objects' code and data match the official release; only the compiler
+identification record in `.debug$S` differs. The zip is 39 MB and `clang-cl.exe` needs no
+runtime DLLs (static CRT, which rpmalloc requires).
 
 ## Tried and left out
 

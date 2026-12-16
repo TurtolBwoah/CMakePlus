@@ -38,7 +38,7 @@ def coff_diff(a, b):
             h = 20 + opt + 40 * i
             name = d[h:h + 8].rstrip(b"\0").decode(errors="replace")
             size, ptr = struct.unpack_from("<II", d, h + 16)
-            out[f"{name}#{i}"] = d[ptr:ptr + size]
+            out[f"{name}#{i}"] = d[ptr:ptr + size] if ptr else size  # .bss has no file data
         return out
 
     try:
