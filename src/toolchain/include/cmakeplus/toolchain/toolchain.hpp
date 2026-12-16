@@ -139,6 +139,7 @@ struct LinkRequest {
 struct ArchiveRequest {
     std::vector<std::string> objects;
     std::string output;
+    bool deterministic = false;  // determinism = "strict"
 };
 
 // A tool invocation whose arguments are passed through a response file.

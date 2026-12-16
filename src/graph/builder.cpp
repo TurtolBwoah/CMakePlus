@@ -422,7 +422,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 b.addTarget(std::move(info));
                 continue;
             }
-            toolchain::ArchiveRequest req{members, out};
+            toolchain::ArchiveRequest req{members, out, t.compile.deterministic};
             auto inv = tc.archive(req, "");  // rsp path filled below (depends on content)
             const std::string rsp = rspPathFor(inv.rspContent, out);
             inv = tc.archive(req, rsp);

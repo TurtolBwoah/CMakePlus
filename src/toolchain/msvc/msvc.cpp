@@ -264,7 +264,9 @@ public:
     RspInvocation archive(const ArchiveRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
         inv.argv = {archiver_, "/nologo", "@" + rspPath};
-        if (!clang_) inv.argv.insert(inv.argv.begin() + 2, "/Brepro");  // lib.exe stamps members with the time
+        // lib.exe stamps members with the time; an incremental link.exe uses
+        // those stamps to find changed members, so only strict builds drop them.
+        if (r.deterministic && !clang_) inv.argv.insert(inv.argv.begin() + 2, "/Brepro");
         inv.rspContent = rspQuote("/OUT:" + r.output, Family::Msvc) + "\r\n";
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, Family::Msvc) + "\r\n";
         return inv;

@@ -183,7 +183,8 @@ TEST_CASE("MSVC link: release exe, windows subsystem, deterministic") {
 
 TEST_CASE("MSVC archive") {
     auto inv = msvc()->archive({{"a.obj", "b.obj"}, "lib/x.lib"}, "r.rsp");
-    CHECK(join(inv.argv) == "C:\\VS\\lib.exe /nologo /Brepro @r.rsp");
+    CHECK(join(inv.argv) == "C:\\VS\\lib.exe /nologo @r.rsp");
+    CHECK(join(msvc()->archive({{"a.obj"}, "lib/x.lib", true}, "r.rsp").argv) == "C:\\VS\\lib.exe /nologo /Brepro @r.rsp");
     CHECK(inv.rspContent == "/OUT:lib/x.lib\r\na.obj\r\nb.obj\r\n");
     CHECK_FALSE(inv.removeOutputFirst);
 }

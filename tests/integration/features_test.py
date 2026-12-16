@@ -1470,7 +1470,8 @@ def test_noop_fast_path(cmakeplus, work):
     write(root, {"lib.cpp": "int lib_value() { return 2; }\n"})
     run(cmakeplus, root, "build", "lib")
     out = run(cmakeplus, root, "build")
-    check("LINK" in out and program(root, "debug", "app") == "2", f"full build after a partial one:\n{out}")
+    got = program(root, "debug", "app")
+    check("LINK" in out and got == "2", f"full build after a partial one (app printed {got!r}):\n{out}")
     # An output deleted by hand is rebuilt.
     os.remove(os.path.join(root, "out", "debug", "bin", "app" + EXE))
     out = run(cmakeplus, root, "build")
