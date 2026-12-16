@@ -106,7 +106,8 @@ global options:
 
 environment:
   CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
-                       the default is cmakeplus-clang,gcc,clang on Linux
+                       the default is cmakeplus-clang,gcc,clang on Linux,
+                       cmakeplus-clang,msvc on Windows
   CMAKEPLUS_CLANG_DIR  where CMake+ Clang is installed
   CMAKEPLUS_CLANG_AUTO_INSTALL=1  install CMake+ Clang without asking when it is missing
   CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)

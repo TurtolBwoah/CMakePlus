@@ -416,7 +416,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
 }  // namespace detail
 
 bool tunedClangOffered() noexcept {
-#if defined(__linux__) && defined(__x86_64__)
+#if (defined(__linux__) && defined(__x86_64__)) || (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__)))
     return true;
 #else
     return false;
@@ -426,9 +426,14 @@ bool tunedClangOffered() noexcept {
 std::optional<std::filesystem::path> tunedClangDir() {
     if (auto d = platform::getEnv("CMAKEPLUS_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
     std::filesystem::path base;
+#ifdef _WIN32
+    if (auto l = platform::getEnv("LOCALAPPDATA"); l && !l->empty()) base = platform::fromUtf8(*l);
+    else return std::nullopt;
+#else
     if (auto x = platform::getEnv("XDG_DATA_HOME"); x && !x->empty()) base = platform::fromUtf8(*x);
     else if (auto h = platform::getEnv("HOME"); h && !h->empty()) base = platform::fromUtf8(*h) / ".local" / "share";
     else return std::nullopt;
+#endif
     return base / "cmakeplus" / "clang" / std::string(kTunedClangVersion);
 }
 
@@ -452,8 +457,8 @@ std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) 
         order = {"msvc"};
 #else
         order = {"gcc", "clang"};
-        if (tunedClangOffered()) order.insert(order.begin(), "cmakeplus-clang");
 #endif
+        if (tunedClangOffered()) order.insert(order.begin(), "cmakeplus-clang");
     }
     return order;
 }
@@ -481,7 +486,11 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
                 continue;
             }
             const auto bin = *dir / "bin";
+#ifdef _WIN32
+            r = detail::discoverClangCl(req, &bin);  // clang-cl with the MSVC headers, libraries and linker
+#else
             r = detail::discoverGcc(Family::Clang, req, &bin);
+#endif
         } else if (name == "clang-cl") {
             r = detail::discoverClangCl(req);
         } else {

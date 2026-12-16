@@ -101,10 +101,11 @@ Applies to every target of this manifest.
 | `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"cmakeplus-clang"` |
 | `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"` or `"bfd"` |
 
-Without `prefer`, CMake+ uses MSVC on Windows. On Linux it uses CMake+ Clang, then GCC, then
-Clang. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and the mimalloc allocator) that compiles
-faster and produces the same code; see `cmakeplus toolchain install`. It counts as `clang` in
-`[[when]] toolchain = "clang"`. Setting `prefer` (without `"cmakeplus-clang"`) opts out of it. The environment
+Without `prefer`, CMake+ uses CMake+ Clang, then GCC, then Clang on Linux, and CMake+ Clang, then MSVC
+on Windows. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
+compiles faster and produces the same code; see `cmakeplus toolchain install`. It counts as `clang` in
+`[[when]] toolchain = "clang"` on Linux and as `clang-cl` on Windows, where it uses the MSVC headers,
+libraries and linker. Setting `prefer` (without `"cmakeplus-clang"`) opts out of it. The environment
 variable `CMAKEPLUS_TOOLCHAIN` overrides it on one machine, e.g.
 `CMAKEPLUS_TOOLCHAIN=clang-cl`.
 

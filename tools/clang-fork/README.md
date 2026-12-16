@@ -106,6 +106,18 @@ then set `kTunedClangVersion` (`src/toolchain/include/cmakeplus/toolchain/toolch
 and `kSha256` (`src/cli/clang.cpp`). `CMAKEPLUS_CLANG_URL` and `CMAKEPLUS_CLANG_SHA256`
 override both for testing.
 
+## Windows
+
+`build-windows.sh` is the same recipe for Windows x64 (CS-PGO + ThinLTO, trained on CMake+
+builds with clang-cl), with LLVM's built-in rpmalloc allocator instead of mimalloc and without
+function splitting (an ELF-only feature). The `clang-fork-windows` GitHub workflow runs it as four
+chained jobs (`s1`, `pgo`, `cs`, `final`; each must fit in the 6-hour job limit), then times the
+result against the official LLVM release and Visual Studio's clang-cl with `bench-windows.py`, and
+checks that the objects match the official release. It uploads
+`cmakeplus-clang-23.1.7-2-windows-x64.zip` (only `clang-cl.exe` and the resource headers; it uses
+the MSVC linker and librarian) as a workflow artifact, which goes into the same GitHub release as the
+Linux archive. Its checksum goes in the Windows `kSha256` in `src/cli/clang.cpp`.
+
 ## Tried and left out
 
 - **BOLT**. Instrumenting Clang for BOLT needs more than 15 GB of RAM (the build VM was
@@ -123,5 +135,5 @@ override both for testing.
 
 ## Not done yet
 
-- Windows and macOS builds (the toolchain is only offered on Linux x64).
+- macOS builds.
 - Hosting: the release download needs the repository (or a mirror) to be public.
