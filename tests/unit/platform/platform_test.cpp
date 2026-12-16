@@ -84,6 +84,8 @@ TEST_CASE("atomicWrite under concurrent readers never exposes a partial file") {
     // thread, and std::terminate on a Windows runner can hang on an abort dialog.
     int failed = 0;
     for (int i = 0; i < 50; ++i) failed += atomicWrite(f, i % 2 ? a : b) ? 0 : 1;
+    // The writes can finish before the reader thread is scheduled at all.
+    for (int i = 0; i < 1000 && reads == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     stop = true;
     reader.join();
 #ifdef _WIN32
