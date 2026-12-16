@@ -57,11 +57,13 @@ source_tree() {
 # The CMake+ build that trains the profiles (as train.sh, with clang-cl).
 train() {
   local bin=$1 dir=$2
+  mkdir -p "$dir"
   for cfg in Debug Release; do
     rm -rf "$dir/$cfg"
     cmake -S "$REPO" -B "$dir/$cfg" -G Ninja -DCMAKE_BUILD_TYPE="$cfg" \
-      -DCMAKE_C_COMPILER="$bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="$bin/clang-cl.exe" >/dev/null
-    ninja -C "$dir/$cfg" -j"$JOBS" >/dev/null
+      -DCMAKE_C_COMPILER="$bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="$bin/clang-cl.exe" >"$dir/$cfg.log" 2>&1 ||
+      { tail -40 "$dir/$cfg.log"; return 1; }
+    ninja -C "$dir/$cfg" -j"$JOBS" >"$dir/$cfg.log" 2>&1 || { tail -60 "$dir/$cfg.log"; return 1; }
   done
 }
 
