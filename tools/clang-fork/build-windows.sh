@@ -47,7 +47,7 @@ source_tree() {
   # Only what the build reads; tests hold symlinks Windows cannot create.
   mkdir -p "$W/src"
   local p=llvm-project-$VERSION.src
-  tar -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' \
+  tar --force-local -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' \
     "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind"
 }
 
