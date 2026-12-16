@@ -9,11 +9,44 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
 
 FILES = ["src/model/model.cpp", "src/exec/ninja.cpp", "src/manifest/manifest.cpp", "src/cli/build.cpp"]
+
+
+def objpath(work, label, rel):
+    # Same file name for every compiler, in case the name ends up in the object.
+    d = os.path.join(work, label)
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, os.path.basename(rel) + ".obj")
+
+
+def coff_diff(a, b):
+    """None if identical, else which COFF sections (or headers/symbols) differ."""
+    x, y = open(a, "rb").read(), open(b, "rb").read()
+    if x == y:
+        return None
+
+    def sections(d):
+        n = struct.unpack_from("<H", d, 2)[0]
+        opt = struct.unpack_from("<H", d, 16)[0]
+        out = {}
+        for i in range(n):
+            h = 20 + opt + 40 * i
+            name = d[h:h + 8].rstrip(b"\0").decode(errors="replace")
+            size, ptr = struct.unpack_from("<II", d, h + 16)
+            out[f"{name}#{i}"] = d[ptr:ptr + size]
+        return out
+
+    try:
+        sx, sy = sections(x), sections(y)
+    except struct.error:
+        return "unparsable"
+    names = [k for k in sx.keys() | sy.keys() if sx.get(k) != sy.get(k)]
+    return ", ".join(sorted(names)) or f"headers/symbols ({len(x)} vs {len(y)} bytes)"
 
 
 def main():
@@ -47,7 +80,7 @@ def main():
     for _ in range(rounds):
         for rel, cwd, args in cmds:
             for label, cc in compilers:
-                obj = os.path.join(work, f"{label}-{os.path.basename(rel)}.obj")
+                obj = objpath(work, label, rel)
                 start = time.perf_counter()
                 p = subprocess.run(f'"{cc}" /Brepro "/Fo{obj}"{args}', cwd=cwd, capture_output=True, text=True)
                 if p.returncode:
@@ -66,9 +99,11 @@ def main():
 
     print("\nobjects (/Brepro) identical to the first compiler's:")
     for label, _ in compilers[1:]:
-        same = [open(os.path.join(work, f"{first}-{os.path.basename(r)}.obj"), "rb").read() ==
-                open(os.path.join(work, f"{label}-{os.path.basename(r)}.obj"), "rb").read() for r, _, _ in cmds]
-        print(f"  {label}: {sum(same)} of {len(same)}")
+        diffs = {r: coff_diff(objpath(work, first, r), objpath(work, label, r)) for r, _, _ in cmds}
+        print(f"  {label}: {sum(d is None for d in diffs.values())} of {len(diffs)}")
+        for r, d in diffs.items():
+            if d is not None:
+                print(f"    {r} differs in: {d}")
 
 
 if __name__ == "__main__":

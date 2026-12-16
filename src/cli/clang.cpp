@@ -24,8 +24,8 @@ namespace {
 #ifdef _WIN32
 constexpr std::string_view kUrl =
     "https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-{0}/cmakeplus-clang-{0}-windows-x64.zip";
-constexpr std::string_view kSha256 = "";
-constexpr std::string_view kSize = "";
+constexpr std::string_view kSha256 = "c60803db218e35a9ab3ffc5578d442fb5230b9eadfea11d1f9c37d5532de523e";
+constexpr std::string_view kSize = "39 MB";
 constexpr std::string_view kSpeedup = "";
 constexpr std::string_view kCompiler = "clang-cl.exe";
 #else
