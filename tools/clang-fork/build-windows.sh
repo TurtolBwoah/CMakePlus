@@ -103,10 +103,11 @@ cs)
   step "s2cs: PGO + ThinLTO clang-cl with context-sensitive instrumentation"
   # With lld-link, LLVM's cmake passes the CS flags to the compiles only, but
   # the CS instrumentation (and later its use) happens in the ThinLTO link.
-  # (-lto-..., not /lto-...: Git Bash would turn /lto-... into a path.)
+  # (-lto-..., not /lto-...: Git Bash would turn /lto-... into a path.) The
+  # runtime must be loaded before LTO runs, or LTO drops the variables it needs.
   cmake -S "$W/src/llvm" -B "$W/b2cs" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
     -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang.profdata" -DLLVM_BUILD_INSTRUMENTED=CSIR \
-    -DCMAKE_EXE_LINKER_FLAGS="-lto-cs-profile-generate $S1/lib/clang/$MAJOR/lib/windows/clang_rt.profile-x86_64.lib"
+    -DCMAKE_EXE_LINKER_FLAGS="-lto-cs-profile-generate -include:__llvm_profile_runtime $S1/lib/clang/$MAJOR/lib/windows/clang_rt.profile-x86_64.lib"
   ninja -C "$W/b2cs" -j"$JOBS" clang
   step "trcs: context-sensitive training"
   rm -rf "$W/csraw"
