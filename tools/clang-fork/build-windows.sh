@@ -44,11 +44,13 @@ source_tree() {
   [ -f "$tarball" ] || curl -fsSL -o "$tarball" \
     "https://github.com/llvm/llvm-project/releases/download/llvmorg-$VERSION/llvm-project-$VERSION.src.tar.xz"
   echo "$SRC_SHA256  $tarball" | sha256sum -c -
-  # Only what the build reads; tests hold symlinks Windows cannot create.
+  # Only what the build reads. Tests and three mlgo scripts are symlinks, which
+  # Git Bash's tar cannot create.
   mkdir -p "$W/src"
-  local p=llvm-project-$VERSION.src
-  tar --force-local -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' --exclude='*/mlgo-utils/*' \
-    "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind"
+  local p=llvm-project-$VERSION.src m=$p/llvm/utils/mlgo-utils
+  tar --force-local -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' \
+    --exclude="$m/combine_training_corpus.py" --exclude="$m/extract_ir.py" --exclude="$m/make_corpus.py" \
+    "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind" "$p/libc"
 }
 
 # The CMake+ build that trains the profiles (as train.sh, with clang-cl).
