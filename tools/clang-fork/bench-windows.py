@@ -7,7 +7,7 @@ Run inside a Visual Studio x64 developer environment.
   bench-windows.py <work-dir> <rounds> <label>=<bin-dir> [<label>=<bin-dir>...]"""
 import json
 import os
-import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -38,9 +38,10 @@ def main():
     cmds = []
     for rel in FILES:
         e = db[os.path.normcase(os.path.normpath(os.path.join(repo, rel)))]
-        args = shlex.split(e["command"], posix=False)
-        args = [a for a in args[1:] if not a.startswith(("/Fo", "-Fo", "/Fd", "-Fd"))]
-        cmds.append((rel, e["directory"], args))
+        # Kept as a string: re-splitting it mangles quoted -D values on Windows.
+        cmd = re.sub(r'\s[/-]F[od]\S+', '', e["command"])
+        rest = cmd[cmd.index('"', 1) + 1:] if cmd.startswith('"') else cmd[cmd.index(" "):]
+        cmds.append((rel, e["directory"], rest))
 
     best = {(label, rel): float("inf") for label, _ in compilers for rel, _, _ in cmds}
     for _ in range(rounds):
@@ -48,7 +49,9 @@ def main():
             for label, cc in compilers:
                 obj = os.path.join(work, f"{label}-{os.path.basename(rel)}.obj")
                 start = time.perf_counter()
-                subprocess.run([cc, *args, "/Brepro", f"/Fo{obj}"], cwd=cwd, check=True, capture_output=True)
+                p = subprocess.run(f'"{cc}" /Brepro "/Fo{obj}"{args}', cwd=cwd, capture_output=True, text=True)
+                if p.returncode:
+                    sys.exit(f"{label} failed on {rel}:\n{p.stdout}{p.stderr}")
                 best[(label, rel)] = min(best[(label, rel)], time.perf_counter() - start)
 
     print(f"\nsingle compiles, best of {rounds} (wall seconds):")
