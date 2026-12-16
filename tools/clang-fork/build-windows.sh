@@ -101,8 +101,11 @@ pgo)
 cs)
   source_tree
   step "s2cs: PGO + ThinLTO clang-cl with context-sensitive instrumentation"
+  # With lld-link, LLVM's cmake passes the CS flags to the compiles only, but
+  # the CS instrumentation (and later its use) happens in the ThinLTO link.
   cmake -S "$W/src/llvm" -B "$W/b2cs" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
-    -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang.profdata" -DLLVM_BUILD_INSTRUMENTED=CSIR
+    -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang.profdata" -DLLVM_BUILD_INSTRUMENTED=CSIR \
+    -DCMAKE_EXE_LINKER_FLAGS="/lto-cs-profile-generate"
   ninja -C "$W/b2cs" -j"$JOBS" clang
   step "trcs: context-sensitive training"
   rm -rf "$W/csraw"
@@ -116,7 +119,8 @@ final)
   # LLVM_ENABLE_RPMALLOC links the in-tree rpmalloc in place of the CRT heap
   # (and the static CRT, which that needs).
   cmake -S "$W/src/llvm" -B "$W/b3" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
-    -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang-cs.profdata" -DLLVM_ENABLE_RPMALLOC=ON
+    -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang-cs.profdata" -DLLVM_ENABLE_RPMALLOC=ON \
+    -DCMAKE_EXE_LINKER_FLAGS="/lto-cs-profile-file:$W/clang-cs.profdata"
   ninja -C "$W/b3" -j"$JOBS" clang
   step "pkg"
   NAME=cmakeplus-clang-$VERSION-$BUILD-windows-x64
