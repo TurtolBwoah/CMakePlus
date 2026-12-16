@@ -47,7 +47,8 @@ source_tree() {
   # Only what the build reads. Tests and three mlgo scripts are symlinks, which
   # Git Bash's tar cannot create.
   mkdir -p "$W/src"
-  local p=llvm-project-$VERSION.src m=$p/llvm/utils/mlgo-utils
+  local p=llvm-project-$VERSION.src
+  local m=$p/llvm/utils/mlgo-utils
   tar --force-local -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' \
     --exclude="$m/combine_training_corpus.py" --exclude="$m/extract_ir.py" --exclude="$m/make_corpus.py" \
     "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind" "$p/libc"
