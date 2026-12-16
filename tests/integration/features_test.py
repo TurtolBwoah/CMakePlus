@@ -1153,6 +1153,9 @@ def test_own_cache_portable(cmakeplus, work):
 def test_own_cache_pch(cmakeplus, work):
     """GCC/Clang precompiled headers go into the own cache (Doc 6 §6.6): a
     clean rebuild restores the PCH, so the compiles that use it hit too."""
+    if WINDOWS:
+        print("own cache with a PCH: skipped (MSVC /Yc PCHs are not cached, Doc 7 §7.1)")
+        return
     root = os.path.join(work, "pch_cache")
     env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "pch_cache_store"))
     def go(*args):
@@ -1536,30 +1539,16 @@ def main():
     # count runs must not depend on it (test_own_cache and the quarantine
     # test turn it on themselves).
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
-    test_when(a.cmakeplus, a.work)
-    test_tests(a.cmakeplus, a.work)
-    test_workspace(a.cmakeplus, a.work)
-    test_generate(a.cmakeplus, a.work)
-    test_cache(a.cmakeplus, a.work)
-    test_cache_remote(a.cmakeplus, a.work)
-    test_own_cache(a.cmakeplus, a.work)
-    test_own_cache_remote(a.cmakeplus, a.work)
-    test_explain(a.cmakeplus, a.work)
-    test_report(a.cmakeplus, a.work)
-    test_ide_vs(a.cmakeplus, a.work)
-    test_pch_unity(a.cmakeplus, a.work)
-    test_check_unity(a.cmakeplus, a.work)
-    test_pch_apply(a.cmakeplus, a.work)
-    test_std_pch(a.cmakeplus, a.work)
-    test_import_std(a.cmakeplus, a.work)
-    test_own_cache_portable(a.cmakeplus, a.work)
-    test_own_cache_pch(a.cmakeplus, a.work)
-    test_time_trace(a.cmakeplus, a.work)
-    test_cacheable_generate(a.cmakeplus, a.work)
-    test_cache_quarantine(a.cmakeplus, a.work)
-    test_undeclared_generated_input(a.cmakeplus, a.work)
-    test_watch(a.cmakeplus, a.work)
-    test_noop_fast_path(a.cmakeplus, a.work)
+    # Run every group and report all failures: a Windows CI round takes over an hour.
+    failed = []
+    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+        try:
+            test(a.cmakeplus, a.work)
+        except Failure as e:
+            print(f"FAILED ({test.__name__}): {e}", file=sys.stderr)
+            failed.append(test.__name__)
+    if failed:
+        raise Failure(f"{len(failed)} group(s) failed: {', '.join(failed)}")
     print("all feature checks passed")
 
 
