@@ -376,6 +376,17 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
                     return 0;
                 }
             }
+            // Equivalent is not always equal (MSVC stamps objects without
+            // /Brepro): put the cached bytes back, mtime unchanged, so later
+            // steps' keys match what a plain hit would give.
+            for (std::size_t i = 0; i < hit->outputs.size(); ++i) {
+                const fs::path p = platform::fromUtf8(hit->outputs[i].path);
+                if (hit->outputs[i].path == run.depfile) continue;  // compared in portable form above
+                const auto st = platform::statFile(p);
+                if (auto now = platform::readFile(p); now && *now == fetched->contents[i]) continue;
+                if (auto w = platform::atomicWrite(p, fetched->contents[i]); !w) return std::unexpected(w.error());
+                if (st.exists) (void)platform::setMtime(p, st.mtimeNs);
+            }
             appendLog(run.log, 'H', run);
             return 0;
         }
@@ -433,6 +444,12 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
             deps = cache::parseDepfile(*text);
         } else if (run.deps == CachedRun::Deps::Msvc) {
             deps = cache::parseShowIncludes(pr->output, run.depsPrefix);
+            // /FC prints absolute paths; inputs and search dirs are relative
+            // to the build folder, and a shadowing check needs them to match.
+            std::error_code hereEc;
+            const std::string here = platform::toUtf8(fs::current_path(hereEc));
+            if (!hereEc)
+                for (auto& d : deps) d = fp::relativeTo(d, here, /*caseInsensitive=*/true);
         }
         std::ranges::sort(deps);
         deps.erase(std::unique(deps.begin(), deps.end()), deps.end());

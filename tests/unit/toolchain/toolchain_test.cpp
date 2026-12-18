@@ -89,6 +89,18 @@ TEST_CASE("MSVC compile argv: release, strict determinism, C source") {
           "/W4 /WX /O2 /Ob2 /Gy /Gw /Z7 /MD /DNDEBUG /Brepro /c a.c /Foa.obj");
 }
 
+TEST_CASE("MSVC: a warning level in compile_options replaces the default one (no D9025)") {
+    auto tc = msvc();
+    CompileOptions o;
+    o.warnings = Warnings::High;
+    o.extraFlags = {"/w"};
+    const std::string argv = join(tc->compile(o, {"a.c", "a.obj", ""}).argv);
+    CHECK(argv.find("/W4") == std::string::npos);
+    CHECK(argv.find(" /w ") != std::string::npos);
+    o.extraFlags = {"/wd4996"};  // not a level: the default stays
+    CHECK(join(tc->compile(o, {"a.c", "a.obj", ""}).argv).find("/W4") != std::string::npos);
+}
+
 TEST_CASE("MSVC option permutations map one-to-one") {
     auto tc = msvc();
     auto has = [&](const CompileOptions& o, std::string_view flag) {
@@ -144,6 +156,13 @@ TEST_CASE("MSVC link: debug DLL with import library") {
         "/OUT:bin/r.dll\r\n/MACHINE:X64\r\n/DLL\r\n/IMPLIB:lib/r.lib\r\n/DEBUG:FULL\r\n/PDB:bin/r.pdb\r\n"
         "/INCREMENTAL\r\n/OPT:NOREF\r\n/OPT:NOICF\r\no/a.obj\r\nlib/m.lib\r\nkernel32.lib\r\n"));
     CHECK(inv.implicitOutputs == std::vector<std::string>{"lib/r.exp", "bin/r.pdb", "bin/r.ilk"});
+    // Strict determinism: an incremental link depends on the previous one.
+    o.deterministic = true;
+    const auto strict = tc->link(o, r, "rsp/x.rsp");
+    CHECK(strict.rspContent.find("/INCREMENTAL:NO\r\n/OPT:NOREF\r\n/OPT:NOICF\r\n") != std::string::npos);
+    CHECK(strict.implicitOutputs == std::vector<std::string>{"lib/r.exp", "bin/r.pdb"});
+    CHECK(strict.removeOutputFirst);  // link.exe would update the old PDB
+    CHECK_FALSE(inv.removeOutputFirst);
 }
 
 TEST_CASE("MSVC link: release exe, windows subsystem, deterministic") {
@@ -165,6 +184,7 @@ TEST_CASE("MSVC link: release exe, windows subsystem, deterministic") {
 TEST_CASE("MSVC archive") {
     auto inv = msvc()->archive({{"a.obj", "b.obj"}, "lib/x.lib"}, "r.rsp");
     CHECK(join(inv.argv) == "C:\\VS\\lib.exe /nologo @r.rsp");
+    CHECK(join(msvc()->archive({{"a.obj"}, "lib/x.lib", true}, "r.rsp").argv) == "C:\\VS\\lib.exe /nologo /Brepro @r.rsp");
     CHECK(inv.rspContent == "/OUT:lib/x.lib\r\na.obj\r\nb.obj\r\n");
     CHECK_FALSE(inv.removeOutputFirst);
 }

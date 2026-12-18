@@ -45,7 +45,11 @@ TEST_CASE("atomicWrite, readFile and writeIfChanged") {
     CHECK(first.exists);
     CHECK(first.size == 5);
     // Unchanged content: not rewritten, mtime preserved.
-    REQUIRE(setMtime(f, first.mtimeNs - 10'000'000'000LL));
+    {
+        const auto r = setMtime(f, first.mtimeNs - 10'000'000'000LL);
+        INFO((r ? std::string() : r.error().message));
+        REQUIRE(r);
+    }
     auto older = statFile(f);
     CHECK(writeIfChanged(f, "hello").value() == false);
     CHECK(statFile(f).mtimeNs == older.mtimeNs);
@@ -66,14 +70,31 @@ TEST_CASE("atomicWrite under concurrent readers never exposes a partial file") {
     std::thread reader([&] {
         while (!stop) {
             auto r = readFile(f);
+#ifdef _WIN32
+            // An open reader blocks MoveFileEx onto the file; a reader that never
+            // lets go would make every replace fail, which is not the race tested here.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
             if (!r) continue;  // Windows: the file can be briefly unavailable during the replace
             ++reads;
             if (*r != a && *r != b) ++bad;
         }
     });
-    for (int i = 0; i < 50; ++i) REQUIRE(atomicWrite(f, i % 2 ? a : b));
+    // Count failures instead of REQUIRE: a throw here would destroy a joinable
+    // thread, and std::terminate on a Windows runner can hang on an abort dialog.
+    int failed = 0;
+    for (int i = 0; i < 50; ++i) failed += atomicWrite(f, i % 2 ? a : b) ? 0 : 1;
+    // The writes can finish before the reader thread is scheduled at all.
+    for (int i = 0; i < 1000 && reads == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     stop = true;
     reader.join();
+#ifdef _WIN32
+    // A reader that holds the file through all of replaceFile's retries (about
+    // 2 s) makes that write fail; partial files are what this test is about.
+    CHECK(failed < 5);
+#else
+    CHECK(failed == 0);
+#endif
     CHECK(bad == 0);
     CHECK(reads > 0);
 }
@@ -117,16 +138,20 @@ TEST_CASE("the process tree is killed when the child exits (Job Object / process
     ProcessSpec spec;
 #ifdef _WIN32
     // `start /b` leaves a grandchild running after cmd exits; it would create
-    // the marker after ~2 seconds unless the job kills it.
+    // the marker after ~2 seconds unless the job kills it. A script, because
+    // cmd does not read the \" quoting that the command line uses.
+    const fs::path script = marker.parent_path() / "grandchild.cmd";
+    REQUIRE(atomicWrite(script, "@ping -n 3 127.0.0.1 >nul\r\n@echo x> " + marker.string() + "\r\n"));
     spec.exe = "cmd.exe";
-    spec.args = {"/d", "/c", "start \"\" /b cmd /d /c \"ping -n 3 127.0.0.1 >nul & echo x> " +
-                                 marker.string() + "\""};
+    spec.args = {"/d", "/c", "start /b cmd /d /c " + script.string()};
 #else
     spec.exe = "/bin/sh";
     spec.args = {"-c", "(sleep 2; echo x > '" + marker.string() + "') >/dev/null 2>&1 &"};
 #endif
+    spec.timeout = std::chrono::seconds(20);  // a broken command must fail, not hang the suite
     auto r = runProcess(spec);
     REQUIRE(r);
+    CHECK_FALSE(r->timedOut);
     std::this_thread::sleep_for(std::chrono::milliseconds(3500));
     CHECK_FALSE(fs::exists(marker));
 }
@@ -155,7 +180,7 @@ TEST_CASE("runProcess returns when the child exits even if a grandchild holds th
     ProcessSpec spec;
 #ifdef _WIN32
     spec.exe = "cmd.exe";
-    spec.args = {"/d", "/c", "start \"\" /b ping -n 30 127.0.0.1& echo done"};
+    spec.args = {"/d", "/c", "start /b ping -n 30 127.0.0.1& echo done"};
 #else
     spec.exe = "/bin/sh";
     spec.args = {"-c", "sleep 30 & echo done"};

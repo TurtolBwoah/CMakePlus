@@ -4,6 +4,7 @@
 // reader used for DLL deployment, and the `ninja -n -d explain` / `-t deps`
 // output parsers behind `cmakeplus explain`, and the .ninja_log reader of
 // the profiler.
+#include <cstdlib>
 #include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/exec/explain.hpp>
 #include <cmakeplus/exec/prepass.hpp>
@@ -31,7 +32,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::map<std::uint32_t, profile::CompileTrace> m{{0, *t}};
         (void)profile::headerReport(profile::headerCosts(m), 1, t->totalUs, "/src", 5);
         for (const auto& inc : t->includes)
-            if (inc.parent >= 0 && static_cast<std::size_t>(inc.parent) >= t->includes.size()) __builtin_trap();
+            if (inc.parent >= 0 && static_cast<std::size_t>(inc.parent) >= t->includes.size()) std::abort();
     }
     (void)toolchain::detail::parseSetOutput(bytes);
     (void)toolchain::detail::parseShowIncludesPrefix(bytes, "probe.h");

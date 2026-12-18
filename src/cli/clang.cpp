@@ -19,14 +19,39 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// SHA-256 of the published archive; CMAKEPLUS_CLANG_SHA256 overrides it.
+// Speeds are measured in tools/clang-fork/README.md.
+#ifdef _WIN32
+constexpr std::string_view kUrl =
+    "https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-{0}/cmakeplus-clang-{0}-windows-x64.zip";
+constexpr std::string_view kSha256 = "c60803db218e35a9ab3ffc5578d442fb5230b9eadfea11d1f9c37d5532de523e";
+constexpr std::string_view kSize = "39 MB";
+constexpr std::string_view kSpeedup = "about 20% faster than the official LLVM release";
+constexpr std::string_view kCompiler = "clang-cl.exe";
+#else
 constexpr std::string_view kUrl =
     "https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-{0}/cmakeplus-clang-{0}-linux-x64.tar.xz";
-// SHA-256 of the published archive; CMAKEPLUS_CLANG_SHA256 overrides it.
-constexpr std::string_view kSha256 = "03eec1afb4410abd94828d06b45b5740389f399fcb43e47b63121e7455341455";
-// Measured in tools/clang-fork/README.md (clean builds of fmt and CMake+).
+constexpr std::string_view kSha256 = "401fe6cb15d41a09775b21555fef2a25f4f009fba4803c367f83bc7a3e58031e";
+constexpr std::string_view kSize = "32 MB";
 constexpr std::string_view kSpeedup = "about twice as fast as GCC and 30% faster than a plain Clang build";
+constexpr std::string_view kCompiler = "clang++";
+#endif
 
-bool installed(const fs::path& dir) { return platform::statFile(dir / "bin" / "clang++").exists; }
+bool installed(const fs::path& dir) { return platform::statFile(dir / "bin" / kCompiler).exists; }
+
+// Windows: System32's tar is bsdtar, which unpacks zip files (Git's GNU tar,
+// often first on PATH, cannot).
+std::optional<fs::path> findTar() {
+#ifdef _WIN32
+    if (auto root = platform::getEnv("SystemRoot")) {
+        const auto t = platform::fromUtf8(*root) / "System32" / "tar.exe";
+        if (platform::statFile(t).exists) return t;
+    }
+    return std::nullopt;
+#else
+    return platform::findOnPath("tar");
+#endif
+}
 
 fs::path declinedStamp(const fs::path& dir) { return dir.parent_path() / "declined"; }
 
@@ -61,7 +86,7 @@ int run(const fs::path& exe, std::vector<std::string> args) {
 
 int installTunedClang(bool force) {
     if (!toolchain::tunedClangOffered()) {
-        diag::write(diag::Stream::Err, "error: CMake+ Clang is only published for Linux x64 so far\n");
+        diag::write(diag::Stream::Err, "error: CMake+ Clang is only published for Linux x64 and Windows x64\n");
         return kUsage;
     }
     const auto dir = toolchain::tunedClangDir();
@@ -84,7 +109,7 @@ int installTunedClang(bool force) {
         return kUsage;
     }
     const auto curl = platform::findOnPath("curl");
-    const auto tar = platform::findOnPath("tar");
+    const auto tar = findTar();
     if (!curl || !tar) {
         diag::write(diag::Stream::Err, "error: installing CMake+ Clang needs the curl and tar programs\n");
         return kUsage;
@@ -93,7 +118,7 @@ int installTunedClang(bool force) {
     const fs::path tmp = fs::path(dir->string() + ".partial");
     fs::remove_all(tmp, ec);
     fs::create_directories(tmp / "x", ec);
-    const fs::path archive = tmp / "clang.tar.xz";
+    const fs::path archive = tmp / "clang-archive";  // tar -xf detects .tar.xz or .zip from the content
     diag::info("downloading CMake+ Clang {} from {}", toolchain::kTunedClangVersion, url);
     if (run(*curl, {"-fL", "--progress-bar", "-o", platform::toUtf8(archive), url}) != 0) {
         diag::write(diag::Stream::Err, "error: the CMake+ Clang download failed\n");
@@ -108,7 +133,7 @@ int installTunedClang(bool force) {
         return kUsage;
     }
     bytes = {};
-    if (run(*tar, {"-xJf", platform::toUtf8(archive), "-C", platform::toUtf8(tmp / "x"), "--strip-components=1"}) != 0 ||
+    if (run(*tar, {"-xf", platform::toUtf8(archive), "-C", platform::toUtf8(tmp / "x"), "--strip-components=1"}) != 0 ||
         !installed(tmp / "x")) {
         diag::write(diag::Stream::Err, "error: the CMake+ Clang archive could not be unpacked; nothing installed\n");
         fs::remove_all(tmp, ec);
@@ -147,8 +172,8 @@ void offerTunedClang(const std::vector<std::string>& prefer) {
     }
     diag::write(diag::Stream::Err,
                 std::format("CMake+ builds with CMake+ Clang by default: a tuned build of Clang {} that compiles {}, "
-                            "and produces the same code. It is not installed yet (a 32 MB download).\n",
-                            toolchain::kTunedClangVersion, kSpeedup));
+                            "and produces the same code. It is not installed yet (a {} download).\n",
+                            toolchain::kTunedClangVersion, kSpeedup, kSize));
     if (ask("Install CMake+ Clang now?", true) ||
         !ask("Are you sure you don't want to include CMake+ Clang? It is heavily recommended. Build without it?", false)) {
         if (installTunedClang(false) != kOk) diag::info("building with the system compiler instead");

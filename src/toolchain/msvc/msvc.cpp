@@ -2,6 +2,7 @@
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <tuple>
@@ -115,7 +116,12 @@ public:
         }
         if (o.utf8) a.push_back("/utf-8");
 
-        switch (o.warnings) {
+        // A warning level in compile_options (e.g. /w for third-party code) replaces
+        // ours; passing both makes cl print D9025 for every file.
+        const bool ownLevel = std::ranges::any_of(o.extraFlags, [](const std::string& f) {
+            return f == "/w" || f == "/Wall" || (f.size() == 3 && f.starts_with("/W") && f[2] >= '0' && f[2] <= '4');
+        });
+        if (!ownLevel) switch (o.warnings) {
             case Warnings::Off: a.push_back("/W0"); break;
             case Warnings::Default: a.push_back("/W3"); break;
             case Warnings::High: a.push_back("/W4"); break;
@@ -221,7 +227,9 @@ public:
         }
         if (release) {
             args.insert(args.end(), {"/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF"});
-        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink)) {
+        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink) && !o.deterministic) {
+            // An incremental link depends on the previous one, so strict
+            // determinism links in full (below).
             args.insert(args.end(), {"/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF"});
             std::string ilk = r.output;
             const auto dot = ilk.find_last_of('.');
@@ -234,6 +242,8 @@ public:
             if (o.debugInfo != DebugInfo::None) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
         }
         if (o.deterministic) args.insert(args.end(), {"/Brepro", "/PDBALTPATH:%_PDB%"});
+        // link.exe updates an existing PDB (and the age the binary records).
+        inv.removeOutputFirst = o.deterministic && !(clang_ && clang_->lldLink);
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.insert(args.end(), r.objects.begin(), r.objects.end());
         args.insert(args.end(), r.libraries.begin(), r.libraries.end());
@@ -254,6 +264,9 @@ public:
     RspInvocation archive(const ArchiveRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
         inv.argv = {archiver_, "/nologo", "@" + rspPath};
+        // lib.exe stamps members with the time; an incremental link.exe uses
+        // those stamps to find changed members, so only strict builds drop them.
+        if (r.deterministic && !clang_) inv.argv.insert(inv.argv.begin() + 2, "/Brepro");
         inv.rspContent = rspQuote("/OUT:" + r.output, Family::Msvc) + "\r\n";
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, Family::Msvc) + "\r\n";
         return inv;

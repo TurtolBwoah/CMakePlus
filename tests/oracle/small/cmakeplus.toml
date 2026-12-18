@@ -5,6 +5,13 @@ format = 1
 [project]
 name = "oracle_small"
 
+# MSVC stamps objects and binaries unless /Brepro: the oracle compares bytes.
+[configs.debug]
+determinism = "strict"
+
+[configs.release]
+determinism = "strict"
+
 [tools.python]
 find = ["python3", "python"]
 

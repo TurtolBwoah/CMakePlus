@@ -82,8 +82,8 @@ DepsLog parseDepsLog(std::string_view d) {
         } else {
             std::size_t n = size - 4;
             while (n > 0 && rec[n - 1] == '\0') --n;
-            const std::uint32_t checksum = u32At(rec, size - 4);
-            if (~checksum != nodes.size()) break;
+            const std::uint32_t id = ~u32At(rec, size - 4);
+            if (id != nodes.size()) break;
             nodes.emplace_back(rec.substr(0, n));
         }
     }
@@ -308,12 +308,22 @@ Result<void> storeTokens(const graph::Graph& g, const TokenState& st) {
     std::string out(kTokensHeader), mtimes;
     for (const auto& [p, r] : st.records)
         out += std::format("T\t{}\t{}\t{}\t{}\n", p, r.hash, r.usesTimestamp ? 1 : 0, r.sig);
+    // Ninja's own mtime units: Unix-epoch ns on POSIX; on Windows its FILETIME
+    // count (100 ns) shifted by 400 years (disk_interface.cc TimeStampFromFileTime).
+    const auto ninjaTime = [](std::int64_t ns) {
+#ifdef _WIN32
+        return ns / 100 + 116444736000000000LL - 126227704000000000LL;
+#else
+        return ns;
+#endif
+    };
     for (const auto& [p, o] : st.overrides) {
         out += std::format("O\t{}\t{}\t{}\n", p, o.first, o.second);
         // Ninja knows a file by the path in build.ninja or the depfile:
         // relative to the root for project files; list the absolute one too.
-        mtimes += std::format("{}\t{}\t{}\n", o.first, o.second, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
-        mtimes += std::format("{}\t{}\t{}\n", o.first, o.second, p);
+        const auto real = ninjaTime(o.first), seen = ninjaTime(o.second);
+        mtimes += std::format("{}\t{}\t{}\n", real, seen, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
+        mtimes += std::format("{}\t{}\t{}\n", real, seen, p);
     }
     const auto dir = platform::fromUtf8(g.meta().buildDir);
     if (auto w = platform::writeIfChanged(dir / ".ninja_mtimes", mtimes); !w) return std::unexpected(w.error());

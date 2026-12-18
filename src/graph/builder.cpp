@@ -415,7 +415,14 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             // store paths relative to themselves, the same in every checkout.
             std::vector<std::string> members;
             for (const auto& o : objPaths) members.push_back(fp::relativeTo(o, meta.root, kCaseInsensitive));
-            toolchain::ArchiveRequest req{members, out};
+            if (members.empty()) {
+                // Usage requirements only (e.g. shared warning flags): no archive, nothing
+                // to link. MSVC's lib.exe writes no file for zero objects.
+                info.primaryOutput = b.artifact(out, ArtifactKind::StaticLib);
+                b.addTarget(std::move(info));
+                continue;
+            }
+            toolchain::ArchiveRequest req{members, out, t.compile.deterministic};
             auto inv = tc.archive(req, "");  // rsp path filled below (depends on content)
             const std::string rsp = rspPathFor(inv.rspContent, out);
             inv = tc.archive(req, rsp);
@@ -456,11 +463,13 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             req.pdb = std::format("{}/bin/{}.pdb", bd, t.outputName);
 
         std::vector<ArtifactId> libInputs;
-        for (auto dep : t.linkDeps) libInputs.push_back(linkArtifact[dep.v]);
+        for (auto dep : t.linkDeps)
+            if (linkArtifact[dep.v].valid()) libInputs.push_back(linkArtifact[dep.v]);
         // Resolve library paths (artifacts were created by earlier targets, which
         // come first in the model's topological order).
         for (auto dep : t.linkDeps) {
             const auto& depT = pm.targets[dep.v];
+            if (!linkArtifact[dep.v].valid()) continue;  // a static library without objects
             if (depT.kind == model::TargetKind::StaticLibrary)
                 req.libraries.push_back(std::format("{}/lib/{}{}{}", bd, nm.staticPrefix, depT.outputName, nm.staticSuffix));
             else if (nm.hasImportLibs)
@@ -480,6 +489,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         a.argv = std::move(inv.argv);
         a.rspPath = rsp;
         a.rspContent = std::move(inv.rspContent);
+        a.removeOutputFirst = inv.removeOutputFirst;
         a.pool = "link";
         a.inputs = objects;
         a.inputs.insert(a.inputs.end(), libInputs.begin(), libInputs.end());

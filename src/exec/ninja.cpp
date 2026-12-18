@@ -43,7 +43,8 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
 // per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
 // whose timestamps the wrapper ignores.
 bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
-    if (kWindows || tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
+    if constexpr (kWindows) return false;
+    if (tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
         a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
         return false;
     if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
@@ -123,6 +124,12 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
     }
     if (a.kind == ActionKind::Compile && !g.meta().compilerLauncher.empty())
         argv.push_back(g.meta().compilerLauncher);  // [cache] backend, e.g. sccache
+    if (kWindows && a.removeOutputFirst) {  // no shell for commandFor's `rm -f`
+        argv.insert(argv.end(), {tools.self, "__remove-first"});
+        for (const auto* list : {&a.outputs, &a.implicitOutputs})
+            for (auto id : *list) argv.push_back(rel(g, g.artifact(id).path));
+        argv.push_back("--");
+    }
     const std::size_t toolIndex = argv.size();
     argv.insert(argv.end(), a.argv.begin(), a.argv.end());
     // Paths under the root are written relative to it: shorter command lines,
@@ -430,13 +437,8 @@ Result<std::string> findNinja() {
 }
 
 std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g) {
-    const auto& extra = g.meta().launcherEnv;
-    if (extra.empty()) {
-        if (g.meta().env.empty()) return std::nullopt;
-        return platform::Environment(g.meta().env.begin(), g.meta().env.end());
-    }
-    platform::Environment env = g.meta().env.empty() ? platform::currentEnvironment()
-                                                     : platform::Environment(g.meta().env.begin(), g.meta().env.end());
+    const auto& captured = g.meta().env;
+    if (g.meta().launcherEnv.empty() && captured.empty()) return std::nullopt;
     const auto same = [](std::string_view a, std::string_view b) {
         if constexpr (kWindows)  // environment names are case-insensitive there
             return std::ranges::equal(a, b, [](char x, char y) {
@@ -444,7 +446,20 @@ std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g) {
             });
         return a == b;
     };
-    for (const auto& [k, v] : extra) {
+    const auto ours = [&](std::string_view name) {
+        return name.size() >= 9 && same(name.substr(0, 9), "CMAKEPLUS");
+    };
+    platform::Environment env =
+        captured.empty() ? platform::currentEnvironment() : platform::Environment(captured.begin(), captured.end());
+    platform::Environment overlay(g.meta().launcherEnv.begin(), g.meta().launcherEnv.end());
+    // The captured toolchain environment is a snapshot kept across runs;
+    // CMake+'s own settings (CMAKEPLUS_CACHE_DIR, ...) are read from now.
+    if (!captured.empty()) {
+        std::erase_if(env, [&](const platform::EnvVar& e) { return ours(e.first); });
+        for (auto& e : platform::currentEnvironment())
+            if (ours(e.first)) overlay.push_back(std::move(e));
+    }
+    for (const auto& [k, v] : overlay) {
         std::erase_if(env, [&](const platform::EnvVar& e) { return same(e.first, k); });
         env.emplace_back(k, v);
     }

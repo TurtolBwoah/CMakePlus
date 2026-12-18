@@ -277,19 +277,26 @@ std::optional<std::string> parseClangVersion(std::string_view output) {
     return parseClVersion(line);
 }
 
-diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest& req) {
+diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest& req, const fs::path* tunedBin) {
 #ifndef _WIN32
     (void)req;
+    (void)tunedBin;
     return diag::fail("E3001", "clang-cl is only supported on Windows (it needs the MSVC headers and libraries)");
 #else
+    if (tunedBin && !fs::exists(*tunedBin / "clang-cl.exe"))
+        return diag::fail("E3001", std::format("CMake+ Clang is not installed in {} (run `cmakeplus toolchain install`)",
+                                               platform::toUtf8(tunedBin->parent_path())));
     // clang-cl compiles against the MSVC environment, so that comes first.
     auto msvc = discoverMsvcInstall(req);
     if (!msvc) return std::unexpected(msvc.error());
 
     // clang-cl.exe: on the MSVC environment's PATH (vcvars adds VS's bundled
     // LLVM), then on ours, then the LLVM installer's default location.
+    // tunedBin (CMake+ Clang): only the clang-cl in that folder.
     std::optional<fs::path> clangCl;
-    if (auto path = lookup(msvc->env, "PATH")) {
+    if (tunedBin) {
+        clangCl = *tunedBin / "clang-cl.exe";
+    } else if (auto path = lookup(msvc->env, "PATH")) {
         std::string_view rest = *path;
         while (!clangCl && !rest.empty()) {
             const auto semi = rest.find(';');
@@ -316,7 +323,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
     ci.linkerPath = ci.lldLink ? platform::toUtf8(lld.lexically_normal().make_preferred()) : msvc->linkPath;
     ci.archiverPath = fs::exists(llvmLib) ? platform::toUtf8(llvmLib.lexically_normal().make_preferred()) : msvc->libPath;
 
-    const fs::path cacheFile = req.stateDir / "toolchains" / "clang-cl.txt";
+    const fs::path cacheFile = req.stateDir / "toolchains" / (tunedBin ? "cmakeplus-clang.txt" : "clang-cl.txt");
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("clang-cl") == ci.clangClPath &&
                                              rec->field("msvc") == msvc->fingerprint.hex()) {

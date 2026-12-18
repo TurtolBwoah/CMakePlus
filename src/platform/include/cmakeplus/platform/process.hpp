@@ -67,6 +67,9 @@ struct ProcessResult {
 
 [[nodiscard]] unsigned hardwareConcurrency() noexcept;
 
+// Lowers this process's CPU priority (background work that should give way).
+void lowerPriority() noexcept;
+
 // True when stdin is an interactive terminal (so a prompt can be answered).
 [[nodiscard]] bool stdinIsTerminal() noexcept;
 

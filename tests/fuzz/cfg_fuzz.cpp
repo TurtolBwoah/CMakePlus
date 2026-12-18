@@ -1,4 +1,5 @@
 // Fuzz target: cfg expressions, generate placeholders and glob matching.
+#include <cstdlib>
 #include <cmakeplus/manifest/cfg.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
 #include <cmakeplus/model/glob.hpp>
@@ -15,7 +16,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         (void)manifest::evalCfg(*e, ctx);
         // Canonical text parses back to the same canonical text.
         auto again = manifest::parseCfg(manifest::toString(*e), {});
-        if (!again || manifest::toString(*again) != manifest::toString(*e)) __builtin_trap();
+        if (!again || manifest::toString(*again) != manifest::toString(*e)) std::abort();
     }
     (void)manifest::findPlaceholders(text);
     // Split into pattern and path at the first newline.

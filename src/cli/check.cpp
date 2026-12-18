@@ -155,8 +155,10 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) 
                     if (u->graph->artifact(id).kind == graph::ArtifactKind::Source) mine.push_back(u->graph->artifact(id).path);
                 o += std::format("  FAIL  {}:\n{}", a->description, excerpt(f.text, 6));
                 // Members named in the errors are the likely culprits (a second definition, a leaked macro).
+                std::string text = f.text;
+                if (kWindows) std::ranges::replace(text, '\\', '/');  // MSVC prints D:\...\src\b.cpp
                 for (const auto& m : mine)
-                    if (f.text.find(rel(m)) != std::string::npos || f.text.find(m) != std::string::npos)
+                    if (text.find(rel(m)) != std::string::npos || text.find(m) != std::string::npos)
                         if (m != mine.front() || mine.size() == 1) exclude.insert(rel(m));
             } else {
                 o += std::format("  FAIL  {} on its own (it relies on something an earlier chunk member includes or defines):\n{}",

@@ -1,0 +1,128 @@
+name: clang-fork-windows
+# Builds CMake+ Clang for Windows x64 (tools/clang-fork/build-windows.sh):
+# four chained jobs, each under the 6-hour job limit, passing the stage-1
+# tools and the profiles along as artifacts. The last job measures it and
+# uploads the .zip for a maintainer to attach to the clang-<version> release.
+on:
+  workflow_dispatch:
+    inputs:
+      resume_run:
+        description: "Run id whose s1 and profile artifacts to reuse (starts at the cs stage)"
+        default: ""
+      measure_run:
+        description: "Run id whose packaged zip to measure again (skips every build stage)"
+        default: ""
+  push:
+    paths: ["tools/clang-fork/build-windows.sh", "tools/clang-fork/bench-windows.py",
+            ".github/workflows/clang-fork-windows.yml"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: clang-fork-windows-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  W: D:/cf
+
+jobs:
+  s1:
+    if: ${{ !inputs.resume_run && !inputs.measure_run }}
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - &devenv
+        name: Visual Studio x64 environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+      - name: Stage 1
+        shell: bash
+        run: df -h /c /d; tools/clang-fork/build-windows.sh "$W" s1
+      - uses: actions/upload-artifact@v4
+        with: {name: s1, path: "D:/cf/s1", retention-days: 7}
+
+  pgo:
+    needs: s1
+    if: ${{ !inputs.resume_run && !inputs.measure_run }}
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - *devenv
+      - uses: actions/download-artifact@v4
+        with: {name: s1, path: "D:/cf/s1"}
+      - name: Instrumented build and training
+        shell: bash
+        run: tools/clang-fork/build-windows.sh "$W" pgo
+      - uses: actions/upload-artifact@v4
+        with: {name: profile, path: "D:/cf/clang.profdata", retention-days: 7}
+
+  cs:
+    needs: [s1, pgo]
+    if: ${{ !cancelled() && !failure() && !inputs.measure_run }}
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - *devenv
+      - uses: actions/download-artifact@v4
+        with: &resume {name: s1, path: "D:/cf/s1", run-id: "${{ inputs.resume_run || github.run_id }}",
+                       github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: profile, path: "D:/cf", run-id: "${{ inputs.resume_run || github.run_id }}",
+               github-token: "${{ github.token }}"}
+      - name: Context-sensitive build and training
+        shell: bash
+        run: tools/clang-fork/build-windows.sh "$W" cs
+      - uses: actions/upload-artifact@v4
+        with: {name: cs-profile, path: "D:/cf/clang-cs.profdata", retention-days: 7}
+
+  final:
+    needs: [s1, cs]
+    if: ${{ !cancelled() && !failure() && !inputs.measure_run }}
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - *devenv
+      - uses: actions/download-artifact@v4
+        with: *resume
+      - uses: actions/download-artifact@v4
+        with: {name: cs-profile, path: "D:/cf"}
+      - name: Final build and package
+        shell: bash
+        run: tools/clang-fork/build-windows.sh "$W" final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cmakeplus-clang-windows-x64
+          path: |
+            D:/cf/cmakeplus-clang-*-windows-x64.zip
+            D:/cf/cmakeplus-clang-*-windows-x64.zip.sha256
+          compression-level: 0
+
+  measure:
+    needs: final
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - *devenv
+      - uses: actions/download-artifact@v4
+        with: {name: cmakeplus-clang-windows-x64, path: "D:/cf", run-id: "${{ inputs.measure_run || github.run_id }}",
+               github-token: "${{ github.token }}"}
+      - name: Measure
+        shell: bash
+        run: |
+          (cd "$W" && sha256sum -c cmakeplus-clang-*-windows-x64.zip.sha256 && 7z x -y -opkg cmakeplus-clang-*-windows-x64.zip >/dev/null)
+          curl -fsSL -o "$W/official.tar.xz" \
+            https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz
+          mkdir -p "$W/official"
+          tar --force-local -xJf "$W/official.tar.xz" -C "$W/official" --strip-components=1 --wildcards '*/bin/clang-cl.exe' '*/lib/clang/*'
+          python tools/clang-fork/bench-windows.py "$W/bench" 9 official="$W/official/bin" \
+            cmakeplus="$W/pkg/cmakeplus-clang-23.1.7-2-windows-x64/bin" \
+            vs="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"

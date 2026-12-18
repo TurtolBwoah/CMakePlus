@@ -436,7 +436,7 @@ TEST_CASE("cache: remote URLs map to the launcher's environment") {
         return c;
     };
     const std::filesystem::path root = std::filesystem::path("/work") / "game";
-    const std::string base = (root.lexically_normal()).string();
+    const std::string base = (root.lexically_normal()).generic_string();
     using Env = std::vector<std::pair<std::string, std::string>>;
     CHECK(model::cacheEnvironment(settings(mf::CacheBackend::Sccache, "s3://bucket/team/game/"), root, false) ==
           Env{{"SCCACHE_BASEDIRS", base},

@@ -211,10 +211,11 @@ Prints the planned steps, or with `--dot` the target graph in Graphviz format
 cmakeplus toolchain install [--force]
 ```
 
-Downloads CMake+ Clang, the tuned Clang that CMake+ uses by default on Linux x64, into
-`~/.local/share/cmakeplus/clang/<version>` (or `CMAKEPLUS_CLANG_DIR`), after checking its
-SHA-256. It is upstream Clang built with profile-guided optimization, ThinLTO and the mimalloc allocator: the
-same compiler and the same output, only faster. `--force` reinstalls it.
+Downloads CMake+ Clang, the tuned Clang that CMake+ uses by default on Linux x64 and Windows x64, into
+`~/.local/share/cmakeplus/clang/<version>` on Linux or `%LOCALAPPDATA%\cmakeplus\clang\<version>` on
+Windows (or `CMAKEPLUS_CLANG_DIR`), after checking its SHA-256. It is upstream Clang built with
+profile-guided optimization, ThinLTO and a faster memory allocator: the same compiler and the same output,
+only faster. On Windows it is `clang-cl`, used with the MSVC headers, libraries and linker. `--force` reinstalls it.
 
 When a build would use CMake+ Clang and it is missing, `cmakeplus build` in a terminal offers to
 install it, and asks once more ("are you sure?") before building without it. A "no" is remembered.
@@ -245,8 +246,8 @@ Prints the version.
 
 | Variable | Meaning |
 |---|---|
-| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`; default on Linux `cmakeplus-clang,gcc,clang`) |
-| `CMAKEPLUS_CLANG_DIR` | Where CMake+ Clang is installed (default `~/.local/share/cmakeplus/clang/<version>`) |
+| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`; default `cmakeplus-clang,gcc,clang` on Linux, `cmakeplus-clang,msvc` on Windows) |
+| `CMAKEPLUS_CLANG_DIR` | Where CMake+ Clang is installed (default `~/.local/share/cmakeplus/clang/<version>`, on Windows `%LOCALAPPDATA%\cmakeplus\clang\<version>`) |
 | `CMAKEPLUS_CLANG_AUTO_INSTALL` | `1`: install CMake+ Clang without asking when a build would use it |
 | `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold` or `bfd` (overrides `[toolchain] linker`) |
 | `CMAKEPLUS_TOKEN_CUTOFF` | `0` turns off skipping compiles after comment-only edits |

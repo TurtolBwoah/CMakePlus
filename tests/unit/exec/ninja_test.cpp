@@ -3,6 +3,7 @@
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/export/export.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -152,8 +153,13 @@ TEST_CASE("emitNinja: GCC depfiles") {
     // unchanged objects' mtimes itself (Doc 19 P4b).
     CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
     CHECK(contains(n, ": compile_restat "));
+#ifdef _WIN32
+    // Windows always uses the wrapper (the vendored Ninja's preserve is POSIX-only).
+    CHECK(contains(n, "__preserve-mtime"));
+#else
     CHECK(contains(n, "  preserve = 1\n"));
     CHECK_FALSE(contains(n, "__preserve-mtime"));
+#endif
     // Another Ninja: the mtime-preserving wrapper.
     const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
     CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
@@ -206,7 +212,7 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         CHECK(get("SCCACHE_REDIS_RW_MODE") == "READ_ONLY");
         CHECK(get("SCCACHE_BASEDIRS") != "<unset>");
         if (g.meta().env.empty()) CHECK(env->size() > 3);  // the inherited environment is kept
-        else CHECK(env->size() == g.meta().env.size() + 3);
+        else CHECK(env->size() >= g.meta().env.size() + 3);
         CHECK(std::ranges::is_sorted(*env));
         fp::Hash256 key{}, back{};
         auto g2 = graph::Graph::deserialize(g.serialize(key), back);
@@ -214,6 +220,17 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         CHECK(g2->meta().launcherEnv == g.meta().launcherEnv);
     }
     CHECK_FALSE(exec::ninjaEnvironment(skeleton(false)));  // nothing to add: inherit
+}
+
+TEST_CASE("ninjaEnvironment: CMake+'s own variables come from now, not the saved toolchain environment") {
+    graph::GraphMeta meta;
+    meta.env = {{"CMAKEPLUS_STALE_SETTING", "1"}, {"PATH", "C:/msvc/bin"}};
+    auto g = graph::GraphBuilder(meta, false).freeze();
+    REQUIRE(g);
+    const auto env = exec::ninjaEnvironment(*g);
+    REQUIRE(env);
+    CHECK(std::ranges::none_of(*env, [](const auto& e) { return e.first == "CMAKEPLUS_STALE_SETTING"; }));
+    CHECK(std::ranges::count(*env, std::pair<std::string, std::string>{"PATH", "C:/msvc/bin"}) == 1);
 }
 
 TEST_CASE("Visual Studio Open Folder files") {
@@ -319,8 +336,9 @@ TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent")
     const auto old = fs::last_write_time(f) - std::chrono::hours(1);
     fs::last_write_time(f, old);
 #ifdef _WIN32
-    const std::vector<std::string> same{"cmd.exe", "/d", "/c", "copy /y " + f.string() + " " + f.string() + ".tmp >nul && move /y " + f.string() + ".tmp " + f.string() + " >nul"};
-    const std::vector<std::string> diff{"cmd.exe", "/d", "/c", "echo changed> " + f.string()};
+    const std::string w = fs::path(f).make_preferred().string();  // copy reads "/a" as a switch
+    const std::vector<std::string> same{"cmd.exe", "/d", "/c", "copy /y " + w + " " + w + ".tmp >nul && move /y " + w + ".tmp " + w + " >nul"};
+    const std::vector<std::string> diff{"cmd.exe", "/d", "/c", "echo changed> " + w};
 #else
     const std::vector<std::string> same{"/bin/sh", "-c", "cp '" + f.string() + "' t.tmp && mv t.tmp '" + f.string() + "'"};
     const std::vector<std::string> diff{"/bin/sh", "-c", "echo changed > '" + f.string() + "'"};

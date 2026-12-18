@@ -106,7 +106,8 @@ global options:
 
 environment:
   CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
-                       the default is cmakeplus-clang,gcc,clang on Linux
+                       the default is cmakeplus-clang,gcc,clang on Linux,
+                       cmakeplus-clang,msvc on Windows
   CMAKEPLUS_CLANG_DIR  where CMake+ Clang is installed
   CMAKEPLUS_CLANG_AUTO_INSTALL=1  install CMake+ Clang without asking when it is missing
   CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)
@@ -149,6 +150,22 @@ int run(std::vector<std::string> argv) {
         if (a.more()) a.next();
         while (a.more()) cmd.push_back(a.next());
         auto r = exec::runPreservingMtime(files, cmd);
+        if (!r) {
+            s.report(r.error());
+            return kInternal;
+        }
+        return *r;
+    }
+
+    // Windows stand-in for `rm -f outputs && tool` (RspInvocation::removeOutputFirst).
+    if (a.more() && a.peek() == "__remove-first") {
+        a.next();
+        std::vector<std::string> cmd;
+        std::error_code ec;
+        while (a.more() && a.peek() != "--") std::filesystem::remove(platform::fromUtf8(a.next()), ec);
+        if (a.more()) a.next();
+        while (a.more()) cmd.push_back(a.next());
+        auto r = exec::runPreservingMtime({}, cmd);
         if (!r) {
             s.report(r.error());
             return kInternal;

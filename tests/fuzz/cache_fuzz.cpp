@@ -3,6 +3,7 @@
 // remote ActionResult protobufs, depfiles, /showIncludes output, cache spec
 // files, size strings, cache URLs and graph.bin. Each entry format must
 // round-trip once it decodes.
+#include <cstdlib>
 #include <cmakeplus/cache/cache.hpp>
 #include <cmakeplus/cache/remote.hpp>
 #include <cmakeplus/exec/ninja.hpp>
@@ -20,20 +21,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const std::string_view bytes(reinterpret_cast<const char*>(data), size);
     // Blob files: any bytes decode or are refused; encode/decode round-trips.
     if (auto b = cache::decodeBlob(bytes)) {
-        if (cache::decodeBlob(cache::encodeBlob(*b)) != *b) __builtin_trap();
+        if (cache::decodeBlob(cache::encodeBlob(*b)) != *b) std::abort();
     }
-    if (cache::decodeBlob(cache::encodeBlob(bytes)) != std::string(bytes)) __builtin_trap();
+    if (cache::decodeBlob(cache::encodeBlob(bytes)) != std::string(bytes)) std::abort();
     if (auto r = cache::decodeActionResult(bytes)) {
         auto again = cache::decodeActionResult(cache::encode(*r));
-        if (!again || *again != *r) __builtin_trap();
+        if (!again || *again != *r) std::abort();
     }
     if (auto m = cache::decodeManifest(bytes)) {
         auto again = cache::decodeManifest(cache::encode(*m));
-        if (!again || *again != *m) __builtin_trap();
+        if (!again || *again != *m) std::abort();
     }
     if (auto p = cache::decodeProto(bytes)) {
         auto again = cache::decodeProto(cache::encodeProto(*p));
-        if (!again || *again != *p) __builtin_trap();
+        if (!again || *again != *p) std::abort();
     }
     (void)cache::parseDepfile(bytes);
     std::string rest;
@@ -51,7 +52,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (auto g = graph::Graph::deserialize(framed, key)) {
         const std::string once = g->serialize(key);
         auto again = graph::Graph::deserialize(once, key);
-        if (!again || again->serialize(key) != once) __builtin_trap();
+        if (!again || again->serialize(key) != once) std::abort();
     }
     return 0;
 }

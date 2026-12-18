@@ -148,6 +148,7 @@ def test_tests(cmakeplus, work):
         """,
     })
     out = run(cmakeplus, root, "test", "--list")
+    out = "\n".join(l for l in out.splitlines() if not l.startswith("capturing the MSVC environment"))
     check(out.split() == ["unit", "[fast]", "failing", "[fast,", "broken]", "hang", "[slow]"], f"test --list:\n{out}")
 
     out = run(cmakeplus, root, "test", "unit")
@@ -430,6 +431,11 @@ def test_own_cache(cmakeplus, work):
             return build()
 
         out = build()
+        if "cache: 0 hits, 3 stored" not in out:
+            ninja_file = os.path.join(root, "out", "debug", "build.ninja")
+            wrapped = [l for l in open(ninja_file, encoding="utf-8").read().splitlines() if "__cache" in l] \
+                if os.path.exists(ninja_file) else ["(no build.ninja)"]
+            out += "\nbuild.ninja lines with __cache:\n" + "\n".join(wrapped[:4])
         check("cache: 0 hits, 3 stored" in out, f"own cache: first build should store 3 results (thin archives are not cached):\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
         out = rebuild_clean()
@@ -486,7 +492,7 @@ def test_own_cache(cmakeplus, work):
         check("MISMATCH" not in out and "cache: 3 hits" in out, f"own cache: verifier:\n{out}")
 
         stats = run(cmakeplus, root, "cache")
-        check("results:" in stats and cache_dir in stats, stats)
+        check("results:" in stats and cache_dir.replace("\\", "/") in stats.replace("\\", "/"), stats)
         run(cmakeplus, root, "cache", "clear")
         check("results:    0" in run(cmakeplus, root, "cache", "stats"), "own cache: clear")
     finally:
@@ -730,7 +736,9 @@ def test_explain(cmakeplus, work):
     check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
     # An unused macro leaves the objects identical: early cutoff skips the
     # archive and the link (Doc 18 L4).
-    check("LINK " not in out and "LIB " not in out, f"early cutoff: unused macro relinked:\n{out}")
+    # Not with MSVC: /Z7 debug info records the header's checksum (as in skeleton A3a).
+    if not WINDOWS:
+        check("LINK " not in out and "LIB " not in out, f"early cutoff: unused macro relinked:\n{out}")
     # A real change relinks (and leaves a trace with a link for test_report).
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.cpp"), "w", encoding="utf-8") as f:
@@ -904,7 +912,7 @@ def test_check_unity(cmakeplus, work):
         "src/c.cpp": "int c() { std::vector<int> v; return 3; }\n",
     })
     out = run(cmakeplus, root, "check", "--unity", expect=1)
-    check("redefinition" in out and "unity_exclude = [\"src/b.cpp\"]" in out, f"check --unity collision:\n{out}")
+    check(("redefinition" in out or "already has a body" in out) and "unity_exclude = [\"src/b.cpp\"]" in out, f"check --unity collision:\n{out}")
     check("CXX src/c.cpp on its own" in out, f"check --unity hidden dependency:\n{out}")
     # Fixed code passes.
     write(root, {
@@ -1145,6 +1153,9 @@ def test_own_cache_portable(cmakeplus, work):
 def test_own_cache_pch(cmakeplus, work):
     """GCC/Clang precompiled headers go into the own cache (Doc 6 §6.6): a
     clean rebuild restores the PCH, so the compiles that use it hit too."""
+    if WINDOWS:
+        print("own cache with a PCH: skipped (MSVC /Yc PCHs are not cached, Doc 7 §7.1)")
+        return
     root = os.path.join(work, "pch_cache")
     env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "pch_cache_store"))
     def go(*args):
@@ -1272,7 +1283,8 @@ def test_cacheable_generate(cmakeplus, work):
     out = go("build")
     check(runs() == 1, "the generator did not run once")
     # A compile that includes the freshly generated header is stored too.
-    check("cache: 0 hits, 3 stored" in out, out)
+    # MSVC Debug links write an .ilk and are not cached (Doc 7 §7.1).
+    check(f"cache: 0 hits, {2 if WINDOWS else 3} stored" in out, out)
     shutil.rmtree(os.path.join(root, "out"))
     out = go("build")
     check(runs() == 1, f"a clean rebuild ran the cacheable generator again:\n{out}")
@@ -1454,13 +1466,16 @@ def test_noop_fast_path(cmakeplus, work):
     out = run(cmakeplus, root, "build")
     check("no work to do" in out and "ninja" not in out, f"no-op build ran Ninja:\n{out}")
     # A partial build after an edit does not prove the other targets up to date.
-    time.sleep(0.05)
+    # (link.exe /INCREMENTAL compares library members by 1-second time stamps,
+    # so an edit within the same second as the last build can go unnoticed.)
+    time.sleep(1.1 if WINDOWS else 0.05)
     write(root, {"lib.cpp": "int lib_value() { return 2; }\n"})
     run(cmakeplus, root, "build", "lib")
     out = run(cmakeplus, root, "build")
-    check("LINK" in out and program(root, "debug", "app") == "2", f"full build after a partial one:\n{out}")
+    got = program(root, "debug", "app")
+    check("LINK" in out and got == "2", f"full build after a partial one (app printed {got!r}):\n{out}")
     # An output deleted by hand is rebuilt.
-    os.remove(os.path.join(root, "out", "debug", "bin", "app"))
+    os.remove(os.path.join(root, "out", "debug", "bin", "app" + EXE))
     out = run(cmakeplus, root, "build")
     check("LINK" in out and program(root, "debug", "app") == "2", f"deleted output not rebuilt:\n{out}")
     print("ok: no-op fast path")
@@ -1528,30 +1543,16 @@ def main():
     # count runs must not depend on it (test_own_cache and the quarantine
     # test turn it on themselves).
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
-    test_when(a.cmakeplus, a.work)
-    test_tests(a.cmakeplus, a.work)
-    test_workspace(a.cmakeplus, a.work)
-    test_generate(a.cmakeplus, a.work)
-    test_cache(a.cmakeplus, a.work)
-    test_cache_remote(a.cmakeplus, a.work)
-    test_own_cache(a.cmakeplus, a.work)
-    test_own_cache_remote(a.cmakeplus, a.work)
-    test_explain(a.cmakeplus, a.work)
-    test_report(a.cmakeplus, a.work)
-    test_ide_vs(a.cmakeplus, a.work)
-    test_pch_unity(a.cmakeplus, a.work)
-    test_check_unity(a.cmakeplus, a.work)
-    test_pch_apply(a.cmakeplus, a.work)
-    test_std_pch(a.cmakeplus, a.work)
-    test_import_std(a.cmakeplus, a.work)
-    test_own_cache_portable(a.cmakeplus, a.work)
-    test_own_cache_pch(a.cmakeplus, a.work)
-    test_time_trace(a.cmakeplus, a.work)
-    test_cacheable_generate(a.cmakeplus, a.work)
-    test_cache_quarantine(a.cmakeplus, a.work)
-    test_undeclared_generated_input(a.cmakeplus, a.work)
-    test_watch(a.cmakeplus, a.work)
-    test_noop_fast_path(a.cmakeplus, a.work)
+    # Run every group and report all failures: a Windows CI round takes over an hour.
+    failed = []
+    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+        try:
+            test(a.cmakeplus, a.work)
+        except Failure as e:
+            print(f"FAILED ({test.__name__}): {e}", file=sys.stderr)
+            failed.append(test.__name__)
+    if failed:
+        raise Failure(f"{len(failed)} group(s) failed: {', '.join(failed)}")
     print("all feature checks passed")
 
 
