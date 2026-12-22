@@ -654,11 +654,13 @@ Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>&
 Result<int> runInNewSecond(const std::vector<std::string>& files, const std::vector<std::string>& argv) {
     using namespace std::chrono;
     constexpr std::int64_t kSecond = 1'000'000'000;
+    constexpr std::int64_t kMargin = 20'000'000;  // file times use a coarser clock, up to 16 ms behind on Windows
     for (const auto& f : files) {
         const auto st = platform::statFile(platform::fromUtf8(f));
-        const auto now = [] { return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count(); };
-        while (st.exists && st.mtimeNs / kSecond == now() / kSecond)
-            std::this_thread::sleep_for(nanoseconds(kSecond - now() % kSecond));
+        if (!st.exists) continue;
+        const auto now = duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
+        const auto wait = (st.mtimeNs / kSecond + 1) * kSecond + kMargin - now;
+        if (wait > 0 && wait <= kSecond + 2 * kMargin) std::this_thread::sleep_for(nanoseconds(wait));  // not for a time in the future
     }
     return runPreservingMtime({}, argv);
 }
