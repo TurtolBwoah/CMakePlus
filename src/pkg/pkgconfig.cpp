@@ -69,16 +69,21 @@ diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest
             }
         }
         const bool link = !dep->link || dep->link->value;
-        std::vector<std::string> args{"--cflags"};
-        if (link) args.push_back("--libs");
-        for (const auto& mod : dep->pkgConfig) args.push_back(mod.value);
-        auto text = runPkgConfig(exe, std::move(args), *dep);
-        if (!text) return std::unexpected(text.error());
+        std::string text;
+        // Two calls: Strawberry Perl's pkg-config prints only the libraries when asked for both.
+        for (const char* what : {"--cflags", "--libs"}) {
+            if (!link && std::string_view(what) == "--libs") continue;
+            std::vector<std::string> args{what};
+            for (const auto& mod : dep->pkgConfig) args.push_back(mod.value);
+            auto part = runPkgConfig(exe, std::move(args), *dep);
+            if (!part) return std::unexpected(part.error());
+            text += *part + "\n";
+        }
         ResolvedRef r;
         r.ref = ref;
         r.port = pr.port;
         r.how = "pkg-config";
-        r.debug = r.release = parsePkgConfig(*text);
+        r.debug = r.release = parsePkgConfig(text);
         out.push_back(std::move(r));
     }
     return out;

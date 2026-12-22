@@ -1660,7 +1660,7 @@ def test_pkg_config(cmakeplus, work):
         """.replace("__FILE_NAME_FALLBACK", "GREETING"),
     })
     env = {**os.environ, "PKG_CONFIG_PATH": os.path.join(root, "pc")}
-    # E.g. Strawberry Perl's pkg-config.BAT on the Windows CI image fails on every call.
+    # Strawberry Perl's pkg-config.BAT fails on every call when started from Git Bash.
     tool = shutil.which("pkg-config") or shutil.which("pkgconf")
     p = subprocess.run([tool, "--cflags", "greet"], env=env, capture_output=True, text=True)
     if "-DGREET_NAME" not in p.stdout:
