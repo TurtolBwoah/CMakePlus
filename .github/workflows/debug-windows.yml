@@ -28,29 +28,36 @@ jobs:
               except f.Failure as e: print("FAILURE", t.__name__, e, flush=True); return False
               return True
           import time
-          real_sleep, real_run, real_program = time.sleep, f.run, f.program
-          lib = os.path.join(work, "import_std", "out", "debug", "lib", "util2.lib")
-          log = []
-          def run(e, root, *a, **k):
-              out = real_run(e, root, *a, **k)
-              log.append(os.stat(lib).st_mtime)
-              return out
-          f.run = run
-          for name, extra, link in (("as is", 0, ""), ("edit 1.1 s later", 1.1, ""), ("no incremental link", 0, "/INCREMENTAL:NO")):
-              same = {True: [0, 0], False: [0, 0]}
-              f.time.sleep = lambda s: real_sleep(s + extra)
-              src = open(f.__file__).read()
-              ns = {"__name__": "t", "__file__": f.__file__}
-              if link: src = src.replace('link_options = {link}', 'link_options = ["%s"]' % link)
-              exec(compile(src, f.__file__, "exec"), ns)
-              ns["run"] = run
-              for i in range(30):
-                  log.clear()
-                  shutil.rmtree(work, ignore_errors=True); os.makedirs(work)
-                  try: ns["test_import_std"](exe, work); ok = True
-                  except ns["Failure"]: ok = False
-                  except f.Failure: ok = False
-                  same[int(log[0]) == int(log[-1])][0 if ok else 1] += 1
-              print("RESULT", name, "| lib written in the same second: ok/stale", same[True], "| different second:", same[False], flush=True)
+          def direct(n):
+              """Two quick edits: one object linked directly, one through a library."""
+              bad = {"object": 0, "library": 0}; same = 0
+              root = os.path.join(work, "direct")
+              for i in range(n):
+                  shutil.rmtree(root, ignore_errors=True)
+                  f.write(root, {"cmakeplus.toml": '''
+                      format = 1
+                      [project]
+                      name = "d"
+                      [target.l]
+                      type = "static"
+                      sources = ["l.cpp"]
+                      [target.app]
+                      type = "executable"
+                      sources = ["main.cpp", "o.cpp"]
+                      deps = ["l"]
+                      ''', "l.cpp": "int l() { return 1; }", "o.cpp": "int o() { return 1; }",
+                      "main.cpp": "#include <cstdio>\nint l(); int o(); int main() { std::printf(\"%d\", o() * 10 + l()); }"})
+                  f.run(exe, root, "build"); t = time.time()
+                  for k, src in (("object", "o"), ("library", "l")):
+                      time.sleep(0.05)
+                      f.write(root, {src + ".cpp": "int " + src + "() { return 2; }"})
+                      f.run(exe, root, "build")
+                      if f.program(root, "debug", "app") != {"object": "21", "library": "22"}[k]: bad[k] += 1
+                  same += time.time() - t < 1.5
+              print("RESULT direct: stale", bad, "of", n, "| quick rounds", same, flush=True)
+          os.makedirs(work, exist_ok=True)
+          direct(60)
+          bad = sum(not go(f.test_import_std) for _ in range(30))
+          print("RESULT import_std failures:", bad, "of 30")
           PY
           PYTHONUNBUFFERED=1 python "$RUNNER_TEMP/dbg.py"

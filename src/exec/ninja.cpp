@@ -11,6 +11,7 @@
 #include <cstring>
 #include <format>
 #include <set>
+#include <thread>
 
 namespace cmakeplus::exec {
 
@@ -69,7 +70,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
     }
     // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
     auto appendCacheWrapper = [&] {
-        argv = {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")};
+        argv.insert(argv.end(), {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")});
         if (!g.meta().cacheRemote.empty()) {
             argv.insert(argv.end(), {"--remote", g.meta().cacheRemote});
             if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
@@ -102,6 +103,11 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         }
         argv.push_back("--");
     };
+    if (kWindows && a.kind == ActionKind::Archive && !tools.self.empty()) {
+        argv = {tools.self, "__new-second"};
+        for (auto id : a.outputs) argv.push_back(rel(g, g.artifact(id).path));
+        argv.push_back("--");
+    }
     if (a.kind == ActionKind::Generate) {
         // Staged outputs are moved into place, unchanged ones keep their mtime.
         // A `cacheable` step runs inside the cache wrapper (Doc 7, Doc 10 §10.6).
@@ -643,6 +649,18 @@ Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>&
         }
     }
     return rc;
+}
+
+Result<int> runInNewSecond(const std::vector<std::string>& files, const std::vector<std::string>& argv) {
+    using namespace std::chrono;
+    constexpr std::int64_t kSecond = 1'000'000'000;
+    for (const auto& f : files) {
+        const auto st = platform::statFile(platform::fromUtf8(f));
+        const auto now = [] { return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count(); };
+        while (st.exists && st.mtimeNs / kSecond == now() / kSecond)
+            std::this_thread::sleep_for(nanoseconds(kSecond - now() % kSecond));
+    }
+    return runPreservingMtime({}, argv);
 }
 
 Result<int> runPreservingMtime(const std::vector<std::string>& files, const std::vector<std::string>& argv) {

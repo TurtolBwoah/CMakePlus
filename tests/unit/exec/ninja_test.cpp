@@ -1,6 +1,7 @@
 #include "catch_amalgamated.hpp"
 
 #include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/export/export.hpp>
 
 #include <algorithm>
@@ -325,6 +326,22 @@ TEST_CASE("objects compare equal modulo the COFF timestamp (early cutoff)") {
     big2[50] = 'z';
     CHECK_FALSE(exec::outputsEquivalent(big1, big2));
     CHECK(exec::outputsEquivalent(fakeImportLib(1, 2), fakeImportLib(3, 4)));
+}
+
+TEST_CASE("__new-second runs in a later second than the file was written") {
+    const auto f = std::filesystem::temp_directory_path() / "cmakeplus-new-second.lib";
+    REQUIRE(platform::atomicWrite(f, "x"));
+#ifdef _WIN32
+    const std::vector<std::string> cmd{"cmd.exe", "/c", "copy", "/y", "nul", f.string()};
+#else
+    const std::vector<std::string> cmd{"/bin/sh", "-c", "echo y > '" + f.string() + "'"};
+#endif
+    const auto before = platform::statFile(f).mtimeNs;
+    auto r = exec::runInNewSecond({f.string(), "does-not-exist"}, cmd);
+    REQUIRE(r);
+    CHECK(*r == 0);
+    CHECK(platform::statFile(f).mtimeNs / 1'000'000'000 > before / 1'000'000'000);
+    std::filesystem::remove(f);
 }
 
 TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent") {

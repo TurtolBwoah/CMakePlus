@@ -144,13 +144,13 @@ int run(std::vector<std::string> argv) {
     s.global.color = color;
 
     // Internal commands used inside build.ninja; never shown in help.
-    if (a.more() && a.peek() == "__preserve-mtime") {
-        a.next();
+    if (a.more() && (a.peek() == "__preserve-mtime" || a.peek() == "__new-second")) {
+        const bool newSecond = a.next() == "__new-second";
         std::vector<std::string> files, cmd;
         while (a.more() && a.peek() != "--") files.push_back(a.next());
         if (a.more()) a.next();
         while (a.more()) cmd.push_back(a.next());
-        auto r = exec::runPreservingMtime(files, cmd);
+        auto r = newSecond ? exec::runInNewSecond(files, cmd) : exec::runPreservingMtime(files, cmd);
         if (!r) {
             s.report(r.error());
             return kInternal;
