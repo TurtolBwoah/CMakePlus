@@ -57,7 +57,7 @@ jobs:
         run: |
           cd ../gargantuan
           exe=$(find "$GITHUB_WORKSPACE/build/bin" -name cmakeplus -o -name cmakeplus.exe)
-          "$exe" build -c release
+          "$exe" build --keep-going -c release
           "$exe" build -c release | tee again.txt
           grep "no work to do" again.txt
           ls out/release/bin out/release/bin/shaders

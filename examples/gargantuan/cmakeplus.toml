@@ -149,6 +149,10 @@ public.includes = ["vendor/box3d/include"]
 cfg = "unix"
 compile_options = ["-ffp-contract=off", "-fvisibility=hidden"]
 
+[[target.box3d.when]]
+cfg = "windows"
+compile_options = ["/std:c17"]
+
 [target.glm]
 type = "static"
 sources = ["vendor/glm/glm/detail/glm.cpp"]
