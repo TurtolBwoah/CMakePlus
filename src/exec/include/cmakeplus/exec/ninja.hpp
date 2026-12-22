@@ -134,10 +134,11 @@ struct CacheLogCounts {
 [[nodiscard]] Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs,
                                        bool always, const std::vector<std::string>& argv);
 
-// Runs argv once the clock's second differs from every file's mtime. MSVC's
-// incremental linker compares library times in whole seconds: a library
-// rebuilt within the same second would leave the program out of date.
-[[nodiscard]] Result<int> runInNewSecond(const std::vector<std::string>& files, const std::vector<std::string>& argv);
+// Sleeps until the clock's second differs from every file's mtime. MSVC's
+// incremental linker finds changed library members by their object's time in
+// whole seconds: an object recompiled within the same second would leave the
+// program out of date.
+void waitForNewSecond(const std::vector<std::string>& files);
 
 [[nodiscard]] Result<int> runPreservingMtime(const std::vector<std::string>& files,
                                              const std::vector<std::string>& argv);

@@ -328,20 +328,14 @@ TEST_CASE("objects compare equal modulo the COFF timestamp (early cutoff)") {
     CHECK(exec::outputsEquivalent(fakeImportLib(1, 2), fakeImportLib(3, 4)));
 }
 
-TEST_CASE("__new-second runs in a later second than the file was written") {
-    const auto f = std::filesystem::temp_directory_path() / "cmakeplus-new-second.lib";
+TEST_CASE("waitForNewSecond: the next write gets a later second") {
+    const auto f = fs::path(CMAKEPLUS_TEST_TMP) / "new-second.obj";
+    fs::create_directories(f.parent_path());
     REQUIRE(platform::atomicWrite(f, "x"));
-#ifdef _WIN32
-    const std::vector<std::string> cmd{"cmd.exe", "/c", "copy", "/y", "nul", f.string()};
-#else
-    const std::vector<std::string> cmd{"/bin/sh", "-c", "echo y > '" + f.string() + "'"};
-#endif
     const auto before = platform::statFile(f).mtimeNs;
-    auto r = exec::runInNewSecond({f.string(), "does-not-exist"}, cmd);
-    REQUIRE(r);
-    CHECK(*r == 0);
+    exec::waitForNewSecond({f.string(), "does-not-exist"});
+    REQUIRE(platform::atomicWrite(f, "y"));
     CHECK(platform::statFile(f).mtimeNs / 1'000'000'000 > before / 1'000'000'000);
-    std::filesystem::remove(f);
 }
 
 TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent") {

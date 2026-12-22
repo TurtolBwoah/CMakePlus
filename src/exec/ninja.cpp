@@ -70,7 +70,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
     }
     // CMake+'s own cache (Doc 7): the wrapper looks the action up first.
     auto appendCacheWrapper = [&] {
-        argv.insert(argv.end(), {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")});
+        argv = {tools.self, "__cache", "--key", a.identity.hex(), "--log", rel(g, g.meta().buildDir + "/cache.log")};
         if (!g.meta().cacheRemote.empty()) {
             argv.insert(argv.end(), {"--remote", g.meta().cacheRemote});
             if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
@@ -103,11 +103,6 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         }
         argv.push_back("--");
     };
-    if (kWindows && a.kind == ActionKind::Archive && !tools.self.empty()) {
-        argv = {tools.self, "__new-second"};
-        for (auto id : a.outputs) argv.push_back(rel(g, g.artifact(id).path));
-        argv.push_back("--");
-    }
     if (a.kind == ActionKind::Generate) {
         // Staged outputs are moved into place, unchanged ones keep their mtime.
         // A `cacheable` step runs inside the cache wrapper (Doc 7, Doc 10 §10.6).
@@ -651,7 +646,7 @@ Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>&
     return rc;
 }
 
-Result<int> runInNewSecond(const std::vector<std::string>& files, const std::vector<std::string>& argv) {
+void waitForNewSecond(const std::vector<std::string>& files) {
     using namespace std::chrono;
     constexpr std::int64_t kSecond = 1'000'000'000;
     constexpr std::int64_t kMargin = 20'000'000;  // file times use a coarser clock, up to 16 ms behind on Windows
@@ -662,7 +657,6 @@ Result<int> runInNewSecond(const std::vector<std::string>& files, const std::vec
         const auto wait = (st.mtimeNs / kSecond + 1) * kSecond + kMargin - now;
         if (wait > 0 && wait <= kSecond + 2 * kMargin) std::this_thread::sleep_for(nanoseconds(wait));  // not for a time in the future
     }
-    return runPreservingMtime({}, argv);
 }
 
 Result<int> runPreservingMtime(const std::vector<std::string>& files, const std::vector<std::string>& argv) {
@@ -687,6 +681,7 @@ Result<int> runPreservingMtime(const std::vector<std::string>& files, const std:
         }
         before.push_back(std::move(b));
     }
+    if (kWindows) waitForNewSecond(files);
     platform::ProcessSpec spec;
     spec.exe = platform::fromUtf8(argv.front());
     spec.args.assign(argv.begin() + 1, argv.end());

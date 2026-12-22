@@ -57,7 +57,7 @@ jobs:
               print("RESULT direct: stale", bad, "of", n, "| quick rounds", same, flush=True)
           os.makedirs(work, exist_ok=True)
           direct(30)
-          bad = sum(not go(f.test_import_std) for _ in range(24))
-          print("RESULT import_std failures:", bad, "of 24")
+          bad = sum(not go(f.test_import_std) for _ in range(16))
+          print("RESULT import_std failures:", bad, "of 16")
           PY
           PYTHONUNBUFFERED=1 python "$RUNNER_TEMP/dbg.py"
