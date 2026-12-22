@@ -1660,6 +1660,12 @@ def test_pkg_config(cmakeplus, work):
         """.replace("__FILE_NAME_FALLBACK", "GREETING"),
     })
     env = {**os.environ, "PKG_CONFIG_PATH": os.path.join(root, "pc")}
+    # E.g. Strawberry Perl's pkg-config.BAT on the Windows CI image fails on every call.
+    tool = shutil.which("pkg-config") or shutil.which("pkgconf")
+    p = subprocess.run([tool, "--cflags", "greet"], env=env, capture_output=True, text=True)
+    if "-DGREET_NAME" not in p.stdout:
+        print(f"skipped: pkg-config dependencies ({tool} does not work: {p.stderr.strip()})")
+        return
     run(cmakeplus, root, "build", env=env)
     check(program(root, "debug", "app") == "hello hello", "pkg_config: wrong output")
     check("no work to do" in run(cmakeplus, root, "build", env=env), "pkg_config: second build is not a no-op")

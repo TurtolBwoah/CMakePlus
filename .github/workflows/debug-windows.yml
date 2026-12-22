@@ -27,16 +27,30 @@ jobs:
               try: t(exe, work)
               except f.Failure as e: print("FAILURE", t.__name__, e, flush=True); return False
               return True
-          go(f.test_pkg_config)
-          root = os.path.join(work, "pkgconfig")
-          env = {**os.environ, "PKG_CONFIG_PATH": os.path.join(root, "pc")}
-          for a in (["--cflags", "greet"], ["--cflags", "--libs", "greet"], ["--version"]):
-              p = subprocess.run([shutil.which("pkg-config"), *a], env=env, capture_output=True, text=True)
-              print(a, p, flush=True)
-          print(subprocess.run([exe, "deps"], cwd=root, env=env, capture_output=True, text=True))
-          bad = 0
-          for i in range(25):
-              if not go(f.test_import_std): bad += 1
-          print("import_std failures:", bad, "of 25")
+          import time
+          real_sleep, real_run, real_program = time.sleep, f.run, f.program
+          lib = os.path.join(work, "import_std", "out", "debug", "lib", "util2.lib")
+          log = []
+          def run(e, root, *a, **k):
+              out = real_run(e, root, *a, **k)
+              log.append(os.stat(lib).st_mtime)
+              return out
+          f.run = run
+          for name, extra, link in (("as is", 0, ""), ("edit 1.1 s later", 1.1, ""), ("no incremental link", 0, "/INCREMENTAL:NO")):
+              same = {True: [0, 0], False: [0, 0]}
+              f.time.sleep = lambda s: real_sleep(s + extra)
+              src = open(f.__file__).read()
+              ns = {"__name__": "t", "__file__": f.__file__}
+              if link: src = src.replace('link_options = {link}', 'link_options = ["%s"]' % link)
+              exec(compile(src, f.__file__, "exec"), ns)
+              ns["run"] = run
+              for i in range(30):
+                  log.clear()
+                  shutil.rmtree(work, ignore_errors=True); os.makedirs(work)
+                  try: ns["test_import_std"](exe, work); ok = True
+                  except ns["Failure"]: ok = False
+                  except f.Failure: ok = False
+                  same[int(log[0]) == int(log[-1])][0 if ok else 1] += 1
+              print("RESULT", name, "| lib written in the same second: ok/stale", same[True], "| different second:", same[False], flush=True)
           PY
           PYTHONUNBUFFERED=1 python "$RUNNER_TEMP/dbg.py"
