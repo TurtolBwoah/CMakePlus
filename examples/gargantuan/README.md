@@ -28,3 +28,12 @@ out/release/bin/gargantuan --script examples/wireframe-sphere.luau
 ```
 
 The program needs a Vulkan driver.
+
+## Building on Windows
+
+Install Visual Studio 2022 with C++, the [Vulkan SDK](https://vulkan.lunarg.com) (for `glslc`) and
+vcpkg (set `VCPKG_ROOT`; it builds FreeType). Then run the same commands from `git clone` on in Git
+Bash. If `git apply` fails, clone with `git -c core.autocrlf=false clone ...`.
+
+CI builds this on Windows and checks that the program starts, but nobody has looked at its window
+there yet.

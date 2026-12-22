@@ -61,3 +61,5 @@ jobs:
           "$exe" build -c release | tee again.txt
           grep "no work to do" again.txt
           ls out/release/bin out/release/bin/shaders
+          # The runners have no GPU: only check that it starts and finds its libraries.
+          out/release/bin/gargantuan --version
