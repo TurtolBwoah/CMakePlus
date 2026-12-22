@@ -1072,7 +1072,8 @@ def test_import_std(cmakeplus, work):
     write(root, {"lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v) + 1; }\n"})
     out = run(cmakeplus, root, "build")
     check("STD module" not in out and "CXX lib2/v.cpp" in out, f"an edit rebuilt the std module:\n{out}")
-    check(program(root, "debug", "app") == "hi 3 6", "after the edit")
+    got = program(root, "debug", "app")
+    check(got == "hi 3 6", f"after the edit the app printed {got!r}; the build said:\n{out}")
 
 
 def test_own_cache_portable(cmakeplus, work):

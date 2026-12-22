@@ -1,0 +1,42 @@
+# Temporary: finds out why two integration.features groups fail on Windows.
+name: debug-windows
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build
+          cmake --build build --config Release --parallel --target cmakeplus
+      - run: |
+          cat > "$RUNNER_TEMP/dbg.py" <<'PY'
+          import os, sys, shutil, subprocess
+          sys.path.insert(0, "tests/integration")
+          import features_test as f
+          exe, work = os.path.abspath("build/bin/Release/cmakeplus.exe"), os.path.abspath("build/dbg")
+          print(shutil.which("pkg-config"), shutil.which("pkgconf"), flush=True)
+          def go(t):
+              shutil.rmtree(work, ignore_errors=True); os.makedirs(work)
+              try: t(exe, work)
+              except f.Failure as e: print("FAILURE", t.__name__, e, flush=True); return False
+              return True
+          go(f.test_pkg_config)
+          root = os.path.join(work, "pkgconfig")
+          env = {**os.environ, "PKG_CONFIG_PATH": os.path.join(root, "pc")}
+          for a in (["--cflags", "greet"], ["--cflags", "--libs", "greet"], ["--version"]):
+              p = subprocess.run([shutil.which("pkg-config"), *a], env=env, capture_output=True, text=True)
+              print(a, p, flush=True)
+          print(subprocess.run([exe, "deps"], cwd=root, env=env, capture_output=True, text=True))
+          bad = 0
+          for i in range(25):
+              if not go(f.test_import_std): bad += 1
+          print("import_std failures:", bad, "of 25")
+          PY
+          PYTHONUNBUFFERED=1 python "$RUNNER_TEMP/dbg.py"
