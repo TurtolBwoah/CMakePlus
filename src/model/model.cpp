@@ -491,6 +491,7 @@ std::vector<std::pair<std::string, bool>> Builder::genHeadersOf(const mf::Target
     const std::string dir = genDirOf(t.name.value);
     for (const auto& g : t.generates) {
         const bool pub = g.publicHeaders && g.publicHeaders->value;
+        if (g.runtimeDir) continue;  // read by the program, not by compiles
         for (const auto& o : g.outputs) {
             auto cls = classify(o.value);
             if (cls && cls->second) continue;  // compiled, not included
@@ -502,8 +503,20 @@ std::vector<std::pair<std::string, bool>> Builder::genHeadersOf(const mf::Target
 
 void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
     t.genDir = genDirOf(mt.name.value);
+    std::map<std::string, std::string> writers;  // output -> step
     for (const auto& g : mt.generates) {
         GenerateAction ga;
+        for (const auto& o : g.outputs) {
+            const auto [it, fresh] = writers.emplace(fp::normalizePath(o.value), g.name.value);
+            if (fresh) continue;
+            diag::Error e = diag::makeError("E0607", std::format("[target.{}]: generate steps '{}' and '{}' both write '{}'",
+                                                                 mt.name.value, it->second, g.name.value, o.value));
+            e.loc = o.loc;
+            e.help.push_back("give each step its own output; with for_each, use ${stem} or ${name} in 'outputs'");
+            diags_.add(std::move(e));
+            ok = false;
+        }
+        if (g.runtimeDir) ga.runtimeDir = fp::normalizePath(g.runtimeDir->value);
         ga.name = g.name.value;
         ga.restat = !g.restat || g.restat->value;
         ga.cacheable = g.cacheable && g.cacheable->value;
@@ -527,6 +540,18 @@ void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
                 continue;
             }
             for (const auto& x : decl->extraInputs) ga.inputs.push_back(fp::joinPath(platform::toUtf8(m_.dir), x.value));
+        }
+        if (g.configure) {
+            const auto& c = *g.configure;
+            ga.tool = "__configure";
+            ga.inputs.push_back(absDir(mt, c.templ.value));
+            // The fingerprint reruns the checks when the compiler changes.
+            // shortcut: new system headers or libraries do not; `cmakeplus clean` does.
+            ga.args = {ga.inputs.back(), fp::joinPath(t.genDir + "/.new", g.outputs.front().value),
+                       tc_.packageBuildInfo().cc, tc_.fingerprint().hash.hexPrefix(16)};
+            for (const auto& [flag, list] : {std::pair{"-D", &c.defines}, std::pair{"-H", &c.checkHeaders},
+                                             std::pair{"-F", &c.checkFunctions}, std::pair{"-L", &c.checkLibraries}})
+                for (const auto& v : *list) ga.args.push_back(flag + v.value);
         }
         // host_tool targets: argv[0] is filled in by the planner from the target's output.
         for (const auto& o : g.outputs) ga.outputs.push_back(fp::joinPath(t.genDir, o.value));
@@ -976,6 +1001,40 @@ mf::CfgContext cfgContext(const ResolvedConfig& cfg, const tc::Toolchain& tc) {
     return ctx;
 }
 
+// Replaces every for_each step by one step per matching file. Returns the
+// folders listed (absolute): a file added there changes the plan.
+static std::set<std::string> expandForEach(mf::Manifest& m, diag::Diagnostics& diags) {
+    std::set<std::string> listed;
+    for (auto& t : m.targets) {
+        if (std::ranges::all_of(t.generates, [](const auto& g) { return g.forEach.empty(); })) continue;
+        const std::filesystem::path& dir = t.origin ? t.origin->dir : m.dir;
+        std::vector<mf::GenerateStep> steps;
+        for (const auto& g : t.generates) {
+            if (g.forEach.empty()) {
+                steps.push_back(g);
+                continue;
+            }
+            GlobOptions gopts;
+            gopts.caseInsensitive = kCaseInsensitive;
+            std::set<std::string> files;
+            for (const auto& pat : g.forEach) {
+                auto r = expandGlob(dir, fp::normalizePath(pat.value), gopts);
+                for (const auto& d : r.directories) listed.insert(fp::joinPath(platform::toUtf8(dir), d));
+                files.insert(r.files.begin(), r.files.end());
+                if (r.files.empty()) {
+                    auto w = diag::makeWarning("W0301", std::format("for_each glob '{}' of generate step '{}' in [target.{}] matched no files",
+                                                                    pat.value, g.name.value, t.name.value));
+                    w.loc = pat.loc;
+                    diags.add(std::move(w));
+                }
+            }
+            for (const auto& f : files) steps.push_back(mf::instantiate(g, f));
+        }
+        t.generates = std::move(steps);
+    }
+    return listed;
+}
+
 Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, std::string_view configName,
                                 diag::Diagnostics& diags, const pkg::PackageSet* packages) {
     auto cfg = resolveConfig(m, configName);
@@ -995,8 +1054,15 @@ Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, 
         t = std::move(*r);
     }
     if (firstError) return std::unexpected(std::move(*firstError));
+    const std::set<std::string> listed = expandForEach(applied, diags);
     Builder b(applied, tc, diags, packages);
-    return b.run(configName);
+    auto pm = b.run(configName);
+    if (pm) {
+        std::set<std::string> dirs(pm->globDirs.begin(), pm->globDirs.end());
+        dirs.insert(listed.begin(), listed.end());
+        pm->globDirs.assign(dirs.begin(), dirs.end());
+    }
+    return pm;
 }
 
 }  // namespace cmakeplus::model

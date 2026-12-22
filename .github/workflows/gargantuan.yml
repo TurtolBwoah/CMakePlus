@@ -1,0 +1,63 @@
+# examples/gargantuan: builds a real game engine and its libraries from source,
+# following the example's README.
+name: gargantuan
+on:
+  pull_request:
+    paths: ["examples/gargantuan/**", ".github/workflows/gargantuan.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gargantuan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build glslc pkg-config libfreetype-dev libpng-dev libxext-dev \
+            libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl-dev libgbm-dev libdrm-dev libdecor-0-dev libasound2-dev \
+            libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+          echo "CC=gcc-14" >> "$GITHUB_ENV"
+      - name: Install the Vulkan SDK for glslc (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install vulkan-sdk -y --no-progress
+          cygpath -w "$(ls -d /c/VulkanSDK/*/Bin | tail -n 1)" >> "$GITHUB_PATH"
+          echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+      - name: Build CMake+
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel --target cmakeplus
+      - name: Get gargantuan
+        run: |
+          git clone https://github.com/rniraclefire/gargantuan ../gargantuan
+          cd ../gargantuan
+          git checkout 09976c5
+          git submodule update --init --depth 1
+          cp -r "$GITHUB_WORKSPACE"/examples/gargantuan/cmakeplus* .
+          git apply "$GITHUB_WORKSPACE/examples/gargantuan/source-fixes.patch"
+      - name: Build gargantuan
+        run: |
+          cd ../gargantuan
+          exe=$(ls "$GITHUB_WORKSPACE"/build/bin/cmakeplus "$GITHUB_WORKSPACE"/build/bin/Release/cmakeplus.exe 2>/dev/null)
+          "$exe" build -c release
+          "$exe" build -c release | tee again.txt
+          grep "no work to do" again.txt
+          ls out/release/bin out/release/bin/shaders

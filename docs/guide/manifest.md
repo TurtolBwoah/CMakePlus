@@ -207,6 +207,8 @@ A step that runs a program to write sources or headers before the target compile
 | `public_headers` | bool | Dependents may include the outputs too |
 | `restat` | bool | Default `true`: outputs whose content did not change keep their time stamp, so nothing after them rebuilds |
 | `cacheable` | bool | The step is deterministic and may be stored in CMake+'s own cache |
+| `for_each` | list | Globs: the step runs once per matching file. `args` can use `${item}` (the file, an input), and `args` and `outputs` can use `${name}` (its file name) and `${stem}` (the name without extension). |
+| `runtime_dir` | string | For files the program reads when it runs: the outputs are also copied to this folder next to the program |
 
 Outputs with a C or C++ source extension are compiled with the target; the rest are headers.
 The generated folder `out/<config>/gen/<target>/` is an include folder of the target. Every
@@ -227,6 +229,53 @@ tool = "flatc"
 args = ["--cpp", "-o", "${gen_dir}", "${in:schema/monster.fbs}"]
 outputs = ["monster_generated.h"]
 public_headers = true
+```
+
+One step per file, with the results in `out/<config>/bin/shaders/`; a shader added later is picked
+up by the next build:
+
+```toml
+[tools.glslc]
+find = ["glslc"]
+
+[[target.game.generate]]
+name = "shaders"
+for_each = ["shaders/*.vert", "shaders/*.frag"]
+tool = "glslc"
+args = ["${item}", "-o", "${out:${name}.spv}"]
+outputs = ["${name}.spv"]
+runtime_dir = "shaders"
+```
+
+A step that only some platforms need goes in a when block: `[[target.<name>.when.generate]]`
+after the `[[target.<name>.when]]` it belongs to.
+
+### Config headers: `[[target.<name>.configure]]`
+
+Writes a header from a CMake `configure_file()` template, so a library that has a
+`config.h.in` builds without its configure step.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `template` | string | The template, relative to the manifest. `#cmakedefine`, `#cmakedefine01`, `@NAME@` and `${NAME}` work as in CMake. |
+| `output` | string | The file written, relative to the generated folder |
+| `defines` | list | Values: `NAME` (the same as `NAME=1`) or `NAME=value`. `0`, `OFF`, `NO`, `FALSE` and an empty value count as false. |
+| `check_headers` | list | Headers to look for. `"sys/types.h"` sets `HAVE_SYS_TYPES_H` when the compiler finds it. |
+| `check_functions` | list | C functions to look for. `"setenv"` sets `HAVE_SETENV` when a program that uses it links. |
+| `check_libraries` | list | Libraries `check_functions` links with, e.g. `"m"` |
+| `public_headers` | bool | Dependents may include the header too |
+
+`defines` win over checks. The checks run with the C compiler of the build, as a build step: they
+run again when the step or the compiler changes, not when a system library is installed
+(`cmakeplus clean` forces that).
+
+```toml
+[[target.zlib.configure]]
+template = "zlib/config.h.in"
+output = "config.h"
+defines = ["ZLIB_CONST", 'PACKAGE_NAME="zlib"']
+check_headers = ["unistd.h", "sys/types.h"]
+check_functions = ["fseeko", "strerror"]
 ```
 
 A program built by the project can be the tool:
@@ -283,7 +332,7 @@ The condition language:
 | `toolchain = "msvc"` | The compiler family is `msvc`, `clang-cl`, `gcc` or `clang` |
 | `all(a, b, ...)`, `any(a, b, ...)`, `not(a)` | Combinations |
 
-`pch`, `pch_reuse_from`, `import_std`, `unity_exclude`, `generate`, `host_tool` and `test`
+`pch`, `pch_reuse_from`, `import_std`, `unity_exclude`, `host_tool` and `test`
 are not allowed in when blocks yet (E0004).
 
 ## `[workspace]`
@@ -326,7 +375,7 @@ Programs used by generate steps.
 
 ## `[dependencies]`
 
-Packages from vcpkg, or prebuilt libraries described by hand. See
+Packages from vcpkg, libraries installed on the system, or prebuilt libraries described by hand. See
 [Dependencies with vcpkg](dependencies.md).
 
 ```toml
@@ -346,6 +395,8 @@ A dependency is a version string, or a table:
 | `targets` | list | The package's CMake targets to use (default: all that its config defines) |
 | `release_in_debug` | bool | Use the release build of this package in debug configurations |
 | `platform` | string | A cfg condition: where the dependency applies |
+| `pkg_config` | list | Use a library installed on the system, described by these pkg-config modules, instead of a vcpkg port |
+| `link` | bool | With `pkg_config`: `false` uses only the headers (default `true`), for a library the program loads itself |
 | `manual` | table | A prebuilt library: `includes`, `defines` and `libs` (a list, or `{ debug = [...], release = [...] }`) |
 
 ## `[vcpkg]`

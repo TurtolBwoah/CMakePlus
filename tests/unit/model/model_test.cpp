@@ -547,3 +547,43 @@ unity_exclude = ["b.cpp"]
     CHECK_FALSE(core.sources[0].unityExcluded);
     CHECK(core.sources[1].unityExcluded);
 }
+
+TEST_CASE("generate: for_each makes one step per file; two steps cannot write one file (E0607)") {
+    const char* kToml = R"(format = 1
+[project]
+name = "p"
+[target.gen]
+type = "executable"
+host_tool = true
+sources = ["gen.cpp"]
+[target.app]
+type = "executable"
+sources = ["main.cpp"]
+[[target.app.generate]]
+name = "data"
+for_each = ["data/*.txt", "data/*.xml"]
+tool = "gen"
+args = ["${item}", "${out:gen/${stem}.cpp}", "${name}"]
+outputs = ["gen/${stem}.cpp"]
+)";
+    auto tc = fakeMsvc();
+    auto p = makeProject("for-each", kToml, {"gen.cpp", "main.cpp", "data/b.txt", "data/a.v1.xml"});
+    diag::Diagnostics d;
+    auto pm = model::buildModel(p.m, *tc, "debug", d).value();
+    const auto& app = target(pm, "app");
+    REQUIRE(app.generates.size() == 2);
+    const auto& g = app.generates[0];
+    CHECK(g.name == "data:a.v1.xml");
+    CHECK(g.toolTarget == target(pm, "gen").id);
+    CHECK(fs::path(g.args[0]) == p.root / "data" / "a.v1.xml");
+    CHECK(g.args[2] == "a.v1.xml");
+    CHECK(g.outputs.front().ends_with("out/debug/gen/app/gen/a.v1.cpp"));
+    CHECK(app.sources.size() == 3);  // main.cpp and the two generated ones
+    CHECK(std::ranges::any_of(pm.globDirs, [](const std::string& s) { return s.ends_with("/data"); }));
+
+    auto clash = makeProject("for-each-clash", kToml, {"gen.cpp", "main.cpp", "data/a.txt", "data/a.xml"});
+    diag::Diagnostics d2;
+    CHECK_FALSE(model::buildModel(clash.m, *tc, "debug", d2).has_value());
+    REQUIRE_FALSE(d2.items().empty());
+    CHECK(d2.items().front().code == "E0607");
+}

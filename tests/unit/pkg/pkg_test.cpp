@@ -3,6 +3,7 @@
 #include <cmakeplus/pkg/compat.hpp>
 #include <cmakeplus/pkg/cps.hpp>
 #include <cmakeplus/pkg/json.hpp>
+#include <cmakeplus/pkg/pkgconfig.hpp>
 #include <cmakeplus/pkg/probe.hpp>
 #include <cmakeplus/pkg/vcpkg.hpp>
 
@@ -497,4 +498,19 @@ TEST_CASE("cps: components, configurations, requirements and prefixes") {
     writeFile(inst.parent_path() / "vcpkg" / "info" / "foo_1.0_t1.list", "t1/share/cps/foo.cps\nt1/include/foo.h\n");
     CHECK(pkg::cpsFiles(inst.parent_path(), "foo", "t1") == std::vector<fs::path>{inst.parent_path() / "t1/share/cps/foo.cps"});
     CHECK(pkg::cpsFiles(inst.parent_path(), "bar", "t1").empty());
+}
+
+TEST_CASE("pkg-config: output becomes includes, defines, options and link items") {
+    const auto u = pkg::parsePkgConfig("-I/usr/include/freetype2 -isystem /opt/x -DA=1 -D_REENTRANT -msse2 -pthread -L/opt/lib -lfreetype /opt/liby.a \n");
+    CHECK(u.includes == std::vector<std::string>{"/usr/include/freetype2", "/opt/x"});
+    CHECK(u.defines == std::vector<std::string>{"A=1", "_REENTRANT"});
+    CHECK(u.compileOptions == std::vector<std::string>{"-msse2"});
+    CHECK(u.linkItems == std::vector<std::string>{"-pthread", "-L/opt/lib", "-lfreetype", "/opt/liby.a"});
+}
+
+TEST_CASE("pkg-config: dependencies stay out of vcpkg.json") {
+    const auto m = parseOk("format = 1\n[project]\nname = \"p\"\n[dependencies]\nfmt = \"*\"\nx11 = { pkg_config = [\"x11\"] }\n");
+    const auto text = pkg::generateVcpkgJson(m).value();
+    CHECK(text.find("fmt") != std::string::npos);
+    CHECK(text.find("x11") == std::string::npos);
 }

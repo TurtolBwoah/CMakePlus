@@ -113,7 +113,19 @@ struct Defaults {
 
 struct When;
 
-// [[target.X.generate]]: one generator step (Doc 10 §10.6).
+// [[target.X.configure]]: a header written from a CMake configure_file()
+// template (#cmakedefine, @NAME@), with values from `defines` and from checks
+// of what the compiler and the system have.
+struct ConfigureSpec {
+    Located<std::string> templ;  // relative to the manifest
+    StringList defines;          // "NAME" (= 1) or "NAME=value"
+    StringList checkHeaders;     // "sys/types.h": HAVE_SYS_TYPES_H if the compiler finds it
+    StringList checkFunctions;   // "setenv": HAVE_SETENV if a C program that uses it links
+    StringList checkLibraries;   // linked by checkFunctions, e.g. "m"
+};
+
+// [[target.X.generate]]: one generator step (Doc 10 §10.6), or a
+// [[target.X.configure]] header (`configure` is set, `tool` is empty).
 struct GenerateStep {
     Located<std::string> name;
     Located<std::string> tool;  // a [tools] entry or a host_tool target
@@ -122,7 +134,14 @@ struct GenerateStep {
     std::optional<Located<bool>> publicHeaders;  // default false
     std::optional<Located<bool>> restat;         // default true
     std::optional<Located<bool>> cacheable;      // deterministic: CMake+'s own cache may store the outputs
+    StringList forEach;  // globs: one step per file, with ${item}, ${name} and ${stem} (see instantiate)
+    std::optional<Located<std::string>> runtimeDir;  // also copy the outputs here, relative to the program
+    std::optional<ConfigureSpec> configure;
 };
+
+// The step of one `for_each` file (relative to the manifest): ${item} becomes
+// ${in:<file>}, ${name} its file name and ${stem} the name without extension.
+[[nodiscard]] GenerateStep instantiate(const GenerateStep& step, const std::string& file);
 
 // One ${...} placeholder in a generate argument.
 struct Placeholder {
@@ -248,6 +267,10 @@ struct Dependency {
     std::optional<Located<std::string>> platformText;  // cfg expression text
     std::optional<CfgExpr> platform;
     std::optional<ManualUsage> manual;
+    // A library installed on the system, described by pkg-config modules
+    // ("freetype2") instead of a vcpkg port.
+    StringList pkgConfig;
+    std::optional<Located<bool>> link;  // false: headers only (the program loads the library itself)
 };
 
 enum class VcpkgManifestMode : std::uint8_t { Generated, User };

@@ -114,6 +114,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
             argv.push_back(rel(g, g.artifact(a.outputs[i]).path));
         }
         argv.push_back("--");
+        if (!a.argv.empty() && a.argv.front().starts_with("__")) argv.push_back(tools.self);  // __configure
     } else if (a.cache != graph::ActionCache::None) {
         appendCacheWrapper();
     } else if (!a.preserveIfEquivalent.empty() && !nativePreserve(g, a, tools)) {

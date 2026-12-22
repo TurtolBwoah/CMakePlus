@@ -1,0 +1,428 @@
+# gargantuan (https://github.com/rniraclefire/gargantuan) built by CMake+,
+# with the libraries in vendor/. See README.md next to this file.
+#
+#   cmakeplus build -c release      # out/release/bin/gargantuan
+format = 1
+
+[project]
+name = "gargantuan"
+cxx_std = "c++23"
+# No c_std: SDL and box3d use GNU C, the compiler's default.
+
+# Linux: shipped by the system. SDL loads most of them when it runs, so it
+# only needs their headers.
+[dependencies]
+x11 = { pkg_config = ["x11", "xcursor", "xext", "xfixes", "xi", "xrandr", "xscrnsaver", "xtst"], link = false, platform = "linux" }
+wayland = { pkg_config = ["wayland-client", "wayland-cursor", "wayland-egl", "xkbcommon", "libdecor-0", "egl"], link = false, platform = "linux" }
+kmsdrm = { pkg_config = ["libdrm", "gbm"], link = false, platform = "linux" }
+audio = { pkg_config = ["alsa", "libpulse", "libpipewire-0.3"], link = false, platform = "linux" }
+desktop = { pkg_config = ["dbus-1", "libudev"], link = false, platform = "linux" }
+png = { pkg_config = ["libpng"], link = false, platform = "linux" }
+freetype-system = { pkg_config = ["freetype2"], platform = "linux" }
+# Windows: built by vcpkg.
+freetype = { platform = "windows" }
+
+[tools.glslc]
+find = ["glslc"]
+
+[tools.wayland-scanner]
+find = ["wayland-scanner"]
+
+# ---- the engine
+
+[target.gargantuan]
+type = "executable"
+sources = ["src/**/*.cpp"]
+exclude = ["src/classes/generated/**", "src/services/generated/**"]  # Seal's output; generated below
+deps = [
+    "SDL3", "SDL3_image", "SDL3_ttf", "TracyClient", "box3d", "glm", "headers",
+    "Luau_CodeGen", "Luau_Compiler", "Luau_Config", "Luau_Require", "Luau_VM",
+]
+includes = ["src", "include"]
+
+# GCC 13+ rejects members named after their own type.
+[[target.gargantuan.when]]
+cfg = 'toolchain = "gcc"'
+compile_options = ["-Wno-changes-meaning"]
+
+# Read by the engine from shaders/ next to the program.
+[[target.gargantuan.generate]]
+name = "shaders"
+for_each = ["assets/shaders/*.vert", "assets/shaders/*.frag"]
+tool = "glslc"
+args = ["${item}", "-o", "${out:${name}.spv}"]
+outputs = ["${name}.spv"]
+runtime_dir = "shaders"
+
+# scripts/classgen.luau writes C++ for every class declaration.
+[[target.gargantuan.generate]]
+name = "classes"
+for_each = ["assets/data/classes/*.luau"]
+tool = "classgen"
+args = ["${item}", "${out:gargantuan/classes/generated/${stem}.hpp}", "${out:classes/${stem}.cpp}"]
+outputs = ["gargantuan/classes/generated/${stem}.hpp", "classes/${stem}.cpp"]
+
+[[target.gargantuan.generate]]
+name = "services"
+for_each = ["assets/data/services/*.luau"]
+tool = "classgen"
+args = ["${item}", "${out:gargantuan/services/generated/${stem}.hpp}", "${out:services/${stem}.cpp}"]
+outputs = ["gargantuan/services/generated/${stem}.hpp", "services/${stem}.cpp"]
+
+[target.classgen]
+type = "executable"
+host_tool = true
+sources = ["cmakeplus/classgen.cpp"]
+deps = ["Luau_Compiler", "Luau_VM"]
+
+# ---- header-only libraries
+
+[target.headers]
+type = "static"
+public.includes = [
+    "vendor/argparse/include", "vendor/glaze/include", "vendor/json/include", "vendor/magicenum/include",
+]
+
+# ---- Luau
+
+[target.Luau_Common]
+type = "static"
+sources = ["vendor/luau/Common/src/*.cpp"]
+public.includes = ["vendor/luau/Common/include"]
+
+[target.Luau_Ast]
+type = "static"
+sources = ["vendor/luau/Ast/src/*.cpp"]
+public_deps = ["Luau_Common"]
+public.includes = ["vendor/luau/Ast/include"]
+
+[target.Luau_Bytecode]
+type = "static"
+sources = ["vendor/luau/Bytecode/src/*.cpp"]
+public_deps = ["Luau_Common"]
+public.includes = ["vendor/luau/Bytecode/include"]
+
+[target.Luau_Compiler]
+type = "static"
+sources = ["vendor/luau/Compiler/src/*.cpp"]
+public_deps = ["Luau_Ast", "Luau_Bytecode"]
+public.includes = ["vendor/luau/Compiler/include"]
+
+[target.Luau_VM]
+type = "static"
+sources = ["vendor/luau/VM/src/*.cpp"]
+public_deps = ["Luau_Common"]
+public.includes = ["vendor/luau/VM/include"]
+
+[[target.Luau_VM.when]]
+cfg = "unix"
+compile_options = ["-fno-math-errno"]
+
+[target.Luau_CodeGen]
+type = "static"
+sources = ["vendor/luau/CodeGen/src/*.cpp"]
+public_deps = ["Luau_VM"]
+includes = ["vendor/luau/VM/src"]
+public.includes = ["vendor/luau/CodeGen/include"]
+
+[target.Luau_Config]
+type = "static"
+sources = ["vendor/luau/Config/src/*.cpp"]
+public_deps = ["Luau_Compiler", "Luau_VM"]
+public.includes = ["vendor/luau/Config/include"]
+
+[target.Luau_Require]
+type = "static"
+sources = ["vendor/luau/Require/src/*.cpp"]
+public_deps = ["Luau_Config"]
+public.includes = ["vendor/luau/Require/include"]
+
+# ---- physics, math, profiling
+
+[target.box3d]
+type = "static"
+sources = ["vendor/box3d/src/*.c"]
+includes = ["vendor/box3d/src"]
+public.includes = ["vendor/box3d/include"]
+
+[[target.box3d.when]]
+cfg = "unix"
+compile_options = ["-ffp-contract=off", "-fvisibility=hidden"]
+
+[target.glm]
+type = "static"
+sources = ["vendor/glm/glm/detail/glm.cpp"]
+defines = ["GLM_FORCE_CXX20"]
+public.includes = ["vendor/glm", "vendor/glm/glm"]
+
+[target.TracyClient]
+type = "static"
+sources = ["vendor/tracy/public/TracyClient.cpp"]
+public.includes = ["vendor/tracy/public"]
+public.defines = ["TRACY_ON_DEMAND", "TRACY_ONLY_LOCALHOST"]  # add TRACY_ENABLE to profile
+
+# ---- SDL
+
+[target.SDL3]
+type = "shared"
+includes = ["vendor/sdl/src"]
+public.includes = ["vendor/sdl/include"]
+defines = [
+    "DLL_EXPORT", "SDL_BUILD_MAJOR_VERSION=3", "SDL_BUILD_MINOR_VERSION=4", "SDL_BUILD_MICRO_VERSION=12",
+]
+sources = [
+    "vendor/sdl/src/*.c",
+    "vendor/sdl/src/atomic/*.c",
+    "vendor/sdl/src/audio/*.c",
+    "vendor/sdl/src/audio/disk/*.c",
+    "vendor/sdl/src/audio/dummy/*.c",
+    "vendor/sdl/src/camera/*.c",
+    "vendor/sdl/src/camera/dummy/*.c",
+    "vendor/sdl/src/core/*.c",
+    "vendor/sdl/src/cpuinfo/*.c",
+    "vendor/sdl/src/dialog/*.c",
+    "vendor/sdl/src/dynapi/*.c",
+    "vendor/sdl/src/events/*.c",
+    "vendor/sdl/src/filesystem/*.c",
+    "vendor/sdl/src/gpu/*.c",
+    "vendor/sdl/src/gpu/vulkan/*.c",
+    "vendor/sdl/src/haptic/*.c",
+    "vendor/sdl/src/haptic/hidapi/*.c",
+    "vendor/sdl/src/hidapi/*.c",
+    "vendor/sdl/src/io/*.c",
+    "vendor/sdl/src/io/generic/*.c",
+    "vendor/sdl/src/joystick/*.c",
+    "vendor/sdl/src/joystick/hidapi/*.c",
+    "vendor/sdl/src/joystick/virtual/*.c",
+    "vendor/sdl/src/locale/*.c",
+    "vendor/sdl/src/main/*.c",
+    "vendor/sdl/src/main/generic/*.c",
+    "vendor/sdl/src/misc/*.c",
+    "vendor/sdl/src/power/*.c",
+    "vendor/sdl/src/process/*.c",
+    "vendor/sdl/src/render/*.c",
+    "vendor/sdl/src/render/direct3d/*.c",
+    "vendor/sdl/src/render/direct3d11/*.c",
+    "vendor/sdl/src/render/direct3d12/*.c",
+    "vendor/sdl/src/render/gpu/*.c",
+    "vendor/sdl/src/render/opengl/*.c",
+    "vendor/sdl/src/render/opengles2/*.c",
+    "vendor/sdl/src/render/software/*.c",
+    "vendor/sdl/src/render/vulkan/*.c",
+    "vendor/sdl/src/sensor/*.c",
+    "vendor/sdl/src/sensor/dummy/*.c",
+    "vendor/sdl/src/stdlib/*.c",
+    "vendor/sdl/src/storage/**/*.c",
+    "vendor/sdl/src/thread/*.c",
+    "vendor/sdl/src/time/*.c",
+    "vendor/sdl/src/timer/*.c",
+    "vendor/sdl/src/tray/*.c",
+    "vendor/sdl/src/video/*.c",
+    "vendor/sdl/src/video/dummy/*.c",
+    "vendor/sdl/src/video/offscreen/*.c",
+    "vendor/sdl/src/video/yuv2rgb/*.c",
+]
+
+[[target.SDL3.configure]]
+template = "vendor/sdl/include/build_config/SDL_revision.h.cmake"
+output = "SDL3/SDL_revision.h"
+defines = ["SDL_REVISION=SDL-3.4.12"]
+public_headers = true
+
+[[target.SDL3.when]]
+cfg = "linux"
+packages = ["x11", "wayland", "kmsdrm", "audio", "desktop"]
+defines = ["USING_GENERATED_CONFIG_H", "_REENTRANT"]
+compile_options = ["-fvisibility=hidden", "-fno-strict-aliasing", "-idirafter", "vendor/sdl/src/video/khronos"]
+link_options = ["-Wl,--version-script=vendor/sdl/src/dynapi/SDL_dynapi.sym", "-Wl,--no-undefined", "-pthread"]
+link_libraries = ["m"]
+sources = [
+    "vendor/sdl/src/audio/alsa/*.c",
+    "vendor/sdl/src/audio/pipewire/*.c",
+    "vendor/sdl/src/audio/pulseaudio/*.c",
+    "vendor/sdl/src/camera/pipewire/*.c",
+    "vendor/sdl/src/camera/v4l2/*.c",
+    "vendor/sdl/src/core/linux/SDL_dbus.c",
+    "vendor/sdl/src/core/linux/SDL_evdev.c",
+    "vendor/sdl/src/core/linux/SDL_evdev_capabilities.c",
+    "vendor/sdl/src/core/linux/SDL_evdev_kbd.c",
+    "vendor/sdl/src/core/linux/SDL_fcitx.c",
+    "vendor/sdl/src/core/linux/SDL_ime.c",
+    "vendor/sdl/src/core/linux/SDL_progressbar.c",
+    "vendor/sdl/src/core/linux/SDL_system_theme.c",
+    "vendor/sdl/src/core/linux/SDL_threadprio.c",
+    "vendor/sdl/src/core/linux/SDL_udev.c",
+    "vendor/sdl/src/core/unix/*.c",
+    "vendor/sdl/src/dialog/unix/*.c",
+    "vendor/sdl/src/filesystem/posix/*.c",
+    "vendor/sdl/src/filesystem/unix/*.c",
+    "vendor/sdl/src/haptic/linux/*.c",
+    "vendor/sdl/src/joystick/linux/*.c",
+    "vendor/sdl/src/loadso/dlopen/*.c",
+    "vendor/sdl/src/locale/unix/*.c",
+    "vendor/sdl/src/misc/unix/*.c",
+    "vendor/sdl/src/power/linux/*.c",
+    "vendor/sdl/src/process/posix/*.c",
+    "vendor/sdl/src/thread/pthread/*.c",
+    "vendor/sdl/src/time/unix/*.c",
+    "vendor/sdl/src/timer/unix/*.c",
+    "vendor/sdl/src/tray/unix/*.c",
+    "vendor/sdl/src/video/kmsdrm/*.c",
+    "vendor/sdl/src/video/wayland/*.c",
+    "vendor/sdl/src/video/x11/*.c",
+]
+
+# The Wayland protocols SDL uses, as C code.
+[[target.SDL3.when.generate]]
+name = "wayland-code"
+for_each = ["vendor/sdl/wayland-protocols/*.xml"]
+tool = "wayland-scanner"
+args = ["private-code", "${item}", "${out:${stem}-protocol.c}"]
+outputs = ["${stem}-protocol.c"]
+
+[[target.SDL3.when.generate]]
+name = "wayland-headers"
+for_each = ["vendor/sdl/wayland-protocols/*.xml"]
+tool = "wayland-scanner"
+args = ["client-header", "${item}", "${out:${stem}-client-protocol.h}"]
+outputs = ["${stem}-client-protocol.h"]
+
+# SDL's configure step: what the C library has is checked, what SDL should use
+# is listed.
+[[target.SDL3.when.configure]]
+template = "vendor/sdl/include/build_config/SDL_build_config.h.cmake"
+output = "SDL_build_config.h"
+check_headers = [
+    "alloca.h", "float.h", "iconv.h", "inttypes.h", "libudev.h", "limits.h", "linux/input.h", "malloc.h",
+    "math.h", "memory.h", "signal.h", "stdarg.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "strings.h",
+    "string.h", "sys/types.h", "wchar.h",
+]
+check_functions = [
+    "abs", "acos", "acosf", "asin", "asinf", "atan", "atan2", "atan2f", "atanf", "atof", "atoi", "bcopy",
+    "ceil", "ceilf", "clock_gettime", "copysign", "copysignf", "cos", "cosf", "dlopen", "elf_aux_info",
+    "exp", "expf", "fabs", "fabsf", "fdatasync", "floor", "floorf", "fmod", "fmodf", "fopen64", "fseeko",
+    "fseeko64", "getauxval", "getenv", "gethostname", "getpagesize", "getresgid", "getresuid", "gmtime_r",
+    "iconv", "index", "inotify_init1", "isinf", "isinff", "isnan", "isnanf", "itoa", "localtime_r", "log",
+    "log10", "log10f", "logf", "lround", "lroundf", "malloc", "memcmp", "memcpy", "memfd_create", "memmove",
+    "memset", "modf", "modff", "nanosleep", "nl_langinfo", "posix_fallocate",
+    "posix_spawn_file_actions_addchdir", "posix_spawn_file_actions_addchdir_np", "pow", "powf", "ppoll",
+    "pthread_setname_np", "pthread_set_name_np", "putenv", "rindex", "round", "roundf", "scalbn", "scalbnf",
+    "sem_timedwait", "setenv", "setjmp", "sigaction", "sigtimedwait", "sin", "sinf", "sqrt", "sqrtf",
+    "strchr", "strcmp", "strlcat", "strlcpy", "strlen", "strncmp", "strnlen", "strnstr", "strpbrk",
+    "strrchr", "strstr", "strtod", "strtok_r", "strtol", "strtoll", "strtoul", "strtoull", "sysconf",
+    "sysctlbyname", "tan", "tanf", "trunc", "truncf", "unsetenv", "vsnprintf", "vsscanf", "wcscmp",
+    "wcslcat", "wcslcpy", "wcslen", "wcsncmp", "wcsnlen", "wcsstr", "wcstol", "_Exit",
+]
+check_libraries = ["m"]
+defines = [
+    "HAVE_GCC_ATOMICS", "HAVE_LIBC", "HAVE_ISINF_FLOAT_MACRO", "HAVE_ISNAN_FLOAT_MACRO", "HAVE_SA_SIGACTION",
+    "HAVE_ST_MTIM", "HAVE_DBUS_DBUS_H", "HAVE_FCITX", "HAVE_INOTIFY", "HAVE_O_CLOEXEC", "HAVE_LIBDECOR_H",
+    "SDL_AUDIO_DRIVER_ALSA", 'SDL_AUDIO_DRIVER_ALSA_DYNAMIC="libasound.so.2"', "SDL_AUDIO_DRIVER_DISK",
+    "SDL_AUDIO_DRIVER_DUMMY", "SDL_AUDIO_DRIVER_PIPEWIRE",
+    'SDL_AUDIO_DRIVER_PIPEWIRE_DYNAMIC="libpipewire-0.3.so.0"', "SDL_AUDIO_DRIVER_PULSEAUDIO",
+    'SDL_AUDIO_DRIVER_PULSEAUDIO_DYNAMIC="libpulse.so.0"', "SDL_INPUT_LINUXEV", "SDL_INPUT_LINUXKD",
+    "SDL_JOYSTICK_HIDAPI", "SDL_JOYSTICK_LINUX", "SDL_JOYSTICK_VIRTUAL", "SDL_HAPTIC_LINUX",
+    'SDL_UDEV_DYNAMIC="libudev.so.1"', "SDL_PROCESS_POSIX", "SDL_SENSOR_DUMMY", "SDL_LOADSO_DLOPEN",
+    "SDL_THREAD_PTHREAD", "SDL_THREAD_PTHREAD_RECURSIVE_MUTEX", "SDL_TIME_UNIX", "SDL_TIMER_UNIX",
+    "SDL_VIDEO_DRIVER_DUMMY", "SDL_VIDEO_DRIVER_KMSDRM", 'SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC="libdrm.so.2"',
+    'SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC_GBM="libgbm.so.1"', "SDL_VIDEO_DRIVER_OFFSCREEN",
+    "SDL_VIDEO_DRIVER_WAYLAND", 'SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC="libwayland-client.so.0"',
+    'SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_CURSOR="libwayland-cursor.so.0"',
+    'SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_EGL="libwayland-egl.so.1"',
+    'SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_LIBDECOR="libdecor-0.so.0"',
+    'SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_XKBCOMMON="libxkbcommon.so.0"', "SDL_VIDEO_DRIVER_X11",
+    'SDL_VIDEO_DRIVER_X11_DYNAMIC="libX11.so.6"', 'SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR="libXcursor.so.1"',
+    'SDL_VIDEO_DRIVER_X11_DYNAMIC_XEXT="libXext.so.6"', 'SDL_VIDEO_DRIVER_X11_DYNAMIC_XFIXES="libXfixes.so.3"',
+    'SDL_VIDEO_DRIVER_X11_DYNAMIC_XINPUT2="libXi.so.6"',
+    'SDL_VIDEO_DRIVER_X11_DYNAMIC_XRANDR="libXrandr.so.2"', 'SDL_VIDEO_DRIVER_X11_DYNAMIC_XSS="libXss.so.1"',
+    'SDL_VIDEO_DRIVER_X11_DYNAMIC_XTEST="libXtst.so.6"', "SDL_VIDEO_DRIVER_X11_HAS_XKBLIB",
+    "SDL_VIDEO_DRIVER_X11_SUPPORTS_GENERIC_EVENTS", "SDL_VIDEO_DRIVER_X11_XCURSOR",
+    "SDL_VIDEO_DRIVER_X11_XDBE", "SDL_VIDEO_DRIVER_X11_XFIXES", "SDL_VIDEO_DRIVER_X11_XINPUT2",
+    "SDL_VIDEO_DRIVER_X11_XINPUT2_SUPPORTS_MULTITOUCH", "SDL_VIDEO_DRIVER_X11_XINPUT2_SUPPORTS_SCROLLINFO",
+    "SDL_VIDEO_DRIVER_X11_XINPUT2_SUPPORTS_GESTURE", "SDL_VIDEO_DRIVER_X11_XRANDR",
+    "SDL_VIDEO_DRIVER_X11_XSCRNSAVER", "SDL_VIDEO_DRIVER_X11_XSHAPE", "SDL_VIDEO_DRIVER_X11_XSYNC",
+    "SDL_VIDEO_DRIVER_X11_XTEST", "SDL_VIDEO_RENDER_GPU", "SDL_VIDEO_RENDER_VULKAN", "SDL_VIDEO_RENDER_OGL",
+    "SDL_VIDEO_RENDER_OGL_ES2", "SDL_VIDEO_OPENGL", "SDL_VIDEO_OPENGL_ES2", "SDL_VIDEO_OPENGL_GLX",
+    "SDL_VIDEO_OPENGL_EGL", "SDL_VIDEO_VULKAN", "SDL_GPU_VULKAN", "SDL_POWER_LINUX", "SDL_FILESYSTEM_UNIX",
+    "SDL_STORAGE_STEAM", "SDL_FSOPS_POSIX", "SDL_CAMERA_DRIVER_DUMMY", "SDL_CAMERA_DRIVER_V4L2",
+    "SDL_CAMERA_DRIVER_PIPEWIRE", 'SDL_CAMERA_DRIVER_PIPEWIRE_DYNAMIC="libpipewire-0.3.so.0"',
+    "DYNAPI_NEEDS_DLOPEN", "SDL_USE_IME", "SDL_XKBCOMMON_VERSION_MAJOR", "SDL_XKBCOMMON_VERSION_MINOR=6",
+    "SDL_XKBCOMMON_VERSION_PATCH=0", "SDL_LIBDECOR_VERSION_MAJOR=0", "SDL_LIBDECOR_VERSION_MINOR=2",
+    "SDL_LIBDECOR_VERSION_PATCH=2", "SDL_DISABLE_LSX", "SDL_DISABLE_LASX", "SDL_DISABLE_NEON",
+]
+
+# On Windows SDL ships a finished SDL_build_config.h.
+[[target.SDL3.when]]
+cfg = "windows"
+includes = ["vendor/sdl/include/build_config"]
+defines = ["_WINDOWS"]
+link_libraries = [
+    "setupapi.lib", "winmm.lib", "imm32.lib", "version.lib", "user32.lib", "gdi32.lib", "advapi32.lib",
+    "shell32.lib", "ole32.lib", "oleaut32.lib",
+]
+sources = [
+    "vendor/sdl/src/audio/directsound/*.c",
+    "vendor/sdl/src/audio/wasapi/*.c",
+    "vendor/sdl/src/camera/mediafoundation/*.c",
+    "vendor/sdl/src/core/windows/**/*.c",
+    "vendor/sdl/src/core/windows/**/*.cpp",
+    "vendor/sdl/src/dialog/windows/*.c",
+    "vendor/sdl/src/filesystem/windows/*.c",
+    "vendor/sdl/src/gpu/d3d12/*.c",
+    "vendor/sdl/src/haptic/dummy/*.c",
+    "vendor/sdl/src/haptic/windows/*.c",
+    "vendor/sdl/src/io/windows/*.c",
+    "vendor/sdl/src/joystick/dummy/*.c",
+    "vendor/sdl/src/joystick/gdk/*.cpp",
+    "vendor/sdl/src/joystick/windows/*.c",
+    "vendor/sdl/src/libm/s_modf.c",
+    "vendor/sdl/src/loadso/windows/*.c",
+    "vendor/sdl/src/locale/windows/*.c",
+    "vendor/sdl/src/main/windows/*.c",
+    "vendor/sdl/src/misc/windows/*.c",
+    "vendor/sdl/src/power/windows/*.c",
+    "vendor/sdl/src/process/windows/*.c",
+    "vendor/sdl/src/sensor/windows/*.c",
+    "vendor/sdl/src/thread/generic/SDL_syscond.c",
+    "vendor/sdl/src/thread/generic/SDL_sysrwlock.c",
+    "vendor/sdl/src/thread/windows/*.c",
+    "vendor/sdl/src/time/windows/*.c",
+    "vendor/sdl/src/timer/windows/*.c",
+    "vendor/sdl/src/tray/windows/*.c",
+    "vendor/sdl/src/video/windows/**/*.c",
+    "vendor/sdl/src/video/windows/**/*.cpp",
+]
+
+[target.SDL3_image]
+type = "static"
+sources = ["vendor/sdl_image/src/*.c"]
+public_deps = ["SDL3"]
+public.includes = ["vendor/sdl_image/include"]
+defines = [
+    "BUILD_SDL", "SDL_BUILD_MAJOR_VERSION=3", "SDL_BUILD_MINOR_VERSION=5", "SDL_BUILD_MICRO_VERSION=0",
+    "USE_STBIMAGE", "LOAD_ANI", "LOAD_BMP", "LOAD_GIF", "LOAD_JPG", "LOAD_LBM", "LOAD_PCX", "LOAD_PNG",
+    "LOAD_PNM", "LOAD_QOI", "LOAD_SVG", "LOAD_TGA", "LOAD_XCF", "LOAD_XPM", "LOAD_XV", "SAVE_ANI=1",
+    "SAVE_BMP=1", "SAVE_GIF=1", "SAVE_JPG=1", "SAVE_PNG=1", "SAVE_TGA=1",
+]
+
+[[target.SDL3_image.when]]
+cfg = "linux"
+packages = ["png"]
+defines = ["SDL_IMAGE_LIBPNG", 'LOAD_LIBPNG_DYNAMIC="libpng16.so.16"']
+compile_options = ["-fvisibility=hidden"]
+
+[target.SDL3_ttf]
+type = "static"
+sources = ["vendor/sdl_ttf/src/*.c"]
+public_deps = ["SDL3"]
+public.includes = ["vendor/sdl_ttf/include"]
+defines = ["BUILD_SDL", "SDL_BUILD_MAJOR_VERSION=3", "SDL_BUILD_MINOR_VERSION=3", "SDL_BUILD_MICRO_VERSION=0"]
+
+[[target.SDL3_ttf.when]]
+cfg = "linux"
+packages = ["freetype-system"]
+compile_options = ["-fvisibility=hidden"]
+
+[[target.SDL3_ttf.when]]
+cfg = "windows"
+packages = ["freetype"]
