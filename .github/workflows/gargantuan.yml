@@ -56,7 +56,7 @@ jobs:
       - name: Build gargantuan
         run: |
           cd ../gargantuan
-          exe=$(ls "$GITHUB_WORKSPACE"/build/bin/cmakeplus "$GITHUB_WORKSPACE"/build/bin/Release/cmakeplus.exe 2>/dev/null)
+          exe=$(find "$GITHUB_WORKSPACE/build/bin" -name cmakeplus -o -name cmakeplus.exe)
           "$exe" build -c release
           "$exe" build -c release | tee again.txt
           grep "no work to do" again.txt

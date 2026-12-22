@@ -4,7 +4,6 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <format>
 
 namespace cmakeplus::pkg {
@@ -60,8 +59,7 @@ diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest
         if (dep == m.dependencies.end() || dep->pkgConfig.empty()) continue;
         if (dep->platform && !manifest::evalCfg(*dep->platform, ctx)) continue;
         if (exe.empty()) {
-            const char* env = std::getenv("PKG_CONFIG");
-            for (const char* name : {env ? env : "pkg-config", "pkgconf"})
+            for (const std::string& name : {platform::getEnv("PKG_CONFIG").value_or("pkg-config"), std::string("pkgconf")})
                 if (auto p = platform::findOnPath(name); p && exe.empty()) exe = *p;
             if (exe.empty()) {
                 auto e = diag::makeError("E3116", "pkg-config was not found on PATH");
