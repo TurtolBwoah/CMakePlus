@@ -98,9 +98,8 @@ optimizes the program as one unit, which is slower. GCC and MSVC (`/GL` and `/LT
 mode and use it for both values.
 
 The linker must understand the compiler's LTO format. CMake+ tests that on Linux and picks one
-that does. Clang needs the lld (or LLVM linker plugin) of its own LLVM version; clang-cl needs
-lld-link. If there is none, CMake+ warns and builds without LTO. **CMake+ Clang does not include
-lld**, so with it you need lld 23 on `PATH`, or `[toolchain] prefer = ["gcc"]`. Split debug
+that does. Clang needs the lld (or LLVM linker plugin) of its own LLVM version, and clang-cl needs
+lld-link; CMake+ Clang includes both. If there is none, CMake+ warns and builds without LTO. Split debug
 information becomes `"embedded"` with LTO, because the link writes the code.
 
 ## `[defaults]`

@@ -404,7 +404,9 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     CacheRecord rec;
     std::vector<std::string> files{*cxx, *cc, *ar};
     if (!linker.empty())
-        if (auto p = resolveTool(nullptr, "ld." + linker)) files.push_back(*p);
+        // Clang looks next to itself first (CMake+ Clang ships ld.lld there).
+        if (auto p = binDir ? inBin(("ld." + linker).c_str()) : std::nullopt; p || (p = resolveTool(nullptr, "ld." + linker)))
+            files.push_back(*p);
     for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},

@@ -10,19 +10,21 @@
 #   build-windows.sh <work-dir> s1     plain clang-cl + lld + profile runtime, built by VS's clang-cl
 #   build-windows.sh <work-dir> pgo    instrumented clang-cl builds CMake+ -> clang.profdata
 #   build-windows.sh <work-dir> cs     PGO + ThinLTO, context-sensitive training -> clang-cs.profdata
-#   build-windows.sh <work-dir> final  CS-PGO + ThinLTO + rpmalloc clang-cl, then the .zip
+#   build-windows.sh <work-dir> final  CS-PGO + ThinLTO + rpmalloc clang-cl, lld, then the .zip
+#   build-windows.sh <work-dir> lld    only lld and the .zip, around the clang-cl of a published
+#                                      zip unpacked in <work-dir>/base
 # Each stage needs the previous stages' outputs in <work-dir>: s1/ (the tools),
 # clang.profdata, clang-cs.profdata.
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=2   # matches build.sh's build number: the same release
+BUILD=3   # matches build.sh's build number: the same release
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cygpath -m "$(cd "$HERE/../.." && pwd)")
 mkdir -p "${1:?usage: build-windows.sh <work-dir> <stage>}"
 W=$(cygpath -m "$(cd "$1" && pwd)")
-STAGE=${2:?stage: s1, pgo, cs or final}
+STAGE=${2:?stage: s1, pgo, cs, final or lld}
 JOBS=${JOBS:-$(nproc)}
 MAJOR=${VERSION%%.*}
 S1="$W/s1"
@@ -65,6 +67,38 @@ train() {
       { tail -40 "$dir/$cfg.log"; return 1; }
     ninja -C "$dir/$cfg" -j"$JOBS" >"$dir/$cfg.log" 2>&1 || { tail -60 "$dir/$cfg.log"; return 1; }
   done
+}
+
+# lld-link and llvm-lib (LTO needs the ones of clang's own LLVM version), built
+# by CMake+ Clang ($1: folder with bin/clang-cl.exe), then the release zip.
+lld_and_package() {
+  local clang=$1
+  local host; host="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"
+  step "lld: lld-link and llvm-lib with rpmalloc"
+  cmake -S "$W/src/llvm" -B "$W/blld" "${COMMON[@]}" -DCMAKE_C_COMPILER="$clang/bin/clang-cl.exe" \
+    -DCMAKE_CXX_COMPILER="$clang/bin/clang-cl.exe" -DCMAKE_LINKER="$host/lld-link.exe" \
+    -DLLVM_ENABLE_PROJECTS=lld -DLLVM_ENABLE_RPMALLOC=ON
+  ninja -C "$W/blld" -j"$JOBS" lld llvm-lib
+  step "pkg"
+  local name=cmakeplus-clang-$VERSION-$BUILD-windows-x64
+  local root="$W/pkg/$name"
+  rm -rf "$W/pkg" && mkdir -p "$root/bin" "$root/lib/clang/$MAJOR"
+  cp "$clang/bin/clang-cl.exe" "$W/blld/bin/lld-link.exe" "$W/blld/bin/llvm-lib.exe" "$root/bin/"
+  cp -r "$clang/lib/clang/$MAJOR/include" "$root/lib/clang/$MAJOR/"
+  cp "$W/src/llvm/LICENSE.TXT" "$root/LICENSE.TXT"
+  cat > "$root/README.txt" <<TXT
+CMake+ Clang $VERSION-$BUILD for Windows: clang-cl from upstream LLVM/Clang $VERSION,
+source unmodified, built with profile-guided optimization (plain and
+context-sensitive), ThinLTO and the rpmalloc allocator, so it compiles faster,
+with the lld-link and llvm-lib of the same version.
+It uses the Visual Studio (or Build Tools) headers and libraries.
+Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
+TXT
+  "$root/bin/clang-cl.exe" --version | head -1
+  "$root/bin/lld-link.exe" --version
+  (cd "$W/pkg" && rm -f "$W/$name.zip" && 7z a -tzip -mx=9 "$W/$name.zip" "$name" >/dev/null)
+  (cd "$W" && sha256sum "$name.zip" > "$name.zip.sha256" && cat "$name.zip.sha256")
+  ls -la "$W/$name.zip"
 }
 
 case "$STAGE" in
@@ -124,24 +158,11 @@ final)
     -DLLVM_ENABLE_LTO=Thin -DLLVM_PROFDATA_FILE="$W/clang-cs.profdata" -DLLVM_ENABLE_RPMALLOC=ON \
     -DCMAKE_EXE_LINKER_FLAGS="-lto-cs-profile-file:$W/clang-cs.profdata"
   ninja -C "$W/b3" -j"$JOBS" clang
-  step "pkg"
-  NAME=cmakeplus-clang-$VERSION-$BUILD-windows-x64
-  ROOT="$W/pkg/$NAME"
-  rm -rf "$W/pkg" && mkdir -p "$ROOT/bin" "$ROOT/lib/clang/$MAJOR"
-  cp "$W/b3/bin/clang-cl.exe" "$ROOT/bin/"
-  cp -r "$W/b3/lib/clang/$MAJOR/include" "$ROOT/lib/clang/$MAJOR/"
-  cp "$W/src/llvm/LICENSE.TXT" "$ROOT/LICENSE.TXT"
-  cat > "$ROOT/README.txt" <<TXT
-CMake+ Clang $VERSION-$BUILD for Windows: clang-cl from upstream LLVM/Clang $VERSION,
-source unmodified, built with profile-guided optimization (plain and
-context-sensitive), ThinLTO and the rpmalloc allocator, so it compiles faster.
-It uses the Visual Studio (or Build Tools) headers, libraries and linker.
-Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
-TXT
-  "$ROOT/bin/clang-cl.exe" --version | head -1
-  (cd "$W/pkg" && rm -f "$W/$NAME.zip" && 7z a -tzip -mx=9 "$W/$NAME.zip" "$NAME" >/dev/null)
-  (cd "$W" && sha256sum "$NAME.zip" > "$NAME.zip.sha256" && cat "$NAME.zip.sha256")
-  ls -la "$W/$NAME.zip"
+  lld_and_package "$W/b3"
+  ;;
+lld)
+  source_tree
+  lld_and_package "$W/base"
   ;;
 *) echo "unknown stage $STAGE"; exit 2 ;;
 esac
