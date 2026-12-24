@@ -270,43 +270,51 @@ std::optional<std::string> resolveTool(const char* envVar, std::string_view fall
 // that links and runs a probe program, or `want` itself; "" keeps the
 // compiler default (GNU ld). Probing costs a few compiles once per toolchain
 // cache refresh.
-std::string pickLinker(const std::string& cxx, std::string want, const std::filesystem::path& dir) {
+std::string pickLinker(const std::string& cxx, const std::string& want, const std::filesystem::path& dir) {
 #if defined(_WIN32) || defined(__APPLE__)
     (void)cxx; (void)want; (void)dir;
     return {};  // ELF linkers only
 #else
     if (want == "bfd") return {};
-    std::vector<std::string> candidates{"mold", "lld", "gold"};
-    if (!want.empty() && want != "auto") candidates = {want};
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    const auto src = dir / "probe.cpp";
-    if (!platform::atomicWrite(src, "int main() { return 0; }\n")) return {};
-    for (const auto& ld : candidates) {
-        const auto exe = dir / ("probe-" + ld);
-        platform::ProcessSpec spec;
-        spec.exe = platform::fromUtf8(cxx);
-        spec.args = {"-fuse-ld=" + ld, platform::toUtf8(src), "-o", platform::toUtf8(exe)};
-        spec.captureOutput = true;
-        auto r = platform::runProcess(spec);
-        if (r && r->exitCode == 0) {
-            platform::ProcessSpec run;
-            run.exe = exe;
-            run.captureOutput = true;
-            if (auto rr = platform::runProcess(run); rr && rr->exitCode == 0) {
-                std::filesystem::remove(exe, ec);
-                return ld;
-            }
-        }
-        std::filesystem::remove(exe, ec);
-        if (want == ld) diag::warn("[toolchain].linker = \"{}\" does not work with {}; using the compiler's default linker", ld, cxx);
-        else diag::debug("linker {} not usable with {}", ld, cxx);
-    }
-    return {};
+    const bool pinned = !want.empty() && want != "auto";
+    const auto ld = probeLinker(cxx, pinned ? std::vector{want} : std::vector<std::string>{"mold", "lld", "gold"}, {}, dir);
+    if (!ld && pinned)
+        diag::warn("[toolchain].linker = \"{}\" does not work with {}; using the compiler's default linker", want, cxx);
+    return ld.value_or("");
 #endif
 }
 
 }  // namespace
+
+std::optional<std::string> probeLinker(const std::string& cxx, const std::vector<std::string>& candidates,
+                                       const std::vector<std::string>& flags, const std::filesystem::path& dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const auto src = dir / "probe.cpp";
+    if (!platform::atomicWrite(src, "int main() { return 0; }\n")) return std::nullopt;
+    for (const auto& ld : candidates) {
+        const auto exe = dir / ("probe-" + ld);
+        platform::ProcessSpec spec;
+        spec.exe = platform::fromUtf8(cxx);
+        spec.args = flags;
+        if (!ld.empty()) spec.args.push_back("-fuse-ld=" + ld);
+        spec.args.insert(spec.args.end(), {platform::toUtf8(src), "-o", platform::toUtf8(exe)});
+        spec.captureOutput = true;
+        auto r = platform::runProcess(spec);
+        bool works = false;
+        if (r && r->exitCode == 0) {
+            platform::ProcessSpec run;
+            run.exe = exe;
+            run.captureOutput = true;
+            auto rr = platform::runProcess(run);
+            works = rr && rr->exitCode == 0;
+        }
+        std::filesystem::remove(exe, ec);
+        if (works) return ld;
+        diag::debug("linker {} not usable with {}", ld.empty() ? "(default)" : ld, cxx);
+    }
+    return std::nullopt;
+}
 
 diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
                                                      const std::filesystem::path* binDir) {
@@ -360,6 +368,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     std::string wantLinker = req.linker;
     if (auto env = platform::getEnv("CMAKEPLUS_LINKER"); env && !env->empty()) wantLinker = *env;
 
+    const auto probeDir = req.stateDir / "toolchains" / "probe";
+
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
@@ -372,6 +382,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             gi.version = rec->field("version");
             gi.targetTriple = rec->field("target");
             gi.linker = rec->field("linker");
+            gi.probeDir = probeDir;
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
                 return makeGcc(std::move(gi));
@@ -383,7 +394,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!version) return std::unexpected(version.error());
     auto target = runCapture(*cxx, {"-dumpmachine"});
     if (!target) return std::unexpected(target.error());
-    const std::string linker = pickLinker(*cxx, wantLinker, req.stateDir / "toolchains" / "probe");
+    const std::string linker = pickLinker(*cxx, wantLinker, probeDir);
     // Not part of the fingerprint: compiles do not depend on the linker, and
     // links name it in their arguments (-fuse-ld). Its binary is stamped, so
     // removing or updating it re-probes.
@@ -409,6 +420,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.version = *version;
     gi.targetTriple = *target;
     gi.linker = linker;
+    gi.probeDir = probeDir;
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
 }

@@ -56,6 +56,7 @@ any, it is `debug`.
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
 | `link_mode` | string | `"static"` (default) or `"component"`: on Linux, static libraries are built as shared libraries, and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
+| `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer, default 16:
 the average number of files per chunk). Write it inline: `unity = { enabled = true }`.
@@ -80,6 +81,27 @@ defines = ["ENABLE_PROFILER"]
 inherits = "debug"
 unity = { enabled = false }
 ```
+
+### Link-time optimization
+
+`lto` lets the compiler inline and optimize across source files and your own static libraries,
+at the cost of slower links:
+
+```toml
+[configs.release]
+lto = "thin"
+```
+
+`"thin"` is Clang's ThinLTO: it uses every core and, when linking with lld, keeps results in
+`out/<config>/lto-cache`, so after an edit only the affected files are optimized again. `"full"`
+optimizes the program as one unit, which is slower. GCC and MSVC (`/GL` and `/LTCG`) have one
+mode and use it for both values.
+
+The linker must understand the compiler's LTO format. CMake+ tests that on Linux and picks one
+that does. Clang needs the lld (or LLVM linker plugin) of its own LLVM version; clang-cl needs
+lld-link. If there is none, CMake+ warns and builds without LTO. **CMake+ Clang does not include
+lld**, so with it you need lld 23 on `PATH`, or `[toolchain] prefer = ["gcc"]`. Split debug
+information becomes `"embedded"` with LTO, because the link writes the code.
 
 ## `[defaults]`
 

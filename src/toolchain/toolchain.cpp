@@ -26,6 +26,7 @@ std::vector<std::string> CompileOptions::differencesFrom(const CompileOptions& o
     cmp(optimize == o.optimize, "optimization");
     cmp(debugInfo == o.debugInfo, "debug info");
     cmp(runtime == o.runtime, "runtime library");
+    cmp(lto == o.lto, "link-time optimization");
     cmp(warnings == o.warnings && warningsAsErrors == o.warningsAsErrors, "warnings");
     cmp(exceptions == o.exceptions, "exceptions");
     cmp(rtti == o.rtti, "RTTI");

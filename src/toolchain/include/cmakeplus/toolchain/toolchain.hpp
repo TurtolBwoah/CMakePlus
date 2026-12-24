@@ -30,6 +30,9 @@ enum class Optimize : std::uint8_t { None, Size, Speed, Max };
 // (-gsplit-dwarf), so links read far less; elsewhere the same as Embedded.
 enum class DebugInfo : std::uint8_t { None, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
+// Link-time optimization. Thin is Clang's ThinLTO; GCC and MSVC have one mode
+// and use it for both.
+enum class Lto : std::uint8_t { Off, Thin, Full };
 enum class Warnings : std::uint8_t { Off, Default, High, Max };
 enum class Subsystem : std::uint8_t { Console, Windows };
 
@@ -85,6 +88,7 @@ struct CompileOptions {
     bool utf8 = true;
     bool deterministic = false;
     bool positionIndependent = false;  // POSIX: objects that may end up in a shared library
+    Lto lto = Lto::Off;
     std::vector<std::string> defines;  // "NAME" or "NAME=VALUE", final order
     std::vector<IncludeDir> includes;  // final search order
     std::vector<std::string> extraFlags;  // compile_options, appended last
@@ -124,6 +128,8 @@ struct LinkOptions {
     Subsystem subsystem = Subsystem::Console;
     bool deterministic = false;
     bool defaultSystemLibs = true;
+    Lto lto = Lto::Off;
+    std::string pathMapRoot;  // as in CompileOptions: LTO links write debug info
     std::vector<std::string> extraFlags;  // link_options
 };
 
@@ -134,12 +140,14 @@ struct LinkRequest {
     std::string importLib;  // MSVC shared libraries only
     std::string pdb;        // MSVC only; empty: no PDB
     std::string soname;     // ELF shared libraries
+    std::string ltoCache{};  // folder for ThinLTO's per-module results
 };
 
 struct ArchiveRequest {
     std::vector<std::string> objects;
     std::string output;
     bool deterministic = false;  // determinism = "strict"
+    Lto lto = Lto::Off;
 };
 
 // A tool invocation whose arguments are passed through a response file.
@@ -207,6 +215,9 @@ public:
     [[nodiscard]] virtual std::expected<std::string, std::string> stdModuleSource(const CompileOptions&) const {
         return std::unexpected("this toolchain does not support import std");
     }
+    // True when this compiler and a linker here can do link-time optimization
+    // together. GCC and Clang probe it once, on the first call.
+    [[nodiscard]] virtual bool supportsLto() const = 0;
     // File suffix of a module interface (BMI): ".pcm" (Clang) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }
     [[nodiscard]] virtual RspInvocation link(const LinkOptions&, const LinkRequest&,
@@ -272,6 +283,10 @@ struct GccInstall {
     std::string version;
     std::string targetTriple;
     std::string linker;  // -fuse-ld value ("mold", "lld", "gold"); empty: the compiler default
+    // The same for LTO links, which need a linker that reads this compiler's
+    // LTO objects (lld cannot read GCC's). Unset: probed in probeDir on first use.
+    std::optional<std::string> ltoLinker;
+    std::filesystem::path probeDir;
     fp::Hash256 fingerprint;
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);

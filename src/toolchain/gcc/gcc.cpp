@@ -2,6 +2,8 @@
 // CMake+ can build and test itself on Linux; full Linux support is M4.
 #include <cmakeplus/toolchain/toolchain.hpp>
 
+#include "../detail/cache.hpp"
+
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
@@ -85,11 +87,16 @@ public:
             case Warnings::Max: a.insert(a.end(), {"-Wall", "-Wextra", "-Wpedantic", "-Wconversion"}); break;
         }
         if (o.warningsAsErrors) a.push_back("-Werror");
-        switch (o.optimize) {
-            case Optimize::None: a.push_back("-O0"); break;
-            case Optimize::Size: a.push_back("-Os"); break;
-            case Optimize::Speed: a.push_back("-O2"); break;
-            case Optimize::Max: a.push_back("-O3"); break;
+        a.push_back(optimizeFlag(o.optimize));
+        if (o.lto != Lto::Off) {
+            a.push_back(ltoFlag(o.lto));
+            // GCC names its LTO sections with a random number; the object's
+            // path instead keeps objects reproducible.
+            if (install_.family == Family::Gcc) {
+                std::string_view seed = r.object;
+                if (!o.pathMapRoot.empty() && seed.starts_with(o.pathMapRoot)) seed.remove_prefix(o.pathMapRoot.size());
+                a.push_back(std::format("-frandom-seed={}", seed));
+            }
         }
         if (o.debugInfo != DebugInfo::None) a.push_back("-g");
         // Split DWARF: the .dwo goes next to the object (same stem). Not for
@@ -172,6 +179,17 @@ public:
         return platform::toUtf8(src);
     }
 
+    bool supportsLto() const override {
+        if (!ltoProbed_ && !install_.ltoLinker && !install_.probeDir.empty()) {
+            ltoProbed_ = true;
+            // Clang: lld first, the only one with a ThinLTO cache CMake+ knows.
+            std::vector<std::string> candidates{install_.linker, ""};
+            if (install_.family == Family::Clang) candidates.insert(candidates.begin(), "lld");
+            install_.ltoLinker = detail::probeLinker(install_.cxx, candidates, {ltoFlag(Lto::Thin), "-O2"}, install_.probeDir);
+        }
+        return install_.ltoLinker.has_value();
+    }
+
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
         inv.argv = {install_.cxx, "@" + rspPath};
@@ -180,12 +198,22 @@ public:
             args.push_back("-shared");
             if (!r.soname.empty()) args.push_back("-Wl,-soname," + r.soname);
         }
-        if (!install_.linker.empty()) args.push_back("-fuse-ld=" + install_.linker);
+        const bool lto = o.lto != Lto::Off && supportsLto();
+        const std::string& linker = lto ? *install_.ltoLinker : install_.linker;
+        if (!linker.empty()) args.push_back("-fuse-ld=" + linker);
+        if (lto) {
+            // The link generates the code, so it gets the optimization level.
+            args.push_back(ltoFlag(o.lto));
+            args.push_back(optimizeFlag(o.optimize));
+            if (!o.pathMapRoot.empty()) args.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
+            if (o.lto == Lto::Thin && install_.family == Family::Clang && linker == "lld" && !r.ltoCache.empty())
+                args.push_back("-Wl,--thinlto-cache-dir=" + r.ltoCache);
+        }
         // Executables and shared libraries find sibling shared libraries.
         args.push_back("-Wl,-rpath,$ORIGIN");
         if (o.debugInfo != DebugInfo::None) args.push_back("-g");
         // A GDB index: debuggers then need not open every .dwo to start.
-        if (o.debugInfo == DebugInfo::Split && !install_.linker.empty()) args.push_back("-Wl,--gdb-index");
+        if (o.debugInfo == DebugInfo::Split && !linker.empty()) args.push_back("-Wl,--gdb-index");
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.push_back("-o");
         args.push_back(r.output);
@@ -216,7 +244,22 @@ public:
     }
 
 private:
-    GccInstall install_;
+    static std::string optimizeFlag(Optimize o) {
+        switch (o) {
+            case Optimize::None: return "-O0";
+            case Optimize::Size: return "-Os";
+            case Optimize::Speed: return "-O2";
+            case Optimize::Max: return "-O3";
+        }
+        return "-O0";
+    }
+    std::string ltoFlag(Lto l) const {
+        if (install_.family == Family::Gcc) return "-flto=auto";  // auto: the link uses every core
+        return l == Lto::Thin ? "-flto=thin" : "-flto";
+    }
+
+    mutable GccInstall install_;  // ltoLinker is filled by supportsLto()
+    mutable bool ltoProbed_ = false;
     mutable std::optional<std::string> stdModuleJson_;  // libc++.modules.json, looked up once
     ToolFingerprint fp_;
     Naming naming_;

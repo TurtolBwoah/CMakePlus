@@ -151,6 +151,7 @@ public:
         }
         if (!isDebugRuntime(o.runtime)) a.push_back("/DNDEBUG");
         if (o.deterministic) a.push_back("/Brepro");
+        if (o.lto != Lto::Off) a.push_back(!clang_ ? "/GL" : o.lto == Lto::Thin ? "-flto=thin" : "-flto");
 
         for (const auto& d : o.defines) a.push_back("/D" + d);
         bool anyExternal = false;
@@ -198,6 +199,8 @@ public:
         return std::unexpected("VCToolsInstallDir is not set in the captured MSVC environment");
     }
     std::string bmiSuffix() const override { return ".ifc"; }
+    // link.exe cannot read Clang's LTO objects; lld-link can.
+    bool supportsLto() const override { return !clang_ || clang_->lldLink; }
 
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
@@ -225,11 +228,16 @@ public:
                 inv.implicitOutputs.push_back(r.pdb);
             }
         }
+        if (o.lto != Lto::Off) {
+            if (!clang_) args.push_back("/LTCG");
+            else if (o.lto == Lto::Thin && !r.ltoCache.empty()) args.push_back("/lldltocache:" + r.ltoCache);
+        }
         if (release) {
             args.insert(args.end(), {"/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF"});
-        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink) && !o.deterministic) {
+        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink) && !o.deterministic &&
+                   o.lto == Lto::Off) {
             // An incremental link depends on the previous one, so strict
-            // determinism links in full (below).
+            // determinism links in full (below), as does /LTCG.
             args.insert(args.end(), {"/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF"});
             std::string ilk = r.output;
             const auto dot = ilk.find_last_of('.');
@@ -267,6 +275,8 @@ public:
         // lib.exe stamps members with the time; an incremental link.exe uses
         // those stamps to find changed members, so only strict builds drop them.
         if (r.deterministic && !clang_) inv.argv.insert(inv.argv.begin() + 2, "/Brepro");
+        // Without it lib.exe notices /GL objects late and starts over.
+        if (r.lto != Lto::Off && !clang_) inv.argv.insert(inv.argv.begin() + 2, "/LTCG");
         inv.rspContent = rspQuote("/OUT:" + r.output, Family::Msvc) + "\r\n";
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, Family::Msvc) + "\r\n";
         return inv;

@@ -89,7 +89,7 @@ What works today:
 - GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
   is milestone M4).
 
-Not yet: LTO, `[configs] link` options, `[toolchain]` version pins and `[pools]`. Using one
+Not yet: `[configs] link` options, `[toolchain]` version pins and `[pools]`. Using one
 of these keys gives error E0004 ("not implemented yet") rather than being ignored.
 
 **User guide:** [docs/guide](docs/guide/index.md): getting started, the manifest reference,

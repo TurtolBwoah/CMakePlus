@@ -68,7 +68,7 @@ class Divergence(Exception):
 
 
 class Oracle:
-    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False):
+    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False, lto=False):
         self.cmakeplus = cmakeplus
         self.cache = os.path.join(work, "cache") if cache else None
         self.work = work
@@ -83,9 +83,11 @@ class Oracle:
         if cache:
             with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
                 f.write('\n[cache]\nbackend = "cmakeplus"\n')
-        if component:  # Doc 19 P8: static libraries built as shared ones, interface cutoff
+        # Doc 19 P8: static libraries built as shared ones, interface cutoff.
+        extra = ('link_mode = "component"\n' if component else "") + ('lto = "thin"\n' if lto else "")
+        if extra:
             text = open(self.path("cmakeplus.toml"), encoding="utf-8").read()
-            text = text.replace("[configs.debug]\n", '[configs.debug]\nlink_mode = "component"\n', 1)
+            text = text.replace("[configs.debug]\n", "[configs.debug]\n" + extra, 1)
             with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
         self.hits = 0
@@ -444,8 +446,9 @@ class Oracle:
             if code != 0:
                 raise Divergence(f"clean build failed after '{desc}':\n{out}")
             inc, clean = self.outputs(self.aside), self.outputs(self.root)
-            # A killed linker leaves its temp file (lld-link: app.pdb.tmp1234abc).
-            inc = {k: v for k, v in inc.items() if not re.search(r"\.tmp[0-9a-f]+$", k)}
+            # A killed tool leaves its temp file: lld-link app.pdb.tmp1234abc,
+            # Clang main-1234abcd.o.tmp. Nothing reads them.
+            inc = {k: v for k, v in inc.items() if not re.search(r"\.tmp[0-9a-f]+$|-[0-9a-f]{8}\.\w+\.tmp$", k)}
             if set(inc) != set(clean):
                 raise Divergence(f"output sets differ after '{desc}':\n  only incremental: "
                                  f"{sorted(set(inc) - set(clean))}\n  only clean: {sorted(set(clean) - set(inc))}")
@@ -498,6 +501,7 @@ def main():
     ap.add_argument("--known-gaps", action="store_true", help="also run operators for unimplemented checks")
     ap.add_argument("--cache", action="store_true", help="incremental builds use the cmakeplus cache")
     ap.add_argument("--component", action="store_true", help='debug uses link_mode = "component"')
+    ap.add_argument("--lto", action="store_true", help='debug uses lto = "thin"')
     a = ap.parse_args()
     rng = random.Random(a.seed if a.seed is not None else 0)
     pool = Oracle.OPERATORS + (Oracle.KNOWN_GAPS if a.known_gaps else [])
@@ -505,7 +509,7 @@ def main():
     if a.known_gaps and a.seed is None:
         ops = ops + Oracle.KNOWN_GAPS
     o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache,
-               component=a.component)
+               component=a.component, lto=a.lto)
     try:
         o.run(ops, rng)
     except Divergence as e:

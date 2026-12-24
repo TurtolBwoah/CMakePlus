@@ -16,6 +16,7 @@
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -481,7 +482,10 @@ def test_own_cache(cmakeplus, work):
         check("cache:" in out and "stored" in out and "0 stored" in out, f"own cache: failed build:\n{out}")
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + LIB_EXTRA; }\n'})
         out = build()
-        check("cache: 1 hit" in out, f"own cache: restored source should hit again:\n{out}")
+        # GCC keeps the old object when a compile fails, so only the compile runs
+        # again; Clang deletes it, so the link runs (and hits) too.
+        check(("cache: 1 hit" in out or "cache: 2 hits" in out) and "0 stored" in out,
+              f"own cache: restored source should hit again:\n{out}")
 
         # The verifier rebuilds every hit and finds no difference.
         os.environ["CMAKEPLUS_CACHE_VERIFY"] = "1"
@@ -1075,6 +1079,53 @@ def test_import_std(cmakeplus, work):
     check(program(root, "debug", "app") == "hi 3 6", "after the edit")
 
 
+def test_lto(cmakeplus, work):
+    """[configs] lto: a function from a static library is inlined into the
+    program, every compiler here links it, and builds repeat byte for byte."""
+    if WINDOWS:
+        compilers = [None]
+    else:
+        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe)]
+    for compiler in compilers:
+        root = os.path.join(work, f"lto-{compiler or 'default'}")
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "lto"
+                [configs.release]
+                lto = "thin"
+                debug_info = "none"
+                [target.lib]
+                type = "static"
+                sources = ["lib.cpp"]
+                [target.app]
+                type = "executable"
+                sources = ["main.cpp"]
+                deps = ["lib"]
+            """,
+            "lib.cpp": "int lto_value(int x) { return x * 6; }\n",
+            "main.cpp": "#include <cstdio>\nint lto_value(int);\n"
+                        'int main() { std::printf("%d\\n", lto_value(7)); }\n',
+        })
+        env = dict(os.environ)
+        if compiler:
+            env["CMAKEPLUS_TOOLCHAIN"] = compiler
+        exe = os.path.join(root, "out", "release", "bin", "app" + (".exe" if WINDOWS else ""))
+        images = []
+        for _ in range(2):
+            run(cmakeplus, root, "clean", "--all", env=env)
+            out = run(cmakeplus, root, "build", "-c", "release", env=env)
+            check(program(root, "release", "app") == "42", f"lto ({compiler}): program")
+            with open(exe, "rb") as f:
+                images.append(f.read())
+        check(images[0] == images[1], f"lto ({compiler}): two clean builds differ")
+        if not WINDOWS and "lto is off" not in out:
+            code = subprocess.run(["objdump", "-d", exe], capture_output=True, text=True).stdout
+            check("<main>:" in code and not re.search(r"call.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
+        print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
+
+
 def test_own_cache_portable(cmakeplus, work):
     """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
     one cache; the second builds entirely from it and gets the same program;
@@ -1545,7 +1596,7 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_lto, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
         try:
             test(a.cmakeplus, a.work)
         except Failure as e:

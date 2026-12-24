@@ -7,7 +7,7 @@ name = "x"
 depth = 2
 
 [configs.fast]
-lto = "thin"
+imported_config = "release"
 
 [target.t]
 type = "executable"
