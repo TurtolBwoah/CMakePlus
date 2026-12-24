@@ -1,4 +1,5 @@
 // MSVC option mapping (Doc 8 §8.3, §8.4). Pure: produces argv only.
+#include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
@@ -191,7 +192,7 @@ public:
         if (clang_) return std::unexpected("clang-cl builds of import std are not supported yet; use MSVC or Clang with libc++");
         if (o.cxxStd < CxxStd::Cxx23) return std::unexpected("import std needs cxx_std = \"c++23\" or later");
         for (const auto& [k, v] : install_.env) {
-            if (k != "VCToolsInstallDir") continue;
+            if (fp::asciiLower(k) != "vctoolsinstalldir") continue;  // Git Bash upper-cases names
             const auto p = platform::fromUtf8(v) / "modules" / "std.ixx";
             if (platform::statFile(p).exists) return platform::toUtf8(p);
             return std::unexpected(std::format("{} does not exist (Visual Studio 2022 17.5 or later ships it)", platform::toUtf8(p)));
@@ -249,7 +250,9 @@ public:
             args.push_back("/INCREMENTAL:NO");
             if (o.debugInfo != DebugInfo::None) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
         }
-        if (o.deterministic) args.insert(args.end(), {"/Brepro", "/PDBALTPATH:%_PDB%"});
+        // lld-link always links in full, so its result can be cached: no timestamp in it.
+        if (o.deterministic || (clang_ && clang_->lldLink)) args.push_back("/Brepro");
+        if (o.deterministic) args.push_back("/PDBALTPATH:%_PDB%");
         // link.exe updates an existing PDB (and the age the binary records).
         inv.removeOutputFirst = o.deterministic && !(clang_ && clang_->lldLink);
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());

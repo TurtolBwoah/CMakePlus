@@ -374,3 +374,21 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(has(compiled(*clangCl(true)), " -flto=thin"));
     CHECK(has(clangCl(true)->link(l, r, "x.rsp").rspContent, "/lldltocache:lto-cache"));
 }
+
+TEST_CASE("lld-link results carry no timestamp, so the cache can keep them") {
+    LinkOptions l;  // Debug, not deterministic
+    LinkRequest r;
+    r.output = "app.exe";
+    CHECK(clangCl(true)->link(l, r, "x.rsp").rspContent.find("/Brepro") != std::string::npos);
+    CHECK(clangCl(false)->link(l, r, "x.rsp").rspContent.find("/Brepro") == std::string::npos);
+}
+
+TEST_CASE("MSVC import std: environment names match in any case") {
+    MsvcInstall mi;
+    mi.env = {{"VCTOOLSINSTALLDIR", "C:/no-such-folder"}};
+    CompileOptions o;
+    o.cxxStd = CxxStd::Cxx23;
+    const auto src = makeMsvc(mi)->stdModuleSource(o);
+    REQUIRE_FALSE(src);
+    CHECK(src.error().find("does not exist") != std::string::npos);
+}

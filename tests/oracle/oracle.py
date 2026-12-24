@@ -432,6 +432,11 @@ class Oracle:
         os.rename(self.root, self.aside)
         try:
             shutil.copytree(self.aside, self.root, ignore=shutil.ignore_patterns("out", ".cmakeplus"))
+            # Keep the discovered toolchain: capturing the MSVC environment again
+            # for every clean build took most of this test's time on Windows.
+            found = os.path.join(".cmakeplus", "toolchains")
+            if os.path.isdir(os.path.join(self.aside, found)):
+                shutil.copytree(os.path.join(self.aside, found), os.path.join(self.root, found))
             # Unity edit isolation is build state: the clean build uses the
             # same isolation set (Doc 18 L5).
             for cfg in ("debug", "release"):
