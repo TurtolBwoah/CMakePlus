@@ -150,3 +150,15 @@ jobs:
           python tools/clang-fork/bench-windows.py "$W/bench" 9 official="$W/official/bin" \
             cmakeplus="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64/bin)" \
             vs="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"
+      # The cmakeplus.exe that the measurement built, using the packaged compiler,
+      # lld-link and llvm-lib as `cmakeplus toolchain install` would set them up.
+      - name: Test CMake+ with it
+        shell: bash
+        run: |
+          export CMAKEPLUS_CLANG_DIR="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64)" CMAKEPLUS_TOOLCHAIN=cmakeplus-clang FLAMEGRAPHER_AUTO_INSTALL=1
+          exe="$W/bench/build/bin/cmakeplus.exe"
+          rc=0
+          python tests/integration/skeleton_test.py --cmakeplus "$exe" --example examples/skeleton --work "$W/skeleton" || rc=1
+          python tests/integration/features_test.py --cmakeplus "$exe" --work "$W/features" || rc=1
+          python tests/oracle/oracle.py --cmakeplus "$exe" --lto --corpus tests/oracle/small --work "$W/oracle-lto" || rc=1
+          exit $rc

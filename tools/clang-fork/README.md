@@ -134,7 +134,7 @@ of CMake+ with CMake, and four heavy CMake+ files compiled alone, best of 9):
 | single compiles (s) | 22.0 / 28.4 | 18.0 / 22.3 (-18% / -22%) | 20.9 / 26.6 |
 
 With `/Brepro`, the objects' code and data match the official release; only the compiler
-identification record in `.debug$S` differs. The zip is 39 MB and `clang-cl.exe` needs no
+identification record in `.debug$S` differs. The zip is 59 MB (39 MB before lld-link and llvm-lib) and `clang-cl.exe` needs no
 runtime DLLs (static CRT, which rpmalloc requires).
 
 ## Tried and left out
