@@ -149,16 +149,20 @@ Result<void> writeExportDefinitions(const std::string& list, const std::string& 
     // nearly always have themselves.
     if (all.functions.size() + all.data.size() + all.exported.size() + all.templates.size() <= 65535)
         all.functions.merge(all.templates);
-    std::string out = "EXPORTS\n";
-    // Quoted: C functions may be named like .def keywords.
+    // shortcut: C symbols named like a .def keyword are not exported, because
+    // link.exe does not find names in quotes. If one is ever needed, pass it
+    // as an /EXPORT: option instead.
+    static const std::set<std::string, std::less<>> kKeywords = {
+        "BASE", "CONSTANT", "DATA", "EXPORTS", "HEAPSIZE", "LIBRARY", "NAME", "NONAME", "PRIVATE", "SECTIONS", "STACKSIZE", "VERSION"};
+    std::string names;
     for (const auto& f : all.functions)
-        if (!all.exported.contains(f)) out += std::format("\t\"{}\"\n", f);
+        if (!all.exported.contains(f) && !kKeywords.contains(f)) names += std::format("\t{}\n", f);
     for (const auto& v : all.data)
-        if (!all.exported.contains(v)) out += std::format("\t\"{}\"{}\n", v, kDataSuffix);
+        if (!all.exported.contains(v) && !kKeywords.contains(v)) names += std::format("\t{}{}\n", v, kDataSuffix);
     // The linker writes no import library for a DLL without exports; users
     // name it on their command line all the same.
-    if (all.functions.empty() && all.data.empty() && all.exported.empty()) out += "\tcmakeplus_no_exports=_DllMainCRTStartup\n";
-    if (auto w = platform::writeIfChanged(platform::fromUtf8(def), out); !w) return std::unexpected(w.error());
+    if (names.empty() && all.exported.empty()) names = "\tcmakeplus_no_exports=_DllMainCRTStartup\n";
+    if (auto w = platform::writeIfChanged(platform::fromUtf8(def), "EXPORTS\n" + names); !w) return std::unexpected(w.error());
     return {};
 }
 
@@ -172,8 +176,8 @@ std::vector<SharedVariable> variablesUsedAcrossLibraries(const graph::Graph& g) 
             const auto nl = std::min(def->find('\n', pos), def->size());
             const std::string_view line = std::string_view(*def).substr(pos, nl - pos);
             pos = nl + 1;
-            if (line.starts_with("\t\"") && line.ends_with(kDataSuffix))
-                owners.emplace(line.substr(2, line.size() - 3 - kDataSuffix.size()), a.target);
+            if (line.starts_with('\t') && line.ends_with(kDataSuffix))
+                owners.emplace(line.substr(1, line.size() - 1 - kDataSuffix.size()), a.target);
         }
     }
     std::vector<SharedVariable> found;

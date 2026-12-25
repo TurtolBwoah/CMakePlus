@@ -1189,7 +1189,7 @@ def test_component(cmakeplus, work):
             };
             template <class T> T twice(T x) { return x + x; }
             extern template int twice<int>(int);
-            extern "C" int DATA(void);
+            extern "C" int c_value(void);
             int core_value();
         """,
         "core.cpp": """
@@ -1199,7 +1199,7 @@ def test_component(cmakeplus, work):
             template int twice<int>(int);
             int core_value() { return 1; }
         """,
-        "data.c": "int tentative;\nint DATA(void) { return 5 + tentative; }\n",
+        "data.c": "int tentative;\nint c_value(void) { return 5 + tentative; }\n",
         "mid.cpp": '#include "core.h"\nint mid_value() { return core_value() * 10; }\n',
         "gen.cpp": """
             #include <cstdio>
@@ -1221,7 +1221,7 @@ def test_component(cmakeplus, work):
             int main() {
                 Square s;
                 const Shape& r = s;
-                std::printf("%s %d %d %d %d %d\\n", r.name().c_str(), s.sides(), twice(3), DATA(), mid_value(), GENERATED);
+                std::printf("%s %d %d %d %d %d\\n", r.name().c_str(), s.sides(), twice(3), c_value(), mid_value(), GENERATED);
             }
         """,
     })

@@ -57,10 +57,10 @@ TEST_CASE("__export-symbols writes the .def file only when it changes") {
     REQUIRE(exec::writeExportDefinitions(list, def));
     const std::string text = slurp(tmp / "x.def");
     CHECK(text.starts_with("EXPORTS\n"));
-    CHECK(text.contains("\t\"?plain@@YAHH@Z\"\n"));
-    CHECK(text.contains("\t\"DATA\"\n"));
-    CHECK(text.contains("\t\"??$twice@H@@YAHH@Z\"\n"));
-    CHECK(text.contains("\t\"?variable@@3HA\" DATA\n"));
+    CHECK(text.contains("\t?plain@@YAHH@Z\n"));
+    CHECK_FALSE(text.contains("\tDATA\n"));  // a function named like a keyword would break the file
+    CHECK(text.contains("\t??$twice@H@@YAHH@Z\n"));
+    CHECK(text.contains("\t?variable@@3HA DATA\n"));
     CHECK_FALSE(text.contains("marked"));  // has __declspec(dllexport)
     const auto before = platform::fileSignature(tmp / "x.def");
     REQUIRE(exec::writeExportDefinitions(list, def));
