@@ -197,7 +197,7 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(inv.depsStyle == DepsStyle::MsvcShowIncludes);
     CHECK(join(inv.argv) ==
           "C:\\LLVM\\clang-cl.exe /nologo /showIncludes /FC /diagnostics:caret /TP /std:c++20 /EHsc /permissive- "
-          "/Zc:__cplusplus /utf-8 /W3 /Od /Z7 /MDd /DA /DB=2 /IC:/p/inc "
+          "/Zc:__cplusplus /utf-8 /W3 /Od /Z7 -Xclang -gsrc-hash=sha256 /MDd /DA /DB=2 /IC:/p/inc "
           "/external:IC:/vcpkg/include /external:W0 /c C:/p/a.cpp /FoC:/p/out/a.obj");
     CompileOptions o = debugOpts();
     o.optimize = Optimize::Max;
@@ -396,7 +396,7 @@ TEST_CASE("Clang 21 and later: no source checksums in debug info, so comment edi
         ClangClInstall ci;
         ci.version = version;
         const auto argv = makeClangCl(ci)->compile(o, {"C:/p/a.cpp", "C:/p/a.obj", ""}).argv;
-        CHECK(std::ranges::contains(argv, "-gsrc-hash=none") == std::string_view(version).starts_with("23"));
+        CHECK(std::ranges::contains(argv, std::string_view(version).starts_with("23") ? "-gsrc-hash=none" : "-gsrc-hash=sha256"));
     }
 }
 

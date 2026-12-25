@@ -145,8 +145,10 @@ public:
         }
         if (o.debugInfo != DebugInfo::None) {
             a.push_back("/Z7");  // D5: no shared PDB, cacheable
-            // No checksums of the sources: see toolchain/gcc.
-            if (clang_ && majorVersion(clang_->version) >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
+            // No checksums of the sources: see toolchain/gcc. Older ones write
+            // the kind that cl does, which exec/checksums can update.
+            if (const int v = clang_ ? majorVersion(clang_->version) : 0; v >= 15)
+                a.insert(a.end(), {"-Xclang", v >= 21 ? "-gsrc-hash=none" : "-gsrc-hash=sha256"});
         }
         switch (o.runtime) {
             case Runtime::Dynamic: a.push_back("/MD"); break;

@@ -573,18 +573,19 @@ private:
     bool usesTimestamp_ = false;
 };
 
-// MSVC options that put the checksums elsewhere (/Zi: a shared PDB, /GL: code
-// for the linker), hash the object (/Brepro) or write other paths into it.
+// MSVC and clang-cl options that put the checksums elsewhere (/Zi: a shared
+// PDB, /GL: code for the linker), hash the object (/Brepro) or write other
+// paths into it.
 bool hidesChecksums(std::string_view x) {
-    return x.starts_with("/Zi") || x.starts_with("/ZI") || x == "/GL" || x == "/Brepro" || x.starts_with("/ZH:") ||
-           x.contains("pathmap") || x.contains("trimfile") || x.contains("deterministic");
+    return x.starts_with("/Zi") || x.starts_with("/ZI") || x == "/GL" || x.starts_with("-flto") || x == "/Brepro" || x.starts_with("/ZH:") ||
+           x.contains("pathmap") || x.contains("prefix-map") || x.contains("trimfile") || x.contains("deterministic");
 }
 
 // Whether comment-only edits may skip compiles at all in this build, and if
 // so whether the checksums in debug info have to follow (checksums.hpp).
 enum class Cutoff : std::uint8_t { Off, On, OnWithChecksums };
 Cutoff cutoffMode(const graph::Graph& g) {
-    const bool msvc = g.meta().family == toolchain::Family::Msvc;
+    const bool coff = g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl;
     Cutoff mode = Cutoff::On;
     if (auto v = platform::getEnv("CMAKEPLUS_TOKEN_CUTOFF"); v && *v == "0") return Cutoff::Off;
     for (const auto& a : g.actions()) {
@@ -604,7 +605,7 @@ Cutoff cutoffMode(const graph::Graph& g) {
             else if (x.starts_with("-g") || x.starts_with("/Z7") || x.starts_with("/Zi") || x.starts_with("/ZI")) debugInfo = true;
         }
         if (g.meta().family == toolchain::Family::Gcc || !debugInfo || !checksums) continue;
-        if (!msvc || a.cache != graph::ActionCache::None || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
+        if (!coff || a.cache != graph::ActionCache::None || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
         mode = Cutoff::OnWithChecksums;
     }
     return mode;

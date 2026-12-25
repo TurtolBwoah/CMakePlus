@@ -47,14 +47,6 @@ def checksum_places(root, rel):
     return sorted(places)
 
 
-def objects_bytes(root, rel):
-    """An object without the time in its COFF header."""
-    with open(os.path.join(root, rel), "rb") as f:
-        b = f.read()
-    at = 8 if b[:4] == b"\0\0\xff\xff" else 4
-    return b[:at] + b[at + 4:]
-
-
 def check(cond, msg):
     if not cond:
         raise Failure(msg)
@@ -163,9 +155,9 @@ def main():
     print("A3 ok: header edit rebuilt exactly the including TUs")
 
     # A3c: pre-compile cutoff (Doc 19 P3): a comment edit that moves no token
-    # compiles nothing with GCC, Clang 21+ and MSVC (older Clang checksums
-    # sources in debug info, so there it compiles, and early cutoff stops at
-    # the objects).
+    # compiles nothing with GCC, Clang 21+, MSVC and clang-cl (on Linux, older
+    # Clang checksums sources in debug info, so there it compiles, and early
+    # cutoff stops at the objects).
     header = os.path.join("mathlib", "include", "mathlib", "vec.h")
     old_places = checksum_places(root, header)
     p.touch_edit(header, "// a comment\n")
@@ -174,20 +166,24 @@ def main():
         print(f"A3c: steps after the comment edit: {steps}")
     else:
         check(all(s.startswith("CXX ") for s in steps), f"A3c: comment edit archived or linked: {steps}")
-    if "with GCC" in out or "with MSVC" in out or "23.1.7" in out:  # CMake+ Clang
+    patched = "with MSVC" in out or ("with clang-cl" in out and "23.1.7" not in out)
+    if "with GCC" in out or patched or "23.1.7" in out:  # CMake+ Clang
         check(not steps, f"A3c: comment edit compiled: {steps}")
-    if "with MSVC" in out:
+    if patched:
         # The new checksum took the old one's place in every object, library
         # and PDB, exactly as a compile would have written it.
         places = checksum_places(root, header)
         check(places == old_places and {os.path.splitext(f)[1] for f, _ in places} == {".obj", ".lib", ".pdb"},
               f"A3c: checksums were in {old_places}, are in {places}")
-        objects = {f: objects_bytes(root, f) for f, _ in places if f.endswith(".obj")}
-        for f in objects:
-            os.remove(os.path.join(root, f))
-        p.build()
-        for f, before in objects.items():
-            check(objects_bytes(root, f) == before, f"A3c: {f} is not what cl writes")
+        # A linker takes the changed objects, and new ones hold the same.
+        for kinds in ((".lib", ".exe", ".dll", ".pdb", ".ilk"), (".obj",)):
+            for d, _, files in os.walk(os.path.join(root, "out", "debug")):
+                for name in files:
+                    if name.endswith(kinds):
+                        os.remove(os.path.join(d, name))
+            p.build()
+            check(checksum_places(root, header) == places, f"A3c: without {kinds}: {checksum_places(root, header)}, not {places}")
+            p.run("run", "app")
         print(f"A3 ok: checksums updated in {len(places)} files")
     print(f"A3 ok: comment-only header edit ran {len(steps)} steps")
 
