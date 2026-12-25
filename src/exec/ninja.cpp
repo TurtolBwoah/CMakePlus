@@ -594,10 +594,14 @@ UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
         } else {
             // A chunk brings symbols into the program that its members alone would
             // not: something undefined or defined twice, in the objects named.
-            for (const auto& c : g.actions())
-                if (c.unity && !c.outputs.empty() &&
-                    text->find(fs::path(platform::fromUtf8(g.artifact(c.outputs.front()).path)).filename().string()) != std::string::npos)
-                    for (auto& m : membersOf(c)) culprits.insert(std::move(m));
+            // With debug info, gold names the source instead.
+            for (const auto& c : g.actions()) {
+                if (!c.unity || c.outputs.empty()) continue;
+                const auto members = membersOf(c);
+                if (text->find(fs::path(platform::fromUtf8(g.artifact(c.outputs.front()).path)).filename().string()) != std::string::npos ||
+                    std::ranges::any_of(members, [&](const std::string& m) { return text->find(rel(g, m)) != std::string::npos; }))
+                    culprits.insert(members.begin(), members.end());
+            }
             out.fromLinks |= !culprits.empty();
         }
         if (culprits.empty()) out.otherErrors += std::format("FAILED: {}\n{}", a.description, *text);
