@@ -50,7 +50,7 @@ any, it is `debug`.
 |---|---|---|
 | `inherits` | string | Start from `debug`, `release` or another declared configuration |
 | `optimize` | string | `"none"`, `"size"`, `"speed"` or `"max"` |
-| `debug_info` | string | `"none"`, `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) or `"split"` (GCC/Clang: `-gsplit-dwarf`, a `.dwo` next to each object, so links read far less; the same as `embedded` on MSVC) |
+| `debug_info` | string | `"none"`, `"lines"` (GCC/Clang: line numbers and function names only, enough for stack traces and profilers, but debuggers show no variables; compiles take clearly less time than with `embedded`; the same as `embedded` on MSVC), `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) or `"split"` (GCC/Clang: `-gsplit-dwarf`, a `.dwo` next to each object, so links read far less; the same as `embedded` on MSVC) |
 | `runtime` | string | C runtime: `"dynamic"`, `"dynamic-debug"`, `"static"` or `"static-debug"` |
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
@@ -66,7 +66,7 @@ The built-in values:
 | | `debug` | `release` |
 |---|---|---|
 | `optimize` | `none` | `speed` |
-| `debug_info` | `split` | `embedded` |
+| `debug_info` | `split` | `lines` |
 | `runtime` | `dynamic-debug` | `dynamic` |
 | `determinism` | `off` | `strict` |
 
@@ -95,8 +95,9 @@ lto = "thin"
 `"thin"` is Clang's ThinLTO: it uses every core and, when linking with lld, keeps results in
 `out/<config>/lto-cache`, so after an edit only the affected files are optimized again. `"full"`
 optimizes the program as one unit, which is slower. GCC and MSVC (`/GL` and `/LTCG`) have one
-mode and use it for both values. On Linux two programs link at once when the machine has at least
-3.5 GiB of memory per core.
+mode and use it for both values. Two programs link at once when the machine has at least
+3.5 GiB of memory per core. With Clang's `"full"`, which uses little more than one core per program,
+one links per core as long as each has 3.5 GiB.
 
 The linker must understand the compiler's LTO format. CMake+ tests that on Linux and picks one
 that does. Clang needs the lld (or LLVM linker plugin) of its own LLVM version, and clang-cl needs

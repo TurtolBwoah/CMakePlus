@@ -136,9 +136,9 @@ TEST_CASE("import cmake: usage requirements become public or private") {
     CHECK(toml.find("[target.unit]\n# TODO: test 'unit' sets ENVIRONMENT") != std::string::npos);
     CHECK(toml.find("type = \"test\"") != std::string::npos);
     CHECK(toml.find("test.args = [\"t/data\"]\ntest.labels = [\"fast\"]\ntest.timeout = 30\ntest.working_dir = \"t\"") != std::string::npos);
-    // The custom target is a project-wide TODO; no [configs] for Debug/Release only.
+    // The custom target is a project-wide TODO; [configs] only says what differs from CMake+'s defaults.
     CHECK(toml.find("custom target 'docs'") != std::string::npos);
-    CHECK(toml.find("[configs.") == std::string::npos);
+    CHECK(toml.find("[configs.debug]\n\n[configs.release]\ndebug_info = \"embedded\"\n") != std::string::npos);
     CHECK(toml.find("[target.docs]") == std::string::npos);
 }
 
@@ -178,7 +178,8 @@ TEST_CASE("import cmake: optimized configurations keep their optimization level 
     };
     // debug is declared first, so it stays the default.
     CHECK(import({{"Release", "-O3 -DNDEBUG"}}).find("[configs.debug]\n\n[configs.release]\noptimize = \"max\"\ndebug_info = \"none\"") != std::string::npos);
-    CHECK(import({{"Release", "-O2 -g -DNDEBUG"}}).find("[configs.") == std::string::npos);
+    CHECK(import({{"Release", "-O2 -g -DNDEBUG"}}).find("[configs.release]\ndebug_info = \"embedded\"\n") != std::string::npos);
+    CHECK(import({{"Debug", "-g"}}).find("[configs.") == std::string::npos);
     // A tree without a Release configuration: its cache has the flags.
     CHECK(import({{"Debug", "/Zi /Od"}}, "/MD /O2 /Ob2 /DNDEBUG").find("[configs.debug]\n\n[configs.release]\ndebug_info = \"none\"") != std::string::npos);
     CHECK(import({{"RelWithDebInfo", "-O2 -g"}}, "-O3").find("debug_info = \"embedded\"\n\n[configs.release]\noptimize = \"max\"\ndebug_info = \"none\"") != std::string::npos);

@@ -30,7 +30,7 @@ using StringList = std::vector<Located<std::string>>;
 
 enum class TargetType : std::uint8_t { Executable, Static, Shared, Test };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
-enum class DebugInfo : std::uint8_t { None, Embedded, Split };
+enum class DebugInfo : std::uint8_t { None, Lines, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
 enum class Warnings : std::uint8_t { Off, Default, High, Max };
 enum class Subsystem : std::uint8_t { Console, Windows };

@@ -27,6 +27,11 @@ struct Tools {
 // copy), then CMAKEPLUS_NINJA, then PATH.
 [[nodiscard]] Result<std::string> findNinja();
 
+// How many links of an LTO build run at once. Such a link uses every core for
+// part of its time only, so two pay off on small machines too; Clang's full LTO
+// uses little more than one core. Both only if the memory allows for them.
+[[nodiscard]] std::uint64_t ltoLinksAtOnce(std::uint64_t cores, std::uint64_t memoryMiB, bool clangFull);
+
 // Produces the text of build.ninja. Pure function (golden-tested).
 [[nodiscard]] std::string emitNinja(const graph::Graph& g, const Tools& tools);
 

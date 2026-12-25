@@ -10,13 +10,18 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 40
+    strategy:
+      matrix:
+        include: [{name: new, ref: ""}, {name: main, ref: main}]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
       - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
       - run: cmake --build build --config Release --parallel --target cmakeplus
       - uses: actions/upload-artifact@v4
         with:
-          name: bin-new
+          name: bin-${{ matrix.name }}
           path: |
             build/bin/Release/cmakeplus.exe
             build/bin/Release/ninja.exe
@@ -27,8 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tc: [msvc, cmakeplus-clang]
-        part: [self, flags, lto, import]
+        tc: [msvc, clang-cl, cmakeplus-clang]
+        part: [self, lto, import]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

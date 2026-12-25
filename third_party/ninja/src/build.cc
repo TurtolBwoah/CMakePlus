@@ -21,6 +21,7 @@
 #include <stdlib.h>
 
 #include <climits>
+#include <fstream>
 #include <functional>
 #include <algorithm>
 #include <unordered_map>
@@ -469,6 +470,22 @@ int64_t EdgeWeightHeuristic(Edge *edge) {
 
 }  // namespace
 
+/// CMake+ patch: a guess for a build without any record: a compile takes longer
+/// the bigger its sources are, on top of the headers that they all read.
+static int64_t FirstBuildWeight(const Edge* edge) {
+  int64_t bytes = 10000;
+  if (edge->GetBinding("deps").empty())
+    return bytes;
+  for (size_t i = 0; i < edge->inputs_.size() - edge->order_only_deps_; ++i) {
+    if (edge->inputs_[i]->in_edge())
+      continue;
+    std::ifstream file(edge->inputs_[i]->path().c_str(), std::ios::binary | std::ios::ate);
+    if (file)
+      bytes += file.tellg();
+  }
+  return bytes;
+}
+
 void Plan::ComputeCriticalPath() {
   METRIC_RECORD("ComputeCriticalPath");
 
@@ -534,7 +551,7 @@ void Plan::ComputeCriticalPath() {
   // CMake+ (PATCHES.md): an edge weighs what it took last time (.ninja_log,
   // in ms), so long compiles and links on the critical path start first.
   // Edges without a record weigh the mean of those with one; with no
-  // records at all every edge weighs 1, as upstream.
+  // records at all, big sources count as long compiles.
   std::unordered_map<Edge*, int64_t> own_weight;  // -1: no record yet
   {
     BuildLog* log = builder_ ? builder_->build_log() : NULL;
@@ -553,7 +570,7 @@ void Plan::ComputeCriticalPath() {
     }
     const int64_t fallback = known ? std::max<int64_t>(1, known_sum / known) : 1;
     for (auto& ew : own_weight)
-      if (ew.second < 0) ew.second = fallback;
+      if (ew.second < 0) ew.second = known ? fallback : FirstBuildWeight(ew.first);
   }
   for (Edge* edge : sorted_edges)
     edge->set_critical_path_weight(own_weight[edge]);

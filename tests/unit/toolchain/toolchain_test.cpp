@@ -404,6 +404,11 @@ TEST_CASE("Clang 21 and later: no source checksums in debug info, so comment edi
     CHECK_FALSE(flagged(Family::Gcc, "23.1.0"));
     o.debugInfo = DebugInfo::None;
     CHECK_FALSE(flagged(Family::Clang, "23.1.7"));
+    o.debugInfo = DebugInfo::Lines;
+    CHECK(flagged(Family::Clang, "23.1.7"));
+    CHECK(std::ranges::contains(makeGcc(GccInstall{})->compile(o, {"/p/a.cpp", "/p/a.o", "a.d"}).argv, "-g1"));
+    CHECK(std::ranges::contains(makeClangCl(ClangClInstall{})->compile(o, {"C:/p/a.cpp", "C:/p/a.obj", ""}).argv, "-gline-tables-only"));
+    CHECK(std::ranges::contains(makeMsvc(MsvcInstall{})->compile(o, {"C:/p/a.cpp", "C:/p/a.obj", ""}).argv, "/Z7"));
     o.debugInfo = DebugInfo::Embedded;
     for (const char* version : {"20.1.8", "23.1.7"}) {
         ClangClInstall ci;

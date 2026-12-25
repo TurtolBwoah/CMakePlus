@@ -182,6 +182,16 @@ TEST_CASE("emitNinja: GCC depfiles") {
     CHECK_FALSE(contains(other, "link_memory"));
 }
 
+TEST_CASE("ltoLinksAtOnce: by cores and memory") {
+    CHECK(exec::ltoLinksAtOnce(4, 16384, false) == 2);
+    CHECK(exec::ltoLinksAtOnce(4, 16384, true) == 4);
+    CHECK(exec::ltoLinksAtOnce(4, 8192, false) == 1);
+    CHECK(exec::ltoLinksAtOnce(4, 8192, true) == 2);
+    CHECK(exec::ltoLinksAtOnce(16, 32768, false) == 4);
+    CHECK(exec::ltoLinksAtOnce(16, 32768, true) == 9);
+    CHECK(exec::ltoLinksAtOnce(1, 1024, true) == 1);
+}
+
 TEST_CASE("compile_commands.json lists every compile with arguments") {
     const auto g = skeleton(true);
     const std::string j = exporter::compileCommandsJson(g);

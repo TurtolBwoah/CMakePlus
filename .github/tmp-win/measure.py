@@ -6,6 +6,7 @@ os.makedirs(work, exist_ok=True)
 BIN = os.path.join(src, "bins", "bin-new") if os.path.isdir(os.path.join(src, "bins", "bin-new")) else os.path.join(src, "bins")
 exe, ninja = (os.path.join(BIN, x + ".exe") for x in ("cmakeplus", "ninja"))
 msvc = tc == "msvc"
+MAIN = os.path.join(src, "bins", "bin-main", "cmakeplus.exe")
 COPY = ["cmakeplus.toml","src","tests/unit","tests/manifest","third_party/blake3","third_party/catch2","third_party/flamegrapher","third_party/tomlplusplus","third_party/zstd"]
 def sh(cmd, cwd=None, env=None, ok=True, show=False):
     t = time.perf_counter()
@@ -51,8 +52,8 @@ def manifest(root, extra):
         if "[configs.release]" in t: t = t.replace("[configs.release]\n", "[configs.release]\n" + extra + "\n")
         else: t += "\n[configs.debug]\n[configs.release]\n" + extra + "\n"
     open(p, "w", encoding="utf-8", newline="\n").write(t)
-def build(root, name, top=0, quiet=False, cfg="release"):
-    dt, p = sh([exe, "build", "-c", cfg], cwd=root, env=E)
+def build(root, name, top=0, quiet=False, cfg="release", x=None):
+    dt, p = sh([x or exe, "build", "-c", cfg], cwd=root, env=E)
     txt = [l for l in (p.stdout + p.stderr).splitlines() if "unity" in l or "warning" in l]
     if txt and not quiet: print("\n".join(txt)[:1200])
     try: summary(f"{name} rc {p.returncode}", dt, os.path.join(root, "out", cfg, ".ninja_log"), top)
@@ -60,71 +61,14 @@ def build(root, name, top=0, quiet=False, cfg="release"):
     return p
 if part == "self":
     root = copy(); sh([exe, "doctor"], cwd=root, env=E, show=True)
-    V = [("base", ""), ("unity", "unity = { enabled = true }"), ("nodebug", 'debug_info = "none"'), ("unity8", "unity = { enabled = true, batch = 8 }")]
-    for rep in range(2):
-        for n, x in V:
-            manifest(root, x); clean(root); build(root, f"self {tc} {n} first", 8 if rep == 0 else 0)
-            if n.startswith("unity"):
-                for d in ("obj", "bin", "lib"): shutil.rmtree(os.path.join(root, "out", "release", d), ignore_errors=True)
-                t0 = open(os.path.join(root, "out/release/.ninja_log")).read().count("\n")
-                os.remove(os.path.join(root, "out/release/.ninja_log")); build(root, f"self {tc} {n} again", 0, True)
-elif part == "flags":
-    root = copy(); build(root, "self base")
-    cmds = subprocess.run([ninja, "-f", "out/release/build.ninja", "-t", "commands"], cwd=root, capture_output=True, text=True).stdout.splitlines()
-    cmds = [c.split(" -- ", 1)[-1] for c in cmds]
-    links = [c for c in cmds if re.search(r'(lld-)?link(\.exe)?"? /nologo @', c)]
-    cc = [c for c in cmds if " /c " in c and "/TP" in c and "third_party" not in c]
-    pchs = [c for c in cc if "/Yc" in c]; cc = [c for c in cc if "/Yu" in c]
-    print(len(cc), "compiles", len(pchs), "pch", len(links), "links"); print(cc[0]); print(pchs[0]); print(links[-1:])
-    obj = lambda c: os.path.join(root, re.search(r'/Fo"?([^" ]+)', c)[1])
-    def run(name, edit=lambda c: c, ledit=lambda t: t):
-        t0 = time.perf_counter()
-        with ThreadPoolExecutor(4) as ex: rp = list(ex.map(lambda c: sh(edit(c), cwd=root, env=E, ok=False), pchs))
-        t1 = time.perf_counter()
-        with ThreadPoolExecutor(4) as ex: rs = list(ex.map(lambda c: sh(edit(c), cwd=root, env=E, ok=False), cc))
-        t2 = time.perf_counter()
-        bad = [r[1] for r in rp + rs if r[1].returncode]
-        size = sum(os.path.getsize(obj(c)) for c in cc + pchs)
-        lt = []; 
-        for c in links:
-            rsp = os.path.join(root, re.search(r'@"?([^" ]+)', c)[1]); raw = open(rsp, "rb").read()
-            t = ledit(raw.decode("utf-16")); open(rsp, "wb").write(t.encode("utf-16"))
-            lt.append(sh(c, cwd=root, env=E, ok=True)[0]); open(rsp, "wb").write(raw)
-        out = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out/release/bin")) for f in fs]
-        s = lambda e: sum(os.path.getsize(f) for f in out if f.endswith(e)) / 1e6
-        print(f"EXP {tc} {name}: pch {t1-t0:.1f}s compile wall {t2-t1:.1f}s obj {size/1e6:.0f}MB links {sum(lt):.2f}s exe {s('.exe'):.2f}MB pdb {s('.pdb'):.1f}MB" + (f" FAILED {len(bad)} {(bad[0].stdout + bad[0].stderr)[-600:]}" if bad else ""), flush=True)
-    add = lambda f: (lambda c: c.replace(" /c ", f" {f} /c "))
-    if msvc:
-        V = [("base",), ("Zc:inline", add("/Zc:inline")), ("Zo-", add("/Zo-")), ("Zc:throwingNew", add("/Zc:throwingNew")), ("base, link cgthreads8 no ICF", lambda c: c, lambda t: t.replace("/OPT:ICF", "/OPT:NOICF")), ("no Z7", lambda c: c.replace(" /Z7", ""))]
-    else:
-        V = [("base",), ("pch-debuginfo", add("/clang:-fpch-debuginfo")), ("pch-debuginfo+codegen", lambda c: add("/clang:-fpch-debuginfo /clang:-fpch-codegen")(c) if "/Yc" in c else c), ("line tables", lambda c: c.replace("/Z7", "-gline-tables-only")), ("no inline line tables", add("-gno-inline-line-tables")), ("no Z7", lambda c: c.replace(" /Z7", "")), ("ghash", add("-gcodeview-ghash"))]
-    for rep in range(2):
-        for v in V: run(*v)
+    V = [("main", "", MAIN), ("new", "", exe), ("new embedded", 'debug_info = "embedded"', exe), ("new unity", "unity = { enabled = true }", exe)]
+    for rep in range(3):
+        for n, x, b in V: manifest(root, x); clean(root); build(root, f"self {tc} {n}", 3 if rep == 0 else 0, rep > 0, x=b)
 elif part == "lto":
     root = copy()
-    for kind_ in ("thin",) if msvc else ("thin", "full"):
-        manifest(root, f'lto = "{kind_}"'); clean(root); build(root, f"self {tc} lto {kind_}", 14)
-        bn = os.path.join(root, "out/release/build.ninja"); orig = open(bn, encoding="utf-8").read()
-        rsps = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out/release")) for f in fs if f.endswith(".rsp")]
-        def links(name, depth, extra=""):
-            open(bn, "w", encoding="utf-8", newline="\n").write(re.sub(r"(pool link\n  depth = )\d+", rf"\g<1>{depth}", orig))
-            saved = {}
-            for r in rsps:
-                raw = open(r, "rb").read(); t = raw.decode("utf-16") if raw[:2] == b"\xff\xfe" else raw.decode()
-                if "/SUBSYSTEM" in t and extra:
-                    saved[r] = raw; open(r, "wb").write((extra + "\r\n" + t).encode("utf-16"))
-            shutil.rmtree(os.path.join(root, "out/release/lto-cache"), ignore_errors=True)
-            shutil.rmtree(os.path.join(root, "out/release/bin"), ignore_errors=True)
-            lg = os.path.join(root, "out/release/.ninja_log"); n = len(open(lg).read().splitlines())
-            dt, p = sh([ninja, "-f", "out/release/build.ninja"], cwd=root, env=E)
-            summary(f"links {tc} {kind_} {name} rc {p.returncode}", dt, lg, 0, n)
-            for r, raw in saved.items(): open(r, "wb").write(raw)
+    for k in ("thin",) if msvc else ("thin", "full"):
         for rep in range(2):
-            links("depth 1", 1); links("depth 2", 2); links("depth 3", 3); links("depth 4", 4)
-            if msvc:
-                for d, t in ((1, 8), (2, 2), (4, 1), (4, 2)): links(f"depth {d} cgthreads {t}", d, f"/CGTHREADS:{t}")
-            elif kind_ == "thin": links("depth 4 jobs 1", 4, "/opt:lldltojobs=1"); links("depth 2 jobs 2", 2, "/opt:lldltojobs=2")
-        open(bn, "w", encoding="utf-8", newline="\n").write(orig)
+            for n, b in (("main", MAIN), ("new", exe)): manifest(root, f'lto = "{k}"'); clean(root); build(root, f"self {tc} lto {k} {n}", 0, True, x=b)
 elif part == "import":
     if msvc: cc = "cl"
     elif tc == "clang-cl": cc = r"C:/Program Files/LLVM/bin/clang-cl.exe"
@@ -137,11 +81,13 @@ elif part == "import":
         r = os.path.join(work, name); sh(["git", "clone", "-q", "--depth", "1", "-b", tag, "https://github.com/" + url, r])
         b = os.path.join(r, "b-release")
         sh(["cmake", "-S", r, "-B", b, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cc}", *opts], env=E)
-        sh([exe, "import", "cmake", b, "--force", "-o", os.path.join(r, "cmakeplus.toml")], cwd=r, env=E, show=True)
+        for bn, f in ((MAIN, "main.toml"), (exe, "new.toml")): sh([bn, "import", "cmake", b, "--force", "-o", os.path.join(r, f)], cwd=r, env=E, show=True)
+        shutil.copy2(os.path.join(r, "new.toml"), os.path.join(r, "cmakeplus.toml"))
         print(re.findall(r"\[configs.*?(?=\n\[target)", open(os.path.join(r, "cmakeplus.toml"), encoding="utf-8").read(), re.S)[:1])
         for rep in range(3):
             sh([ninja, "-C", b, "-t", "clean"], env=E); lg = os.path.join(b, ".ninja_log")
             if os.path.exists(lg): os.remove(lg)
             t, p = sh([ninja, "-C", b], env=E); summary(f"import {name} cmake", t, lg)
-            for vn, x in (("cmake+", ""), ("cmake+ unity", "unity = { enabled = true }")):
-                manifest(r, x); clean(r); build(r, f"import {name} {vn}", 3 if rep == 0 else 0, rep > 0)
+            for vn, x, bn in (("main", "", MAIN), ("new", "", exe), ("new unity", "unity = { enabled = true }", exe)):
+                shutil.copy2(os.path.join(r, "main.toml" if bn == MAIN else "new.toml"), os.path.join(r, "cmakeplus.toml.orig"))
+                manifest(r, x); clean(r); build(r, f"import {name} {vn}", 3 if rep == 0 else 0, rep > 0, x=bn)

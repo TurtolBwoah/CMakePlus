@@ -103,7 +103,7 @@ public:
             }
         }
         if (o.debugInfo != DebugInfo::None) {
-            a.push_back("-g");
+            a.push_back(o.debugInfo == DebugInfo::Lines ? "-g1" : "-g");
             // No checksums of the sources in debug info, so that an edit to a
             // comment leaves the object as it is and need not compile at all
             // (Doc 19 P3); GCC writes none either. A compile option can turn

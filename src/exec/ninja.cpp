@@ -203,6 +203,14 @@ std::string ninjaEscapeValue(std::string_view s) {
     return out;
 }
 
+std::uint64_t ltoLinksAtOnce(std::uint64_t cores, std::uint64_t memoryMiB, bool clangFull) {
+    constexpr std::uint64_t kLinkMiB = 3584;
+    std::uint64_t links = std::max<std::uint64_t>(1, cores / 4);
+    if (clangFull) return std::max(links, std::min(cores, memoryMiB / kLinkMiB));
+    if (cores > 1 && memoryMiB >= kLinkMiB * cores) links = std::max<std::uint64_t>(2, links);
+    return links;
+}
+
 std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     const auto& m = g.meta();
     std::string o;
@@ -226,15 +234,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     };
     const bool lto = ltoFlag([](const std::string& x) { return x == "/GL" || x.starts_with("-flto"); });
     std::uint64_t links = std::max<std::uint64_t>(1, cores / 4);
-    if (lto) {
-        // An LTO link uses every core for part of its time only, so two of them pay
-        // off on small machines too; Clang's full LTO uses little more than one core.
-        // Both only if the memory allows for them.
-        constexpr std::uint64_t kLinkMiB = 3584;
-        const bool oneCore = ltoFlag([](const std::string& x) { return x == "-flto"; });
-        if (oneCore) links = std::max(links, std::min(cores, platform::memoryMiB() / kLinkMiB));
-        else if (cores > 1 && platform::memoryMiB() >= kLinkMiB * cores) links = std::max<std::uint64_t>(2, links);
-    }
+    if (lto) links = ltoLinksAtOnce(cores, platform::memoryMiB(), ltoFlag([](const std::string& x) { return x == "-flto"; }));
     o += std::format("pool link\n  depth = {}\n\n", byMemory ? memory : links);
 
     // compile_restat: early cutoff (Doc 18 L4). An object whose content did not

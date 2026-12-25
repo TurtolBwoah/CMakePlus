@@ -146,7 +146,8 @@ public:
             case Optimize::Max: a.insert(a.end(), {"/O2", clang_ ? "/Ob2" : "/Ob3", "/Gy", "/Gw"}); break;
         }
         if (o.debugInfo != DebugInfo::None) {
-            a.push_back("/Z7");  // D5: no shared PDB, cacheable
+            // D5: no shared PDB, cacheable. cl has no switch for line numbers only.
+            a.push_back(clang_ && o.debugInfo == DebugInfo::Lines ? "-gline-tables-only" : "/Z7");
             // No checksums of the sources: see toolchain/gcc. Older ones write
             // the kind that cl does, which exec/checksums can update.
             if (const int v = clang_ ? majorVersion(clang_->version) : 0; v >= 15)

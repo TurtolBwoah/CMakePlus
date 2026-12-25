@@ -837,6 +837,7 @@
           "type": "string",
           "enum": [
             "none",
+            "lines",
             "embedded",
             "split"
           ],

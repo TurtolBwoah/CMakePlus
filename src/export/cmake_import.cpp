@@ -803,17 +803,19 @@ CmakeImport Importer::run() {
         const std::string n = configName(c2.name);
         if (!n.empty() && n != "debug" && n != "release") extraConfigs = true;
     }
-    // Optimized builds without debug information, as CMake's Release is: CMake+'s
-    // default adds it, which costs a quarter more compile time.
+    // Optimized builds without debug information, as CMake's Release is: CMake+'s own
+    // default adds line numbers, which cost compile time.
     using Settings = std::pair<std::string, std::string>;  // optimize, debug_info
+    const Settings kDefault{"speed", "lines"};  // of CMake+'s release
     const auto settingsOf = [&](const std::string& cmakeName) {
-        Settings v{"speed", "embedded"};
+        Settings v = kDefault;
         if (configName(cmakeName) == "minsizerel") v.first = "size";
         else if (max_.contains(cmakeName)) v.first = "max";
-        if (optimized_.contains(cmakeName) && !debugInfo_.contains(cmakeName)) v.second = "none";
+        if (debugInfo_.contains(cmakeName)) v.second = "embedded";
+        else if (optimized_.contains(cmakeName)) v.second = "none";
         return v;
     };
-    Settings release{"speed", "embedded"};
+    Settings release = kDefault;
     bool hasRelease = false;
     for (const auto& c2 : cm_.configurations)
         if (configName(c2.name) == "release") {
@@ -828,12 +830,12 @@ CmakeImport Importer::run() {
     const auto keysOf = [&](const Settings& v, const Settings& base) {
         std::string keys;
         if (v.first != base.first) keys += std::format("optimize = \"{}\"\n", v.first);
-        if (v.second != base.second) keys += std::format("debug_info = \"{}\"{}\n", v.second, v.second == "none" ? "  # as CMake built it; \"embedded\" for debuggers and profilers" : "");
+        if (v.second != base.second) keys += std::format("debug_info = \"{}\"{}\n", v.second, v.second == "none" ? "  # as CMake built it; \"lines\" for profilers and stack traces" : "");
         return keys;
     };
     for (const auto& c2 : cm_.configurations) {
         const std::string n = configName(c2.name);
-        const std::string keys = keysOf(settingsOf(c2.name), n == "release" ? Settings{"speed", "embedded"} : release);
+        const std::string keys = keysOf(settingsOf(c2.name), n == "release" ? kDefault : release);
         if (n.empty()) continue;
         if (n == "debug" || n == "release") {
             if (n == "release" && !extraConfigs && !keys.empty()) o += "[configs.debug]\n\n";  // stays the default
@@ -843,7 +845,7 @@ CmakeImport Importer::run() {
         o += std::format("[configs.{}]\ninherits = \"release\"\n", n);
         o += keys + "\n";
     }
-    if (const std::string keys = keysOf(release, {"speed", "embedded"}); !hasRelease && !keys.empty()) {
+    if (const std::string keys = keysOf(release, kDefault); !hasRelease && !keys.empty()) {
         if (!extraConfigs) o += "[configs.debug]\n\n";  // stays the default
         o += "[configs.release]\n" + keys + "\n";
     }
