@@ -23,7 +23,8 @@ namespace cmakeplus::exec::detail {
 // Content hashes and existence of files, each asked of the disk once. Safe to
 // share between threads. A precompiled header with a valid key file (see
 // writePchKeys) hashes to that key: what it was built from, not its bytes,
-// which differ from build to build and from folder to folder.
+// which differ from build to build and from folder to folder. MSVC's hashes to
+// its bytes (see pchKeyedByContent).
 // In portable mode (`root` given) the project root in cmakeplus's own wrapper
 // files (precompiled headers, unity chunks: lists of includes) counts as $SRC.
 class FileFacts {
@@ -113,9 +114,15 @@ enum class Verified : std::uint8_t { Same, Different, CommandFailed };
 // "g++ -> .o": the tool and the kind of output.
 [[nodiscard]] std::string ruleClass(const CachedRun& run, const std::vector<std::string>& argv);
 
-// `<pch>.key` next to a precompiled header: the key of the step that made it,
-// with the size and mtime of the file it speaks for.
-void writePchKeys(const CachedRun& run, const fp::Hash256& key);
+// Objects made with an MSVC precompiled header only link with the object of
+// that very build of it (cl puts a signature in both), so what uses one is
+// keyed by its bytes, not by what it was built from.
+[[nodiscard]] inline bool pchKeyedByContent(const CachedRun& run) { return run.pch && run.deps == CachedRun::Deps::Msvc; }
+
+// `<pch>.key` next to a precompiled header: what it hashes to (the key of the
+// step that made it, or its digest), with the size and mtime of the file it
+// speaks for.
+void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::ActionResult& result);
 
 // Keys (K1) the restore phase already asked the remote for, without success:
 // the wrappers of the same build need not ask again. Next to cache.log.
