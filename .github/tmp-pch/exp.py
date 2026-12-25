@@ -38,11 +38,11 @@ def flags(cl, conf):
 def create(cl, conf, d):
     x = ["-Xclang", "-fno-pch-timestamp"] if cl == "clang-cl" else []
     t = time.time()
-    r = run(cl, *flags(cl, conf), *x, "/Ycpch/h.hxx", f"/Fp{d}/h.pch", "/FIpch/h.hxx", "/c", "pch/h.cxx", f"/Fo{d}/h.obj")
+    r = run(cl, *flags(cl, conf), *x, "/YcD:/pchx/pch/h.hxx", f"/Fp{d}/h.pch", "/FID:/pchx/pch/h.hxx", "/c", "pch/h.cxx", f"/Fo{d}/h.obj")
     return r, time.time() - t
 def use(cl, conf, d, s, o):
     t = time.time()
-    r = run(cl, *flags(cl, conf), "/Yupch/h.hxx", f"/Fp{d}/h.pch", "/FIpch/h.hxx", "/c", s, f"/Fo{o}")
+    r = run(cl, *flags(cl, conf), "/YuD:/pchx/pch/h.hxx", f"/Fp{d}/h.pch", "/FID:/pchx/pch/h.hxx", "/c", s, f"/Fo{o}")
     return r, time.time() - t
 def link(objs, exe, extra=()):
     r = run("link", "/nologo", "/DEBUG", "/Brepro", *extra, "/OUT:" + exe, "/PDB:" + exe + ".pdb", *objs)
