@@ -189,7 +189,9 @@ public:
             // As with Clang: a header rewritten with the same content must not
             // make a restored PCH unusable.
             if (clang_ && create) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
-            if (clang_ && create && o.pch->codegen) a.push_back("/clang:-fpch-codegen");
+            // Optimizing every inline function of the headers costs a small project
+            // more than its own compiles save (yaml-cpp release: 6.9 s -> 8.1 s).
+            if (clang_ && create && o.pch->codegen && o.optimize == Optimize::None) a.push_back("/clang:-fpch-codegen");
         }
         a.push_back("/c");
         a.push_back(r.source);
