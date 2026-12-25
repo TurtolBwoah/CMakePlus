@@ -686,20 +686,6 @@ def test_cache_remote(cmakeplus, work):
     print("ok: [cache] remote")
 
 
-def test_ide_vs(cmakeplus, work):
-    import json
-    root = os.path.join(work, "explain")  # reuses the project of test_explain
-    out = run(cmakeplus, root, "ide", "vs")
-    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
-        with open(os.path.join(root, rel), encoding="utf-8") as f:
-            data = json.load(f)
-        check(data, f"ide vs: {rel} is empty")
-    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
-        names = [c["name"] for c in json.load(f)["configurations"]]
-    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
-    print("ok: ide vs")
-
-
 def test_explain(cmakeplus, work):
     root = os.path.join(work, "explain")
     write(root, {
@@ -760,6 +746,20 @@ def test_explain(cmakeplus, work):
     out = run(cmakeplus, root, "explain", "nope.cpp", expect=2)
     check("E0010" in out, f"explain unknown path:\n{out}")
     print("ok: explain")
+
+
+def test_ide_vs(cmakeplus, work):
+    import json
+    root = os.path.join(work, "explain")  # reuses the project of test_explain
+    out = run(cmakeplus, root, "ide", "vs")
+    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            data = json.load(f)
+        check(data, f"ide vs: {rel} is empty")
+    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
+        names = [c["name"] for c in json.load(f)["configurations"]]
+    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
+    print("ok: ide vs")
 
 
 def test_report(cmakeplus, work):
@@ -1732,7 +1732,7 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_lto, test_component, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in [f for name, f in globals().items() if name.startswith("test_")]:
         if a.only and test.__name__ != "test_" + a.only:
             continue
         try:
