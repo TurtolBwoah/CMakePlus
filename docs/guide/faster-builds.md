@@ -113,11 +113,11 @@ std_pch = true
 ```
 
 precompiles the standard headers the target's sources include, with no header to write.
-It is cheap to turn on everywhere: with GCC and Clang, all `std_pch` targets with the same
+It is cheap to turn on everywhere: all `std_pch` targets with the same
 compile settings share one precompiled header (include folders and the project's own
 defines don't count, since standard headers don't depend on them), so a project of many
 small libraries builds it once or twice, not once per target. On CMake+'s own code this cut
-a full debug build from 69 s to 51 s. With MSVC each target still builds its own.
+a full debug build from 69 s to 51 s.
 Check first that no source defines macros that should affect standard headers (such as
 `_USE_MATH_DEFINES` or `NOMINMAX`) before including them: `cmakeplus check --std-pch` lists
 them.

@@ -39,10 +39,10 @@ def copy():
     return root
 def clean(root, cfg):
     for d in ("out", ".cmakeplus"): shutil.rmtree(os.path.join(root, d, cfg), ignore_errors=True)
-def selfbuild(names, reps):
+def selfbuild(names, reps, cfgs=("debug", "release")):
     env = dict(os.environ, CMAKEPLUS_TOOLCHAIN=tc); install(env); root = copy()
     sh([exe, "doctor"], cwd=root, env=env, show=True)
-    for cfg in ("debug", "release"):
+    for cfg in cfgs:
         for rep in range(reps):
             for name, x in names:
                 clean(root, cfg)
@@ -69,6 +69,6 @@ both = (("base", BASE), ("new", NEW))
 if part == "self": selfbuild(both, 2)
 elif part == "synthetic": synthetic(both)
 else:
-    selfbuild(both[1:], 1)
+    CFG = part.split('-')[1]; selfbuild(both[1:], 1, (CFG,))
     import runpy
     runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "exp.py"), init_globals=dict(globals()), run_name="exp")
