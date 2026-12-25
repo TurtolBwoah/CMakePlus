@@ -200,8 +200,10 @@ public:
         return std::unexpected("VCToolsInstallDir is not set in the captured MSVC environment");
     }
     std::string bmiSuffix() const override { return ".ifc"; }
-    // link.exe cannot read Clang's LTO objects; lld-link can.
-    bool supportsLto() const override { return !clang_ || clang_->lldLink; }
+    // link.exe and lib.exe cannot read Clang's LTO objects; lld-link and llvm-lib can.
+    bool supportsLto() const override {
+        return !clang_ || (clang_->lldLink && clang_->archiverPath.ends_with("llvm-lib.exe"));
+    }
 
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
@@ -222,6 +224,10 @@ public:
             args.push_back(o.subsystem == Subsystem::Windows ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE");
         }
         const bool release = o.optimize != Optimize::None;
+        const bool lld = clang_ && clang_->lldLink;
+        // lld-link does not link incrementally. An incremental link depends on
+        // the previous one, so strict determinism links in full, as does /LTCG.
+        const bool incremental = !release && o.debugInfo != DebugInfo::None && !lld && !o.deterministic && o.lto == Lto::Off;
         if (o.debugInfo != DebugInfo::None) {
             args.push_back("/DEBUG:FULL");
             if (!r.pdb.empty()) {
@@ -235,26 +241,22 @@ public:
         }
         if (release) {
             args.insert(args.end(), {"/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF"});
-        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink) && !o.deterministic &&
-                   o.lto == Lto::Off) {
-            // An incremental link depends on the previous one, so strict
-            // determinism links in full (below), as does /LTCG.
+        } else if (incremental) {
             args.insert(args.end(), {"/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF"});
             std::string ilk = r.output;
             const auto dot = ilk.find_last_of('.');
             if (dot != std::string::npos && ilk.find_last_of("/\\") < dot) ilk.resize(dot);
             inv.implicitOutputs.push_back(ilk + ".ilk");
         } else {
-            // lld-link does not link incrementally (and writes no .ilk); a full
-            // link without REF/ICF is its fast Debug mode.
+            // A full link without REF/ICF is the fast Debug mode.
             args.push_back("/INCREMENTAL:NO");
             if (o.debugInfo != DebugInfo::None) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
         }
-        // lld-link always links in full, so its result can be cached: no timestamp in it.
-        if (o.deterministic || (clang_ && clang_->lldLink)) args.push_back("/Brepro");
+        // The cache keeps the results of full links: no timestamp in them.
+        if (!incremental) args.push_back("/Brepro");
         if (o.deterministic) args.push_back("/PDBALTPATH:%_PDB%");
         // link.exe updates an existing PDB (and the age the binary records).
-        inv.removeOutputFirst = o.deterministic && !(clang_ && clang_->lldLink);
+        inv.removeOutputFirst = !incremental && !lld;
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.insert(args.end(), r.objects.begin(), r.objects.end());
         args.insert(args.end(), r.libraries.begin(), r.libraries.end());
