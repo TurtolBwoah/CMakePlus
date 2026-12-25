@@ -229,6 +229,8 @@ diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req) {
         const fs::path defaultVer = platform::fromUtf8(install) / "VC" / "Auxiliary" / "Build" /
                                     "Microsoft.VCToolsVersion.default.txt";
         if (auto s = stamp(defaultVer)) rec.stamps.push_back(*s);
+        // Optional components with a PATH entry, such as the bundled clang-cl, add a folder here.
+        if (auto s = stamp(platform::fromUtf8(install) / "VC" / "Tools")) rec.stamps.push_back(*s);
         // vcvarsall picks the newest Windows SDK: the folder changes when one is added or removed.
         if (auto sdk = lookup(env, "WindowsSdkDir"))
             if (auto s = stamp(platform::fromUtf8(*sdk) / "Include")) rec.stamps.push_back(*s);
