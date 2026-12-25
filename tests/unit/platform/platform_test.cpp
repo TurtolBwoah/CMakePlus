@@ -3,9 +3,11 @@
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 using namespace cmakeplus::platform;
 namespace fs = std::filesystem;
@@ -59,6 +61,52 @@ TEST_CASE("atomicWrite, readFile and writeIfChanged") {
     int count = 0;
     for ([[maybe_unused]] const auto& e : fs::directory_iterator(d / "sub")) ++count;
     CHECK(count == 1);
+}
+
+TEST_CASE("statFile and fileSignature agree however a path is spelled") {
+    const fs::path d = tmpDir("stat");
+    const fs::path f = d / "a.txt";
+    REQUIRE(atomicWrite(f, "hello"));
+    const auto sig = fileSignature(f);
+    REQUIRE(sig.exists);
+    CHECK(sig.size == 5);
+    CHECK(statFile(f).size == 5);
+    CHECK(statFile(f).mtimeNs == sig.mtimeNs);
+    // A relative path, dots and a doubled separator (on Windows these are
+    // answered through a handle, plain absolute paths by name).
+    CHECK(fileSignature(fs::relative(f)) == sig);
+    CHECK(fileSignature(d / "." / "a.txt") == sig);
+    CHECK(fileSignature(d / ".." / d.filename() / "a.txt") == sig);
+    CHECK(fileSignature(fromUtf8(toUtf8(d) + "//a.txt")) == sig);
+    CHECK_FALSE(fileSignature(d / "missing").exists);
+    CHECK_FALSE(statFile(d / "missing" / "a.txt").exists);
+    CHECK_FALSE(statFile(fs::path()).exists);
+    const auto dir = statFile(d);
+    CHECK(dir.exists);
+    CHECK(dir.isDirectory);
+    CHECK(dir.size == 0);
+    CHECK(fileSignature(fromUtf8(toUtf8(d) + "/")) == fileSignature(d));
+    // A new entry changes the directory's signature (shadowing headers, globs).
+    const auto before = fileSignature(d);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    REQUIRE(atomicWrite(d / "b.txt", "x"));
+    CHECK(fileSignature(d) != before);
+    // Links are followed (creating them can need a privilege on Windows).
+    std::error_code ec;
+    fs::create_symlink(f, d / "link", ec);
+    if (!ec) CHECK(fileSignature(d / "link") == sig);
+    fs::create_directory_symlink(d, d / "loop", ec);
+    if (!ec) CHECK(fileSignature(d / "loop" / "a.txt") == sig);
+}
+
+TEST_CASE("forEachRange covers every index once") {
+    for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{255}, std::size_t{10'007}}) {
+        std::vector<std::atomic<int>> seen(n);
+        forEachRange(n, [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) ++seen[i];
+        });
+        CHECK(std::ranges::all_of(seen, [](const auto& c) { return c == 1; }));
+    }
 }
 
 TEST_CASE("atomicWrite under concurrent readers never exposes a partial file") {

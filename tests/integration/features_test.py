@@ -1478,7 +1478,82 @@ def test_noop_fast_path(cmakeplus, work):
     os.remove(os.path.join(root, "out", "debug", "bin", "app" + EXE))
     out = run(cmakeplus, root, "build")
     check("LINK" in out and program(root, "debug", "app") == "2", f"deleted output not rebuilt:\n{out}")
+
+    # The recorded inputs: a header that shadows an included one is found with
+    # the shadow record intact, deleted or damaged, and a lost or damaged
+    # signature file costs one Ninja run, not the fast path.
+    write(root, {
+        "inc/value.h": "#define VALUE 5\n",
+        "main.cpp": "#include <cstdio>\n#include \"value.h\"\nint main() { std::printf(\"%d\\n\", VALUE); }\n",
+    })
+    manifest = os.path.join(root, "cmakeplus.toml")
+    with open(manifest, encoding="utf-8") as f:
+        text = f.read()
+    write(root, {"cmakeplus.toml": text + 'includes = ["inc"]\n'})
+    record = {n: os.path.join(root, "out", "debug", n) for n in ("inputs.sig", "shadows.sig")}
+    for damage in ("none", "delete", "truncate"):
+        run(cmakeplus, root, "build")
+        check(program(root, "debug", "app") == "5", f"shadow record ({damage}): before")
+        if damage == "delete":
+            os.remove(record["shadows.sig"])
+        elif damage == "truncate":
+            with open(record["shadows.sig"], "r+b") as f:
+                f.truncate(os.path.getsize(record["shadows.sig"]) // 2)
+        out = run(cmakeplus, root, "build")
+        check("no work to do" in out and "ninja" not in out, f"shadow record ({damage}): no-op build ran Ninja:\n{out}")
+        time.sleep(0.05)
+        write(root, {"value.h": "#define VALUE 6\n"})
+        out = run(cmakeplus, root, "build")
+        check(program(root, "debug", "app") == "6", f"shadow record ({damage}): shadowing header missed:\n{out}")
+        os.remove(os.path.join(root, "value.h"))
+    run(cmakeplus, root, "build")
+    for damage in ("delete", "truncate"):
+        if damage == "delete":
+            os.remove(record["inputs.sig"])
+        else:
+            with open(record["inputs.sig"], "r+b") as f:
+                f.truncate(os.path.getsize(record["inputs.sig"]) - 10)
+        run(cmakeplus, root, "build")
+        out = run(cmakeplus, root, "--log=debug", "build")
+        check("up-to-date check" in out and "time: ninja" not in out, f"signatures ({damage}): not on the fast path again:\n{out}")
     print("ok: no-op fast path")
+
+
+def test_nested_include_dirs(cmakeplus, work):
+    """A new header shadows one found through a folder inside another searched
+    folder: rebuilt, and not from the old cached object."""
+    root = os.path.join(work, "nested")
+    shutil.rmtree(root, ignore_errors=True)
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "nested"
+            [cache]
+            backend = "cmakeplus"
+            [target.app]
+            type = "executable"
+            sources = ["src/main.cpp"]
+            includes = ["a", "a/inc"]
+        """,
+        "a/inc/value.h": "#define VALUE 5\n",
+        "src/main.cpp": "#include <cstdio>\n#include \"value.h\"\nint main() { std::printf(\"%d\\n\", VALUE); }\n",
+    })
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "nested-cache"))
+    pause = 1.1 if WINDOWS else 0.2  # the cache does not store inputs written just before the compile
+    time.sleep(pause)
+    run(cmakeplus, root, "build", env=env)
+    check(program(root, "debug", "app") == "5", "nested include folders: first build")
+    time.sleep(pause)
+    write(root, {"a/value.h": "#define VALUE 6\n"})
+    time.sleep(pause)
+    out = run(cmakeplus, root, "build", env=env)
+    check(program(root, "debug", "app") == "6", f"nested include folders: shadowing header missed:\n{out}")
+    os.remove(os.path.join(root, "a", "value.h"))
+    time.sleep(pause)
+    out = run(cmakeplus, root, "build", env=env)
+    check(program(root, "debug", "app") == "5" and "0 hits" not in out, f"nested include folders: first result not reused:\n{out}")
+    print("ok: nested include folders")
 
 
 def test_watch(cmakeplus, work):
@@ -1545,7 +1620,7 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path, test_nested_include_dirs):
         try:
             test(a.cmakeplus, a.work)
         except Failure as e:

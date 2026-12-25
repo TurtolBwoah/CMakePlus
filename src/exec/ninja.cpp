@@ -6,6 +6,7 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstring>
@@ -362,14 +363,18 @@ CacheLogCounts takeCacheLog(const graph::Graph& g) {
 }
 
 bool responseFilesPresent(const graph::Graph& g) {
-    for (const auto& a : g.actions())
-        if (a.cache == graph::ActionCache::Declared && !platform::statFile(platform::fromUtf8(cacheSpecPath(g, a))).exists)
-            return false;
-    for (const auto& a : g.actions())
-        if (!a.rspPath.empty() && !platform::statFile(platform::fromUtf8(a.rspPath)).exists) return false;
-    for (const auto& [path, content] : g.meta().files)
-        if (!platform::statFile(platform::fromUtf8(path)).exists) return false;
-    return true;
+    std::vector<std::string> files;
+    for (const auto& a : g.actions()) {
+        if (a.cache == graph::ActionCache::Declared) files.push_back(cacheSpecPath(g, a));
+        if (!a.rspPath.empty()) files.push_back(a.rspPath);
+    }
+    for (const auto& [path, content] : g.meta().files) files.push_back(path);
+    std::atomic<bool> all{true};
+    platform::forEachRange(files.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to && all.load(std::memory_order_relaxed); ++i)
+            if (!platform::statFile(platform::fromUtf8(files[i])).exists) all = false;
+    });
+    return all;
 }
 
 Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools) {

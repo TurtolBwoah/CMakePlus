@@ -1,6 +1,7 @@
 #include <cmakeplus/exec/prepass.hpp>
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/fp/hash.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/fp/tokens.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -12,8 +13,9 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <set>
-#include <thread>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -30,7 +32,11 @@ constexpr bool kCaseInsensitive = false;
 #endif
 
 constexpr std::string_view kSigFile = "inputs.sig";
-constexpr std::string_view kSigHeader = "cmakeplus-inputs 2\n";
+constexpr std::string_view kSigHeader = "cmakeplus-inputs 3\n";
+// The places where a new header would shadow an included one. By far the
+// larger part of the record (sources x headers x include directories), so it
+// has its own file, read only when a watched directory changed.
+constexpr std::string_view kShadowFile = "shadows.sig";
 // The signature field of an input that changed while the build ran.
 constexpr std::string_view kRacy = "R";
 
@@ -199,8 +205,37 @@ struct Shadow {
     graph::ActionId action;
 };
 
-// `only`, when given, limits the work to the compiles it marks.
-std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps, const std::vector<bool>* only = nullptr) {
+// The recorded input signatures, or nullopt when there are none or the file is
+// damaged. The last line, "S\t<hash of shadows.sig>", also marks the end.
+struct SigFile {
+    std::string text;
+    std::string_view lines;       // F and D lines
+    std::string_view shadowHash;
+};
+std::optional<SigFile> readSigFile(const graph::Graph& g) {
+    auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kSigFile);
+    constexpr std::size_t kHex = 64, kTail = kHex + 3;  // "S\t" hash "\n"
+    if (!text || !std::string_view(*text).starts_with(kSigHeader) || text->size() < kSigHeader.size() + kTail) return std::nullopt;
+    const std::size_t tail = text->size() - kTail;
+    if ((*text)[tail - 1] != '\n' || text->compare(tail, 2, "S\t") != 0 || text->back() != '\n') return std::nullopt;
+    std::optional<SigFile> s(SigFile{std::move(*text), {}, {}});
+    s->lines = std::string_view(s->text).substr(kSigHeader.size(), tail - kSigHeader.size());
+    s->shadowHash = std::string_view(s->text).substr(tail + 2, kHex);
+    return s;
+}
+
+// The C lines recorded together with `sig`; nullopt when the file is missing,
+// damaged, or newer than `sig` (a build killed between writing the two).
+std::optional<std::string> readShadowFile(const graph::Graph& g, const SigFile& sig) {
+    auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kShadowFile);
+    if (!text || fp::hashBytes(*text).hex() != sig.shadowHash) return std::nullopt;
+    return std::move(*text);
+}
+
+// `only`, when given, limits the work to the compiles it marks. `justBuilt`:
+// called after a build, so a candidate that exists did not shadow anything.
+std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps, bool justBuilt,
+                                     const std::vector<bool>* only = nullptr) {
     std::unordered_map<std::string, graph::ActionId> producerByPath;
     const auto actions = g.actions();
     for (std::uint32_t i = 0; i < actions.size(); ++i)
@@ -223,19 +258,25 @@ std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps, co
         const auto chain = searchChain(g, g.action(it->second), absMemo);
         for (const std::string* hp : list) {
             const std::string& h = *hp;
+            // The include may have been found through any folder that holds the
+            // header: with src/ and src/inc/ both searched, src/inc/a.h is
+            // "inc/a.h" or "a.h".
+            bool nested = false;
             for (std::size_t k = 0; k < chain.size(); ++k) {
                 const std::string prefix = chain[k] + "/";
                 if (!key(h).starts_with(key(prefix))) continue;
                 const std::string r = h.substr(prefix.size());
                 for (std::size_t i = 0; i < k; ++i) {
                     Shadow sh{"", chain[i] + "/" + r, it->second};
+                    // (Only checked for nested folders: elsewhere it cannot exist.)
+                    if (justBuilt && nested && platform::statFile(platform::fromUtf8(sh.candidate)).exists) continue;
                     std::string w = dirOf(sh.candidate);
                     while (!w.empty() && !dirExists(w)) w = dirOf(w);
                     if (w.empty()) continue;
                     sh.watched = std::move(w);
                     out.push_back(std::move(sh));
                 }
-                break;
+                nested = true;
             }
         }
     }
@@ -386,15 +427,14 @@ std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view 
 
 Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     PrepassStats st;
-    const fs::path sigFile = platform::fromUtf8(g.meta().buildDir) / kSigFile;
-    auto text = platform::readFile(sigFile);
-    if (!text || !std::string_view(*text).starts_with(kSigHeader)) return st;  // first build: Ninja decides
+    const auto recorded = readSigFile(g);
+    if (!recorded) return st;  // first build: Ninja decides
     st.haveSignatures = true;
     // Fast path (the no-op build): stat every recorded file and directory, and
     // only when one changed load Ninja's deps log to find the actions to redo.
     {
         std::vector<std::string_view> lines;
-        std::string_view rest = std::string_view(*text).substr(kSigHeader.size());
+        std::string_view rest = recorded->lines;
         while (!rest.empty()) {
             const auto nl = rest.find('\n');
             const std::string_view line = rest.substr(0, nl);
@@ -412,13 +452,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
                 if (sigText(platform::fileSignature(platform::fromUtf8(path))) != lines[i].substr(t1 + 1)) any = true;
             }
         };
-        constexpr std::size_t kPerThread = 512;
-        const std::size_t n = std::clamp<std::size_t>(lines.size() / kPerThread, 1, std::max(1u, std::thread::hardware_concurrency()));
-        std::vector<std::thread> pool;
-        for (std::size_t t = 1; t < n; ++t)
-            pool.emplace_back(scan, lines.size() * t / n, lines.size() * (t + 1) / n);
-        scan(0, lines.size() / n);
-        for (auto& t : pool) t.join();
+        platform::forEachRange(lines.size(), scan);
         if (!any) return st;
     }
     const auto inputs = collectInputs(g, absoluteDeps(g));
@@ -429,7 +463,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
             for (auto out : actions[i].outputs) compileByOutput[key(g.artifact(out).path)] = graph::ActionId{i};
     }
     std::set<std::uint32_t> dirty;
-    std::set<std::string> changedDirs;
+    std::set<std::string, std::less<>> changedDirs;
     TokenState tokens = loadTokens(g);
     const bool cutoff = cutoffEnabled(g) &&
                         std::ranges::none_of(tokens.records, [](const auto& r) { return r.second.usesTimestamp; });
@@ -445,7 +479,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
         num(f[at + 4], rec.fileId);
         return rec;
     };
-    std::string_view rest = std::string_view(*text).substr(kSigHeader.size());
+    std::string_view rest = recorded->lines;
     while (!rest.empty()) {
         const auto nl = rest.find('\n');
         const std::string_view line = rest.substr(0, nl);
@@ -509,14 +543,27 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
         } else if (f.size() == 7 && f[0] == "D") {  // D dir sig...
             if (platform::fileSignature(platform::fromUtf8(std::string(f[1]))) != parseSig(f, 2))
                 changedDirs.insert(std::string(f[1]));
-        } else if (f.size() == 4 && f[0] == "C") {  // C watched-dir candidate action-output
-            if (!changedDirs.contains(std::string(f[1]))) continue;
-            if (!platform::statFile(platform::fromUtf8(std::string(f[2]))).exists) continue;
-            auto it = compileByOutput.find(key(f[3]));
-            if (it == compileByOutput.end()) continue;
+        }
+    }
+    if (!changedDirs.empty()) {
+        auto shadowed = [&](std::string_view candidate, std::string_view output) {
+            if (!platform::statFile(platform::fromUtf8(candidate)).exists) return;
+            const auto it = compileByOutput.find(key(output));
+            if (it == compileByOutput.end()) return;
             ++st.changed;
-            diag::debug("pre-pass: {} now shadows an included header", f[2]);
+            diag::debug("pre-pass: {} now shadows an included header", candidate);
             dirty.insert(it->second.v);
+        };
+        if (const auto shadows = readShadowFile(g, *recorded)) {
+            for (std::string_view left = *shadows; !left.empty();) {
+                const auto nl = left.find('\n');
+                const auto f = splitTabs(left.substr(0, nl));  // C watched-dir candidate action-output
+                left = nl == std::string_view::npos ? std::string_view() : left.substr(nl + 1);
+                if (f.size() == 4 && changedDirs.contains(f[1])) shadowed(f[2], f[3]);
+            }
+        } else {
+            for (const auto& sh : shadowCandidates(g, absoluteDeps(g), false))
+                if (const auto& a = g.action(sh.action); !a.outputs.empty()) shadowed(sh.candidate, g.artifact(a.outputs.front()).path);
         }
     }
     std::error_code ec;
@@ -528,7 +575,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
     if (!restamped.empty()) {
         // Record the new signatures so the next build does not look again.
         std::string out;
-        std::string_view all = *text;
+        std::string_view all = recorded->text;
         while (!all.empty()) {
             const auto nl = all.find('\n');
             std::string_view line = all.substr(0, nl == std::string_view::npos ? all.size() : nl + 1);
@@ -538,7 +585,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
             if (r != restamped.end()) out += r->second + "\n";
             else out += line;
         }
-        if (auto w = platform::atomicWrite(sigFile, out); !w) return std::unexpected(w.error());
+        if (auto w = platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out); !w) return std::unexpected(w.error());
         diag::verbose("pre-pass: {} files changed only in comments; their readers are up to date", st.cutoff);
     }
     if (st.changed)
@@ -556,8 +603,14 @@ std::string upToDateState(const graph::Graph& g) {
     std::string s = std::format("cmakeplus-uptodate 1\nG\t{}\n", g.contentHash().hex());
     for (const char* f : {"build.ninja", ".ninja_log", ".ninja_deps"})
         s += std::format("N\t{}\t{}\n", f, sigText(platform::fileSignature(platform::fromUtf8(bd) / f)));
-    for (const auto& a : g.artifacts())
-        if (a.producer.valid()) s += std::format("O\t{}\t{}\n", a.path, sigText(platform::fileSignature(platform::fromUtf8(a.path))));
+    const auto artifacts = std::span(g.artifacts());
+    std::vector<std::string> lines(artifacts.size());
+    platform::forEachRange(lines.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i)
+            if (const auto& a = artifacts[i]; a.producer.valid())
+                lines[i] = std::format("O\t{}\t{}\n", a.path, sigText(platform::fileSignature(platform::fromUtf8(a.path))));
+    });
+    for (const auto& l : lines) s += l;
     return s;
 }
 
@@ -620,22 +673,18 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     // it changed, so those readers still rebuild next time.
     std::vector<bool> ran;
     std::unordered_map<std::string, std::string> previous;  // path -> its F line
-    std::vector<std::string> previousShadows;                // C lines
+    const auto old = readSigFile(g);
+    std::optional<std::string> oldShadows;  // C lines
     if (ranActions) {
         ran.assign(g.actions().size(), false);
         for (auto a : *ranActions)
             if (a.v < ran.size()) ran[a.v] = true;
-        if (auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kSigFile);
-            text && std::string_view(*text).starts_with(kSigHeader)) {
-            std::string_view rest = std::string_view(*text).substr(kSigHeader.size());
-            while (!rest.empty()) {
+        if (old) {
+            oldShadows = readShadowFile(g, *old);
+            for (std::string_view rest = old->lines; !rest.empty();) {
                 const auto nl = rest.find('\n');
                 const std::string_view line = rest.substr(0, nl);
                 rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
-                if (line.starts_with("C\t")) {
-                    previousShadows.emplace_back(line);
-                    continue;
-                }
                 if (!line.starts_with("F\t")) continue;
                 const auto t1 = line.find('\t', 2);
                 if (t1 == std::string_view::npos) continue;
@@ -654,7 +703,7 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     std::vector<Fresh> fresh;
     for (const auto* e : entries) {
         const std::string* p = &e->first;
-        const auto old = previous.find(*p);
+        const auto prev = previous.find(*p);
         bool anyRan = !ranActions, allRan = !ranActions;
         if (ranActions) {
             allRan = true;
@@ -663,8 +712,8 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
                 else allRan = false;
             }
         }
-        if (!anyRan && old != previous.end()) {
-            out += old->second;
+        if (!anyRan && prev != previous.end()) {
+            out += prev->second;
             continue;
         }
         const auto sig = platform::fileSignature(platform::fromUtf8(*p));
@@ -674,9 +723,9 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
         // that same tick after the build started is the case this misses.
         const bool changedDuring = startStamp != 0 && sig.exists && !key(*p).starts_with(buildPrefix) &&
                                    std::max(sig.mtimeNs, sig.changeNs) > startStamp;
-        if (!changedDuring && !allRan && old != previous.end() &&
-            old->second != std::format("F\t{}\t{}\n", *p, sigText(sig))) {
-            out += old->second;
+        if (!changedDuring && !allRan && prev != previous.end() &&
+            prev->second != std::format("F\t{}\t{}\n", *p, sigText(sig))) {
+            out += prev->second;
             continue;
         }
         fresh.push_back(Fresh{e, sig, changedDuring});
@@ -692,22 +741,25 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     // With the set of actions that ran, only their shadow candidates are
     // recomputed (their dependencies may have changed); the other compiles'
     // C lines are kept.
-    std::vector<std::string> keptShadows;
-    if (ranActions) {
+    std::vector<std::string_view> keptShadows;
+    if (oldShadows) {
         std::unordered_map<std::string_view, graph::ActionId> byFirstOutput;
         const auto actions = g.actions();
         for (std::uint32_t i = 0; i < actions.size(); ++i)
             if (!actions[i].outputs.empty())
                 byFirstOutput.emplace(g.artifact(actions[i].outputs.front()).path, graph::ActionId{i});
-        for (auto& line : previousShadows) {
+        for (std::string_view rest = *oldShadows; !rest.empty();) {
+            const auto nl = rest.find('\n');
+            const std::string_view line = rest.substr(0, nl);
+            rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
             const auto last = line.rfind('\t');
-            if (last == std::string::npos) continue;
-            const auto it = byFirstOutput.find(std::string_view(line).substr(last + 1));
+            if (last == std::string_view::npos) continue;
+            const auto it = byFirstOutput.find(line.substr(last + 1));
             if (it == byFirstOutput.end() || ran[it->second.v]) continue;
-            keptShadows.push_back(std::move(line));
+            keptShadows.push_back(line);
         }
     }
-    const auto shadows = shadowCandidates(g, deps, ranActions ? &ran : nullptr);
+    const auto shadows = shadowCandidates(g, deps, true, oldShadows ? &ran : nullptr);
     std::set<std::string> dirs;
     {
         std::unordered_set<std::string_view> seenDirs;
@@ -715,26 +767,34 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
             if (seenDirs.insert(sh.watched).second) dirs.insert(sh.watched);
         for (const auto& line : keptShadows) {
             const auto t1 = line.find('\t', 2);
-            if (t1 == std::string::npos) continue;
-            const std::string_view w = std::string_view(line).substr(2, t1 - 2);
+            if (t1 == std::string_view::npos) continue;
+            const std::string_view w = line.substr(2, t1 - 2);
             if (seenDirs.insert(w).second) dirs.insert(std::string(w));
         }
     }
     for (const auto& d : dirs) out += std::format("D\t{}\t{}\n", d, sigText(platform::fileSignature(platform::fromUtf8(d))));
     // Kept lines are unique already (they were written deduplicated) and
     // belong to other compiles than the new ones.
+    std::string shadowText;
     for (const auto& line : keptShadows) {
-        out += line;
-        out += '\n';
+        shadowText += line;
+        shadowText += '\n';
     }
     std::unordered_set<std::string> seen;
     for (const auto& sh : shadows) {
         const auto& a = g.action(sh.action);
         if (a.outputs.empty()) continue;
         std::string line = std::format("C\t{}\t{}\t{}\n", sh.watched, sh.candidate, g.artifact(a.outputs.front()).path);
-        if (seen.insert(line).second) out += line;
+        if (seen.insert(line).second) shadowText += line;
     }
-    if (auto w = platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out); !w) return w;
+    // The signatures last: until they are written, their hash shows that the
+    // shadow file is not the one they were recorded with.
+    const auto dir = platform::fromUtf8(g.meta().buildDir);
+    const std::string shadowHash = fp::hashBytes(shadowText).hex();
+    if (!oldShadows || shadowHash != old->shadowHash)
+        if (auto w = platform::atomicWrite(dir / kShadowFile, shadowText); !w) return w;
+    out += std::format("S\t{}\n", shadowHash);
+    if (auto w = platform::atomicWrite(dir / kSigFile, out); !w) return w;
 
     // Token records (Doc 19 P3): hash the project sources and headers that
     // changed since they were hashed, once all their readers were built from them.

@@ -57,21 +57,28 @@ diag::Result<void> replaceFile(const std::filesystem::path& from, const std::fil
 
 fs::path longPathSafe(const fs::path& p) { return p; }
 
-FileSig fileSignature(const fs::path& p) noexcept {
-    FileSig s;
-    struct stat st{};
-    if (::stat(p.c_str(), &st) != 0) return s;
-    s.exists = true;
-    s.size = static_cast<std::uint64_t>(st.st_size);
+namespace {
+std::int64_t ns(const struct timespec& t) { return static_cast<std::int64_t>(t.tv_sec) * 1000000000 + t.tv_nsec; }
 #if defined(__APPLE__)
-    s.mtimeNs = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
-    s.changeNs = static_cast<std::int64_t>(st.st_ctimespec.tv_sec) * 1000000000 + st.st_ctimespec.tv_nsec;
+std::int64_t mtimeNs(const struct stat& st) { return ns(st.st_mtimespec); }
+std::int64_t ctimeNs(const struct stat& st) { return ns(st.st_ctimespec); }
 #else
-    s.mtimeNs = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
-    s.changeNs = static_cast<std::int64_t>(st.st_ctim.tv_sec) * 1000000000 + st.st_ctim.tv_nsec;
+std::int64_t mtimeNs(const struct stat& st) { return ns(st.st_mtim); }
+std::int64_t ctimeNs(const struct stat& st) { return ns(st.st_ctim); }
 #endif
-    s.fileId = static_cast<std::uint64_t>(st.st_ino) ^ (static_cast<std::uint64_t>(st.st_dev) << 48);
-    return s;
+}  // namespace
+
+FileSig fileSignature(const fs::path& p) noexcept {
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) return {};
+    return {true, static_cast<std::uint64_t>(st.st_size), mtimeNs(st), ctimeNs(st),
+            static_cast<std::uint64_t>(st.st_ino) ^ (static_cast<std::uint64_t>(st.st_dev) << 48)};
+}
+
+FileStat statFile(const fs::path& p) noexcept {
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) return {};
+    return {true, S_ISDIR(st.st_mode), S_ISREG(st.st_mode) ? static_cast<std::uint64_t>(st.st_size) : 0, mtimeNs(st)};
 }
 
 Result<fs::path> executablePath() {

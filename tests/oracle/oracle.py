@@ -310,7 +310,7 @@ class Oracle:
     def op_corrupt_log(self, rng):
         # Damage the tail of a state file, as a crash or full disk can
         # (Doc 6 §6.8 "log recovery"), together with a source edit.
-        candidates = [os.path.join("out", self.config, n) for n in (".ninja_log", ".ninja_deps", "inputs.sig")]
+        candidates = [os.path.join("out", self.config, n) for n in (".ninja_log", ".ninja_deps", "inputs.sig", "shadows.sig")]
         candidates.append(os.path.join(".cmakeplus", self.config, "graph.bin"))
         candidates = [c for c in candidates if os.path.exists(self.path(c))]
         if not candidates:
@@ -405,10 +405,12 @@ class Oracle:
                 for name in filenames:
                     if name.endswith((".d", ".rsp", ".ilk", ".exp")):
                         continue
-                    # GNU ar's temporary archive (mkstemp "stXXXXXX" next to
-                    # the archive) is left behind when ar is killed; it is
-                    # tool debris, not an output anything reads.
-                    if d == "lib" and re.fullmatch(r"st[A-Za-z0-9]{6}", name):
+                    # GNU ar's and objcopy's temporary files (mkstemp "stXXXXXX"
+                    # next to the archive, or the object whose debug info is
+                    # split off) are left behind when they are killed: tool
+                    # debris, not an output anything reads.
+                    # So is Clang's (<object>-<8 hex digits>.o.tmp).
+                    if d in ("lib", "obj") and re.fullmatch(r"st[A-Za-z0-9]{6}|.+-[0-9a-f]{8}\.o\.tmp", name):
                         continue
                     full = os.path.join(dirpath, name)
                     files[os.path.relpath(full, base).replace("\\\\", "/")] = full

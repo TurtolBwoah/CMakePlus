@@ -123,14 +123,20 @@ struct RootMap {
     }
 };
 
+// Whether an earlier search folder holds a file of the header's name.
+bool shadowed(const cache::DepEntry& d, const std::vector<std::string>& searchDirs) {
+    for (int j = 0; j < d.searchIndex && j < static_cast<int>(searchDirs.size()); ++j)
+        if (platform::statFile(platform::fromUtf8(searchDirs[static_cast<std::size_t>(j)] + "/" + d.relName)).exists)
+            return true;
+    return false;
+}
+
 std::optional<fp::Hash256> secondKey(const fp::Hash256& k1, const cache::DepSet& set,
                                      const std::vector<std::string>& searchDirs, const RootMap& map) {
     fp::Hasher h;
     h.field("k1", k1);
     for (const auto& d : set) {
-        for (int j = 0; j < d.searchIndex && j < static_cast<int>(searchDirs.size()); ++j)
-            if (platform::statFile(platform::fromUtf8(searchDirs[static_cast<std::size_t>(j)] + "/" + d.relName)).exists)
-                return std::nullopt;
+        if (shadowed(d, searchDirs)) return std::nullopt;
         auto c = fp::hashFile(platform::fromUtf8(map.toLocal(d.path)));
         if (!c) return std::nullopt;
         h.field("dep", d.path);
@@ -472,9 +478,13 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
             if (ec) return noStore("a dependency disappeared");
             const bool generated = !buildDir.empty() && fp::joinPath(cwd, d).starts_with(buildDir);
             if (mtime >= recent && !generated) return noStore("a dependency changed during the compile");
-            auto entry = cache::describeDep(std::move(d), searchDirs);
-            entry.path = map.toPortable(entry.path);
-            set.push_back(std::move(entry));
+            auto entries = cache::describeDep(d, searchDirs);
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                // Shadowed right after the compile: it was not found by this name.
+                if (i > 0 && shadowed(entries[i], searchDirs)) continue;
+                entries[i].path = map.toPortable(entries[i].path);
+                set.push_back(std::move(entries[i]));
+            }
         }
         auto k2 = secondKey(k1, set, searchDirs, map);
         if (!k2) return noStore("dependencies changed");

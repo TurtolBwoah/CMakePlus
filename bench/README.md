@@ -137,3 +137,14 @@ critical-path weights (P7) start the 14.6 s `catch_amalgamated.cpp` first
 many more cores than this one. PCH code generation for Clang (P6) was tried and
 dropped: no measurable change on the self-build (181 s CPU either way).
 
+## No-change builds on Windows (Doc 19 P10)
+
+`spikes/noop/noop.py`: medians of 15 runs in milliseconds, old and new binary taking
+turns; GitHub `windows-2022` runner (4 cores), MSVC, Release cmakeplus, near-empty sources.
+
+| Project | Before | After |
+|---|---|---|
+| 201 sources, 322 recorded files and folders | 15.3 | 9.9 |
+| 2,001 sources, 6,082 recorded files and folders | 107.7 | 35.7 |
+
+The same script on Linux (GCC, this container): 4.7 -> 4.5 and 19.5 -> 15.0.

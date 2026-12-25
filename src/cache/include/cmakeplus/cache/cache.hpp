@@ -25,7 +25,7 @@ namespace cmakeplus::cache {
 // Bumped whenever key composition or the entry formats change (Doc 7 §7.4):
 // old entries then simply never match and age out.
 // 2: blobs carry a codec byte (raw or zstd).
-inline constexpr std::string_view kSchema = "cmakeplus-cache-2";
+inline constexpr std::string_view kSchema = "cmakeplus-cache-3";
 
 // Blob file encoding (Doc 7 §7.4): one codec byte, then the content (0x00,
 // raw) or a zstd frame of it (0x01, level 1, used above 4 KiB when smaller).
@@ -140,6 +140,8 @@ private:
 [[nodiscard]] std::vector<std::string> includeSearchDirs(const std::vector<std::string>& argv);
 
 // A dependency with its include-resolution constraint (see DepEntry).
-[[nodiscard]] DepEntry describeDep(std::string path, const std::vector<std::string>& searchDirs);
+// One entry per search folder that holds the header (at least one entry):
+// with src/ and src/inc/ both searched, src/inc/a.h is "inc/a.h" or "a.h".
+[[nodiscard]] std::vector<DepEntry> describeDep(const std::string& path, const std::vector<std::string>& searchDirs);
 
 }  // namespace cmakeplus::cache

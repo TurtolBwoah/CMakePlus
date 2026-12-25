@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -50,6 +51,11 @@ struct FileSig {
     friend bool operator==(const FileSig&, const FileSig&) = default;
 };
 [[nodiscard]] FileSig fileSignature(const fs::path& p) noexcept;
+
+// Splits [0, n) into ranges and calls `work(from, to)` for them on several
+// threads (one when n is small); returns when all are done. For checking many
+// files: the kernel answers in parallel (Doc 19 P10).
+void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work);
 
 // Sets a file's modification time (used to preserve an import library's mtime
 // when its content did not change).
