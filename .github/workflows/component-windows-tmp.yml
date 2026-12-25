@@ -3,41 +3,33 @@ on:
   push:
     branches: [claude/project-thread-0ief40]
 jobs:
-  quick:
+  exp:
     runs-on: windows-2022
-    timeout-minutes: 60
-    env:
-      FLAMEGRAPHER_AUTO_INSTALL: "1"
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_WERROR=ON
-      - run: cmake --build build --config Release --parallel --target cmakeplus ninja test_exec test_graph test_toolchain
-      - run: ctest --test-dir build -C Release --output-on-failure -R "unit.(exec|graph|toolchain)"
-      - name: Feature test, MSVC
-        if: always()
-        run: python tests/integration/features_test.py --cmakeplus build/bin/Release/cmakeplus.exe --work build/ft --only component
-      - name: Feature test, clang-cl
-        if: always()
-        env: {CMAKEPLUS_TOOLCHAIN: clang-cl}
-        run: python tests/integration/features_test.py --cmakeplus build/bin/Release/cmakeplus.exe --work build/ftc --only component
-      - name: CMake+ from DLLs
-        if: always()
-        shell: bash
+      - shell: cmd
         run: |
-          python - <<'P'
-          s = open("cmakeplus.toml", encoding="utf-8").read()
-          s = s.replace("[configs.debug]\n", '[configs.debug]\nlink_mode = "component"\n') if "[configs.debug]" in s else s + '\n[configs.debug]\nlink_mode = "component"\n'
-          open("cmakeplus.toml", "w", encoding="utf-8", newline="\n").write(s)
-          P
-          C=$PWD/build/bin/Release/cmakeplus.exe
-          for tc in msvc clang-cl; do
-            export CMAKEPLUS_TOOLCHAIN=$tc
-            $C clean --all; $C build || echo "::error::build $tc"
-            ls out/debug/bin/*.dll | wc -l; wc -l out/debug/obj/*/exports.def
-            $C test || echo "::error::test $tc"
-            sed -i 's/it is too short/it is much too short/' src/exec/component.cpp
-            echo "--- edit"; time $C build; git checkout src
-          done
-      - name: Oracle
-        if: always()
-        run: python tests/oracle/oracle.py --cmakeplus build/bin/Release/cmakeplus.exe --component --corpus tests/oracle/small --work build/oracle
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          mkdir e & cd e
+          echo int core_add(int a){return a+1;} int v=3;> a.cpp
+          echo int c_fn(int a){return a+1;}> b.c
+          cl /nologo /c /Od /RTC1 /Z7 /MDd a.cpp b.c
+          cl /nologo /c /Od /MDd /Foplain.obj a.cpp
+          dumpbin /symbols a.obj
+          (echo EXPORTS& echo   "?core_add@@YAHH@Z"& echo   "c_fn")> q.def
+          (echo EXPORTS& echo   ?core_add@@YAHH@Z& echo   c_fn)> u.def
+          (echo EXPORTS& echo   ?core_add@@YAHH@Z)> u1.def
+          echo ==== quoted
+          link /nologo /DLL /OUT:1.dll /DEF:q.def a.obj b.obj
+          echo ==== unquoted
+          link /nologo /DLL /OUT:2.dll /DEF:u.def a.obj b.obj
+          echo ==== unquoted debug incremental
+          link /nologo /DLL /DEBUG:FULL /INCREMENTAL /OPT:NOREF /OPT:NOICF /OUT:3.dll /DEF:u.def a.obj b.obj
+          echo ==== quoted debug incremental
+          link /nologo /DLL /DEBUG:FULL /INCREMENTAL /OPT:NOREF /OPT:NOICF /OUT:4.dll /DEF:q.def a.obj b.obj
+          echo ==== unquoted plain
+          link /nologo /DLL /OUT:5.dll /DEF:u1.def plain.obj
+          echo ==== order
+          link /nologo a.obj b.obj /DLL /OUT:6.dll /DEF:q.def
+          dumpbin /exports 1.dll 2.dll
+          exit 0
