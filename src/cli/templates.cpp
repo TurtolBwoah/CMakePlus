@@ -163,7 +163,7 @@ bool linkedWherever(const graph::Graph& g, std::uint32_t target, const std::set<
 }
 
 // `like`'s compile command writing to `output` (and `output`.d), for the
-// source `source` when given, without -ftime-trace and with extra Clang flags.
+// source `source` when given, without tracing or listing headers, with extra Clang flags.
 platform::ProcessSpec compileLike(const graph::Graph& g, const graph::Action& like, const std::string& output,
                                   const std::string& source, const std::vector<std::string>& extra) {
     std::vector<std::pair<std::string, std::string>> renames{{g.artifact(like.outputs.front()).path, output}};
@@ -173,7 +173,7 @@ platform::ProcessSpec compileLike(const graph::Graph& g, const graph::Action& li
     spec.exe = platform::fromUtf8(like.argv.front());
     for (std::size_t i = 1; i < like.argv.size(); ++i) {
         std::string arg = like.argv[i];
-        if (arg.find("-ftime-trace") != std::string::npos) continue;
+        if (arg.find("-ftime-trace") != std::string::npos || arg == "/showIncludes") continue;
         // Whole arguments, or the "/Fo<object>" form.
         for (const auto& [from, to] : renames)
             if (arg == from || arg == "/Fo" + from) {
