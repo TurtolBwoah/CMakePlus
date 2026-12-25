@@ -13,9 +13,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
-graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false, bool ownCache = false) {
+graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false, bool ownCache = false,
+                      bool clang = false) {
     const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) /
-                          (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : "") + (ownCache ? "-own" : ""));
+                          (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : "") + (ownCache ? "-own" : "") + (clang ? "-clang" : ""));
     fs::remove_all(root);
     for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "a/main.cpp", "a/with space.cpp", "tools/sccache"}) {
         fs::create_directories((root / f).parent_path());
@@ -55,6 +56,10 @@ deps = ["render"]
         gi.cc = "/usr/bin/gcc";
         gi.cxx = "/usr/bin/g++";
         gi.ar = "/usr/bin/ar";
+        if (clang) {
+            gi.family = toolchain::Family::Clang;
+            gi.version = "23.1.7";
+        }
         tc = toolchain::makeGcc(gi);
     }
     auto pm = model::buildModel(*m, *tc, "debug", d);
@@ -83,19 +88,18 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
         CHECK(contains(text, "--log out/debug/cache.log"));
         CHECK_FALSE(contains(text, "__preserve-mtime"));
-        // Links: declared inputs in a spec file. Thin archives are not cached.
+        // Archives and links: declared inputs in a spec file.
         std::size_t specs = 0;
         for (const auto& a : g.actions()) {
             if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
-            if (a.kind == graph::ActionKind::Archive) CHECK(a.cache == graph::ActionCache::None);
-            if (a.kind == graph::ActionKind::Link) {
+            if (a.kind == graph::ActionKind::Archive || a.kind == graph::ActionKind::Link) {
                 CHECK(a.cache == graph::ActionCache::Declared);
                 const std::string spec = exec::cacheSpecPath(g, a);
                 CHECK(contains(text, "--spec " + spec.substr(g.meta().root.size() + 1)));
                 ++specs;
             }
         }
-        CHECK(specs == 2);
+        CHECK(specs == 3);
         // graph.bin keeps the policy.
         fp::Hash256 key;
         auto back = graph::Graph::deserialize(g.serialize(key), key);
@@ -113,6 +117,21 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         const std::string text = exec::emitNinja(g, tools);
         CHECK(contains(text, "--deps msvc --deps-prefix "));
         CHECK(contains(text, "Note: including file:"));
+    }
+    {
+        // An MSVC precompiled header is stored with its object; MSVC modules are not stored.
+        graph::GraphMeta meta;
+        meta.ownCache = true;
+        for (const bool module : {false, true}) {
+            graph::GraphBuilder b(meta, true);
+            graph::Action a;
+            a.kind = graph::ActionKind::Pch;
+            a.argv = {"cl.exe", module ? "/interface" : "/Ycstd.hxx", "/c", "x.cxx"};
+            b.addAction(a);
+            const auto g = std::move(b).freeze();
+            REQUIRE(g);
+            CHECK(g->actions()[0].cache == (module ? graph::ActionCache::None : graph::ActionCache::Direct));
+        }
     }
     {
         // Without [cache] backend = "cmakeplus" nothing changes.
@@ -155,12 +174,17 @@ TEST_CASE("emitNinja: GCC depfiles") {
     CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
     CHECK(contains(n, ": compile_restat "));
 #ifdef _WIN32
-    // Windows always uses the wrapper (the vendored Ninja's preserve is POSIX-only).
+    // The command keeps the wrapper; the vendored Ninja leaves it out when it can.
     CHECK(contains(n, "__preserve-mtime"));
+    CHECK(contains(n, ".o --\n  preserve = 1\n"));
 #else
     CHECK(contains(n, "  preserve = 1\n"));
     CHECK_FALSE(contains(n, "__preserve-mtime"));
+    // It also deletes archives before `ar` itself, and limits links by memory.
+    CHECK(contains(n, "  remove_first = 1\n"));
+    CHECK_FALSE(contains(n, "rm -f"));
 #endif
+    CHECK(contains(n, "  pool = link\n  link_memory = "));
     // Another Ninja: the mtime-preserving wrapper.
     const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
     CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
@@ -168,6 +192,18 @@ TEST_CASE("emitNinja: GCC depfiles") {
     CHECK(contains(other, "  wrapper = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
     CHECK(contains(other, ".o --\n"));
     CHECK_FALSE(contains(other, "preserve = 1"));
+    CHECK_FALSE(contains(other, "remove_first"));
+    CHECK_FALSE(contains(other, "link_memory"));
+}
+
+TEST_CASE("ltoLinksAtOnce: by cores and memory") {
+    CHECK(exec::ltoLinksAtOnce(4, 16384, false) == 2);
+    CHECK(exec::ltoLinksAtOnce(4, 16384, true) == 4);
+    CHECK(exec::ltoLinksAtOnce(4, 8192, false) == 1);
+    CHECK(exec::ltoLinksAtOnce(4, 8192, true) == 2);
+    CHECK(exec::ltoLinksAtOnce(16, 32768, false) == 4);
+    CHECK(exec::ltoLinksAtOnce(16, 32768, true) == 9);
+    CHECK(exec::ltoLinksAtOnce(1, 1024, true) == 1);
 }
 
 TEST_CASE("compile_commands.json lists every compile with arguments") {
@@ -180,6 +216,15 @@ TEST_CASE("compile_commands.json lists every compile with arguments") {
     for (std::size_t p = 0; (p = j.find("\"file\"", p)) != std::string::npos; ++p) ++entries;
     CHECK(entries == 4);
     CHECK(exporter::jsonEscape("a\"b\\c\n\x01") == "a\\\"b\\\\c\\n\\u0001");
+}
+
+TEST_CASE("compile_commands.json leaves out what older Clang tools reject") {
+    const auto g = skeleton(false, nullptr, false, false, /*clang=*/true);
+    CHECK(contains(exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"}), "-Xclang -gsrc-hash=none"));
+    const std::string j = exporter::compileCommandsJson(g);
+    CHECK(contains(j, "\"-g\""));
+    CHECK_FALSE(contains(j, "-Xclang"));
+    CHECK_FALSE(contains(j, "-gsrc-hash"));
 }
 
 TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
@@ -317,6 +362,11 @@ TEST_CASE("objects compare equal modulo the COFF timestamp (early cutoff)") {
     // Not a COFF object (e.g. ELF): only byte equality counts.
     CHECK_FALSE(exec::outputsEquivalent(obj(0x457f, 1, 'x'), obj(0x457f, 2, 'x')));
     CHECK(exec::outputsEquivalent(obj(0x457f, 1, 'x'), obj(0x457f, 1, 'x')));
+    // What an incremental link.exe takes for the same library member.
+    CHECK(exec::sameCoffTimestamp(obj(0x8664, 1, 'x'), obj(0x8664, 1, 'y')));
+    CHECK_FALSE(exec::sameCoffTimestamp(obj(0x8664, 1, 'x'), obj(0x8664, 2, 'x')));
+    CHECK_FALSE(exec::sameCoffTimestamp(obj(0x457f, 1, 'x'), obj(0x457f, 1, 'y')));
+    CHECK_FALSE(exec::sameCoffTimestamp(obj(0x8664, 0, 'x'), obj(0x8664, 0, 'y')));  // clang-cl /Brepro
     // /bigobj: Sig1 = 0, Sig2 = 0xFFFF, timestamp at offset 8.
     auto big1 = std::string(64, '\0'), big2 = big1;
     for (auto* b : {&big1, &big2}) {
@@ -374,4 +424,19 @@ TEST_CASE("emitNinja: DLL deployment edges") {
     CHECK(contains(n, "__deploy-dlls out/debug/bin/app.exe out/debug/obj/app/deploy.stamp "
                       "out/debug/obj/app/deploy.stamp.d -- C:/vcpkg/installed/x64/debug/bin"));
     CHECK(contains(n, "  depfile = out/debug/obj/app/deploy.stamp.d\n"));
+}
+
+TEST_CASE("unityCulprits: the sources whose errors broke a unity chunk") {
+    const std::vector<std::string> m{"/p/src/a.cpp", "/p/src/b.cpp", "/p/src/c.cpp"};
+    const auto of = [&](std::string_view text) { return exec::unityCulprits(text, m); };
+    // The second definition is at fault, not the first, which a note names.
+    CHECK(of("In file included from out/unity_1.cxx:3:\n/p/src/b.cpp:1:12: error: redefinition of 'helper'\n"
+             "    1 | static int helper()\nIn file included from out/unity_1.cxx:2:\n"
+             "/p/src/a.cpp:1:12: note: previous definition is here\n") == std::set<std::size_t>{1});
+    // In a header: the source that includes it.
+    CHECK(of("In file included from /p/src/c.cpp:1,\n                 from out/unity_1.cxx:4:\n/p/inc/h.h:7:1: error: expected ';'\n") ==
+          std::set<std::size_t>{2});
+    CHECK(of("D:/x/unity_1.cxx\n/p/src/b.cpp(3): error C2084: function already has a body\n") == std::set<std::size_t>{1});
+    CHECK(of("/p/src/a.cpp:1:1: warning: unused\n").empty());
+    CHECK(of("cc1plus: error: out of memory\n").empty());
 }

@@ -8,6 +8,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +26,11 @@ struct Tools {
 // Finds ninja: next to the cmakeplus executable first (the shipped, pinned
 // copy), then CMAKEPLUS_NINJA, then PATH.
 [[nodiscard]] Result<std::string> findNinja();
+
+// How many links of an LTO build run at once. Such a link uses every core for
+// part of its time only, so two pay off on small machines too; Clang's full LTO
+// uses little more than one core. Both only if the memory allows for them.
+[[nodiscard]] std::uint64_t ltoLinksAtOnce(std::uint64_t cores, std::uint64_t memoryMiB, bool clangFull);
 
 // Produces the text of build.ninja. Pure function (golden-tested).
 [[nodiscard]] std::string emitNinja(const graph::Graph& g, const Tools& tools);
@@ -46,8 +53,21 @@ struct RunOptions {
     bool keepGoing = false;
     bool verbose = false;
     bool explain = false;       // -d explain: ninja prints why each step runs
+    bool unityRetry = false;    // failed unity chunks are for takeUnityFailures, not an error yet
     std::vector<std::string> outputs;  // explicit outputs to build; empty: default (all)
 };
+
+// After a runNinja with unityRetry: what to compile on its own because its unity
+// chunk did not compile (the sources the errors name, or all of the chunk with
+// `wholeChunks`), or because a link failed on the chunk.
+struct UnityFailures {
+    std::set<std::string> sources;  // absolute paths
+    bool fromLinks = false;
+    std::string otherErrors;  // of links that name no chunk: not shown yet
+};
+[[nodiscard]] UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks);
+// The part of it that reads a compiler's output: indices into `members`.
+[[nodiscard]] std::set<std::size_t> unityCulprits(std::string_view errors, const std::vector<std::string>& members);
 
 // The environment ninja runs with: the captured toolchain environment (or
 // the inherited one), plus the [cache] launcher's variables. nullopt: inherit.
@@ -60,8 +80,16 @@ struct RunOptions {
 void syncLauncherServer(const graph::Graph& g);
 
 // Runs `ninja -f out/<cfg>/build.ninja` from the project root with the
-// toolchain environment. Returns ninja's exit code.
-[[nodiscard]] Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts);
+// toolchain environment. Returns ninja's exit code. `early`: the Ninja that
+// startNinjaEarly started with the same options.
+[[nodiscard]] Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts,
+                                   platform::GatedChild* early = nullptr);
+
+// Starts that Ninja while the inputs are still being checked: it loads
+// build.ninja and its logs, and looks at no other file before runNinja lets it
+// go on. Dropping the child stops it. nullopt where that is not possible.
+[[nodiscard]] std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools,
+                                                                  const RunOptions& opts);
 
 // Runs a ninja tool (`-t <tool> args...`), e.g. cleandead or clean.
 [[nodiscard]] Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,
@@ -83,6 +111,10 @@ struct CachedRun {
     std::string remote;      // [cache] remote: http(s) base URL, or empty
     bool remoteWritable = false;
     bool portable = false;   // [cache] portable: dependency paths and depfiles use $SRC for the root
+    // A precompiled header or module: its file is never shared with other
+    // folders or the remote (it names files by absolute path). Steps that use it are keyed by
+    // what it was built from (`<pch>.key`), not by its bytes.
+    bool pch = false;
 };
 // Looks the action up; on a hit restores its outputs and replays its output,
 // otherwise runs it and stores the result. Returns the exit code.
@@ -94,16 +126,37 @@ struct CachedRun {
 [[nodiscard]] std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools,
                                                    std::size_t* wrapperArgs = nullptr);
 
-// Doc 19 P5: looks up, in parallel, every cached step whose outputs are
-// missing or older than its declared inputs, and downloads remote hits into
-// the local cache, so the steps then hit locally instead of each waiting on
-// the remote in turn. Used before Ninja runs and by `cmakeplus fetch`.
-struct PrefetchStats {
-    std::size_t candidates = 0, local = 0, fetched = 0;
-    std::uint64_t bytes = 0;
+// Doc 19 P5: resolves the build against the cache before Ninja runs. Every
+// out-of-date cached step that `outputs` need (empty: all) is looked up, in
+// parallel and in dependency order, locally and then on the remote; hits are
+// restored and recorded in Ninja's logs, so Ninja only sees the steps that are
+// left. A step this phase leaves out for any reason just runs under Ninja,
+// through the `__cache` wrapper.
+struct RestoreOptions {
+    std::vector<std::string> outputs;  // as RunOptions::outputs
+    std::int64_t startStamp = 0;       // buildStartStamp() of this build
+    bool commandsChanged = false;      // compare command lines too (after re-planning)
+    unsigned jobs = 0;                 // commands at a time (precompiled headers, checks); 0: as many as cores
+    // `cmakeplus fetch`: only bring remote results into the local cache.
+    bool fetchOnly = false;
+};
+struct RestoreStats {
+    std::size_t candidates = 0;  // out-of-date cached steps that were looked up
+    std::size_t local = 0;       // hits in the local cache
+    std::size_t fetched = 0;     // hits downloaded from the remote
+    std::uint64_t bytes = 0;     // downloaded
     bool remoteFailed = false;
 };
-[[nodiscard]] PrefetchStats prefetchRemote(const graph::Graph& g, const Tools& tools, unsigned threads = 16);
+[[nodiscard]] RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const RestoreOptions& o);
+
+// Ninja's hash of a command line, as .ninja_log records it (format 6).
+[[nodiscard]] std::uint64_t ninjaCommandHash(std::string_view command);
+// An action's command line as Ninja sees it (after build.ninja's escapes).
+[[nodiscard]] std::string ninjaCommand(const graph::Graph& g, const graph::Action& a, const Tools& tools);
+// True for the vendored Ninja next to cmakeplus: its logs' formats are known.
+[[nodiscard]] bool isVendoredNinja(const Tools& tools);
+// The environment and address-space settings Ninja (so every step) runs with.
+[[nodiscard]] platform::ProcessSpec stepEnvironment(const graph::Graph& g);
 // Reads `<k> <path>` lines (in/out/preserve) of a cache spec file into `run`.
 [[nodiscard]] Result<void> readCacheSpec(std::string_view text, CachedRun& run);
 // The spec file of a Declared action (its inputs and outputs), or "" for others.
@@ -127,6 +180,8 @@ struct CacheLogCounts {
 // Byte-equal, or equal after zeroing COFF timestamps (archives and objects):
 // what `__preserve-mtime` treats as unchanged.
 [[nodiscard]] bool outputsEquivalent(std::string_view a, std::string_view b);
+// True if both are COFF objects with the same time stamp, other than 0 (none).
+[[nodiscard]] bool sameCoffTimestamp(std::string_view a, std::string_view b);
 
 // Internal wrapper behind `cmakeplus __preserve-mtime <file>... -- <cmd...>`:
 // runs the command and, for each listed file whose new content is equivalent

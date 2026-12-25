@@ -46,6 +46,7 @@ tc::Optimize conv(mf::Optimize v) {
 }
 tc::DebugInfo conv(mf::DebugInfo v) {
     return v == mf::DebugInfo::None ? tc::DebugInfo::None
+         : v == mf::DebugInfo::Lines ? tc::DebugInfo::Lines
          : v == mf::DebugInfo::Split ? tc::DebugInfo::Split
                                      : tc::DebugInfo::Embedded;
 }
@@ -101,6 +102,7 @@ ResolvedConfig builtin(std::string_view name) {
     c.name = std::string(name);
     if (name == "release") {
         c.optimize = mf::Optimize::Speed;
+        c.debugInfo = mf::DebugInfo::Lines;
         c.runtime = mf::Runtime::Dynamic;
         c.determinism = mf::Determinism::Strict;
     } else {

@@ -69,6 +69,7 @@ TEST_CASE("cache: action results and manifests round-trip") {
     r.stdoutDigest = fp::hashBytes("warning: x\n");
     r.outputs.push_back({"out/debug/obj/a b.o", fp::hashBytes("o"), 1, false});
     r.outputs.push_back({"out/debug/bin/app\nodd", fp::hashBytes("exe"), 3, true});
+    r.outputs.push_back({"small.o", fp::hashBytes(std::string("in\0line", 7)), 7, false, std::string("in\0line", 7)});
     const std::string text = cache::encode(r);
     CHECK(cache::decodeActionResult(text) == r);
     CHECK_FALSE(cache::decodeActionResult("cmakeplus-ac 1\nout zz 1 0 1:a\n").has_value());
@@ -78,6 +79,36 @@ TEST_CASE("cache: action results and manifests round-trip") {
     std::vector<cache::DepSet> m{{{"inc/a.h", 0, "a.h"}, {"/usr/include/stdio.h", -1, ""}}, {}};
     CHECK(cache::decodeManifest(cache::encode(m)) == m);
     CHECK_FALSE(cache::decodeManifest("cmakeplus-mf 1\nset 2\ndep 0 1:a 1:a\n").has_value());
+}
+
+TEST_CASE("cache: small outputs live in the action result") {
+    const auto dir = freshDir("store-inline");
+    cache::Store store(dir);
+    std::string large(60000, '\0');  // incompressible
+    std::uint32_t x = 2463534242u;
+    for (auto& c : large) {
+        x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+        c = static_cast<char>(x);
+    }
+    cache::ActionResult r;
+    for (const auto& content : {std::string("small"), std::string(50000, 'x'), large}) {
+        auto o = store.putOutput(std::format("o{}", r.outputs.size()), content, false);
+        REQUIRE(o);
+        CHECK(o->digest == fp::hashBytes(content));
+        CHECK(o->content.has_value() == (content != large));
+        r.outputs.push_back(*o);
+    }
+    CHECK(store.usage().blobs == 1);
+    const auto key = fp::hashBytes("key");
+    REQUIRE(store.putAction(key, r));
+    auto back = store.getAction(key);
+    REQUIRE(back);
+    CHECK(store.contentOf(back->outputs[0]) == "small");
+    CHECK(store.contentOf(back->outputs[1]) == std::string(50000, 'x'));
+    CHECK(store.contentOf(back->outputs[2]) == large);
+    // Damaged content is never served.
+    back->outputs[0].content = "smell";
+    CHECK_FALSE(store.contentOf(back->outputs[0]).has_value());
 }
 
 TEST_CASE("cache: a manifest keeps the 8 most recent dependency sets") {
@@ -215,6 +246,7 @@ TEST_CASE("cache: REAPI ActionResult protobuf") {
     cache::RemoteResult r;
     r.outputs.push_back({"out/debug/obj/app/main.o", {fp::sha256("obj"), 3}, false});
     r.outputs.push_back({"out/debug/bin/app", {fp::sha256("exe"), 3}, true});
+    r.outputs.push_back({"out/debug/obj/app/a.d", {fp::sha256("a.o: a.h"), 8}, false, "a.o: a.h"});
     r.stdoutDigest = cache::RemoteDigest{fp::sha256("warning"), 7};
     const std::string bytes = cache::encodeProto(r);
     CHECK(cache::decodeProto(bytes) == r);

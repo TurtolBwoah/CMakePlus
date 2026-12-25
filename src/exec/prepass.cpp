@@ -1,3 +1,4 @@
+#include <cmakeplus/exec/checksums.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 
 #include <cmakeplus/diag/log.hpp>
@@ -52,115 +53,265 @@ std::string absolute(const graph::Graph& g, std::string_view p) {
 
 std::string key(std::string_view p) { return kCaseInsensitive ? fp::asciiLower(p) : std::string(p); }
 
-// Ninja's deps log: node paths, and per output node the node ids it read.
+// Lookup by path without building a key string per path (this runs over every
+// file of the project in every build that is not a no-op).
+struct PathHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view s) const noexcept {
+        if constexpr (!kCaseInsensitive) return std::hash<std::string_view>{}(s);
+        std::uint64_t h = 14695981039346656037ull;  // FNV-1a
+        for (char c : s) h = (h ^ static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c)) * 1099511628211ull;
+        return static_cast<std::size_t>(h);
+    }
+};
+struct PathEq {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept {
+        if constexpr (!kCaseInsensitive) return a == b;
+        const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+        return std::ranges::equal(a, b, {}, low, low);
+    }
+};
+template <class V>
+using PathMap = std::unordered_map<std::string_view, V, PathHash, PathEq>;  // keys point into the graph or the deps
+using PathSet = std::unordered_set<std::string_view, PathHash, PathEq>;
+
+std::string_view nameOf(std::string_view p) {
+    const auto slash = p.find_last_of(kCaseInsensitive ? "/\\" : "/");
+    return slash == std::string_view::npos ? p : p.substr(slash + 1);
+}
+
+bool isUnder(std::string_view path, std::string_view dir) {
+    return path.size() > dir.size() && path[dir.size()] == '/' && PathEq{}(path.substr(0, dir.size()), dir);
+}
+
+// Calls `f` with every line of `text` (without its newline).
+template <class F>
+void forEachLine(std::string_view text, F&& f) {
+    while (!text.empty()) {
+        const auto nl = text.find('\n');
+        f(text.substr(0, nl));
+        if (nl == std::string_view::npos) break;
+        text.remove_prefix(nl + 1);
+    }
+}
+
+// Ninja's deps log, read in place: positions of the node paths, and per node
+// the ids it read. Later records win.
 struct DepsLog {
-    std::vector<std::string> nodes;
-    std::map<std::uint32_t, std::vector<std::uint32_t>> deps;
-};
+    struct Node {
+        std::size_t at = 0, size = 0;
+    };
+    struct List {
+        std::size_t at = std::string::npos;  // npos: no record for this node
+        std::size_t count = 0;
+    };
+    std::string bytes;
+    std::vector<Node> nodes;
+    std::vector<List> lists;  // parallel to nodes
+    std::size_t end = 0;      // parsed up to here
+    bool changed = false;     // the last parse() replaced a list by a different one, or added one
 
-DepsLog parseDepsLog(std::string_view d) {
-    DepsLog result;
-    std::vector<std::string>& nodes = result.nodes;
-    constexpr std::string_view kSignature = "# ninjadeps\n";
-    if (!d.starts_with(kSignature) || d.size() < kSignature.size() + 4) return result;
-    if (u32At(d, kSignature.size()) != 4) return result;
-    std::size_t pos = kSignature.size() + 4;
-    while (pos + 4 <= d.size()) {
-        const std::uint32_t header = u32At(d, pos);
-        const bool isDeps = (header >> 31) != 0;
-        const std::uint32_t size = header & 0x7FFFFFFFu;
-        pos += 4;
-        if (size > d.size() - pos || size < 4) break;  // truncated tail: Ninja recovers the same way
-        const std::string_view rec = d.substr(pos, size);
-        pos += size;
-        if (isDeps) {
-            if (size % 4 != 0 || size < 12) break;
-            const std::uint32_t outId = u32At(rec, 0);
-            if (outId >= nodes.size()) break;
-            std::vector<std::uint32_t> list;
-            list.reserve((size - 12) / 4);
-            for (std::size_t off = 12; off + 4 <= size; off += 4) {
-                const std::uint32_t id = u32At(rec, off);
-                if (id >= nodes.size()) return result;
-                list.push_back(id);
+    [[nodiscard]] std::string_view raw(std::uint32_t i) const { return std::string_view(bytes).substr(nodes[i].at, nodes[i].size); }
+    [[nodiscard]] bool has(std::uint32_t i) const { return lists[i].at != std::string::npos; }
+    [[nodiscard]] std::uint32_t dep(std::uint32_t i, std::size_t k) const { return u32At(bytes, lists[i].at + 4 * k); }
+
+    // Parses on from `end`.
+    void parse() {
+        const std::string_view d = bytes;
+        constexpr std::string_view kSignature = "# ninjadeps\n";
+        changed = false;
+        if (end == 0) {
+            if (!d.starts_with(kSignature) || d.size() < kSignature.size() + 4) return;
+            if (u32At(d, kSignature.size()) != 4) return;
+            end = kSignature.size() + 4;
+        }
+        while (end + 4 <= d.size()) {
+            const std::uint32_t header = u32At(d, end);
+            const bool isDeps = (header >> 31) != 0;
+            const std::uint32_t size = header & 0x7FFFFFFFu;
+            const std::size_t rec = end + 4;
+            if (size > d.size() - rec || size < 4) return;  // truncated tail: Ninja recovers the same way
+            if (isDeps) {
+                if (size % 4 != 0 || size < 12) return;
+                const std::uint32_t outId = u32At(d, rec);
+                if (outId >= nodes.size()) return;
+                const List list{rec + 12, (size - 12) / 4};
+                for (std::size_t k = 0; k < list.count; ++k)
+                    if (u32At(d, list.at + 4 * k) >= nodes.size()) return;
+                List& old = lists[outId];
+                if (old.at == std::string::npos || old.count != list.count ||
+                    d.substr(old.at, 4 * old.count) != d.substr(list.at, 4 * list.count))
+                    changed = true;
+                old = list;
+            } else {
+                std::size_t n = size - 4;
+                while (n > 0 && d[rec + n - 1] == '\0') --n;
+                if (u32At(d, rec + size - 4) != ~static_cast<std::uint32_t>(nodes.size())) return;
+                nodes.push_back({rec, n});
+                lists.emplace_back();
             }
-            result.deps[outId] = std::move(list);  // later records win
-        } else {
-            std::size_t n = size - 4;
-            while (n > 0 && rec[n - 1] == '\0') --n;
-            const std::uint32_t id = ~u32At(rec, size - 4);
-            if (id != nodes.size()) break;
-            nodes.emplace_back(rec.substr(0, n));
+            end = rec + size;
         }
     }
-    return result;
-}
-
-// The deps log with every node path made absolute once (nodes are unique,
-// and one header shows up in many lists).
-struct Deps {
-    std::vector<std::string> nodes;  // absolute
-    std::vector<std::pair<const std::string*, std::vector<const std::string*>>> entries;
-    [[nodiscard]] auto begin() const { return entries.begin(); }
-    [[nodiscard]] auto end() const { return entries.end(); }
-    [[nodiscard]] bool empty() const { return entries.empty(); }
 };
 
-// The last result is kept while the log file is unchanged: the signature
-// recording and the E2101 check after a build read the same log.
-const Deps& absoluteDeps(const graph::Graph& g) {
-    static std::string cachedFor;
-    static platform::FileSig cachedSig;
-    static Deps cached;
-    const std::string file = g.meta().buildDir + "/.ninja_deps";
-    const auto sig = platform::fileSignature(platform::fromUtf8(file));
-    const std::string id = g.meta().root + "\n" + file;
-    if (id == cachedFor && sig == cachedSig && sig.exists) return cached;
-    cached = Deps{};
-    if (auto bytes = platform::readFile(platform::fromUtf8(file))) {
-        DepsLog log = parseDepsLog(*bytes);
-        cached.nodes.reserve(log.nodes.size());
-        for (const auto& n : log.nodes) cached.nodes.push_back(absolute(g, n));
-        cached.entries.reserve(log.deps.size());
-        for (const auto& [out, ids] : log.deps) {
-            std::vector<const std::string*> list;
-            list.reserve(ids.size());
-            for (auto i : ids) list.push_back(&cached.nodes[i]);
-            cached.entries.emplace_back(&cached.nodes[out], std::move(list));
-        }
+// The deps log of a build folder, with absolute paths made on demand.
+class Deps {
+public:
+    Deps() = default;
+    Deps(const graph::Graph& g, std::string bytes) : root_(g.meta().root) {
+        log_.bytes = std::move(bytes);
+        log_.parse();
+        paths_.resize(log_.nodes.size());
     }
-    cachedFor = id;
-    cachedSig = sig;
-    return cached;
+    // Takes the log's new content. False when it does not continue the old one
+    // (Ninja rewrote the log, or the old one had a damaged tail).
+    bool append(std::string bytes) {
+        if (log_.end == 0 || log_.end != log_.bytes.size() || !bytes.starts_with(log_.bytes)) return false;
+        log_.bytes = std::move(bytes);
+        log_.parse();
+        paths_.resize(log_.nodes.size());
+        listsChanged_ |= log_.changed;
+        return true;
+    }
+    // Whether append() changed what any output depends on (since the last markRecorded()).
+    [[nodiscard]] bool listsChanged() const { return listsChanged_; }
+    void markRecorded() { listsChanged_ = false; }
+    [[nodiscard]] std::uint32_t size() const { return static_cast<std::uint32_t>(log_.nodes.size()); }
+    [[nodiscard]] bool has(std::uint32_t i) const { return log_.has(i); }  // is node `i` an output with a list?
+    [[nodiscard]] std::size_t count(std::uint32_t i) const { return log_.lists[i].count; }
+    [[nodiscard]] std::uint32_t dep(std::uint32_t i, std::size_t k) const { return log_.dep(i, k); }
+    [[nodiscard]] std::string_view name(std::uint32_t i) const { return nameOf(log_.raw(i)); }
+    [[nodiscard]] const std::string& path(std::uint32_t i) const {
+        std::string& p = paths_[i];
+        if (p.empty()) p = fp::joinPath(root_, log_.raw(i));
+        return p;
+    }
+
+private:
+    std::string root_;
+    DepsLog log_;
+    mutable std::vector<std::string> paths_;
+    bool listsChanged_ = false;
+};
+
+struct LoadedDeps {
+    Deps deps;
+    std::string baseSig;  // sigText of the log that deps.listsChanged() compares with
+    std::string sig;      // and of the log now
+};
+
+// (No std::format: this runs for every file of the project, in every build.)
+std::string sigText(const platform::FileSig& s) {
+    std::string out(1, s.exists ? '1' : '0');
+    out.reserve(96);
+    const auto num = [&](auto v) {
+        char buf[24];
+        out += '\t';
+        out.append(buf, std::to_chars(buf, buf + sizeof buf, v).ptr);
+    };
+    num(s.size);
+    num(s.mtimeNs);
+    num(s.changeNs);
+    num(s.fileId);
+    return out;
 }
+
+// The deps log of `g`. Kept while the process runs: the pre-pass, the
+// signature recording and the E2101 check read the same log, and after a build
+// only the records it added are parsed.
+LoadedDeps& loadDeps(const graph::Graph& g) {
+    static std::string loadedFor;
+    static LoadedDeps loaded;
+    const fs::path file = platform::fromUtf8(g.meta().buildDir + "/.ninja_deps");
+    const std::string sig = sigText(platform::fileSignature(file));
+    const std::string id = g.meta().root + "\n" + g.meta().buildDir;
+    if (id == loadedFor && sig == loaded.sig && !sig.starts_with('0')) return loaded;
+    auto bytes = platform::readFile(file);
+    if (!bytes) bytes.emplace();
+    if (id != loadedFor || !loaded.deps.append(*bytes)) loaded = LoadedDeps{Deps(g, std::move(*bytes)), sig, {}};
+    loadedFor = id;
+    loaded.sig = sig;
+    return loaded;
+}
+
+// The lists of the log that `keep` accepts, with the action that produces
+// their output. Lists of edges that no longer exist are left out.
+template <class Keep>
+std::vector<std::pair<std::uint32_t, graph::ActionId>> depLists(const graph::Graph& g, const Deps& deps, Keep&& keep) {
+    PathMap<std::uint32_t> outs;
+    for (std::uint32_t i = 0; i < deps.size(); ++i)
+        if (deps.has(i) && keep(i)) outs.emplace(deps.path(i), i);
+    std::vector<std::pair<std::uint32_t, graph::ActionId>> lists;
+    if (outs.empty()) return lists;
+    lists.reserve(outs.size());
+    for (const auto& a : g.artifacts())
+        if (a.producer.valid())
+            if (const auto it = outs.find(a.path); it != outs.end()) lists.emplace_back(it->second, a.producer);
+    std::ranges::sort(lists);
+    return lists;
+}
+
+// The same for the lists of the given actions.
+std::vector<std::pair<std::uint32_t, graph::ActionId>> depListsOf(const graph::Graph& g, const Deps& deps,
+                                                                  const std::vector<graph::ActionId>& actions) {
+    std::vector<bool> wanted(g.actions().size());
+    PathSet names;
+    for (auto a : actions) {
+        if (a.v >= wanted.size()) continue;
+        wanted[a.v] = true;
+        for (auto o : g.action(a).outputs) names.insert(nameOf(g.artifact(o).path));
+    }
+    auto lists = depLists(g, deps, [&](std::uint32_t i) { return names.contains(deps.name(i)); });
+    std::erase_if(lists, [&](const auto& l) { return !wanted[l.second.v]; });
+    return lists;
+}
+
+struct Input {
+    std::string path;
+    std::vector<graph::ActionId> readers;
+};
+using Inputs = std::unordered_map<std::string, Input>;  // by key(path)
 
 // Every input file of the graph with the actions that read it: declared
 // source inputs plus the discovered dependencies of each action's outputs.
-std::unordered_map<std::string, std::pair<std::string, std::vector<graph::ActionId>>> collectInputs(
-    const graph::Graph& g, const Deps& deps) {
-    std::unordered_map<std::string, std::pair<std::string, std::vector<graph::ActionId>>> inputs;
-    auto add = [&](const std::string& path, graph::ActionId a) {
-        auto& e = inputs[key(path)];
-        if (e.first.empty()) e.first = path;
-        if (e.second.empty() || e.second.back() != a) e.second.push_back(a);
+// `only`, when given: just these files.
+Inputs collectInputs(const graph::Graph& g, const Deps& deps, const PathSet* only = nullptr) {
+    Inputs inputs;
+    PathSet names;
+    if (only)
+        for (auto p : *only) names.insert(nameOf(p));
+    static Input none;
+    auto slot = [&](Input*& s, std::string_view name, auto&& path) {
+        if (s) return s;
+        s = &none;
+        if (only && (!names.contains(name) || !only->contains(path()))) return s;
+        Input& in = inputs[key(path())];
+        if (in.path.empty()) in.path = path();
+        return s = &in;
     };
+    auto add = [](Input* s, graph::ActionId a) {
+        if (s != &none && (s->readers.empty() || s->readers.back() != a)) s->readers.push_back(a);
+    };
+    std::vector<Input*> byArtifact(g.artifacts().size()), byNode(deps.size());
     const auto actions = g.actions();
-    std::unordered_map<std::string, graph::ActionId> producerByPath;
-    for (std::uint32_t i = 0; i < actions.size(); ++i) {
-        const graph::ActionId id{i};
-        const auto& a = actions[i];
-        for (const auto* list : {&a.inputs, &a.implicitInputs})
+    for (std::uint32_t i = 0; i < actions.size(); ++i)
+        for (const auto* list : {&actions[i].inputs, &actions[i].implicitInputs})
             for (auto in : *list) {
                 const auto& art = g.artifact(in);
-                if (art.kind == graph::ArtifactKind::Source) add(art.path, id);
+                if (art.kind == graph::ArtifactKind::Source)
+                    add(slot(byArtifact[in.v], nameOf(art.path), [&]() -> const std::string& { return art.path; }), graph::ActionId{i});
             }
-        for (auto out : a.outputs) producerByPath[key(g.artifact(out).path)] = id;
-    }
-    for (const auto& [out, list] : deps) {
-        auto it = producerByPath.find(key(*out));
-        if (it == producerByPath.end()) continue;  // an edge that no longer exists
-        for (const std::string* d : list) add(*d, it->second);
-    }
+    auto node = [&](std::uint32_t d) { return slot(byNode[d], deps.name(d), [&]() -> const std::string& { return deps.path(d); }); };
+    const auto lists = depLists(g, deps, [&](std::uint32_t i) {
+        if (!only) return true;
+        for (std::size_t k = 0; k < deps.count(i); ++k)
+            if (node(deps.dep(i, k)) != &none) return true;
+        return false;
+    });
+    for (const auto& [i, action] : lists)
+        for (std::size_t k = 0; k < deps.count(i); ++k) add(node(deps.dep(i, k)), action);
     return inputs;
 }
 
@@ -236,11 +387,6 @@ std::optional<std::string> readShadowFile(const graph::Graph& g, const SigFile& 
 // called after a build, so a candidate that exists did not shadow anything.
 std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps, bool justBuilt,
                                      const std::vector<bool>* only = nullptr) {
-    std::unordered_map<std::string, graph::ActionId> producerByPath;
-    const auto actions = g.actions();
-    for (std::uint32_t i = 0; i < actions.size(); ++i)
-        if (actions[i].kind == graph::ActionKind::Compile)
-            for (auto out : actions[i].outputs) producerByPath[key(g.artifact(out).path)] = graph::ActionId{i};
     // Many candidates share directories (every compile of a target, every
     // header of a folder): stat each directory once.
     std::unordered_map<std::string, bool> exists;
@@ -251,23 +397,21 @@ std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps, bo
         return it->second;
     };
     std::vector<Shadow> out;
-    for (const auto& [o, list] : deps) {
-        auto it = producerByPath.find(key(*o));
-        if (it == producerByPath.end()) continue;
-        if (only && !(*only)[it->second.v]) continue;
-        const auto chain = searchChain(g, g.action(it->second), absMemo);
-        for (const std::string* hp : list) {
-            const std::string& h = *hp;
+    for (const auto& [node, action] : depLists(g, deps, [](std::uint32_t) { return true; })) {
+        if (g.action(action).kind != graph::ActionKind::Compile) continue;
+        if (only && !(*only)[action.v]) continue;
+        const auto chain = searchChain(g, g.action(action), absMemo);
+        for (std::size_t d = 0; d < deps.count(node); ++d) {
+            const std::string& h = deps.path(deps.dep(node, d));
             // The include may have been found through any folder that holds the
             // header: with src/ and src/inc/ both searched, src/inc/a.h is
             // "inc/a.h" or "a.h".
             bool nested = false;
             for (std::size_t k = 0; k < chain.size(); ++k) {
-                const std::string prefix = chain[k] + "/";
-                if (!key(h).starts_with(key(prefix))) continue;
-                const std::string r = h.substr(prefix.size());
+                if (!isUnder(h, chain[k])) continue;
+                const std::string r = h.substr(chain[k].size() + 1);
                 for (std::size_t i = 0; i < k; ++i) {
-                    Shadow sh{"", chain[i] + "/" + r, it->second};
+                    Shadow sh{"", chain[i] + "/" + r, action};
                     // (Only checked for nested folders: elsewhere it cannot exist.)
                     if (justBuilt && nested && platform::statFile(platform::fromUtf8(sh.candidate)).exists) continue;
                     std::string w = dirOf(sh.candidate);
@@ -283,8 +427,11 @@ std::vector<Shadow> shadowCandidates(const graph::Graph& g, const Deps& deps, bo
     return out;
 }
 
-std::string sigText(const platform::FileSig& s) {
-    return std::format("{}\t{}\t{}\t{}\t{}", s.exists ? 1 : 0, s.size, s.mtimeNs, s.changeNs, s.fileId);
+// What the recorded signatures were made from, besides the files they list:
+// the graph and Ninja's dependency lists. While neither changed, recording
+// after a build only touches what that build read.
+std::string originLine(const graph::Graph& g, const std::string& depsSig) {
+    return "N\t" + g.contentHash().hex() + "\t" + depsSig;
 }
 
 // ---- pre-compile cutoff (Doc 19 P3)
@@ -304,11 +451,6 @@ struct TokenRecord {
     std::int64_t mtimeNs = 0;
 };
 
-struct TokenState {
-    std::map<std::string, TokenRecord> records;                            // absolute path
-    std::map<std::string, std::pair<std::int64_t, std::int64_t>> overrides;  // path -> real, reported
-};
-
 std::vector<std::string_view> splitTabs(std::string_view line) {
     std::vector<std::string_view> f;
     std::size_t start = 0;
@@ -321,84 +463,161 @@ std::vector<std::string_view> splitTabs(std::string_view line) {
     return f;
 }
 
-TokenState loadTokens(const graph::Graph& g) {
-    TokenState st;
-    auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kTokensFile);
-    if (!text || !std::string_view(*text).starts_with(kTokensHeader)) return st;
-    std::string_view rest = std::string_view(*text).substr(kTokensHeader.size());
-    while (!rest.empty()) {
-        const auto nl = rest.find('\n');
-        const auto f = splitTabs(rest.substr(0, nl));
-        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
-        if (f.size() == 9 && f[0] == "T") {
-            TokenRecord r{std::string(f[2]), f[3] == "1", std::string(f[4]) + "\t" + std::string(f[5]) + "\t" +
-                              std::string(f[6]) + "\t" + std::string(f[7]) + "\t" + std::string(f[8]), 0};
-            std::from_chars(f[6].data(), f[6].data() + f[6].size(), r.mtimeNs);
-            st.records.emplace(std::string(f[1]), std::move(r));
-        } else if (f.size() == 4 && f[0] == "O") {
-            std::int64_t real = 0, reported = 0;
-            std::from_chars(f[2].data(), f[2].data() + f[2].size(), real);
-            std::from_chars(f[3].data(), f[3].data() + f[3].size(), reported);
-            st.overrides[std::string(f[1])] = {real, reported};
+// tokens.sig in memory: the lines as read, and the records changed since.
+class TokenState {
+public:
+    std::map<std::string, std::pair<std::int64_t, std::int64_t>, std::less<>> overrides;  // path -> real, reported
+
+    static TokenState load(const graph::Graph& g) {
+        TokenState st;
+        auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kTokensFile);
+        if (!text || !std::string_view(*text).starts_with(kTokensHeader)) return st;
+        st.text_ = std::move(*text);
+        bool sorted = true;
+        forEachLine(std::string_view(st.text_).substr(kTokensHeader.size()), [&](std::string_view line) {
+            if (line.starts_with("T\t")) {
+                const auto t1 = line.find('\t', 2);
+                const auto t2 = t1 == std::string_view::npos ? t1 : line.find('\t', t1 + 1);
+                if (t2 == std::string_view::npos) return;
+                const auto path = line.substr(2, t1 - 2);
+                sorted &= st.lines_.empty() || st.lines_.back().first < path;
+                st.lines_.emplace_back(path, line);
+                st.usesTimestamp_ |= line.substr(t2).starts_with("\t1\t");
+            } else if (line.starts_with("O\t")) {
+                const auto f = splitTabs(line);
+                if (f.size() != 4) return;
+                std::int64_t real = 0, reported = 0;
+                std::from_chars(f[2].data(), f[2].data() + f[2].size(), real);
+                std::from_chars(f[3].data(), f[3].data() + f[3].size(), reported);
+                st.overrides[std::string(f[1])] = {real, reported};
+            }
+        });
+        if (!sorted) return {};  // not what store() writes
+        return st;
+    }
+
+    // Whether any file used __TIMESTAMP__ when the state was loaded.
+    [[nodiscard]] bool usesTimestamp() const { return usesTimestamp_; }
+
+    [[nodiscard]] std::optional<TokenRecord> find(std::string_view path) const {
+        if (const auto e = edits_.find(path); e != edits_.end()) return e->second;
+        const auto it = std::ranges::lower_bound(lines_, path, {}, &std::pair<std::string_view, std::string_view>::first);
+        if (it == lines_.end() || it->first != path) return std::nullopt;
+        const auto f = splitTabs(it->second);
+        if (f.size() != 9) return std::nullopt;
+        TokenRecord r{std::string(f[2]), f[3] == "1", std::string(it->second.substr(static_cast<std::size_t>(f[4].data() - it->second.data()))), 0};
+        std::from_chars(f[6].data(), f[6].data() + f[6].size(), r.mtimeNs);
+        return r;
+    }
+    void set(const std::string& path, TokenRecord r) {
+        edits_[path] = std::move(r);
+        overrides.erase(path);
+    }
+    // Forgets a file; false when nothing was known about it.
+    bool erase(const std::string& path) {
+        const bool had = find(path).has_value();
+        if (had) edits_[path] = std::nullopt;
+        return overrides.erase(path) != 0 || had;
+    }
+    template <class Keep>
+    void retain(Keep&& keep) {
+        for (const auto& [path, line] : lines_)
+            if (!keep(path)) edits_[std::string(path)] = std::nullopt;
+        std::erase_if(overrides, [&](const auto& o) { return !keep(o.first); });
+    }
+
+    [[nodiscard]] Result<void> store(const graph::Graph& g) const {
+        std::string out(kTokensHeader), mtimes;
+        out.reserve(text_.size() + 256 * edits_.size());
+        const auto put = [&](const auto& e) {
+            if (e.second) out += std::format("T\t{}\t{}\t{}\t{}\n", e.first, e.second->hash, e.second->usesTimestamp ? 1 : 0, e.second->sig);
+        };
+        auto e = edits_.begin();
+        for (const auto& [path, line] : lines_) {
+            for (; e != edits_.end() && e->first < path; ++e) put(*e);
+            if (e != edits_.end() && e->first == path) {
+                put(*e++);
+                continue;
+            }
+            out += line;
+            out += '\n';
         }
+        for (; e != edits_.end(); ++e) put(*e);
+        for (const auto& [p, o] : overrides) {
+            out += std::format("O\t{}\t{}\t{}\n", p, o.first, o.second);
+            // Ninja knows a file by the path in build.ninja or the depfile:
+            // relative to the root for project files; list the absolute one too.
+            const auto real = ninjaTimestamp(o.first), seen = ninjaTimestamp(o.second);
+            mtimes += std::format("{}\t{}\t{}\n", real, seen, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
+            mtimes += std::format("{}\t{}\t{}\n", real, seen, p);
+        }
+        const auto dir = platform::fromUtf8(g.meta().buildDir);
+        if (auto w = platform::writeIfChanged(dir / ".ninja_mtimes", mtimes); !w) return std::unexpected(w.error());
+        if (out == text_) return {};
+        return platform::atomicWrite(dir / kTokensFile, out);
     }
-    return st;
+
+private:
+    std::string text_;
+    std::vector<std::pair<std::string_view, std::string_view>> lines_;  // path, line; sorted, views into text_
+    std::map<std::string, std::optional<TokenRecord>, std::less<>> edits_;  // nullopt: removed
+    bool usesTimestamp_ = false;
+};
+
+// MSVC and clang-cl options that put the checksums elsewhere (/Zi: a shared
+// PDB, /GL: code for the linker), hash the object (/Brepro) or write other
+// paths into it.
+bool hidesChecksums(std::string_view x) {
+    return x.starts_with("/Zi") || x.starts_with("/ZI") || x == "/GL" || x.starts_with("-flto") || x == "/Brepro" || x.starts_with("/ZH:") ||
+           x.contains("pathmap") || x.contains("prefix-map") || x.contains("trimfile") || x.contains("deterministic");
 }
 
-Result<void> storeTokens(const graph::Graph& g, const TokenState& st) {
-    std::string out(kTokensHeader), mtimes;
-    for (const auto& [p, r] : st.records)
-        out += std::format("T\t{}\t{}\t{}\t{}\n", p, r.hash, r.usesTimestamp ? 1 : 0, r.sig);
-    // Ninja's own mtime units: Unix-epoch ns on POSIX; on Windows its FILETIME
-    // count (100 ns) shifted by 400 years (disk_interface.cc TimeStampFromFileTime).
-    const auto ninjaTime = [](std::int64_t ns) {
-#ifdef _WIN32
-        return ns / 100 + 116444736000000000LL - 126227704000000000LL;
-#else
-        return ns;
-#endif
-    };
-    for (const auto& [p, o] : st.overrides) {
-        out += std::format("O\t{}\t{}\t{}\n", p, o.first, o.second);
-        // Ninja knows a file by the path in build.ninja or the depfile:
-        // relative to the root for project files; list the absolute one too.
-        const auto real = ninjaTime(o.first), seen = ninjaTime(o.second);
-        mtimes += std::format("{}\t{}\t{}\n", real, seen, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
-        mtimes += std::format("{}\t{}\t{}\n", real, seen, p);
-    }
-    const auto dir = platform::fromUtf8(g.meta().buildDir);
-    if (auto w = platform::writeIfChanged(dir / ".ninja_mtimes", mtimes); !w) return std::unexpected(w.error());
-    return platform::writeIfChanged(dir / kTokensFile, out).transform([](auto&&...) {});
-}
-
-// Whether comment-only edits may skip compiles at all in this build.
-bool cutoffEnabled(const graph::Graph& g) {
-    if (auto v = platform::getEnv("CMAKEPLUS_TOKEN_CUTOFF"); v && *v == "0") return false;
+// Whether comment-only edits may skip compiles at all in this build, and if
+// so whether the checksums in debug info have to follow (checksums.hpp).
+enum class Cutoff : std::uint8_t { Off, On, OnWithChecksums };
+Cutoff cutoffMode(const graph::Graph& g) {
+    const bool coff = g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl;
+    Cutoff mode = Cutoff::On;
+    if (auto v = platform::getEnv("CMAKEPLUS_TOKEN_CUTOFF"); v && *v == "0") return Cutoff::Off;
     for (const auto& a : g.actions()) {
         if (a.kind != graph::ActionKind::Compile && a.kind != graph::ActionKind::Pch) continue;
+        bool debugInfo = false, checksums = true;
         for (const auto& x : a.argv) {
+            if (x.size() < 2 || (x[0] != '-' && x[0] != '/')) continue;
             // Comments kept in the output, or preprocessing tricks the lexer does not model.
-            if (x == "-C" || x == "-CC" || x == "-fdirectives-only" || x == "-trigraphs" || x == "/C") return false;
+            if (x == "-C" || x == "-CC" || x == "-fdirectives-only" || x == "-trigraphs" || x == "/C") return Cutoff::Off;
+            // The source text itself in debug info, and Clang's coverage map,
+            // which lists the regions that comments cover.
+            if (x == "-gembed-source" || x == "-fcoverage-mapping") return Cutoff::Off;
             // Clang and MSVC put a checksum of every source file into debug
             // info (DWARF 5 MD5, CodeView): a comment edit changes the object.
-            if (g.meta().family != toolchain::Family::Gcc && (x.starts_with("-g") || x.starts_with("/Z7") || x.starts_with("/Zi") || x.starts_with("/ZI")))
-                return false;
+            // -gsrc-hash=none leaves it out (toolchain/gcc, Clang 21 and later).
+            if (x.starts_with("-gsrc-hash=")) checksums = x != "-gsrc-hash=none";
+            else if (x.starts_with("-g") || x.starts_with("/Z7") || x.starts_with("/Zi") || x.starts_with("/ZI")) debugInfo = true;
         }
+        if (g.meta().family == toolchain::Family::Gcc || !debugInfo || !checksums) continue;
+        if (!coff || a.cache != graph::ActionCache::None || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
+        mode = Cutoff::OnWithChecksums;
     }
-    return true;
+    return mode;
 }
 
-// A project C/C++ source or header that only compiles read.
-bool cutoffCandidate(const graph::Graph& g, const std::string& path, const std::vector<graph::ActionId>& readers) {
-    const std::string k = key(path);
-    if (!k.starts_with(key(g.meta().root + "/")) || k.starts_with(key(g.meta().buildDir + "/"))) return false;
-    const auto dot = k.find_last_of('.');
-    if (dot == std::string::npos || k.find('/', dot) != std::string::npos) return false;
-    static const std::set<std::string_view> kExt{".c", ".cc", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp",
-                                                 ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".ixx", ".cppm"};
-    if (!kExt.contains(std::string_view(k).substr(dot))) return false;
+// A project C/C++ source or header...
+bool cutoffPath(const graph::Graph& g, std::string_view path) {
+    if (!isUnder(path, g.meta().root) || isUnder(path, g.meta().buildDir)) return false;
+    const std::string_view name = nameOf(path);
+    const auto dot = name.find_last_of('.');
+    if (dot == std::string_view::npos) return false;
+    static const PathSet kExt{".c", ".cc", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp",
+                              ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".ixx", ".cppm"};
+    return kExt.contains(name.substr(dot));
+}
+
+// ... that only compiles read.
+bool cutoffCandidate(const graph::Graph& g, const Input& in) {
+    if (!cutoffPath(g, in.path)) return false;
     // Not precompiled headers or module interfaces: Clang checks their inputs' size and mtime.
-    return !readers.empty() && std::ranges::all_of(readers, [&](graph::ActionId a) {
+    return !in.readers.empty() && std::ranges::all_of(in.readers, [&](graph::ActionId a) {
         const auto& act = g.action(a);
         return act.kind == graph::ActionKind::Compile &&
                std::ranges::all_of(act.implicitOutputs, [&](graph::ArtifactId o) { return g.artifact(o).path.ends_with(".dwo"); });
@@ -407,6 +626,31 @@ bool cutoffCandidate(const graph::Graph& g, const std::string& path, const std::
 
 }  // namespace
 
+std::int64_t ninjaTimestamp(std::int64_t mtimeNs) {
+#ifdef _WIN32
+    return mtimeNs / 100 + 116444736000000000LL - 126227704000000000LL;
+#else
+    return mtimeNs;
+#endif
+}
+
+NinjaDepsLog parseNinjaDepsLog(std::string_view d) {
+    DepsLog log;
+    log.bytes = d;
+    log.parse();
+    NinjaDepsLog result;
+    result.nodes.reserve(log.nodes.size());
+    for (std::uint32_t i = 0; i < log.nodes.size(); ++i) {
+        result.nodes.emplace_back(log.raw(i));
+        if (!log.has(i)) continue;
+        auto& list = result.deps[i];
+        list.reserve(log.lists[i].count);
+        for (std::size_t k = 0; k < log.lists[i].count; ++k) list.push_back(log.dep(i, k));
+    }
+    result.complete = log.end != 0 && log.end == d.size();
+    return result;
+}
+
 std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file) {
     auto bytes = platform::readFile(platform::fromUtf8(file));
     if (!bytes) return {};
@@ -414,179 +658,223 @@ std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string&
 }
 
 std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view d) {
-    const DepsLog log = parseDepsLog(d);
+    const NinjaDepsLog log = parseNinjaDepsLog(d);
     std::map<std::string, std::vector<std::string>> result;
     for (const auto& [out, ids] : log.deps) {
         std::vector<std::string> list;
         list.reserve(ids.size());
-        for (auto id : ids) list.push_back(log.nodes[id]);
+        for (auto i : ids) list.push_back(log.nodes[i]);
         result[log.nodes[out]] = std::move(list);
     }
     return result;
 }
 
-Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g) {
+namespace {
+
+// Writes the signature file again with some of its lines replaced (by the
+// position of the old line; an empty text drops it).
+Result<void> rewriteSignatures(const graph::Graph& g, const SigFile& recorded,
+                               const std::unordered_map<const char*, std::string>& edits) {
+    std::string out;
+    out.reserve(recorded.text.size() + 128 * edits.size());
+    forEachLine(recorded.text, [&](std::string_view line) {
+        const auto e = edits.find(line.data());
+        if (e != edits.end() && e->second.empty()) return;
+        out += e == edits.end() ? line : std::string_view(e->second);
+        out += '\n';
+    });
+    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out);
+}
+
+// "F\t<path>\t<signature>" and "D\t..." lines.
+struct SigLine {
+    std::string_view line, path, sig;
+};
+std::optional<SigLine> parseSigLine(std::string_view line) {
+    if (!line.starts_with("F\t") && !line.starts_with("D\t")) return std::nullopt;
+    const auto t = line.find('\t', 2);
+    if (t == std::string_view::npos) return std::nullopt;
+    return SigLine{line, line.substr(2, t - 2), line.substr(t + 1)};
+}
+
+// The names in a folder, or nullopt when it cannot be listed.
+std::optional<std::set<std::string>> listNames(const std::string& dir) {
+    std::error_code ec;
+    std::set<std::string> names;
+    for (fs::directory_iterator it(platform::fromUtf8(dir), ec), end; !ec && it != end; it.increment(ec))
+        names.insert(key(platform::toUtf8(it->path().filename())));
+    if (ec) return std::nullopt;
+    return names;
+}
+
+}  // namespace
+
+Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange) {
     PrepassStats st;
     const auto recorded = readSigFile(g);
     if (!recorded) return st;  // first build: Ninja decides
     st.haveSignatures = true;
-    // Fast path (the no-op build): stat every recorded file and directory, and
-    // only when one changed load Ninja's deps log to find the actions to redo.
-    {
-        std::vector<std::string_view> lines;
-        std::string_view rest = recorded->lines;
-        while (!rest.empty()) {
-            const auto nl = rest.find('\n');
-            const std::string_view line = rest.substr(0, nl);
-            rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
-            if ((line.starts_with("F\t") || line.starts_with("D\t")) && line.find('\t', 2) != std::string_view::npos)
-                lines.push_back(line);
+    std::vector<SigLine> lines;
+    std::string_view origin;
+    forEachLine(recorded->lines, [&](std::string_view line) {
+        if (auto l = parseSigLine(line)) lines.push_back(*l);
+        else if (line.starts_with("N\t")) origin = line;
+    });
+    // Stat every recorded file and directory. Doc 19 P10: on several threads
+    // (the kernel serves them in parallel; large trees spend most of a no-op
+    // build here).
+    std::vector<platform::FileSig> sigs(lines.size());
+    std::vector<char> differs(lines.size());  // not vector<bool>: written from several threads
+    platform::forEachRange(lines.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) {
+            sigs[i] = platform::fileSignature(platform::fromUtf8(lines[i].path));
+            differs[i] = sigText(sigs[i]) != lines[i].sig;
         }
-        // Doc 19 P10: the stats run on several threads (the kernel serves them
-        // in parallel; large trees spend most of a no-op build here).
-        std::atomic<bool> any{false};
-        auto scan = [&](std::size_t from, std::size_t to) {
-            for (std::size_t i = from; i < to && !any.load(std::memory_order_relaxed); ++i) {
-                const auto t1 = lines[i].find('\t', 2);
-                const std::string path(lines[i].substr(2, t1 - 2));
-                if (sigText(platform::fileSignature(platform::fromUtf8(path))) != lines[i].substr(t1 + 1)) any = true;
-            }
-        };
-        platform::forEachRange(lines.size(), scan);
-        if (!any) return st;
+    });
+    PathSet changedFiles;
+    std::map<std::string_view, std::size_t> changedDirs;  // -> index of its line
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!differs[i]) continue;
+        if (lines[i].line[0] == 'F') changedFiles.insert(lines[i].path);
+        else changedDirs.emplace(lines[i].path, i);
     }
-    const auto inputs = collectInputs(g, absoluteDeps(g));
-    std::unordered_map<std::string, graph::ActionId> compileByOutput;
-    {
-        const auto actions = g.actions();
-        for (std::uint32_t i = 0; i < actions.size(); ++i)
-            for (auto out : actions[i].outputs) compileByOutput[key(g.artifact(out).path)] = graph::ActionId{i};
+    if (changedFiles.empty() && changedDirs.empty()) return st;
+
+    Inputs inputs;
+    if (!changedFiles.empty()) {
+        const Deps& deps = loadDeps(g).deps;
+        inputs = collectInputs(g, deps, &changedFiles);
     }
     std::set<std::uint32_t> dirty;
-    std::set<std::string, std::less<>> changedDirs;
-    TokenState tokens = loadTokens(g);
-    const bool cutoff = cutoffEnabled(g) &&
-                        std::ranges::none_of(tokens.records, [](const auto& r) { return r.second.usesTimestamp; });
-    std::map<std::string, std::string> restamped;  // path -> new F line (comment-only edits)
+    std::unordered_map<const char*, std::string> restamped;  // old line -> new line
+    TokenState tokens;
+    if (!changedFiles.empty()) tokens = TokenState::load(g);
+    std::optional<Cutoff> cutoff;
     bool tokensChanged = false;
-    auto parseSig = [](const std::vector<std::string_view>& f, std::size_t at) {
-        platform::FileSig rec;
-        auto num = [](std::string_view s, auto& out) { std::from_chars(s.data(), s.data() + s.size(), out); };
-        rec.exists = f[at] == "1";
-        num(f[at + 1], rec.size);
-        num(f[at + 2], rec.mtimeNs);
-        num(f[at + 3], rec.changeNs);
-        num(f[at + 4], rec.fileId);
-        return rec;
-    };
-    std::string_view rest = recorded->lines;
-    while (!rest.empty()) {
-        const auto nl = rest.find('\n');
-        const std::string_view line = rest.substr(0, nl);
-        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
-        std::vector<std::string_view> f;
-        std::size_t start = 0;
-        while (true) {
-            const auto tab = line.find('\t', start);
-            f.push_back(line.substr(start, tab == std::string_view::npos ? std::string_view::npos : tab - start));
-            if (tab == std::string_view::npos) break;
-            start = tab + 1;
+    // Files of which only comments or whitespace changed, no token moved: the
+    // readers' outputs stay as they are (Doc 19 P3). With the mtime they had.
+    std::map<std::size_t, std::int64_t> commentsOnly;
+    std::vector<ChecksumEdit> checksumEdits;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!differs[i] || lines[i].line[0] != 'F' || lines[i].sig.starts_with(kRacy) || !sigs[i].exists) continue;
+        const auto it = inputs.find(key(lines[i].path));
+        if (it == inputs.end() || !cutoffCandidate(g, it->second)) continue;
+        if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
+        if (*cutoff == Cutoff::Off) break;
+        const auto rec = tokens.find(it->second.path);
+        if (!rec || rec->hash == "-" || rec->usesTimestamp) continue;
+        const auto content = platform::readFile(platform::fromUtf8(it->second.path));
+        const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
+        if (!th || th->usesTimestamp || th->hash.hex() != rec->hash) continue;
+        commentsOnly.emplace(i, rec->mtimeNs);
+        checksumEdits.push_back({it->second.path, it->second.readers});
+    }
+    if (!commentsOnly.empty() && *cutoff == Cutoff::OnWithChecksums && !updateChecksums(g, checksumEdits)) commentsOnly.clear();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!differs[i] || lines[i].line[0] != 'F') continue;
+        const auto it = inputs.find(key(lines[i].path));
+        if (it == inputs.end()) continue;
+        const Input& in = it->second;
+        const auto& now = sigs[i];
+        const std::string& path = in.path;
+        const bool racy = lines[i].sig.starts_with(kRacy);
+        if (const auto c = commentsOnly.find(i); c != commentsOnly.end()) {
+            diag::debug("pre-pass: {} changed only in comments", path);
+            tokens.overrides[path] = {now.mtimeNs, c->second};
+            restamped[lines[i].line.data()] = std::format("F\t{}\t{}", lines[i].path, sigText(now));
+            tokensChanged = true;
+            ++st.cutoff;
+            continue;
         }
-        if (f.size() == 7 && f[0] == "F") {  // F path sig...
-            auto it = inputs.find(key(f[1]));
-            if (it == inputs.end()) continue;
-            ++st.inputs;
-            const auto now = platform::fileSignature(platform::fromUtf8(it->second.first));
-            const bool racy = f[2] == kRacy;
-            if (!racy && now == parseSig(f, 2)) continue;
-            const std::string& path = it->second.first;
-            if (cutoff && !racy && now.exists && cutoffCandidate(g, path, it->second.second)) {
-                const auto rec = tokens.records.find(path);
-                if (rec != tokens.records.end() && rec->second.hash != "-" && !rec->second.usesTimestamp) {
-                    const auto content = platform::readFile(platform::fromUtf8(path));
-                    const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
-                    if (th && !th->usesTimestamp && th->hash.hex() == rec->second.hash) {
-                        // Only comments or whitespace changed, no token moved: the
-                        // readers' outputs stay as they are (Doc 19 P3).
-                        diag::debug("pre-pass: {} changed only in comments", path);
-                        tokens.overrides[path] = {now.mtimeNs, rec->second.mtimeNs};
-                        restamped[std::string(f[1])] = std::format("F\t{}\t{}", f[1], sigText(now));
-                        tokensChanged = true;
-                        ++st.cutoff;
-                        continue;
-                    }
-                }
+        if (onChange) onChange();
+        // Ninja may now run readers with this content: until a successful
+        // build records it again, no reader is known to match the record.
+        if (tokens.erase(path)) tokensChanged = true;
+        ++st.changed;
+        diag::debug("pre-pass: {} changed", path);
+        for (auto a : in.readers) {
+            // Ninja reruns an action whose input is newer than its outputs
+            // by itself (and keeps restat working); only the changes it
+            // cannot see need the outputs removed.
+            //
+            // Outputs written after the input's change time (which, unlike
+            // the mtime, cannot be set back) were built from its current
+            // content: an earlier build ran them and was killed before it
+            // recorded signatures. Keep those.
+            bool ninjaSees = now.exists;
+            bool builtSince = now.exists;
+            for (auto out : g.action(a).outputs) {
+                const auto o = platform::fileSignature(platform::fromUtf8(g.artifact(out).path));
+                if (!o.exists || o.mtimeNs >= now.mtimeNs) ninjaSees = false;
+                if (!o.exists || o.mtimeNs <= std::max(now.mtimeNs, now.changeNs)) builtSince = false;
             }
-            // Ninja may now run readers with this content: until a successful
-            // build records it again, no reader is known to match the record.
-            if (tokens.overrides.erase(path) + tokens.records.erase(path)) tokensChanged = true;
-            ++st.changed;
-            diag::debug("pre-pass: {} changed", it->second.first);
-            for (auto a : it->second.second) {
-                // Ninja reruns an action whose input is newer than its outputs
-                // by itself (and keeps restat working); only the changes it
-                // cannot see need the outputs removed.
-                //
-                // Outputs written after the input's change time (which, unlike
-                // the mtime, cannot be set back) were built from its current
-                // content: an earlier build ran them and was killed before it
-                // recorded signatures. Keep those.
-                bool ninjaSees = now.exists;
-                bool builtSince = now.exists;
-                for (auto out : g.action(a).outputs) {
-                    const auto o = platform::fileSignature(platform::fromUtf8(g.artifact(out).path));
-                    if (!o.exists || o.mtimeNs >= now.mtimeNs) ninjaSees = false;
-                    if (!o.exists || o.mtimeNs <= std::max(now.mtimeNs, now.changeNs)) builtSince = false;
-                }
-                if (racy || (!ninjaSees && !builtSince)) dirty.insert(a.v);
-            }
-        } else if (f.size() == 7 && f[0] == "D") {  // D dir sig...
-            if (platform::fileSignature(platform::fromUtf8(std::string(f[1]))) != parseSig(f, 2))
-                changedDirs.insert(std::string(f[1]));
+            if (racy || (!ninjaSees && !builtSince)) dirty.insert(a.v);
         }
     }
     if (!changedDirs.empty()) {
+        // Whether the recorded candidates still are what a new recording would
+        // find. If not, the folders keep their old line and the next recording
+        // starts over.
+        bool stale = false;
+        PathMap<graph::ActionId> compileByOutput;
         auto shadowed = [&](std::string_view candidate, std::string_view output) {
             if (!platform::statFile(platform::fromUtf8(candidate)).exists) return;
-            const auto it = compileByOutput.find(key(output));
+            stale = true;
+            if (compileByOutput.empty())
+                for (const auto& a : g.artifacts())
+                    if (a.producer.valid()) compileByOutput.emplace(a.path, a.producer);
+            const auto it = compileByOutput.find(output);
             if (it == compileByOutput.end()) return;
             ++st.changed;
             diag::debug("pre-pass: {} now shadows an included header", candidate);
             dirty.insert(it->second.v);
         };
         if (const auto shadows = readShadowFile(g, *recorded)) {
-            for (std::string_view left = *shadows; !left.empty();) {
-                const auto nl = left.find('\n');
-                const auto f = splitTabs(left.substr(0, nl));  // C watched-dir candidate action-output
-                left = nl == std::string_view::npos ? std::string_view() : left.substr(nl + 1);
-                if (f.size() == 4 && changedDirs.contains(f[1])) shadowed(f[2], f[3]);
-            }
+            // Folders change often (editors save by renaming), and thousands
+            // of candidates can share one: list it once instead of a stat each.
+            std::map<std::string_view, std::optional<std::set<std::string>>> names;
+            for (const auto& [dir, i] : changedDirs) stale |= !(names[dir] = listNames(std::string(dir)));
+            std::string_view lastDir;
+            const std::optional<std::set<std::string>>* listed = nullptr;
+            forEachLine(*shadows, [&](std::string_view line) {
+                const auto t1 = line.find('\t', 2);  // C watched-dir candidate action-output
+                if (!line.starts_with("C\t") || t1 == std::string_view::npos) return;
+                if (const auto dir = line.substr(2, t1 - 2); dir != lastDir || !listed) {
+                    lastDir = dir;
+                    const auto it = names.find(dir);
+                    listed = it == names.end() ? nullptr : &it->second;
+                    if (!listed) return;
+                }
+                const auto t2 = line.find('\t', t1 + 1);
+                if (t2 == std::string_view::npos) return;
+                const std::string_view candidate = line.substr(t1 + 1, t2 - t1 - 1);
+                if (*listed && candidate.size() > lastDir.size() + 1) {
+                    const auto below = candidate.substr(lastDir.size() + 1);
+                    const auto slash = below.find('/');
+                    if (!(*listed)->contains(key(below.substr(0, slash)))) return;
+                    if (slash != std::string_view::npos) stale = true;  // a nearer folder to watch exists now
+                }
+                shadowed(candidate, line.substr(t2 + 1));
+            });
         } else {
-            for (const auto& sh : shadowCandidates(g, absoluteDeps(g), false))
+            stale = true;
+            for (const auto& sh : shadowCandidates(g, loadDeps(g).deps, false))
                 if (const auto& a = g.action(sh.action); !a.outputs.empty()) shadowed(sh.candidate, g.artifact(a.outputs.front()).path);
         }
+        if (!stale)
+            for (const auto& [dir, i] : changedDirs) restamped[lines[i].line.data()] = std::format("D\t{}\t{}", dir, sigText(sigs[i]));
+        else if (!origin.empty()) restamped[origin.data()] = "";
     }
     std::error_code ec;
     for (auto a : dirty)
         for (auto out : g.action(graph::ActionId{a}).outputs)
             if (fs::remove(platform::fromUtf8(g.artifact(out).path), ec)) ++st.invalidated;
     if (tokensChanged)
-        if (auto w = storeTokens(g, tokens); !w) return std::unexpected(w.error());
+        if (auto w = tokens.store(g); !w) return std::unexpected(w.error());
     if (!restamped.empty()) {
         // Record the new signatures so the next build does not look again.
-        std::string out;
-        std::string_view all = recorded->text;
-        while (!all.empty()) {
-            const auto nl = all.find('\n');
-            std::string_view line = all.substr(0, nl == std::string_view::npos ? all.size() : nl + 1);
-            all.remove_prefix(line.size());
-            const auto f = splitTabs(line.substr(0, line.find('\n')));
-            const auto r = f.size() == 7 && f[0] == "F" ? restamped.find(std::string(f[1])) : restamped.end();
-            if (r != restamped.end()) out += r->second + "\n";
-            else out += line;
-        }
-        if (auto w = platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out); !w) return std::unexpected(w.error());
-        diag::verbose("pre-pass: {} files changed only in comments; their readers are up to date", st.cutoff);
+        if (auto w = rewriteSignatures(g, *recorded, restamped); !w) return std::unexpected(w.error());
+        if (st.cutoff) diag::verbose("pre-pass: {} files changed only in comments; their readers are up to date", st.cutoff);
     }
     if (st.changed)
         diag::verbose("pre-pass: {} changed inputs; removed {} outputs", st.changed, st.invalidated);
@@ -597,20 +885,46 @@ namespace {
 
 constexpr std::string_view kUpToDateFile = "uptodate.sig";
 
-// Everything provenUpToDate compares, minus the requested outputs.
-std::string upToDateState(const graph::Graph& g) {
+// Everything provenUpToDate compares, minus the requested outputs. `previous`
+// and `ran`, when given: the note of the build before and the actions that ran
+// since; the lines of other outputs are taken from it without a stat. (Should
+// such an output have changed anyway, the note does not hold and Ninja looks.)
+std::string upToDateState(const graph::Graph& g, std::string_view previous = {},
+                          const std::vector<graph::ActionId>* ran = nullptr) {
     const std::string& bd = g.meta().buildDir;
-    std::string s = std::format("cmakeplus-uptodate 1\nG\t{}\n", g.contentHash().hex());
+    const std::string graphLine = "cmakeplus-uptodate 1\nG\t" + g.contentHash().hex() + "\n";
+    std::string s = graphLine;
     for (const char* f : {"build.ninja", ".ninja_log", ".ninja_deps"})
         s += std::format("N\t{}\t{}\n", f, sigText(platform::fileSignature(platform::fromUtf8(bd) / f)));
-    const auto artifacts = std::span(g.artifacts());
-    std::vector<std::string> lines(artifacts.size());
-    platform::forEachRange(lines.size(), [&](std::size_t from, std::size_t to) {
+    std::vector<const graph::Artifact*> outputs;
+    outputs.reserve(g.artifacts().size());
+    for (const auto& a : g.artifacts())
+        if (a.producer.valid()) outputs.push_back(&a);
+    std::vector<std::string_view> old;
+    if (ran && previous.starts_with(graphLine))
+        forEachLine(previous, [&](std::string_view line) {
+            if (line.starts_with("O\t")) old.push_back(line);
+        });
+    std::vector<bool> stale(g.actions().size(), old.size() != outputs.size());
+    if (ran)
+        for (auto a : *ran)
+            if (a.v < stale.size()) stale[a.v] = true;
+    std::vector<std::string> sigs(outputs.size());
+    platform::forEachRange(outputs.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to; ++i)
-            if (const auto& a = artifacts[i]; a.producer.valid())
-                lines[i] = std::format("O\t{}\t{}\n", a.path, sigText(platform::fileSignature(platform::fromUtf8(a.path))));
+            if (stale[outputs[i]->producer.v]) sigs[i] = sigText(platform::fileSignature(platform::fromUtf8(outputs[i]->path)));
     });
-    for (const auto& l : lines) s += l;
+    for (std::size_t i = 0; i < outputs.size(); ++i) {
+        if (sigs[i].empty()) {
+            s += old[i];
+        } else {
+            s += "O\t";
+            s += outputs[i]->path;
+            s += '\t';
+            s += sigs[i];
+        }
+        s += '\n';
+    }
     return s;
 }
 
@@ -624,25 +938,25 @@ bool provenUpToDate(const graph::Graph& g, const PrepassStats& pre, const std::v
     const auto at = text->find("\nT\t");
     if (at == std::string::npos || std::string_view(*text).substr(0, at + 1) != upToDateState(g)) return false;
     std::set<std::string_view> built;
-    std::string_view rest = std::string_view(*text).substr(at + 1);
-    while (!rest.empty()) {
-        const auto nl = rest.find('\n');
-        const auto line = rest.substr(0, nl);
-        rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+    forEachLine(std::string_view(*text).substr(at + 1), [&](std::string_view line) {
         if (line.starts_with("T\t")) built.insert(line.substr(2));
-    }
+    });
     if (built.contains("*")) return true;
     if (outputs.empty()) return false;
     return std::ranges::all_of(outputs, [&](const std::string& o) { return built.contains(o); });
 }
 
-void forgetUpToDate(const graph::Graph& g) {
+std::string forgetUpToDate(const graph::Graph& g) {
+    const fs::path file = platform::fromUtf8(g.meta().buildDir) / kUpToDateFile;
+    auto text = platform::readFile(file);
     std::error_code ec;
-    fs::remove(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, ec);
+    fs::remove(file, ec);
+    return text ? std::move(*text) : std::string();
 }
 
-Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs) {
-    std::string s = upToDateState(g);
+Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs, std::string_view previous,
+                            const std::vector<graph::ActionId>* ranActions) {
+    std::string s = upToDateState(g, previous, ranActions);
     if (outputs.empty()) s += "T\t*\n";
     for (const auto& o : outputs) s += std::format("T\t{}\n", o);
     return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, s);
@@ -659,20 +973,153 @@ std::int64_t buildStartStamp(const graph::Graph& g) {
     return platform::fileSignature(marker).mtimeNs;
 }
 
-Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp,
+namespace {
+
+// Whether an input changed while the build that started at `startStamp` ran.
+// Strictly later: a file written just before the build can share the
+// marker's clock tick (coarse kernel timestamps), and treating it as
+// racy would rebuild its readers once more for nothing. An edit in
+// that same tick after the build started is the case this misses.
+bool changedDuringBuild(const graph::Graph& g, const std::string& path, const platform::FileSig& sig, std::int64_t startStamp) {
+    return startStamp != 0 && sig.exists && !isUnder(path, g.meta().buildDir) && std::max(sig.mtimeNs, sig.changeNs) > startStamp;
+}
+
+std::string racyLine(const std::string& path) {
+    diag::info("note: {} changed during the build; what reads it is rebuilt next time", path);
+    return std::format("F\t{}\t{}\t0\t0\t0\t0", path, kRacy);
+}
+
+// The token record of an input stat'ed after a build (Doc 19 P3): hashed when
+// it changed since it was, once all its readers were built from it.
+void recordTokens(const graph::Graph& g, TokenState& tokens, const Input& in, const platform::FileSig& sig, bool racy,
+                  const std::vector<bool>& ran) {
+    const std::string& p = in.path;
+    if (racy || !sig.exists) {
+        tokens.erase(p);
+        return;
+    }
+    const std::string now = sigText(sig);
+    if (const auto rec = tokens.find(p); rec && rec->sig == now) return;
+    if (const auto o = tokens.overrides.find(p); o != tokens.overrides.end() && o->second.first == sig.mtimeNs) return;
+    // Every reader must have been built from this content: it ran in this
+    // (successful) build, which saw no change to the file while it ran,
+    // or its outputs are newer than the file's last change.
+    const std::int64_t changed = std::max(sig.mtimeNs, sig.changeNs);
+    const bool consistent = std::ranges::all_of(in.readers, [&](graph::ActionId r) {
+        if (!ran.empty() && ran[r.v]) return true;
+        return std::ranges::all_of(g.action(r).outputs, [&](graph::ArtifactId o) {
+            const auto os = platform::fileSignature(platform::fromUtf8(g.artifact(o).path));
+            return os.exists && os.mtimeNs > changed;
+        });
+    });
+    if (!consistent) return;
+    const auto content = platform::readFile(platform::fromUtf8(p));
+    const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
+    tokens.set(p, TokenRecord{th ? th->hash.hex() : "-", th && th->usesTimestamp, now, sig.mtimeNs});
+}
+
+// The usual build after an edit: the graph and every dependency list are what
+// `old` was recorded from, so only the files that the actions that ran read
+// can need a new line, and the shadow candidates are the same. nullopt when
+// that does not hold and everything has to be recorded.
+std::optional<Result<void>> recordRanInputs(const graph::Graph& g, const LoadedDeps& loaded, const SigFile& old,
+                                            std::int64_t startStamp, const std::vector<graph::ActionId>& ranActions,
+                                            const std::vector<bool>& ran) {
+    const Deps& deps = loaded.deps;
+    if (deps.listsChanged()) return std::nullopt;
+    const std::string origin = originLine(g, loaded.baseSig);
+    std::string_view oldOrigin;
+    std::vector<SigLine> files;
+    forEachLine(old.lines, [&](std::string_view line) {
+        if (line.starts_with("N\t")) oldOrigin = line;
+        else if (auto l = parseSigLine(line); l && line[0] == 'F') files.push_back(*l);
+    });
+    if (oldOrigin != origin || !std::ranges::is_sorted(files, {}, &SigLine::path)) return std::nullopt;
+
+    // What the actions that ran read.
+    struct Read {
+        const std::string* path;
+        const SigLine* line = nullptr;
+        platform::FileSig sig{};
+    };
+    std::vector<Read> reads;
+    PathSet seen;
+    auto add = [&](const std::string& p) {
+        if (seen.insert(p).second) reads.push_back({&p});
+    };
+    for (auto a : ranActions)
+        for (const auto* list : {&g.action(a).inputs, &g.action(a).implicitInputs})
+            for (auto in : *list)
+                if (const auto& art = g.artifact(in); art.kind == graph::ArtifactKind::Source) add(art.path);
+    std::vector<bool> seenNode(deps.size());
+    for (const auto& [i, action] : depListsOf(g, deps, ranActions))
+        for (std::size_t k = 0; k < deps.count(i); ++k) {
+            const auto d = deps.dep(i, k);
+            if (!seenNode[d]) add(deps.path(d));
+            seenNode[d] = true;
+        }
+    for (auto& r : reads) {
+        const auto it = std::ranges::lower_bound(files, std::string_view(*r.path), {}, &SigLine::path);
+        if (it == files.end() || it->path != *r.path) return std::nullopt;
+        r.line = &*it;
+    }
+    platform::forEachRange(reads.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) reads[i].sig = platform::fileSignature(platform::fromUtf8(*reads[i].path));
+    });
+
+    // Their other readers matter only for files with a new signature or token record.
+    TokenState tokens = TokenState::load(g);
+    PathSet wanted;
+    for (const auto& r : reads) {
+        const std::string now = sigText(r.sig);
+        bool look = now != r.line->sig || changedDuringBuild(g, *r.path, r.sig, startStamp);
+        if (!look && r.sig.exists && cutoffPath(g, *r.path)) {
+            const auto rec = tokens.find(*r.path);
+            const auto o = tokens.overrides.find(*r.path);
+            look = (!rec || rec->sig != now) && (o == tokens.overrides.end() || o->second.first != r.sig.mtimeNs);
+        }
+        if (look) wanted.insert(*r.path);
+    }
+    std::unordered_map<const char*, std::string> edits;
+    const Inputs inputs = wanted.empty() ? Inputs{} : collectInputs(g, deps, &wanted);
+    for (const auto& r : reads) {
+        if (!wanted.contains(*r.path)) continue;
+        const auto it = inputs.find(key(*r.path));
+        if (it == inputs.end()) return std::nullopt;
+        const bool racy = changedDuringBuild(g, *r.path, r.sig, startStamp);
+        const std::string now = sigText(r.sig);
+        if (racy) {
+            edits[r.line->line.data()] = racyLine(*r.path);
+        } else if (now != r.line->sig) {
+            // Some readers did not run (a partial build): the old line makes
+            // them rebuild next time.
+            if (!std::ranges::all_of(it->second.readers, [&](graph::ActionId a) { return ran[a.v]; })) continue;
+            edits[r.line->line.data()] = std::format("F\t{}\t{}", *r.path, now);
+        }
+        if (cutoffCandidate(g, it->second)) recordTokens(g, tokens, it->second, r.sig, racy, ran);
+    }
+    edits[oldOrigin.data()] = originLine(g, loaded.sig);
+    if (auto w = rewriteSignatures(g, old, edits); !w) return w;
+    return tokens.store(g);
+}
+
+}  // namespace
+
+Result<bool> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp,
                                    const std::vector<graph::ActionId>* ranActions) {
-    const auto& deps = absoluteDeps(g);
-    const auto inputs = collectInputs(g, deps);
-    std::vector<const std::pair<std::string, std::vector<graph::ActionId>>*> entries;
-    for (const auto& [k, v] : inputs) entries.push_back(&v);
-    std::ranges::sort(entries, [](const auto* a, const auto* b) { return a->first < b->first; });
+    LoadedDeps& loaded = loadDeps(g);
+    const Deps& deps = loaded.deps;
+    const auto recorded = [&] {
+        loaded.baseSig = loaded.sig;
+        loaded.deps.markRecorded();
+    };
     // With the set of actions that ran: an input none of whose readers ran is
     // unchanged since the last record (a changed input reruns its readers,
     // through Ninja or the pre-pass), so its line is kept without a stat; an
     // input some readers did not run (a partial build) keeps its old line if
     // it changed, so those readers still rebuild next time.
     std::vector<bool> ran;
-    std::unordered_map<std::string, std::string> previous;  // path -> its F line
+    PathMap<std::string_view> previous;  // path -> its F line
     const auto old = readSigFile(g);
     std::optional<std::string> oldShadows;  // C lines
     if (ranActions) {
@@ -680,84 +1127,75 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
         for (auto a : *ranActions)
             if (a.v < ran.size()) ran[a.v] = true;
         if (old) {
-            oldShadows = readShadowFile(g, *old);
-            for (std::string_view rest = old->lines; !rest.empty();) {
-                const auto nl = rest.find('\n');
-                const std::string_view line = rest.substr(0, nl);
-                rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
-                if (!line.starts_with("F\t")) continue;
-                const auto t1 = line.find('\t', 2);
-                if (t1 == std::string_view::npos) continue;
-                previous.emplace(std::string(line.substr(2, t1 - 2)), std::string(line) + "\n");
+            if (auto done = recordRanInputs(g, loaded, *old, startStamp, *ranActions, ran)) {
+                if (!*done) return std::unexpected(done->error());
+                recorded();
+                return true;
             }
+            oldShadows = readShadowFile(g, *old);
+            forEachLine(old->lines, [&](std::string_view line) {
+                if (const auto l = parseSigLine(line); l && line[0] == 'F') previous.emplace(l->path, line);
+            });
         }
     }
+    const auto inputs = collectInputs(g, deps);
+    std::vector<const Input*> entries;
+    entries.reserve(inputs.size());
+    for (const auto& [k, v] : inputs) entries.push_back(&v);
+    std::ranges::sort(entries, [](const Input* a, const Input* b) { return a->path < b->path; });
     std::string out(kSigHeader);
-    const std::string buildPrefix = key(g.meta().buildDir + "/");
     // Doc 19 P3: inputs stat'ed now, for the token records.
     struct Fresh {
-        const std::pair<std::string, std::vector<graph::ActionId>>* entry;
+        const Input* entry;
         platform::FileSig sig;
         bool racy;
     };
     std::vector<Fresh> fresh;
     for (const auto* e : entries) {
-        const std::string* p = &e->first;
-        const auto prev = previous.find(*p);
+        const std::string& p = e->path;
+        const auto prev = previous.find(p);
         bool anyRan = !ranActions, allRan = !ranActions;
         if (ranActions) {
             allRan = true;
-            for (auto a : e->second) {
+            for (auto a : e->readers) {
                 if (ran[a.v]) anyRan = true;
                 else allRan = false;
             }
         }
         if (!anyRan && prev != previous.end()) {
             out += prev->second;
+            out += '\n';
             continue;
         }
-        const auto sig = platform::fileSignature(platform::fromUtf8(*p));
-        // Strictly later: a file written just before the build can share the
-        // marker's clock tick (coarse kernel timestamps), and treating it as
-        // racy would rebuild its readers once more for nothing. An edit in
-        // that same tick after the build started is the case this misses.
-        const bool changedDuring = startStamp != 0 && sig.exists && !key(*p).starts_with(buildPrefix) &&
-                                   std::max(sig.mtimeNs, sig.changeNs) > startStamp;
-        if (!changedDuring && !allRan && prev != previous.end() &&
-            prev->second != std::format("F\t{}\t{}\n", *p, sigText(sig))) {
+        const auto sig = platform::fileSignature(platform::fromUtf8(p));
+        const bool racy = changedDuringBuild(g, p, sig, startStamp);
+        const std::string line = racy ? racyLine(p) : std::format("F\t{}\t{}", p, sigText(sig));
+        if (!racy && !allRan && prev != previous.end() && prev->second != line) {
             out += prev->second;
+            out += '\n';
             continue;
         }
-        fresh.push_back(Fresh{e, sig, changedDuring});
-        if (changedDuring) {
-            diag::info("note: {} changed during the build; what reads it is rebuilt next time", *p);
-            out += std::format("F\t{}\t{}\t0\t0\t0\t0\n", *p, kRacy);
-        } else {
-            out += std::format("F\t{}\t{}\n", *p, sigText(sig));
-        }
+        fresh.push_back(Fresh{e, sig, racy});
+        out += line;
+        out += '\n';
     }
-    // Watched directories first, so the reader knows which changed before it
-    // sees their candidates.
     // With the set of actions that ran, only their shadow candidates are
     // recomputed (their dependencies may have changed); the other compiles'
     // C lines are kept.
     std::vector<std::string_view> keptShadows;
     if (oldShadows) {
-        std::unordered_map<std::string_view, graph::ActionId> byFirstOutput;
+        PathMap<graph::ActionId> byFirstOutput;
         const auto actions = g.actions();
         for (std::uint32_t i = 0; i < actions.size(); ++i)
             if (!actions[i].outputs.empty())
                 byFirstOutput.emplace(g.artifact(actions[i].outputs.front()).path, graph::ActionId{i});
-        for (std::string_view rest = *oldShadows; !rest.empty();) {
-            const auto nl = rest.find('\n');
-            const std::string_view line = rest.substr(0, nl);
-            rest = nl == std::string_view::npos ? std::string_view() : rest.substr(nl + 1);
+        forEachLine(*oldShadows, [&](std::string_view line) {
             const auto last = line.rfind('\t');
-            if (last == std::string_view::npos) continue;
+            if (last == std::string_view::npos) return;
             const auto it = byFirstOutput.find(line.substr(last + 1));
-            if (it == byFirstOutput.end() || ran[it->second.v]) continue;
+            if (it == byFirstOutput.end() || ran[it->second.v]) return;
             keptShadows.push_back(line);
-        }
+        });
     }
     const auto shadows = shadowCandidates(g, deps, true, oldShadows ? &ran : nullptr);
     std::set<std::string> dirs;
@@ -792,59 +1230,29 @@ Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     const auto dir = platform::fromUtf8(g.meta().buildDir);
     const std::string shadowHash = fp::hashBytes(shadowText).hex();
     if (!oldShadows || shadowHash != old->shadowHash)
-        if (auto w = platform::atomicWrite(dir / kShadowFile, shadowText); !w) return w;
+        if (auto w = platform::atomicWrite(dir / kShadowFile, shadowText); !w) return std::unexpected(w.error());
+    out += originLine(g, loaded.sig) + "\n";
     out += std::format("S\t{}\n", shadowHash);
-    if (auto w = platform::atomicWrite(dir / kSigFile, out); !w) return w;
+    if (auto w = platform::atomicWrite(dir / kSigFile, out); !w) return std::unexpected(w.error());
+    recorded();
 
-    // Token records (Doc 19 P3): hash the project sources and headers that
-    // changed since they were hashed, once all their readers were built from them.
-    TokenState tokens = loadTokens(g);
-    std::set<std::string> live;
+    // Token records (Doc 19 P3) of the project sources and headers.
+    TokenState tokens = TokenState::load(g);
+    PathSet live;
     for (const auto* e : entries)
-        if (cutoffCandidate(g, e->first, e->second)) live.insert(e->first);
-    std::erase_if(tokens.records, [&](const auto& r) { return !live.contains(r.first); });
-    std::erase_if(tokens.overrides, [&](const auto& o) { return !live.contains(o.first); });
-    for (const auto& f : fresh) {
-        const std::string& p = f.entry->first;
-        if (!live.contains(p)) continue;
-        auto rec = tokens.records.find(p);
-        if (f.racy || !f.sig.exists) {
-            if (rec != tokens.records.end()) tokens.records.erase(rec);
-            tokens.overrides.erase(p);
-            continue;
-        }
-        const std::string now = sigText(f.sig);
-        if (rec != tokens.records.end() && rec->second.sig == now) continue;
-        if (auto o = tokens.overrides.find(p); o != tokens.overrides.end() && o->second.first == f.sig.mtimeNs) continue;
-        // Every reader must have been built from this content: it ran in this
-        // (successful) build, which saw no change to the file while it ran,
-        // or its outputs are newer than the file's last change.
-        const std::int64_t changed = std::max(f.sig.mtimeNs, f.sig.changeNs);
-        const bool consistent = std::ranges::all_of(f.entry->second, [&](graph::ActionId r) {
-            if (!ran.empty() && ran[r.v]) return true;
-            return std::ranges::all_of(g.action(r).outputs, [&](graph::ArtifactId o) {
-                const auto os = platform::fileSignature(platform::fromUtf8(g.artifact(o).path));
-                return os.exists && os.mtimeNs > changed;
-            });
-        });
-        if (!consistent) continue;
-        const auto content = platform::readFile(platform::fromUtf8(p));
-        const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
-        tokens.records[p] = TokenRecord{th ? th->hash.hex() : "-", th && th->usesTimestamp, now, f.sig.mtimeNs};
-        tokens.overrides.erase(p);
-    }
-    return storeTokens(g, tokens);
+        if (cutoffCandidate(g, *e)) live.insert(e->path);
+    tokens.retain([&](std::string_view p) { return live.contains(p); });
+    for (const auto& f : fresh)
+        if (live.contains(f.entry->path)) recordTokens(g, tokens, *f.entry, f.sig, f.racy, ran);
+    if (auto w = tokens.store(g); !w) return std::unexpected(w.error());
+    return false;
 }
 
-std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g) {
+std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g, const std::vector<graph::ActionId>* only) {
     std::vector<UndeclaredInput> result;
-    const auto& deps = absoluteDeps(g);
-    if (deps.empty()) return result;
-    const std::string buildKey = key(g.meta().buildDir + "/");
-    std::unordered_map<std::string, graph::ArtifactId> byPath;
-    for (std::uint32_t i = 0; i < g.artifacts().size(); ++i) byPath.emplace(key(g.artifacts()[i].path), graph::ArtifactId{i});
-    std::set<std::string> planned;  // written by cmakeplus while planning (unity chunks, PCH wrappers)
-    for (const auto& [path, text] : g.meta().files) planned.insert(key(path));
+    const Deps& deps = loadDeps(g).deps;
+    PathMap<graph::ActionId> producers;  // every file of the graph; filled when a compile read a build-folder file
+    PathSet planned;  // written by cmakeplus while planning (unity chunks, PCH wrappers)
 
     // Actions an action waits for, directly or transitively (computed on demand).
     std::unordered_map<std::uint32_t, std::set<std::uint32_t>> ancestors;
@@ -864,21 +1272,21 @@ std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g) {
         return it->second;
     };
 
-    for (const auto& [out, list] : deps) {
-        const auto o = byPath.find(key(*out));
-        if (o == byPath.end()) continue;  // an edge that no longer exists
-        const auto reader = g.producerOf(o->second);
-        if (!reader.valid()) continue;
-        for (const std::string* absp : list) {
-            const std::string& abs = *absp;
-            const std::string k = key(abs);
-            if (!k.starts_with(buildKey) || planned.contains(k)) continue;
-            const auto a = byPath.find(k);
-            const auto producer = a == byPath.end() ? graph::ActionId{} : g.producerOf(a->second);
+    for (const auto& [node, reader] : only ? depListsOf(g, deps, *only) : depLists(g, deps, [](std::uint32_t) { return true; })) {
+        for (std::size_t k = 0; k < deps.count(node); ++k) {
+            const std::string& abs = deps.path(deps.dep(node, k));
+            if (!isUnder(abs, g.meta().buildDir)) continue;
+            if (producers.empty()) {
+                for (const auto& a : g.artifacts()) producers.emplace(a.path, a.producer);
+                for (const auto& [path, text] : g.meta().files) planned.insert(path);
+            }
+            if (planned.contains(abs)) continue;
+            const auto a = producers.find(abs);
+            const auto producer = a == producers.end() ? graph::ActionId{} : a->second;
             if (!producer.valid()) {
-                result.push_back({g.artifact(o->second).path, abs, false});
+                result.push_back({deps.path(node), abs, false});
             } else if (producer != reader && !ancestorsOf(reader).contains(producer.v)) {
-                result.push_back({g.artifact(o->second).path, abs, true});
+                result.push_back({deps.path(node), abs, true});
             }
         }
     }

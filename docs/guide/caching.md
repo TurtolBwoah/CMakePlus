@@ -8,7 +8,7 @@ Pick one backend in `[cache]`:
 
 | Backend | What it caches | Shared cache | Notes |
 |---|---|---|---|
-| `"cmakeplus"` | Compiles, PCHs (GCC/Clang), archives, links, `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
+| `"cmakeplus"` | Compiles, precompiled headers, archives, links, `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
 | `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
 | `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
 | `"none"` | Nothing | | The default |
@@ -26,9 +26,11 @@ change it). After each build cmakeplus prints `cache: N hits, M stored`.
 
 ```console
 > cmakeplus clean && cmakeplus build
-[212/212] LINK out/debug/bin/game
 cache: 212 hits, 0 stored
 ```
+
+Cached results are put in place before any compiler starts, so a build whose results are all
+cached takes a fraction of a second, also from a shared cache.
 
 How it stays correct:
 
@@ -39,11 +41,13 @@ How it stays correct:
 - A small share of hits (1%, 5% for a shared cache) is compiled again and compared. If the
   results differ, that kind of step (for example `cl.exe -> .obj`) is quarantined: it runs
   without the cache until `cmakeplus cache clear`. Both copies are kept for a bug report.
-- Failed steps are never stored.
+- Failed steps are never stored, nor are compiles that use `__DATE__`, `__TIME__` or
+  `__TIMESTAMP__`, or whose files changed while they ran.
 
-What is not cached: MSVC precompiled headers, compiles with `/Zi` (CMake+ uses `/Z7`, so
+What is not cached: MSVC modules (`import_std`), compiles with `/Zi` (CMake+ uses `/Z7`, so
 this only matters for your own `compile_options`), and incremental MSVC links.
-`cmakeplus explain --cache` lists every step's policy.
+Precompiled headers stay in the cache of the machine that built them; a shared cache does not
+get them. `cmakeplus explain --cache` lists every step's policy.
 
 Manage it with `cmakeplus cache` (size and quarantined step kinds), `cmakeplus cache gc` and
 `cmakeplus cache clear`.
@@ -66,7 +70,9 @@ remote = "https://cache.example.com/game"
 - If the server cannot be reached, the build goes on without it and says so in the summary.
 
 With GCC and Clang, keys do not depend on where the project is checked out (`portable`, on
-by default with a `remote`), so results built by CI fit every developer's checkout. Paths
+by default with a `remote`), so results built by CI fit every developer's checkout. Precompiled
+headers are the exception: each checkout builds its own once, and the files that use it still
+come from the cache. Paths
 outside the project (the compiler, system headers, vcpkg packages) must still match, which
 they do when CI and developers use the same setup. With MSVC, keys contain the project
 folder, so results are shared only between checkouts at the same path; `portable = true` is

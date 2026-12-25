@@ -395,8 +395,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not thin archives (GCC, Clang) nor incremental links (link.exe)."""
-    return 4 if "with lld-link" in out else 3
+    stores: not incremental links (link.exe)."""
+    return 3 if WINDOWS and "with lld-link" not in out else 4
 
 
 def test_own_cache(cmakeplus, work):
@@ -445,11 +445,15 @@ def test_own_cache(cmakeplus, work):
             wrapped = [l for l in open(ninja_file, encoding="utf-8").read().splitlines() if "__cache" in l] \
                 if os.path.exists(ninja_file) else ["(no build.ninja)"]
             out += "\nbuild.ninja lines with __cache:\n" + "\n".join(wrapped[:4])
-        check(f"cache: 0 hits, {n} stored" in out, f"own cache: first build should store {n} results (thin archives are not cached):\n{out}")
+        check(f"cache: 0 hits, {n} stored" in out, f"own cache: first build should store {n} results:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
         out = rebuild_clean()
         check(f"cache: {n} hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
+        if n == 4:
+            check("[1/" not in out, f"own cache: Ninja ran steps although everything is cached:\n{out}")
+            out = build()
+            check("no work to do" in out, f"own cache: a build after a restored one should have nothing to do:\n{out}")
         # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
         if os.name != "nt":
             objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")) for f in fs]
@@ -476,10 +480,15 @@ def test_own_cache(cmakeplus, work):
         check(f"cache: {n} hits" in out, f"own cache: the earlier results should be reused:\n{out}")
 
         # Corrupted blobs are never restored: the build compiles instead.
-        for dirpath, _, files in os.walk(os.path.join(cache_dir, "cas")):
-            for name in files:
-                with open(os.path.join(dirpath, name), "r+b") as f:
-                    f.write(b"\0poison")
+        # (Small outputs are kept in the results, `ac`.)
+        for area in ("ac", "cas"):
+            for dirpath, _, files in os.walk(os.path.join(cache_dir, area)):
+                for name in files:
+                    with open(os.path.join(dirpath, name), "r+b") as f:
+                        f.seek(os.path.getsize(f.name) // 2)
+                        byte = f.read(1)
+                        f.seek(-1, os.SEEK_CUR)
+                        f.write(bytes([byte[0] ^ 0xFF]))
         out = rebuild_clean()
         check("cache: 0 hits" in out, f"own cache: corrupted blobs must be misses:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program after corruption")
@@ -502,6 +511,24 @@ def test_own_cache(cmakeplus, work):
         finally:
             os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
         check("MISMATCH" not in out and f"cache: {n} hits" in out, f"own cache: verifier:\n{out}")
+
+        # __DATE__ and __TIME__ change without any input: never stored.
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + (__TIME__[0] == 0); }\n'})
+        build()
+        out = rebuild_clean()
+        check("1 not cacheable" in out, f"own cache: a compile that uses __TIME__ was cached:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program with __TIME__")
+
+        # An input saved while its step runs: the output belongs to the new
+        # text and must not be found under the old one.
+        write(root, {"in.txt": "old"})
+        def step(code):
+            time.sleep(0.15)
+            return subprocess.run([cmakeplus, "__cache", "--key", "ab" * 32, "--direct", "--in", "in.txt", "--out", "out.txt",
+                                   "--", sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+        check(step("open('in.txt', 'w').write('new'); open('out.txt', 'w').write('new')").returncode == 0, "own cache: step")
+        write(root, {"in.txt": "old"})
+        check(step("raise SystemExit(3)").returncode == 3, "own cache: a result made from a newer input was reused")
 
         stats = run(cmakeplus, root, "cache")
         check("results:" in stats and cache_dir.replace("\\", "/") in stats.replace("\\", "/"), stats)
@@ -579,24 +606,22 @@ def test_own_cache_remote(cmakeplus, work):
         check(puts > 0, "remote cache: nothing was uploaded")
 
         # A developer with an empty local cache downloads everything.
-        # The build fetches the compiles up front (Doc 19 P5) and hits them
-        # locally; the link's key needs the objects, so it asks when it runs.
         out = build("rc-dev")
-        check("cache: fetched 2 steps" in out and f"cache: {n} hits ({n - 2} remote), 0 stored" in out,
+        check(f"cache: {n} hits ({n} remote), 0 stored" in out,
               f"remote cache: developer should hit the remote:\n{out}")
         check(program(root, "debug", "app") == "42", "remote cache: restored program")
         # ... and then hits locally.
         out = build("rc-dev")
-        check(f"cache: {n} hits, 0 stored" in out and "fetched" not in out,
+        check(f"cache: {n} hits, 0 stored" in out,
               f"remote cache: second build should hit locally:\n{out}")
         # `cmakeplus fetch` does the same without building.
         env5 = dict(base_env, CMAKEPLUS_CACHE_DIR=os.path.join(work, "rc-dev5"), CMAKEPLUS_CACHE_TOKEN="s3cret")
         subprocess.run([cmakeplus, "clean", "--all"], cwd=root, capture_output=True, env=env5)
         p = subprocess.run([cmakeplus, "fetch"], cwd=root, capture_output=True, text=True, env=env5)
-        check(p.returncode == 0 and "2 out-of-date steps: 0 already cached here, 2 fetched" in p.stdout + p.stderr,
+        check(p.returncode == 0 and f"{n} out-of-date steps: 0 already cached here, {n} fetched" in p.stdout + p.stderr,
               f"remote cache: fetch:\n{p.stdout}{p.stderr}")
         out = build("rc-dev5", clean=False)
-        check(f"cache: {n} hits ({n - 2} remote), 0 stored" in out and "fetched" not in out, f"remote cache: build after fetch:\n{out}")
+        check(f"cache: {n} hits, 0 stored" in out, f"remote cache: build after fetch:\n{out}")
         # Developers never upload (default mode on a non-CI machine).
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
         out = build("rc-dev", clean=False)
@@ -916,6 +941,8 @@ def test_check_unity(cmakeplus, work):
             format = 1
             [project]
             name = "cu"
+            [configs.debug]
+            unity = { enabled = false, batch = 16 }
             [target.core]
             type = "static"
             sources = ["src/*.cpp"]
@@ -936,6 +963,67 @@ def test_check_unity(cmakeplus, work):
     check("the code is unity-safe" in out, f"check --unity on fixed code:\n{out}")
     run(cmakeplus, root, "check", expect=2)
     print("ok: check --unity")
+
+
+def test_unity_clash(cmakeplus, work):
+    """Sources that do not work in a unity chunk compile on their own, without an error."""
+    root = os.path.join(work, "unity-clash")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "uc"
+            [configs.debug]
+            unity = { enabled = true, batch = 100 }
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "app/main.cpp": "int a(); int b();\nint main() { return a() + b() == 3 ? 0 : 1; }\n",
+        "src/a.cpp": "static int helper() { return 1; }\nint a() { return helper(); }\n",
+        "src/b.cpp": "static int helper() { return 2; }\nint b() { return helper(); }\n",
+        "src/c.cpp": "int c() { return 3; }\n",
+        "src/d.cpp": "int d() { return 4; }\n",
+    })
+    unsafe = os.path.join(root, "out", "debug", "unity-unsafe.txt")
+
+    def unsafe_names():
+        with open(unsafe, encoding="utf-8") as f:
+            return sorted(os.path.basename(x) for x in f.read().split())
+
+    out = run(cmakeplus, root, "build")
+    check("redefinition" not in out and "already has a body" not in out, f"the clash's errors were shown:\n{out}")
+    check('on their own' in out and '"src/b.cpp"' in out, f"no note about b.cpp:\n{out}")
+    check(unsafe_names() == ["b.cpp"], f"unsafe: {unsafe_names()}")
+    subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
+    check("no work to do" in run(cmakeplus, root, "build"), "a build after a clash is not up to date")
+
+    # Nothing calls missing(), so only a chunk drags it into the program.
+    run(cmakeplus, root, "clean")
+    write(root, {"src/d.cpp": "int missing();\nint d() { return missing(); }\n"})
+    run(cmakeplus, root, "build")
+    check(unsafe_names() == ["a.cpp", "b.cpp", "c.cpp", "d.cpp"], f"unsafe after a failed link: {unsafe_names()}")
+    subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
+
+    # A real error is reported, and the source goes back to its chunk once fixed.
+    run(cmakeplus, root, "clean")
+    write(root, {"src/c.cpp": "int c() { return nonsense; }\n", "src/d.cpp": "int d() { return 4; }\n"})
+    out = run(cmakeplus, root, "build", expect=1)
+    check(out.count("nonsense") >= 1, f"the error is missing:\n{out}")
+    check("c.cpp" not in unsafe_names(), f"unsafe after a real error: {unsafe_names()}")
+    write(root, {"src/c.cpp": "int c() { return 3; }\n"})
+    run(cmakeplus, root, "build")
+    subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
+    # The same for a link.
+    write(root, {"app/main.cpp": "int nowhere();\nint main() { return nowhere(); }\n"})
+    check("nowhere" in run(cmakeplus, root, "build", expect=1), "the link error is missing")
+    run(cmakeplus, root, "clean")
+    check("nowhere" in run(cmakeplus, root, "build", expect=1), "the first link's error is missing")
+    print("ok: unity clash")
 
 
 def test_std_pch(cmakeplus, work):
@@ -1395,9 +1483,9 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    check("4 stored" in out, f"first checkout:\n{out}")
+    check("5 stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("cache: 4 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
     with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
         check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -1410,7 +1498,7 @@ def test_own_cache_portable(cmakeplus, work):
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
     out = go(roots[1], "explain", "--cache")
-    check("4 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
     check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
@@ -1430,13 +1518,13 @@ def test_own_cache_portable(cmakeplus, work):
 
 
 def test_own_cache_pch(cmakeplus, work):
-    """GCC/Clang precompiled headers go into the own cache (Doc 6 §6.6): a
-    clean rebuild restores the PCH, so the compiles that use it hit too."""
-    if WINDOWS:
-        print("own cache with a PCH: skipped (MSVC /Yc PCHs are not cached, Doc 7 §7.1)")
-        return
+    """Precompiled headers go into the own cache (Doc 6 §6.6): a clean rebuild
+    restores the PCH, so the compiles that use it hit too."""
     root = os.path.join(work, "pch_cache")
-    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "pch_cache_store"))
+    store = os.path.join(work, "pch_cache_store")
+    for d in (root, store):
+        shutil.rmtree(d, ignore_errors=True)
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=store)
     def go(*args):
         p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
         check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
@@ -1454,8 +1542,9 @@ def test_own_cache_pch(cmakeplus, work):
             backend = "cmakeplus"
         """,
         "src/pch.h": "#pragma once\n#include <vector>\n#include <string>\n",
-        "src/a.cpp": '#include "pch.h"\nint a() { return (int)std::vector<std::string>{"x"}.size(); }\n',
-        "src/main.cpp": '#include "pch.h"\nint a();\nint main() { return a() - 1; }\n',
+        "src/a.cpp": '#include "pch.h"\n#ifndef EXTRA\n#define EXTRA 0\n#endif\n'
+                     'int a() { return (int)std::vector<std::string>{"x"}.size() + EXTRA; }\n',
+        "src/main.cpp": '#include "pch.h"\n#include <cstdio>\nint a();\nint main() { std::printf("%d\\n", a()); }\n',
     })
     time.sleep(0.2)  # sources older than the cache's 100 ms racy guard
     out = go("build")
@@ -1464,8 +1553,36 @@ def test_own_cache_pch(cmakeplus, work):
     out = go("build")
     with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
         status = f.read()
-    check(any(l.startswith("H ") and l.endswith(".gch") for l in status.splitlines()), f"PCH not restored:\n{status}\n{out}")
+    # (Named by the first output; with MSVC that is the PCH's object.)
+    check(any(l.startswith("H ") and "/cmakeplus_pch." in l.replace("\\", "/") for l in status.splitlines()),
+          f"PCH not restored:\n{status}\n{out}")
     check(" 0 stored" in out, f"clean rebuild should be all hits:\n{out}")
+    check(program(root, "debug", "app") == "1", "own cache with a PCH: restored program")
+
+    # Another header and back again: the first PCH and its objects return as a set.
+    header = "#pragma once\n#include <vector>\n#include <string>\n"
+    write(root, {"src/pch.h": header + "#define EXTRA 1\nstruct Extra { int v = 1; };\n"})
+    time.sleep(0.2)
+    go("build")
+    check(program(root, "debug", "app") == "2", "own cache with a PCH: program after the header edit")
+    write(root, {"src/pch.h": header})
+    time.sleep(0.2)
+    out = go("build")
+    check("cache: 3 hits" in out or "cache: 4 hits" in out, f"the earlier header should hit again:\n{out}")
+    check(program(root, "debug", "app") == "1", "own cache with a PCH: program after going back")
+
+    # The PCH's file is gone from the cache, objects made with it are not: the
+    # PCH is built again, and what it is linked with must fit it.
+    blobs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(store, "cas")) for f in fs]
+    size = max(os.path.getsize(b) for b in blobs)
+    for b in blobs:
+        if os.path.getsize(b) > size / 2:
+            os.remove(b)
+    go("clean")
+    out = go("build")
+    check(program(root, "debug", "app") == "1", "own cache with a PCH: program with a rebuilt PCH")
+    # link.exe drops the debug info of objects made with another build of the PCH (LNK4206).
+    check("LNK4" not in out, f"objects do not fit the rebuilt PCH:\n{out}")
     print("ok: own cache with a PCH")
 
 

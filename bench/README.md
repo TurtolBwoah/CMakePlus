@@ -66,6 +66,49 @@ What this shows so far:
   scenarios (9), configure with vcpkg (10), the large projects of Doc 13 §13.6,
   peak memory and I/O.
 
+## Builds from the cache (December 2026)
+
+Clean build folder, everything cached. Linux container with 4 cores, GCC 13, Debug, median of
+3 builds in seconds. CMake+ uses its own cache with the sampling check off
+(`CMAKEPLUS_CACHE_VERIFY=0`); ccache 4.9.1 and sccache 0.16.0 run under `ninja` on the CMake
+tree, without the time CMake needs to configure.
+
+| Project | CMake+ before | CMake+ now | ccache | sccache |
+|---|---|---|---|---|
+| 201 TUs, light code | 0.36-0.41 | 0.08 | 0.56 | 0.69 |
+| 1,001 empty TUs | 1.09-1.13 | 0.12 | 1.00 | 1.27 |
+
+The same 201 TUs with an empty local cache, from bazel-remote 2.6.1 behind a proxy that adds a
+delay:
+
+| Round trip | CMake+ before | CMake+ now |
+|---|---|---|
+| 2 ms | 1.15 | 0.30 |
+| 20 ms | 3.91 | 0.56 |
+
+GitHub's `windows-2022` runner, Debug, everything cached locally:
+
+| Project | Compiler | CMake+ before | CMake+ now |
+|---|---|---|---|
+| 201 TUs, light code | MSVC | 0.73 | 0.24 |
+| 201 TUs, light code | clang-cl | 1.18 | 0.18 |
+| 601 empty TUs | MSVC | 1.18 | 0.28 |
+| 601 empty TUs | clang-cl | 1.23 | 0.27 |
+
+Precompiled headers from the cache: CMake+'s own code (`std_pch`), same runner, clean build
+folder, filled cache, median of 3. Before, the header was built again and everything that uses it
+compiled again. "Now" still compiles the five files that mention `__DATE__` or `__TIME__` in their text.
+
+| Build | Compiler | Before | Now |
+|---|---|---|---|
+| Debug | MSVC | 64.6 | 8.8 |
+| Debug | clang-cl | 45.4 | 7.8 |
+| Release | MSVC | 209.0 | 19.8 |
+| Release | clang-cl | 101.8 | 9.0 |
+
+By default CMake+ compiles 1% of local and 5% of remote hits again to check them. That is on top
+of these times.
+
 ## Meson comparison (0.0.1, same container)
 
 Meson 1.12.1 + the same ninja, GCC 13, Debug. Medians in seconds; the raw
@@ -168,6 +211,26 @@ use it with the same settings (re2's `util/test.cc`, rocksdb's static and shared
 these changes CMake+ was about as fast as CMake on abseil and re2, and re2 was imported as C++20,
 which took it longer than CMake.
 
+### Release builds
+
+The same projects and rules, CMake's Release flags (`-O3`, no debug info), clean builds; wall and
+CPU time. "Default" is CMake+'s own release configuration (`-O2 -g`), which imports used before
+`import cmake` kept CMake's settings. "Unity" adds `unity = { enabled = true }`.
+
+| Project | CMake | CMake+, default | CMake+, as imported | CMake+, unity |
+|---|---|---|---|---|
+| abseil | 10.0 s, 39.2 s | 5.9 s, 21.0 s | 5.0 s, 18.1 s | 4.5 s, 16.1 s |
+| re2 (with tests) | 7.1 s, 26.0 s | 5.0 s, 17.5 s | 4.0 s, 14.2 s | 5.6 s, 14.6 s |
+| leveldb | 2.3 s, 8.3 s | 1.9 s, 5.9 s | 1.6 s, 4.8 s | 1.7 s, 4.0 s |
+| yaml-cpp | 2.6 s, 9.7 s | 2.3 s, 7.4 s | 1.9 s, 6.2 s | 1.9 s, 4.8 s |
+| rocksdb | 231 s, 922 s | 116 s, 456 s | 100 s, 390 s | 42 s, 153 s |
+
+A unity build pays off where a project's own headers are large. re2's includes finding the sources that
+clash, which happens in the first build only.
+
+Linking re2's 21 programs with LTO, one or two at a time: 10.2 s and 7.5 s with CMake+ Clang (ThinLTO),
+35 s and 23 s with GCC 13.
+
 ## Full builds on Windows
 
 GitHub `windows-2022` runner (4 cores), old and new Release cmakeplus taking turns, 2 runs each.
@@ -198,3 +261,92 @@ abseil, yaml-cpp and fmt did not change (within 2%). In release it is off: it sa
 Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
 jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
 it was (217 s against 218 s). Links and archives are a small part of a full build.
+
+## Release builds on Windows
+
+GitHub `windows-2022` runners (4 cores), clean builds that take turns on one machine per compiler
+and table; medians of 3 runs, and means of 2 with LTO. "main" is the version before the speed work of
+2026-12-25. Both CMake and imported projects build without debug information.
+
+| CMake+'s own release build | main | this version | with a unity build |
+|---|---|---|---|
+| MSVC | 168 s | 148 s | 119 s |
+| clang-cl | 171 s | 120 s | 89 s |
+| CMake+ Clang | 89 s | 58 s | 46 s |
+
+| The same with LTO | main | this version |
+|---|---|---|
+| MSVC | 377 s | 337 s |
+| clang-cl, thin / full | 334 s / 414 s | 198 s / 183 s |
+| CMake+ Clang, thin / full | 254 s / 312 s | 149 s / 132 s |
+
+| Imported project: CMake, CMake+, unity build | MSVC | clang-cl | CMake+ Clang |
+|---|---|---|---|
+| abseil | 50.9 s, 24.9 s, 22.1 s | 23.4 s, 10.5 s, 9.5 s | 22.9 s, 9.7 s, 8.7 s |
+| fmt (with tests) | 106.0 s, 93.1 s, 91.8 s | 31.9 s, 29.6 s, 29.5 s | 29.2 s, 27.2 s, 26.9 s |
+| yaml-cpp | 11.8 s, 6.9 s, 5.5 s | 6.5 s, 5.4 s, 3.1 s | 6.2 s, 3.5 s, 2.5 s |
+| leveldb | 10.5 s, 6.0 s, 5.1 s | 5.5 s, 2.4 s, 2.2 s | 5.3 s, 2.2 s, 2.0 s |
+
+With full debug information instead of line numbers only (`debug_info = "embedded"`), the self-build
+takes 143 s with clang-cl and 73 s with CMake+ Clang; with MSVC the two are the same.
+
+Only the LTO links, seconds for 1, 2, 3 and 4 at once: 235, 168, 167, 166 with thin LTO and 305, 172,
+140, 127 with full LTO (CMake+ Clang); 384, 368, 369, 367 with MSVC.
+
+Tried without a gain worth its price: `-fpch-debuginfo`, `/Zo-`, `/Zc:throwingNew`, `/CGTHREADS`,
+and fewer ThinLTO jobs per link.
+
+## Small edits and no-change builds, 2026-12-25
+
+1,001 near-empty translation units (`--size 20,50,10 --empty`), Debug, medians of 5 runs in
+milliseconds, 4-core Linux container. CMake+ and Meson take turns within a run; "before" and
+"after" are separate runs, so Meson is given for the "after" run. Raw data in
+`results/0.0.1-rebuild/`.
+
+| Scenario | CMake+ Clang 23: before | after | Meson | GCC 13: before | after | Meson |
+|---|---|---|---|---|---|---|
+| 2 no-op | 8 | 8 | 9 | 8 | 7 | 9 |
+| 3a comment in a leaf source | 94 | 12 | 68 | 19 | 12 | 64 |
+| 3b code in a leaf source | 86 | 58 | 66 | 112 | 81 | 62 |
+| 3c code in the first library | 88 | 62 | 66 | 107 | 79 | 62 |
+| 4a comment in a header every TU includes | 2,176 | 13 | 2,220 | 17 | 12 | 3,273 |
+| 4b code in a header one TU includes | 54 | 36 | 68 | 9 | 8 | 9 |
+
+CMake+'s own source (CMake+ Clang, Debug), medians of 5 alternating runs (4 "before" runs for
+the code edit; the first one rebuilt everything): a new function in `src/fp/path.cpp`, which
+relinks 13 programs, went from 1,224 ms to 788 ms; a comment in `diag/error.hpp`, which nearly
+every file includes, from 25.5 s to 10 ms.
+
+- **Not better than Meson:** a code edit with GCC on near-empty files. GCC runs `objcopy`
+  twice per compile for split DWARF, which only pays off with real code.
+
+## Small edits on Windows, 2026-12-25
+
+GitHub `windows-2022` runner (4 cores), Debug, medians in milliseconds of 5 runs that take turns
+(3 for the wide header in CMake+'s own source). "Before" is main, "after" includes the Linux work
+above. clang-cl is the one the runner ships.
+
+CMake+'s own source:
+
+| Scenario | CMake+ Clang 23: before | after | MSVC: before | after | clang-cl: before | after |
+|---|---|---|---|---|---|---|
+| No change | 18 | 17 | 14 | 13 | 12 | 12 |
+| Comment in `src/fp/path.cpp` | 3,885 | 22 | 2,096 | 164 | 3,007 | 113 |
+| Code in `src/fp/path.cpp` (relinks 11 programs) | 3,875 | 1,836 | 2,124 | 1,358 | 3,062 | 1,458 |
+| Code in `src/cli/main.cpp` (relinks 1) | 2,048 | 1,962 | 2,010 | 1,802 | 1,816 | 1,808 |
+| Comment in `diag/error.hpp`, which nearly every file includes | 56,443 | 22 | 67,849 | 573 | 48,221 | 349 |
+
+1,001 near-empty translation units (`--size 20,50,10 --empty`), before / after / Meson:
+
+| Scenario | CMake+ Clang 23 | MSVC | clang-cl |
+|---|---|---|---|
+| 2 no-op | 21 / 21 / 20 | 21 / 20 / 20 | 21 / 22 / 21 |
+| 3a comment in a leaf source | 151 / 25 / 101 | 144 / 50 / 110 | 159 / 53 / 108 |
+| 3b code in a leaf source | 151 / 116 / 102 | 145 / 112 / 111 | 158 / 124 / 109 |
+| 3c code in the first library | 148 / 115 / 101 | 145 / 114 / 109 | 157 / 123 / 109 |
+| 4a comment in a header every TU includes | 8,008 / 26 / 6,485 | 12,954 / 118 / 11,113 | 8,751 / 38 / 7,274 |
+| 4b code in a header one TU includes | 98 / 66 / 101 | 151 / 116 / 112 | 110 / 71 / 110 |
+
+- **Not better than Meson:** a code edit in a near-empty source, by up to 15 ms.
+- MSVC and clang-cl before 21 take longer than CMake+ Clang after a comment edit, because CMake+
+  writes the new source checksum into every object, library and PDB that holds the old one.

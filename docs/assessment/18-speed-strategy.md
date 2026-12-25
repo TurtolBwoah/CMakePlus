@@ -110,7 +110,7 @@ These are the defaults `cmakeplus init` writes. Imported projects get the safe s
 | Unity | adaptive (new projects) | adaptive (new projects) | L5 |
 | PCH | suggested | suggested | L6 |
 | vcpkg binary cache | local + team (if configured) | same | L9 |
-| Parallelism | logical cores, `link` pool = cores/4, memory-aware when native | same | L10 |
+| Parallelism | logical cores, `link` pool = cores/4; by memory on Linux (vendored Ninja patch 10) | same | L10 |
 
 ## 18.5 Speed goals (targets to validate, not promises)
 

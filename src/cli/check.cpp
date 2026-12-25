@@ -68,7 +68,7 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) 
     exec::Tools tools{*ninja, ""};
     if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
 
-    unsigned batch = 16;
+    std::string batch;
     std::set<std::string> members;
     auto variant = [&](bool unity, const std::string& name) -> std::optional<Variant> {
         diag::Diagnostics diags;
@@ -78,7 +78,7 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) 
         pm->config.name = name;  // the build folder: out/<name>
         pm->config.unity = unity;
         pm->unityIsolated.clear();
-        batch = pm->config.unityBatch;
+        batch = pm->config.unityBatch ? std::to_string(*pm->config.unityBatch) : "by project size";
         auto g = graph::plan(*pm, **tc);
         if (!g) {
             s.report(g.error());

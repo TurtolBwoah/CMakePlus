@@ -123,13 +123,16 @@ std::vector<LogEntry> latestPerOutput(const std::vector<LogEntry>& entries) {
 }
 
 std::vector<Step> stepsOf(const graph::Graph& g, const std::vector<LogEntry>& entries) {
+    // Only the logged outputs: after a small edit that is a few of thousands.
     std::unordered_map<std::string, graph::ActionId> producer;
+    for (const auto& e : entries) producer.try_emplace(lowerIfWindows(fp::joinPath(g.meta().root, e.output)));
     for (const auto& a : g.artifacts())
-        if (a.producer.valid()) producer.emplace(lowerIfWindows(fp::relativeTo(a.path, g.meta().root, kWindows)), a.producer);
+        if (a.producer.valid())
+            if (const auto it = producer.find(lowerIfWindows(a.path)); it != producer.end() && !it->second.valid()) it->second = a.producer;
     std::map<std::uint32_t, Step> byAction;
     for (const auto& e : entries) {
-        auto it = producer.find(lowerIfWindows(fp::normalizePath(e.output)));
-        if (it == producer.end()) continue;
+        auto it = producer.find(lowerIfWindows(fp::joinPath(g.meta().root, e.output)));
+        if (!it->second.valid()) continue;
         Step& s = byAction[it->second.v];
         if (!s.action.valid() || e.endMs > s.endMs) s = Step{it->second, e.startMs, e.endMs, 0};
     }

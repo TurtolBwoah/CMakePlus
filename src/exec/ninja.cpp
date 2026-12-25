@@ -40,20 +40,24 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
     return out;
 }
 
-// The vendored Ninja (next to cmakeplus) keeps unchanged outputs' mtimes by
+// The vendored Ninja keeps unchanged outputs' mtimes by
 // itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
-// per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
-// whose timestamps the wrapper ignores.
+// per compile (Doc 19 P4b). On Windows the command keeps the wrapper, which
+// Ninja leaves out when it can (its patches 11 and 13).
 bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     if constexpr (kWindows) return false;
     if (tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
         a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
         return false;
     if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
-    return fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
+    return isVendoredNinja(tools);
 }
 
 }  // namespace
+
+bool isVendoredNinja(const Tools& tools) {
+    return !tools.self.empty() && platform::fromUtf8(tools.ninja).parent_path() == platform::fromUtf8(tools.self).parent_path();
+}
 
 std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools,
                                      std::size_t* wrapperArgs) {
@@ -78,6 +82,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
             if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
         }
         if (g.meta().cachePortable) argv.push_back("--portable");
+        if (a.kind == ActionKind::Pch) argv.push_back("--pch");
         for (auto id : a.preserveIfEquivalent) {
             argv.push_back("--preserve");
             argv.push_back(rel(g, g.artifact(id).path));
@@ -163,7 +168,7 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
     if (a.kind == ActionKind::Deploy || (a.kind == ActionKind::Copy && !argv.empty() && argv.front() == tools.self))
         return platform::joinCommandLine(argv);
     std::string cmd;
-    if (a.removeOutputFirst && !kWindows) {
+    if (a.removeOutputFirst && !kWindows && !isVendoredNinja(tools)) {  // else `remove_first = 1`
         cmd = "rm -f";
         for (auto id : a.outputs) cmd += " " + platform::quoteArgPosix(rel(g, g.artifact(id).path));
         cmd += " && ";
@@ -173,6 +178,38 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
 }
 
 }  // namespace
+
+std::string ninjaCommand(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    std::string cmd = commandFor(g, a, tools);
+    std::ranges::replace_if(cmd, [](char c) { return c == '\n' || c == '\r'; }, ' ');  // as ninjaEscapeValue
+    return cmd;
+}
+
+std::uint64_t ninjaCommandHash(std::string_view command) {
+    // MurmurHash64A with Ninja's seed (third_party/ninja/src/build_log.cc).
+    constexpr std::uint64_t m = 0xc6a4a7935bd1e995ULL;
+    constexpr int r = 47;
+    std::uint64_t h = 0xDECAFBADDECAFBADULL ^ (command.size() * m);
+    while (command.size() >= 8) {
+        std::uint64_t k;
+        std::memcpy(&k, command.data(), 8);
+        k *= m;
+        k ^= k >> r;
+        k *= m;
+        h ^= k;
+        h *= m;
+        command.remove_prefix(8);
+    }
+    if (!command.empty()) {
+        for (std::size_t i = command.size(); i-- > 0;)
+            h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(command[i])) << (8 * i);
+        h *= m;
+    }
+    h ^= h >> r;
+    h *= m;
+    h ^= h >> r;
+    return h;
+}
 
 std::string ninjaEscapePath(std::string_view s) {
     std::string out;
@@ -196,6 +233,14 @@ std::string ninjaEscapeValue(std::string_view s) {
     return out;
 }
 
+std::uint64_t ltoLinksAtOnce(std::uint64_t cores, std::uint64_t memoryMiB, bool clangFull) {
+    constexpr std::uint64_t kLinkMiB = 3584;
+    std::uint64_t links = std::max<std::uint64_t>(1, cores / 4);
+    if (clangFull) return std::max(links, std::min(cores, memoryMiB / kLinkMiB));
+    if (cores > 1 && memoryMiB >= kLinkMiB * cores) links = std::max<std::uint64_t>(2, links);
+    return links;
+}
+
 std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     const auto& m = g.meta();
     std::string o;
@@ -204,10 +249,24 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "ninja_required_version = 1.10\n";
     o += std::format("builddir = {}\n\n", ninjaEscapePath(rel(g, m.buildDir)));
 
-    const unsigned cores = platform::hardwareConcurrency();
-    o += std::format("pool link\n  depth = {}\n\n", std::max(1u, cores / 4));
-
+    // Links can need a lot of memory, so not every core gets one. With the
+    // vendored Ninja the pool holds half of the memory and each link counts
+    // with what it may need: a library's edit relinks many small programs at
+    // once. Otherwise a quarter of the cores link.
     const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
+    const std::uint64_t cores = std::max(1u, platform::hardwareConcurrency());
+    const std::uint64_t memory = isVendoredNinja(tools) ? std::min<std::uint64_t>(platform::memoryMiB() / 2, 1 << 30) : 0;
+    const bool byMemory = memory >= cores;
+    const auto ltoFlag = [&](auto&& matches) {
+        return std::ranges::any_of(g.actions(), [&](const graph::Action& a) {
+            return a.kind == ActionKind::Compile && std::ranges::any_of(a.argv, matches);
+        });
+    };
+    const bool lto = ltoFlag([](const std::string& x) { return x == "/GL" || x.starts_with("-flto"); });
+    std::uint64_t links = std::max<std::uint64_t>(1, cores / 4);
+    if (lto) links = ltoLinksAtOnce(cores, platform::memoryMiB(), ltoFlag([](const std::string& x) { return x == "-flto"; }));
+    o += std::format("pool link\n  depth = {}\n\n", byMemory ? memory : links);
+
     // compile_restat: early cutoff (Doc 18 L4). An object whose content did not
     // change keeps its mtime, so its archive and links do not run.
     for (const bool restat : {false, true}) {
@@ -231,6 +290,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "rule generate_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
     o += "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n\n";
 
+    const bool unity = std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
         std::string rule;
@@ -257,12 +317,26 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         }
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
+        if (byMemory && a.pool == "link") {
+            const bool incremental = std::ranges::any_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".ilk"); });
+            // The more links of link.exe run at once, the more often it gives up on an
+            // incremental link ("precompiled types found; performing full link").
+            const std::uint64_t atOnce = lto ? links : incremental ? std::min<std::uint64_t>(2, cores) : cores;
+            o += std::format("  link_memory = {}\n", memory / atOnce);
+        }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
+        if (a.unity || (unity && a.kind == ActionKind::Link)) o += "  unity = 1\n";
+        if (a.removeOutputFirst && !kWindows && isVendoredNinja(tools)) o += "  remove_first = 1\n";
         std::size_t wrapperArgs = 0;
         auto argv = commandArgv(g, a, tools, &wrapperArgs);
         if (wrapperArgs > 0) {  // our Ninja skips it when no output exists (PATCHES.md)
             argv.resize(wrapperArgs);
             o += "  wrapper = " + ninjaEscapeValue(platform::joinCommandLine(argv)) + "\n";
+            // And with outputs, where one of these says all that the wrapper does.
+            if (kWindows && isVendoredNinja(tools)) {
+                if (!a.removeOutputFirst && a.preserveIfEquivalent == a.outputs) o += "  preserve = 1\n";
+                if (a.removeOutputFirst && a.preserveIfEquivalent.empty()) o += "  remove_first = 1\n";
+            }
         }
         o += "\n";
     }
@@ -297,8 +371,11 @@ Result<std::vector<std::string>> parseCacheArgs(const std::vector<std::string>& 
     std::size_t i = 0;
     for (; i < args.size() && args[i] != "--"; ++i) {
         const std::string& opt = args[i];
-        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable") {
-            (opt == "--direct" ? run.direct : opt == "--portable" ? run.portable : run.remoteWritable) = true;
+        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable" || opt == "--pch") {
+            (opt == "--direct"     ? run.direct
+             : opt == "--portable" ? run.portable
+             : opt == "--pch"      ? run.pch
+                                   : run.remoteWritable) = true;
             continue;
         }
         if (i + 1 >= args.size()) return diag::fail("", std::format("__cache: {} needs a value", opt));
@@ -506,10 +583,17 @@ void syncLauncherServer(const graph::Graph& g) {
 namespace {
 
 platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
-    platform::ProcessSpec spec;
+    platform::ProcessSpec spec = stepEnvironment(g);
     spec.exe = platform::fromUtf8(tools.ninja);
     spec.cwd = platform::fromUtf8(g.meta().root);
     spec.args = {"-f", rel(g, g.meta().buildDir + "/build.ninja")};
+    return spec;
+}
+
+}  // namespace
+
+platform::ProcessSpec stepEnvironment(const graph::Graph& g) {
+    platform::ProcessSpec spec;
     // Ninja and therefore every compiler and linker run with the captured
     // toolchain environment (no per-action env wrapper process, see ADR-004).
     spec.env = ninjaEnvironment(g);
@@ -521,17 +605,94 @@ platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
     return spec;
 }
 
-}  // namespace
-
-Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
+static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
     auto spec = ninjaSpec(g, tools);
     if (opts.jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(opts.jobs)});
     if (opts.keepGoing) spec.args.insert(spec.args.end(), {"-k", "0"});
     if (opts.verbose) spec.args.push_back("-v");
     if (opts.explain) spec.args.insert(spec.args.end(), {"-d", "explain"});
     for (const auto& out : opts.outputs) spec.args.push_back(rel(g, out));
+    if (opts.unityRetry) {
+        if (!spec.env) spec.env = platform::currentEnvironment();
+        spec.env->emplace_back("CMAKEPLUS_UNITY_RETRY", "1");
+        std::ranges::sort(*spec.env);
+    }
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
-    return platform::runInteractive(spec);
+    return spec;
+}
+
+std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
+    if (!isVendoredNinja(tools)) return std::nullopt;
+    auto child = platform::GatedChild::start(buildSpec(g, tools, opts), "CMAKEPLUS_NINJA_GATE");
+    if (!child) return std::nullopt;  // runNinja starts it again and reports why
+    return std::move(*child);
+}
+
+Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts, platform::GatedChild* early) {
+    if (early) return early->finish();
+    return platform::runInteractive(buildSpec(g, tools, opts));
+}
+
+std::set<std::size_t> unityCulprits(std::string_view errors, const std::vector<std::string>& members) {
+    std::set<std::size_t> out;
+    std::optional<std::size_t> current;  // the member named last: errors in a header follow "In file included from <member>"
+    while (!errors.empty()) {
+        const auto nl = errors.find('\n');
+        std::string line(errors.substr(0, nl));
+        errors = nl == std::string_view::npos ? std::string_view() : errors.substr(nl + 1);
+        if (kWindows) std::ranges::replace(line, '\\', '/');
+        const auto error = std::min({line.find(" error:"), line.find(" fatal error"), line.find(": error ")});
+        std::size_t best = std::string::npos;
+        for (std::size_t i = 0; i < members.size(); ++i)
+            if (const auto at = line.find(members[i]); at < std::min(best, error)) {
+                best = at;
+                current = i;
+            }
+        if (error != std::string::npos && current) out.insert(*current);
+    }
+    return out;
+}
+
+UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
+    UnityFailures out;
+    const auto membersOf = [&](const graph::Action& a) {
+        std::vector<std::string> members;
+        for (auto id : a.implicitInputs)
+            if (g.artifact(id).kind == graph::ArtifactKind::Source) members.push_back(g.artifact(id).path);
+        return members;
+    };
+    for (const auto& a : g.actions()) {
+        if ((!a.unity && a.kind != ActionKind::Link) || a.outputs.empty()) continue;
+        const fs::path file = platform::fromUtf8(g.artifact(a.outputs.front()).path + ".unity-failed");
+        if (!platform::statFile(file).exists) continue;
+        const auto text = platform::readFile(file);
+        std::error_code ec;
+        fs::remove(file, ec);
+        if (!text) continue;
+        std::set<std::string> culprits;
+        if (a.unity) {
+            const auto members = membersOf(a);
+            std::set<std::size_t> named;
+            if (!wholeChunks) named = unityCulprits(*text, members);
+            for (std::size_t i = 0; i < members.size(); ++i)
+                if (named.empty() || named.contains(i)) culprits.insert(members[i]);
+        } else {
+            // A chunk brings symbols into the program that its members alone would
+            // not: something undefined or defined twice, in the objects named.
+            // With debug info, gold names the source instead.
+            for (const auto& c : g.actions()) {
+                if (!c.unity || c.outputs.empty()) continue;
+                const auto members = membersOf(c);
+                if (text->find(fs::path(platform::fromUtf8(g.artifact(c.outputs.front()).path)).filename().string()) != std::string::npos ||
+                    std::ranges::any_of(members, [&](const std::string& m) { return text->find(rel(g, m)) != std::string::npos; }))
+                    culprits.insert(members.begin(), members.end());
+            }
+            out.fromLinks |= !culprits.empty();
+        }
+        if (culprits.empty()) out.otherErrors += std::format("FAILED: {}\n{}", a.description, *text);
+        out.sources.merge(culprits);
+    }
+    return out;
 }
 
 Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,
@@ -554,23 +715,24 @@ std::uint16_t rd16(std::string_view d, std::size_t o) {
     return static_cast<std::uint16_t>(static_cast<unsigned char>(d[o]) | (static_cast<unsigned char>(d[o + 1]) << 8));
 }
 
-// Zeroes the TimeDateStamp of the COFF object (or short import object, or
-// /bigobj object) at d[body, body + size). False if it is not one.
-bool zeroCoffTimestamp(std::string& d, std::size_t body, std::size_t size) {
-    if (size < 20) return false;
+// Where the TimeDateStamp of the COFF object (or short import object, or
+// /bigobj object) at d[body, body + size) is; nullopt if it is not one.
+std::optional<std::size_t> coffTimestampAt(std::string_view d, std::size_t body, std::size_t size) {
+    if (size < 20) return std::nullopt;
     const std::uint16_t sig1 = rd16(d, body), sig2 = rd16(d, body + 2);
-    if (sig1 == 0 && sig2 == 0xFFFF) {
-        // Import object or /bigobj header: Sig1 Sig2 Version Machine TimeDateStamp ...
-        std::memset(d.data() + body + 8, 0, 4);
-        return true;
-    }
+    // Import object or /bigobj header: Sig1 Sig2 Version Machine TimeDateStamp ...
+    if (sig1 == 0 && sig2 == 0xFFFF) return body + 8;
     // A regular COFF object: Machine NumberOfSections TimeDateStamp ...
     switch (sig1) {
-        case 0x8664: case 0x014c: case 0xAA64: case 0x01c4: case 0xA641:
-            std::memset(d.data() + body + 4, 0, 4);
-            return true;
-        default: return false;
+        case 0x8664: case 0x014c: case 0xAA64: case 0x01c4: case 0xA641: return body + 4;
+        default: return std::nullopt;
     }
+}
+
+bool zeroCoffTimestamp(std::string& d, std::size_t body, std::size_t size) {
+    const auto at = coffTimestampAt(d, body, size);
+    if (at) std::memset(d.data() + *at, 0, 4);
+    return at.has_value();
 }
 
 // Returns the archive with timestamps zeroed, or nullopt if it is not a COFF archive.
@@ -615,6 +777,12 @@ bool outputsEquivalent(std::string_view a, std::string_view b) {
     // when the code did not change.
     std::string na(a), nb(b);
     return zeroCoffTimestamp(na, 0, na.size()) && zeroCoffTimestamp(nb, 0, nb.size()) && na == nb;
+}
+
+bool sameCoffTimestamp(std::string_view a, std::string_view b) {
+    const auto at = coffTimestampAt(a, 0, a.size()), bt = coffTimestampAt(b, 0, b.size());
+    // Clang writes 0 with /Brepro: compiling again would not change that.
+    return at && bt && a.substr(*at, 4) == b.substr(*bt, 4) && a.substr(*at, 4) != std::string_view("\0\0\0\0", 4);
 }
 
 Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs, bool always,

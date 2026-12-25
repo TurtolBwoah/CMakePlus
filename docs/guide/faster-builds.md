@@ -167,15 +167,26 @@ chunk. Turn it on per configuration, typically for release or CI builds:
 
 ```toml
 [configs.release]
-unity = { enabled = true, batch = 16 }
+unity = { enabled = true }
 ```
 
+It pays off in projects with large headers of their own. RocksDB's release build went from 100 s to
+42 s on 4 cores; for abseil, leveldb and yaml-cpp, where `std_pch` already saves most of the parsing, it changed little.
+
+- Chunks have about 16 files, or 4 to 8 in projects with fewer than 128 source files, so that every core
+  has work. `batch = 16` sets the number yourself.
+- Targets that compile the same sources with the same settings share the chunks.
 - Chunks are stable: adding a file changes about one chunk, not all of them.
 - A file you edit leaves its chunk and compiles on its own until it is committed, so editing
   stays fast.
-- Files that are not unity-safe (static functions with the same name in two files, a missing
-  include hidden by another file) can be left out with `unity_exclude = ["src/legacy/*.cpp"]`.
-  `cmakeplus check --unity` finds them.
+- Files that clash with others (static functions with the same name in two files, or a chunk that
+  needs a symbol the program lacks) are found during the build: CMake+ takes them out of their chunk,
+  finishes the build and names them. It remembers them in `out/<config>/unity-unsafe.txt` until
+  `cmakeplus clean`. List them in `unity_exclude = ["src/legacy/*.cpp"]`, and a new checkout
+  does not have to find them again.
+- What still compiles but means something else is not noticed, such as a macro or a
+  `using namespace` that reaches the next file. Run your tests on the unity build.
+  `cmakeplus check --unity` also finds missing includes that another file hides.
 - `compile_commands.json` still lists every file, so editors are unaffected.
 
 ## Caching
@@ -199,10 +210,20 @@ milliseconds instead of a full rebuild. An edit that moves code (a new line abov
 re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
 
 This applies to the project's own C and C++ files read only by ordinary compiles (not by
-precompiled headers or module interfaces), with GCC, and with Clang and MSVC when debug info
-is off (they store a checksum of each source file in debug info, so a comment does change
-their objects). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0` to
-always recompile.
+precompiled headers or module interfaces), with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
+later (CMake+ Clang is 23). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0`
+to always recompile.
+
+Clang and MSVC store a checksum of each source file in debug info, so there a comment does
+change the objects:
+
+- CMake+ tells Clang 21 or later to leave the checksums out, so a debugger cannot warn that a
+  source file changed after the build. `compile_options = ["-Xclang", "-gsrc-hash=md5"]` brings
+  them back, and comment edits then compile again. On Linux, older Clang always compiles again
+  when debug info is on.
+- With MSVC and older clang-cl, CMake+ writes the new checksum over the old one in the objects,
+  libraries and PDBs. When it cannot (a debugger has the PDB open, `determinism = "strict"`, the CMake+ cache is on,
+  or the compile options include `/Zi`, `/GL` or `/ZH`), it compiles as usual.
 
 `cmakeplus explain` describes what Ninja alone would do, so after a comment edit it can show
 steps that `cmakeplus build` then skips.
@@ -220,6 +241,26 @@ then GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split
 (`debug_info = "split"`): most debug information stays in a `.dwo` file next to each object, so
 the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s with GNU ld to
 0.1 s with mold and split DWARF.
+
+Links run side by side as long as memory allows: each counts with about three times the size
+of the program it writes, and together they may use half of the machine's memory (or of the
+container's limit). LTO links are
+[limited further](manifest.md#link-time-optimization). At most two incremental links
+of MSVC run at once: with more, `link.exe` often links in full instead.
+
+## Debug information in release builds
+
+Release builds contain line numbers and function names only (`debug_info = "lines"`), which is
+enough for stack traces and profilers. Debuggers then show no variables. With CMake+ Clang on
+Windows this compiles CMake+'s own code about 20% faster than full debug information does. To get
+the variables back, or to leave debug information out completely:
+
+```toml
+[configs.release]
+debug_info = "embedded"  # or "none"
+```
+
+MSVC has no such mode: there `lines` means full debug information, which costs it only about 5%.
 
 ## Component builds
 

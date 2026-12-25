@@ -75,6 +75,7 @@ public:
         h_ = nullptr;
     }
     [[nodiscard]] HANDLE get() const noexcept { return h_; }
+    [[nodiscard]] HANDLE release() noexcept { return std::exchange(h_, nullptr); }
     [[nodiscard]] explicit operator bool() const noexcept { return h_ && h_ != INVALID_HANDLE_VALUE; }
 
 private:
@@ -97,6 +98,7 @@ public:
     }
     [[nodiscard]] HANDLE get() const noexcept { return h_.get(); }
     void terminate(UINT code) noexcept { ::TerminateJobObject(h_.get(), code); }
+    [[nodiscard]] HANDLE release() noexcept { return h_.release(); }
 
 private:
     UniqueHandle h_;
@@ -143,7 +145,8 @@ struct Child {
 // Spawns suspended, assigns to a fresh Job Object, then resumes, so no
 // grandchild can escape the job (Doc 16 §16.2). Only the explicitly listed
 // handles are inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST).
-Result<Child> spawn(const ProcessSpec& spec, bool capture, bool inheritStdio) {
+// `keep`: one more inheritable handle to pass on.
+Result<Child> spawn(const ProcessSpec& spec, bool capture, bool inheritStdio, HANDLE keep = nullptr) {
     auto exe = resolveExe(spec.exe);
     if (!exe) return diag::fail("", std::format("program '{}' not found on PATH", toUtf8(spec.exe)));
     auto job = JobObject::create();
@@ -180,6 +183,8 @@ Result<Child> spawn(const ProcessSpec& spec, bool capture, bool inheritStdio) {
             }
         }
     }
+
+    if (keep) inherit.push_back(keep);
 
     SIZE_T attrSize = 0;
     ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
@@ -247,6 +252,31 @@ diag::Result<void> replaceFile(const std::filesystem::path& from, const std::fil
             return diag::fail("", std::format("cannot replace '{}': {}", toUtf8(to), lastErrorMessage(err)));
         ::Sleep(static_cast<DWORD>(10 * (attempt + 1)));
     }
+}
+
+diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::filesystem::path& to,
+                                  std::string_view bytes, bool /*executable*/) {
+    const auto src = longPathSafe(tmp).wstring();
+    const auto dst = longPathSafe(to).wstring();
+    const HANDLE h = ::CreateFileW(src.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return diag::fail("", std::format("cannot write '{}': {}", toUtf8(to), lastErrorMessage()));
+    bool ok = true;
+    while (ok && !bytes.empty()) {
+        DWORD n = 0;
+        ok = ::WriteFile(h, bytes.data(), static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1u << 30)), &n, nullptr) && n > 0;
+        bytes.remove_prefix(n);
+    }
+    DWORD err = ok ? 0 : ::GetLastError();
+    ::CloseHandle(h);
+    // Antivirus scanners or indexers can hold a file briefly; retry a few times.
+    for (int attempt = 0; ok; ++attempt) {
+        if (::MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING)) return {};
+        err = ::GetLastError();
+        if ((err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION) || attempt >= 20) break;
+        ::Sleep(static_cast<DWORD>(attempt == 0 ? 1 : 10 * attempt));
+    }
+    ::DeleteFileW(src.c_str());
+    return diag::fail("", std::format("cannot {} '{}': {}", ok ? "replace" : "write", toUtf8(to), lastErrorMessage(err)));
 }
 
 }  // namespace detail
@@ -477,25 +507,79 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     return result;
 }
 
-Result<int> runInteractive(const ProcessSpec& spec) {
-    g_interrupts = 0;
-    ::SetConsoleCtrlHandler(ctrlHandler, TRUE);
-    auto child = spawn(spec, false, /*inheritStdio=*/true);
-    if (!child) {
-        ::SetConsoleCtrlHandler(ctrlHandler, FALSE);
-        return std::unexpected(child.error());
+std::uint64_t memoryMiB() noexcept {
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof m;
+    return ::GlobalMemoryStatusEx(&m) ? m.ullTotalPhys >> 20 : 0;
+}
+
+namespace {
+
+// Counts Ctrl+C presses while an interactive child runs.
+struct InterruptScope {
+    InterruptScope() {
+        g_interrupts = 0;
+        ::SetConsoleCtrlHandler(ctrlHandler, TRUE);
     }
+    ~InterruptScope() { ::SetConsoleCtrlHandler(ctrlHandler, FALSE); }
+    InterruptScope(const InterruptScope&) = delete;
+    InterruptScope& operator=(const InterruptScope&) = delete;
+};
+
+int waitInteractive(HANDLE process, HANDLE job) {
     bool killed = false;
-    while (::WaitForSingleObject(child->process.get(), 100) == WAIT_TIMEOUT) {
+    while (::WaitForSingleObject(process, 100) == WAIT_TIMEOUT) {
         if (g_interrupts.load() >= 2 && !killed) {
-            child->job.terminate(STATUS_CONTROL_C_EXIT);
+            ::TerminateJobObject(job, STATUS_CONTROL_C_EXIT);
             killed = true;
         }
     }
     DWORD code = 1;
-    ::GetExitCodeProcess(child->process.get(), &code);
-    ::SetConsoleCtrlHandler(ctrlHandler, FALSE);
+    ::GetExitCodeProcess(process, &code);
     return static_cast<int>(code);
+}
+
+HANDLE asHandle(std::intptr_t h) { return reinterpret_cast<HANDLE>(h); }
+
+}  // namespace
+
+Result<int> runInteractive(const ProcessSpec& spec) {
+    const InterruptScope interrupts;
+    auto child = spawn(spec, false, /*inheritStdio=*/true);
+    if (!child) return std::unexpected(child.error());
+    return waitInteractive(child->process.get(), child->job.get());
+}
+
+Result<GatedChild> GatedChild::start(ProcessSpec spec, const std::string& gateVar) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE r = nullptr, w = nullptr;
+    if (!::CreatePipe(&r, &w, &sa, 0)) return diag::fail("", "CreatePipe failed: " + lastErrorMessage());
+    UniqueHandle readEnd(r), writeEnd(w);
+    ::SetHandleInformation(w, HANDLE_FLAG_INHERIT, 0);
+    if (!spec.env) spec.env = currentEnvironment();
+    spec.env->emplace_back(gateVar, std::to_string(reinterpret_cast<std::uintptr_t>(r)));
+    auto child = spawn(spec, false, /*inheritStdio=*/true, r);
+    if (!child) return std::unexpected(child.error());
+    const auto number = [](HANDLE h) { return reinterpret_cast<std::intptr_t>(h); };
+    return GatedChild(number(child->process.release()), number(writeEnd.release()), number(child->job.release()));
+}
+
+GatedChild::~GatedChild() {
+    if (child_ == -1) return;
+    ::CloseHandle(asHandle(gate_));
+    ::WaitForSingleObject(asHandle(child_), INFINITE);
+    ::CloseHandle(asHandle(child_));
+    ::CloseHandle(asHandle(job_));
+}
+
+int GatedChild::finish() {
+    const InterruptScope interrupts;
+    const UniqueHandle process(asHandle(std::exchange(child_, -1))), job(asHandle(job_));
+    // A child that already gave up reports why through its exit code.
+    DWORD written = 0;
+    ::WriteFile(asHandle(gate_), "1", 1, &written, nullptr);
+    ::CloseHandle(asHandle(gate_));
+    return waitInteractive(process.get(), job.get());
 }
 
 namespace {

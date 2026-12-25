@@ -49,6 +49,25 @@ Result<std::string> readFile(const fs::path& p) {
     return data;
 }
 
+// A unique temp name in the same directory (same volume, so the rename is atomic).
+static fs::path tempNameFor(const fs::path& p) {
+    static std::atomic<unsigned> counter{0};
+    fs::path tmp = p;
+    tmp += std::format(".tmp{}.{}", detail::currentProcessId(), counter.fetch_add(1));
+    return tmp;
+}
+
+Result<void> atomicWriteUnflushed(const fs::path& p, std::string_view bytes, bool executable) {
+    const fs::path tmp = tempNameFor(p);
+    auto r = detail::writeAndRename(tmp, p, bytes, executable);
+    if (r || !p.has_parent_path()) return r;
+    // The folder is almost always there: create it only after a failure.
+    std::error_code ec;
+    fs::create_directories(longPathSafe(p.parent_path()), ec);
+    if (ec) return r;
+    return detail::writeAndRename(tmp, p, bytes, executable);
+}
+
 Result<void> atomicWrite(const fs::path& p, std::string_view bytes) {
     std::error_code ec;
     if (p.has_parent_path()) {
@@ -57,10 +76,7 @@ Result<void> atomicWrite(const fs::path& p, std::string_view bytes) {
             return diag::fail("", std::format("cannot create directory '{}': {}",
                                               toUtf8(p.parent_path()), ec.message()));
     }
-    // A unique temp name in the same directory (same volume, so the rename is atomic).
-    static std::atomic<unsigned> counter{0};
-    fs::path tmp = p;
-    tmp += std::format(".tmp{}.{}", detail::currentProcessId(), counter.fetch_add(1));
+    const fs::path tmp = tempNameFor(p);
     {
         std::ofstream out(longPathSafe(tmp), std::ios::binary | std::ios::trunc);
         if (!out) return diag::fail("", std::format("cannot open '{}' for writing", toUtf8(tmp)));
@@ -88,10 +104,10 @@ Result<bool> writeIfChanged(const fs::path& p, std::string_view bytes) {
     return true;
 }
 
-void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work) {
-    constexpr std::size_t kPerThread = 256, kMaxThreads = 16;
+void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work, std::size_t perThread) {
+    constexpr std::size_t kMaxThreads = 16;
     const std::size_t threads =
-        std::clamp<std::size_t>(n / kPerThread, 1, std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, kMaxThreads));
+        std::clamp<std::size_t>(n / perThread, 1, std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, kMaxThreads));
     std::vector<std::thread> pool;
     for (std::size_t t = 1; t < threads; ++t) pool.emplace_back(work, n * t / threads, n * (t + 1) / threads);
     work(0, n / threads);

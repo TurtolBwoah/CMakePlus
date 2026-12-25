@@ -802,7 +802,7 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 1000,
-          "description": "Files per chunk (default 16)"
+          "description": "Files per chunk (default 16, fewer in projects with less than 128 source files)"
         }
       },
       "additionalProperties": false,
@@ -837,6 +837,7 @@
           "type": "string",
           "enum": [
             "none",
+            "lines",
             "embedded",
             "split"
           ],

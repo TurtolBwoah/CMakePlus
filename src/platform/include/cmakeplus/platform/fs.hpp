@@ -25,6 +25,12 @@ namespace fs = std::filesystem;
 // the new content, never a partial file. Creates parent directories.
 [[nodiscard]] Result<void> atomicWrite(const fs::path& p, std::string_view bytes);
 
+// atomicWrite without flushing to the disk, for files that are checked when
+// read or can be made again (cache entries, restored build outputs): after a
+// power cut the file may be empty or partial. `executable` adds the POSIX
+// execute bits before the file appears.
+[[nodiscard]] Result<void> atomicWriteUnflushed(const fs::path& p, std::string_view bytes, bool executable = false);
+
 // Like atomicWrite, but leaves the file (and its mtime) untouched when it
 // already holds exactly `bytes`. Returns true if the file was written.
 [[nodiscard]] Result<bool> writeIfChanged(const fs::path& p, std::string_view bytes);
@@ -54,8 +60,9 @@ struct FileSig {
 
 // Splits [0, n) into ranges and calls `work(from, to)` for them on several
 // threads (one when n is small); returns when all are done. For checking many
-// files: the kernel answers in parallel (Doc 19 P10).
-void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work);
+// files: the kernel answers in parallel (Doc 19 P10). A thread starts for at
+// least `perThread` items: a few when each takes long.
+void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work, std::size_t perThread = 256);
 
 // Sets a file's modification time (used to preserve an import library's mtime
 // when its content did not change).

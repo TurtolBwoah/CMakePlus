@@ -197,7 +197,7 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(inv.depsStyle == DepsStyle::MsvcShowIncludes);
     CHECK(join(inv.argv) ==
           "C:\\LLVM\\clang-cl.exe /nologo /showIncludes /FC /diagnostics:caret /TP /std:c++20 /EHsc /permissive- "
-          "/Zc:__cplusplus /utf-8 /W3 /Od /Z7 /MDd /DA /DB=2 /IC:/p/inc "
+          "/Zc:__cplusplus /utf-8 /W3 /Od /Z7 -Xclang -gsrc-hash=sha256 -gcodeview-ghash /MDd /DA /DB=2 /IC:/p/inc "
           "/external:IC:/vcpkg/include /external:W0 /c C:/p/a.cpp /FoC:/p/out/a.obj");
     CompileOptions o = debugOpts();
     o.optimize = Optimize::Max;
@@ -209,12 +209,13 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(rel.find("/Wall") == std::string::npos);
 
     // A shared std PCH: without optimization its inline functions are compiled once, and a user's own
-    // defines give no warning. cl knows neither flag.
+    // defines give no warning. cl knows none of the flags.
     for (const bool create : {true, false}) {
         CompileOptions p = debugOpts();
         p.pch = PchOptions{create ? PchOptions::Mode::Create : PchOptions::Mode::Use, "h.hxx", "h.pch", create};
         const std::string c = join(tc->compile(p, {"a.cpp", "a.obj", ""}).argv);
         CHECK(c.contains("/clang:-fpch-codegen") == create);
+        CHECK(c.contains("-Xclang -fno-pch-timestamp") == create);
         CHECK(c.contains("-Wno-clang-cl-pch") == !create);
         CHECK_FALSE(join(msvc()->compile(p, {"a.cpp", "a.obj", ""}).argv).contains("clang"));
         p.optimize = Optimize::Speed;
@@ -386,6 +387,36 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(clangCl(true)->supportsLto());
     CHECK(has(compiled(*clangCl(true)), " -flto=thin"));
     CHECK(has(clangCl(true)->link(l, r, "x.rsp").rspContent, "/lldltocache:lto-cache"));
+}
+
+TEST_CASE("Clang 21 and later: no source checksums in debug info, so comment edits need no compile") {
+    CompileOptions o;
+    auto flagged = [&](Family family, const char* version) {
+        GccInstall gi;
+        gi.family = family;
+        gi.version = version;
+        const auto argv = makeGcc(gi)->compile(o, {"/p/a.cpp", "/p/a.o", "a.d"}).argv;
+        return std::ranges::find(argv, "-gsrc-hash=none") != argv.end();
+    };
+    o.debugInfo = DebugInfo::Embedded;
+    CHECK(flagged(Family::Clang, "21.1.0"));
+    CHECK(flagged(Family::Clang, "23.1.7"));
+    CHECK_FALSE(flagged(Family::Clang, "18.1.3"));
+    CHECK_FALSE(flagged(Family::Gcc, "23.1.0"));
+    o.debugInfo = DebugInfo::None;
+    CHECK_FALSE(flagged(Family::Clang, "23.1.7"));
+    o.debugInfo = DebugInfo::Lines;
+    CHECK(flagged(Family::Clang, "23.1.7"));
+    CHECK(std::ranges::contains(makeGcc(GccInstall{})->compile(o, {"/p/a.cpp", "/p/a.o", "a.d"}).argv, "-g1"));
+    CHECK(std::ranges::contains(makeClangCl(ClangClInstall{})->compile(o, {"C:/p/a.cpp", "C:/p/a.obj", ""}).argv, "-gline-tables-only"));
+    CHECK(std::ranges::contains(makeMsvc(MsvcInstall{})->compile(o, {"C:/p/a.cpp", "C:/p/a.obj", ""}).argv, "/Z7"));
+    o.debugInfo = DebugInfo::Embedded;
+    for (const char* version : {"20.1.8", "23.1.7"}) {
+        ClangClInstall ci;
+        ci.version = version;
+        const auto argv = makeClangCl(ci)->compile(o, {"C:/p/a.cpp", "C:/p/a.obj", ""}).argv;
+        CHECK(std::ranges::contains(argv, std::string_view(version).starts_with("23") ? "-gsrc-hash=none" : "-gsrc-hash=sha256"));
+    }
 }
 
 TEST_CASE("full links carry no timestamp, so the cache can keep them") {

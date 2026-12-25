@@ -33,6 +33,7 @@ constexpr std::array kOptimize{EnumEntry<Optimize>{"none", Optimize::None},
                                EnumEntry<Optimize>{"speed", Optimize::Speed},
                                EnumEntry<Optimize>{"max", Optimize::Max}};
 constexpr std::array kDebugInfo{EnumEntry<DebugInfo>{"none", DebugInfo::None},
+                                EnumEntry<DebugInfo>{"lines", DebugInfo::Lines},
                                 EnumEntry<DebugInfo>{"embedded", DebugInfo::Embedded},
                                 EnumEntry<DebugInfo>{"split", DebugInfo::Split}};
 constexpr std::array<std::string_view, 2> kFutureDebugInfo{"separate", "edit-and-continue"};

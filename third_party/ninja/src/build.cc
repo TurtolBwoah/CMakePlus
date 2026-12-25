@@ -21,6 +21,7 @@
 #include <stdlib.h>
 
 #include <climits>
+#include <fstream>
 #include <functional>
 #include <algorithm>
 #include <unordered_map>
@@ -33,6 +34,7 @@
 
 #if defined(__SVR4) && defined(__sun)
 #include <sys/termios.h>
+#include <unistd.h>
 #endif
 
 #include "build_log.h"
@@ -468,6 +470,22 @@ int64_t EdgeWeightHeuristic(Edge *edge) {
 
 }  // namespace
 
+/// CMake+ patch: a guess for a build without any record: a compile takes longer
+/// the bigger its sources are, on top of the headers that they all read.
+static int64_t FirstBuildWeight(const Edge* edge) {
+  int64_t bytes = 10000;
+  if (edge->GetBinding("deps").empty())
+    return bytes;
+  for (size_t i = 0; i < edge->inputs_.size() - edge->order_only_deps_; ++i) {
+    if (edge->inputs_[i]->in_edge())
+      continue;
+    std::ifstream file(edge->inputs_[i]->path().c_str(), std::ios::binary | std::ios::ate);
+    if (file)
+      bytes += file.tellg();
+  }
+  return bytes;
+}
+
 void Plan::ComputeCriticalPath() {
   METRIC_RECORD("ComputeCriticalPath");
 
@@ -533,7 +551,7 @@ void Plan::ComputeCriticalPath() {
   // CMake+ (PATCHES.md): an edge weighs what it took last time (.ninja_log,
   // in ms), so long compiles and links on the critical path start first.
   // Edges without a record weigh the mean of those with one; with no
-  // records at all every edge weighs 1, as upstream.
+  // records at all, big sources count as long compiles.
   std::unordered_map<Edge*, int64_t> own_weight;  // -1: no record yet
   {
     BuildLog* log = builder_ ? builder_->build_log() : NULL;
@@ -552,7 +570,7 @@ void Plan::ComputeCriticalPath() {
     }
     const int64_t fallback = known ? std::max<int64_t>(1, known_sum / known) : 1;
     for (auto& ew : own_weight)
-      if (ew.second < 0) ew.second = fallback;
+      if (ew.second < 0) ew.second = known ? fallback : FirstBuildWeight(ew.first);
   }
   for (Edge* edge : sorted_edges)
     edge->set_critical_path_weight(own_weight[edge]);
@@ -643,7 +661,10 @@ struct RealCommandRunner : public CommandRunner {
   /// process. Old contents and mtimes, per running edge.
   struct Preserved {
     std::string path, content;
-    TimeStamp mtime;
+    TimeStamp mtime = 0;
+#ifdef _WIN32
+    FILETIME time;
+#endif
   };
   map<const Subprocess*, vector<Preserved> > preserved_;
 };
@@ -663,6 +684,38 @@ bool ReadWholeFile(const std::string& path, std::string* out) {
   fclose(f);
   return ok;
 }
+
+#ifdef _WIN32
+/// Whether a file written from now on gets another time in whole seconds than
+/// `written`: link.exe finds changed objects by that. File times come from a
+/// clock that can be 16 ms behind.
+bool InPastSecond(const FILETIME& written) {
+  FILETIME now;
+  GetSystemTimeAsFileTime(&now);
+  const uint64_t kSecond = 10000000, kMargin = 200000;
+  const uint64_t then = (uint64_t)written.dwHighDateTime << 32 | written.dwLowDateTime;
+  const uint64_t t = (uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime;
+  return t >= (then / kSecond + 1) * kSecond + kMargin;
+}
+
+/// Equal but for the time in the header of a COFF object (without /Brepro,
+/// cl writes the time of the compile there). As outputsEquivalent in cmakeplus.
+bool SameObject(const std::string& a, const std::string& b) {
+  if (a.size() != b.size())
+    return false;
+  size_t at = 0;
+  if (a.size() >= 20) {
+    const unsigned first = (unsigned char)a[0] | (unsigned char)a[1] << 8;
+    if (first == 0 && a[2] == '\xff' && a[3] == '\xff')
+      at = 8;  // /bigobj
+    else if (first == 0x8664 || first == 0x014c || first == 0xAA64)
+      at = 4;
+  }
+  return a.compare(0, at, b, 0, at) == 0 &&
+         (at == 0 || a.compare(at + 4, string::npos, b, at + 4, string::npos) == 0) &&
+         (at != 0 || a == b);
+}
+#endif
 
 }  // namespace
 
@@ -714,7 +767,31 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       command.erase(0, wrapper.size() + 1);
   }
   vector<Preserved> keep;
-#ifndef _WIN32
+#ifdef _WIN32
+  // CMake+ patch: when there are outputs, Ninja does what the wrapper is for.
+  const bool wrapped = !wrapper.empty() && command.compare(0, wrapper.size() + 1, wrapper + " ") == 0;
+  if (wrapped && edge->GetBindingBool("remove_first")) {
+    for (size_t i = 0; i < edge->outputs_.size(); ++i)
+      DeleteFileA(edge->outputs_[i]->path().c_str());
+    command.erase(0, wrapper.size() + 1);
+  } else if (wrapped && edge->GetBindingBool("preserve")) {
+    bool ok = true;
+    for (size_t i = 0; ok && i < edge->outputs_.size() - edge->implicit_outs_; ++i) {
+      Preserved p;
+      p.path = edge->outputs_[i]->path();
+      WIN32_FILE_ATTRIBUTE_DATA attrs;
+      if (!GetFileAttributesExA(p.path.c_str(), GetFileExInfoStandard, &attrs))
+        continue;
+      p.time = attrs.ftLastWriteTime;
+      ok = InPastSecond(p.time) && ReadWholeFile(p.path, &p.content);
+      keep.push_back(p);
+    }
+    if (ok)
+      command.erase(0, wrapper.size() + 1);
+    else
+      keep.clear();  // the wrapper waits for a new second
+  }
+#else
   if (edge->GetBindingBool("preserve")) {
     RealDiskInterface disk;
     string err;
@@ -725,6 +802,17 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       p.mtime = disk.Stat(p.path, &err);
       if (p.mtime > 0 && ReadWholeFile(p.path, &p.content))
         keep.push_back(p);
+    }
+  }
+  // CMake+ patch: `remove_first = 1` deletes the outputs before the command
+  // runs (ar adds to an existing archive), without a shell and an rm.
+  if (edge->GetBindingBool("remove_first")) {
+    for (size_t i = 0; i < edge->outputs_.size() - edge->implicit_outs_; ++i) {
+      const string& path = edge->outputs_[i]->path();
+      if (unlink(path.c_str()) != 0 && errno != ENOENT) {
+        Error("cannot remove %s: %s", path.c_str(), strerror(errno));
+        return false;
+      }
     }
   }
 #endif
@@ -769,6 +857,21 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
         times[1].tv_nsec = old.mtime % 1000000000LL;
         utimensat(AT_FDCWD, old.path.c_str(), times, 0);
       }
+    }
+#endif
+#ifdef _WIN32
+    for (size_t i = 0; result->success() && i < p->second.size(); ++i) {
+      const Preserved& old = p->second[i];
+      string now;
+      if (!ReadWholeFile(old.path, &now) || !SameObject(old.content, now))
+        continue;
+      HANDLE f = CreateFileA(old.path.c_str(), FILE_WRITE_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, 0, NULL);
+      if (f == INVALID_HANDLE_VALUE)
+        continue;
+      SetFileTime(f, NULL, NULL, &old.time);
+      CloseHandle(f);
     }
 #endif
     preserved_.erase(p);
@@ -949,13 +1052,14 @@ bool Builder::Build(string* err) {
       }
 
       --pending_commands;
+      const int unity_deferred = unity_deferred_;
       if (!FinishCommand(&result, err)) {
         Cleanup();
         status_->BuildFinished();
         return false;
       }
 
-      if (!result.success()) {
+      if (!result.success() && unity_deferred_ == unity_deferred) {
         if (failures_allowed)
           failures_allowed--;
       }
@@ -973,6 +1077,8 @@ bool Builder::Build(string* err) {
         *err = "subcommand failed";
     } else if (failures_allowed < config_.failures_allowed)
       *err = "cannot make progress due to previous errors";
+    else if (unity_deferred_)
+      *err = "some sources do not compile together in a unity chunk";
     else
       *err = "stuck [this is a bug]";
 
@@ -1030,6 +1136,28 @@ bool Builder::StartEdge(Edge* edge, string* err) {
   return true;
 }
 
+/// CMake+ patch: cmakeplus sets CMAKEPLUS_UNITY_RETRY and compiles the sources
+/// that do not work in a unity chunk on their own afterwards, so a chunk
+/// (`unity = 1`) that never compiled, or a link with chunks that never worked,
+/// leaves its errors in <output>.unity-failed and does not stop the build.
+/// After a first success, a failure is a real error.
+bool Builder::DeferUnityFailure(Edge* edge, const CommandRunner::Result& result) {
+  if (result.status != ExitFailure || !getenv("CMAKEPLUS_UNITY_RETRY") ||
+      !edge->GetBindingBool("unity"))
+    return false;
+  const string& output = edge->outputs_[0]->path();
+  if (scan_.build_log()) {
+    const BuildLog::LogEntry* entry = scan_.build_log()->LookupByOutput(output);
+    if (entry && (edge->GetBinding("deps").empty() ||
+                  edge->inputs_[0]->mtime() <= entry->mtime))
+      return false;
+  }
+  if (!disk_interface_->WriteFile(output + ".unity-failed", result.output))
+    return false;
+  ++unity_deferred_;
+  return true;
+}
+
 bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
   METRIC_RECORD("FinishCommand");
 
@@ -1060,6 +1188,11 @@ bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
   start_time_millis = it->second;
   end_time_millis = GetTimeMillis() - start_time_millis_;
   running_edges_.erase(it);
+
+  if (DeferUnityFailure(edge, *result)) {
+    status_->BuildEdgeFinished(edge, start_time_millis, end_time_millis, true, "");
+    return plan_.EdgeFinished(edge, Plan::kEdgeFailed, err);
+  }
 
   status_->BuildEdgeFinished(edge, start_time_millis, end_time_millis,
                              result->success(), result->output);

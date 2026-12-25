@@ -145,7 +145,16 @@ public:
             case Optimize::Speed: a.insert(a.end(), {"/O2", "/Ob2", "/Gy", "/Gw"}); break;
             case Optimize::Max: a.insert(a.end(), {"/O2", clang_ ? "/Ob2" : "/Ob3", "/Gy", "/Gw"}); break;
         }
-        if (o.debugInfo != DebugInfo::None) a.push_back("/Z7");  // D5: no shared PDB, cacheable
+        if (o.debugInfo != DebugInfo::None) {
+            // D5: no shared PDB, cacheable. cl has no switch for line numbers only.
+            a.push_back(clang_ && o.debugInfo == DebugInfo::Lines ? "-gline-tables-only" : "/Z7");
+            // No checksums of the sources: see toolchain/gcc. Older ones write
+            // the kind that cl does, which exec/checksums can update.
+            if (const int v = clang_ ? majorVersion(clang_->version) : 0; v >= 15)
+                a.insert(a.end(), {"-Xclang", v >= 21 ? "-gsrc-hash=none" : "-gsrc-hash=sha256"});
+            // Hashes of the types, so that lld-link need not compute them in every link.
+            if (clang_ && clang_->lldLink) a.push_back("-gcodeview-ghash");
+        }
         switch (o.runtime) {
             case Runtime::Dynamic: a.push_back("/MD"); break;
             case Runtime::DynamicDebug: a.push_back("/MDd"); break;
@@ -186,6 +195,9 @@ public:
             // clang-cl warns about each define that a shared std PCH was built
             // without; the planner only shares it when none of them matter.
             if (clang_ && !create) a.push_back("-Wno-clang-cl-pch");
+            // As with Clang: a header rewritten with the same content must not
+            // make a restored PCH unusable.
+            if (clang_ && create) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
             // Optimizing every inline function of the headers costs a small project
             // more than its own compiles save (yaml-cpp release: 6.9 s -> 8.1 s).
             if (clang_ && create && o.pch->codegen && o.optimize == Optimize::None) a.push_back("/clang:-fpch-codegen");

@@ -28,7 +28,7 @@ enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
 // Split (Doc 19 P2): GCC/Clang keep most DWARF in a .dwo next to each object
 // (-gsplit-dwarf), so links read far less; elsewhere the same as Embedded.
-enum class DebugInfo : std::uint8_t { None, Embedded, Split };
+enum class DebugInfo : std::uint8_t { None, Lines, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
 // Link-time optimization. Thin is Clang's ThinLTO; GCC and MSVC have one mode
 // and use it for both.
@@ -299,6 +299,9 @@ struct GccInstall {
 // vcpkg architecture and system names for a target triple
 // ("x86_64-pc-windows-msvc" -> {"x64", "windows"}).
 [[nodiscard]] std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view targetTriple);
+
+// "23.1.7-3" -> 23.
+[[nodiscard]] int majorVersion(std::string_view version);
 
 [[nodiscard]] std::string encodeRsp(std::string_view utf8, RspEncoding enc);
 
