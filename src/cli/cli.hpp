@@ -136,6 +136,13 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs);
 int cmdCheckStdPch(Session& s, std::optional<std::string> config);
 int cmdExplainCache(Session& s, std::optional<std::string> config);
 int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std::string>& args, bool apply);
+// The literal folder in front of a sources pattern: "core/src/**/*.cpp" -> "core/src".
+[[nodiscard]] std::string literalDir(std::string_view pattern);
+// Without surrounding spaces, tabs and '\r'.
+[[nodiscard]] std::string trim(std::string_view s);
+// Repeated template instantiations per target, or (apply) one target's moved
+// into one source file, if that is measurably faster and still builds.
+int cmdTemplates(Session& s, const BuildOptions& o, std::size_t top, bool apply);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 int cmdIde(Session& s, const std::vector<std::string>& args);
 int cmdCache(Session& s, const std::vector<std::string>& args);

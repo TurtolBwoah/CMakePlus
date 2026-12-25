@@ -42,14 +42,47 @@ Most expensive templates (1m31s instantiating, 42% of compiling):
 ```
 
 "via" names the include that brings in most of a header's cost: often one `#include` in one
-header is the one worth removing. An instantiation repeated in many compiles can be declared
-`extern template` in a header and instantiated once in one source file.
+header is the one worth removing. An instantiation repeated in many compiles can be shared: see
+[below](#shared-template-instantiations).
 
 It stays on for the configuration until `--time-trace=off`, and traced compiles bypass the
 cache so the times are real.
 
 `--explain` on a build, and `cmakeplus explain <file>`, say why a step runs when you expected
 it not to.
+
+## Shared template instantiations
+
+Every source file that uses `Matrix<float>` compiles its member functions again, and the linker
+throws all copies but one away. After a `--time-trace` build, `cmakeplus templates` lists the
+instantiations that several files repeat, and `cmakeplus templates <target> --apply` moves a
+target's into one source file:
+
+```cpp
+// matrix.hpp, before the include guard ends
+extern template class geo::Matrix<float>;
+
+// geo_templates.cpp
+#include "../include/geo/matrix.hpp"
+
+template class geo::Matrix<float>;
+```
+
+It helps most with your own templates whose functions are long and defined outside the class,
+and with function templates. It does little for small standard library types such as
+`std::vector<Point>`: functions defined inside a class are inline, so every file still
+instantiates them and only their code generation is saved. That is why `--apply` measures
+first and changes nothing when the saving is under 1%.
+
+Things to know:
+
+- Changing one of the edited headers still rebuilds everything that includes it, as before.
+- In optimized builds the compiler can no longer inline the shared functions that are not
+  inline into other files. If a small function is on a hot path, mark it `inline`.
+- Build your other configurations and platforms afterwards. Explicit instantiation compiles
+  every member of a class, and another compiler or standard library can reject one.
+- To undo it, delete `<target>_templates.cpp`, the `extern template` lines and, if it was
+  added, the file's entry in the manifest.
 
 ## Precompiled headers
 

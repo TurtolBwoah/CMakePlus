@@ -257,7 +257,9 @@ Three parts, in order of payoff per effort:
   - `report --templates`: the instantiations that cost the most across the build, with how many
     TUs repeat each one. For the top ones, `cmakeplus templates --apply <target>` writes
     `extern template` declarations into a generated header and one TU with the explicit
-    instantiations (suggest-first, like `pch --apply`).
+    instantiations (suggest-first, like `pch --apply`). Built with the declarations at the
+    end of the owning headers instead of a generated header: see "Shared template
+    instantiations" in [m1-notes](../design/m1-notes.md).
   - Header cost attribution per *include edge*: "`cli.hpp` costs 747 ms in 10 TUs, 80% of it
     through `<chrono>` via `profile.hpp`", so users can cut the one include that matters.
 - **Evidence:** template instantiation ≥ 65 s of 194 s compiler time in the self-build; backend
