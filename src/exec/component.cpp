@@ -119,7 +119,9 @@ Result<CoffSymbols> readCoffSymbols(std::string_view d) {
         const Section& s = sections[number - 1];
         if (s.skip) continue;
         if (!s.shared) (s.code ? out.functions : out.data).insert(std::move(name));
-        else if (s.code && name.starts_with("?") && name.contains("?$")) out.templates.insert(std::move(name));
+        // Deleting destructors (??_G, ??_E) are made by the compiler wherever needed.
+        else if (s.code && name.starts_with("?") && name.contains("?$") && !name.starts_with("??_G") && !name.starts_with("??_E"))
+            out.templates.insert(std::move(name));
     }
     return out;
 }

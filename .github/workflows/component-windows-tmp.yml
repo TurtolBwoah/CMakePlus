@@ -26,9 +26,10 @@ jobs:
       - name: Counts
         run: ls out/debug/bin/*.dll | wc -l; wc -l out/debug/obj/*/exports.def
       - name: Tests one by one
-        timeout-minutes: 12
+        timeout-minutes: 5
         run: |
-          for t in out/debug/bin/test_*.exe; do echo "== $t"; timeout -k 5 60 $t < /dev/null 2>&1 | tail -15; echo "exit ${PIPESTATUS[0]}"; done
+          set +e
+          for t in out/debug/bin/test_*.exe; do echo "== $t"; case $t in *profile*) continue;; esac; timeout -k 5 60 $t < /dev/null 2>&1 | tail -3; echo "exit ${PIPESTATUS[0]}"; done
       - name: Edits
         timeout-minutes: 8
         run: |
@@ -37,3 +38,10 @@ jobs:
           time build/bin/Release/cmakeplus.exe build
           sed -i 's/unknown optional header magic/unknown optional header magix/' src/exec/deploy.cpp
           time build/bin/Release/cmakeplus.exe build
+      - name: test_profile, components then static
+        timeout-minutes: 8
+        run: |
+          set +e
+          t() { for c in "profile: .ninja_log parsing" "profile: the last run*" "profile: steps*" "profile: Clang*" "profile: template*" "profile: direct*" "profile: PCH*" "profile: -ftime*"; do echo "-- $c"; timeout -k 3 10 out/debug/bin/test_profile.exe -s "$c" < /dev/null > o.txt 2>&1; echo "exit $?"; tail -12 o.txt; done; }
+          t
+          git checkout cmakeplus.toml; build/bin/Release/cmakeplus.exe build | grep -v "\] "; ls out/debug/bin/*.dll; echo STATIC; t
