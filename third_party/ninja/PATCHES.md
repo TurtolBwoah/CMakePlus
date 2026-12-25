@@ -29,7 +29,7 @@ clean copy: re-apply these after updating.
    only `assert`s these, so a `.ninja_deps` with a damaged tail (crash, full
    disk) made a release Ninja index past its node table and crash; now the
    log is truncated at the first bad record, as for a short read.
-7. `src/build.cc` (`RealCommandRunner::StartCommand`): `wrapper = <prefix>` on
+11. `src/build.cc` (`RealCommandRunner::StartCommand`): `wrapper = <prefix>` on
    an edge names the start of its command that is only needed when an output
    exists already (`__preserve-mtime`, `__remove-first` on Windows). When none
    does, as in a build from scratch, Ninja starts the rest directly. The log

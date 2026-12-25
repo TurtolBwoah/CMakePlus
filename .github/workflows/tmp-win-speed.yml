@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        include: [{name: base, ref: main}, {name: prev, ref: 8c470c5}, {name: new, ref: ""}]
+        include: [{name: base, ref: main}, {name: prev, ref: 8c470c5ded37d9128d6c219d3afc4ef0fb950a4b}, {name: new, ref: ""}]
     steps:
       - uses: actions/checkout@v4
         with:
