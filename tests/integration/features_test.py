@@ -17,6 +17,7 @@
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -392,6 +393,12 @@ def test_cache(cmakeplus, work):
     print("ok: [cache]")
 
 
+def cached_steps(out):
+    """How many steps of two compiles, an archive and a Debug link the own cache
+    stores: not thin archives (GCC, Clang) nor incremental links (link.exe)."""
+    return 4 if "with lld-link" in out else 3
+
+
 def test_own_cache(cmakeplus, work):
     """CMake+'s own cache (Doc 7): hits after a clean, shadowing headers,
     corrupted blobs, failed compiles, the verifier and `cmakeplus cache`."""
@@ -432,15 +439,16 @@ def test_own_cache(cmakeplus, work):
             return build()
 
         out = build()
-        if "cache: 0 hits, 3 stored" not in out:
+        n = cached_steps(out)
+        if f"cache: 0 hits, {n} stored" not in out:
             ninja_file = os.path.join(root, "out", "debug", "build.ninja")
             wrapped = [l for l in open(ninja_file, encoding="utf-8").read().splitlines() if "__cache" in l] \
                 if os.path.exists(ninja_file) else ["(no build.ninja)"]
             out += "\nbuild.ninja lines with __cache:\n" + "\n".join(wrapped[:4])
-        check("cache: 0 hits, 3 stored" in out, f"own cache: first build should store 3 results (thin archives are not cached):\n{out}")
+        check(f"cache: 0 hits, {n} stored" in out, f"own cache: first build should store {n} results (thin archives are not cached):\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
         out = rebuild_clean()
-        check("cache: 3 hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
+        check(f"cache: {n} hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
         # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
         if os.name != "nt":
@@ -453,9 +461,9 @@ def test_own_cache(cmakeplus, work):
                 check("lib.cpp" in p.stdout and "int (void)" in p.stdout, f"gdb on a restored split-DWARF build:\n{p.stdout}{p.stderr}")
         # The report and the trace say which steps came from the cache.
         rep = run(cmakeplus, root, "report")
-        check("cache: 3 steps restored" in rep, f"own cache: report:\n{rep}")
+        check(f"cache: {n} steps restored" in rep, f"own cache: report:\n{rep}")
         with open(os.path.join(root, "out", "debug", "trace.json"), encoding="utf-8") as f:
-            check(f.read().count('"cache": "restored from the cache"') == 3, "own cache: trace lacks cache status")
+            check(f.read().count('"cache": "restored from the cache"') == n, "own cache: trace lacks cache status")
 
         # A header that now shadows lib/lib.h for app (quoted includes search
         # the includer's folder first): the cached object must not be used.
@@ -465,7 +473,7 @@ def test_own_cache(cmakeplus, work):
         os.remove(os.path.join(root, "app", "src", "lib", "lib.h"))
         out = rebuild_clean()
         check(program(root, "debug", "app") == "value 7 extra 0", f"own cache: after removing the shadow:\n{out}")
-        check("cache: 3 hits" in out, f"own cache: the earlier results should be reused:\n{out}")
+        check(f"cache: {n} hits" in out, f"own cache: the earlier results should be reused:\n{out}")
 
         # Corrupted blobs are never restored: the build compiles instead.
         for dirpath, _, files in os.walk(os.path.join(cache_dir, "cas")):
@@ -482,7 +490,10 @@ def test_own_cache(cmakeplus, work):
         check("cache:" in out and "stored" in out and "0 stored" in out, f"own cache: failed build:\n{out}")
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + LIB_EXTRA; }\n'})
         out = build()
-        check("cache: 1 hit" in out, f"own cache: restored source should hit again:\n{out}")
+        # GCC keeps the old object when a compile fails, so only the compile runs
+        # again; Clang deletes it, so the steps after it run (and hit) too.
+        check(re.search(r"cache: [1-3] hit", out) and "0 stored" in out,
+              f"own cache: restored source should hit again:\n{out}")
 
         # The verifier rebuilds every hit and finds no difference.
         os.environ["CMAKEPLUS_CACHE_VERIFY"] = "1"
@@ -490,7 +501,7 @@ def test_own_cache(cmakeplus, work):
             out = rebuild_clean()
         finally:
             os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
-        check("MISMATCH" not in out and "cache: 3 hits" in out, f"own cache: verifier:\n{out}")
+        check("MISMATCH" not in out and f"cache: {n} hits" in out, f"own cache: verifier:\n{out}")
 
         stats = run(cmakeplus, root, "cache")
         check("results:" in stats and cache_dir.replace("\\", "/") in stats.replace("\\", "/"), stats)
@@ -562,7 +573,8 @@ def test_own_cache_remote(cmakeplus, work):
         for d in ("rc-ci", "rc-dev", "rc-dev2", "rc-dev3", "rc-dev4", "rc-dev5"):
             shutil.rmtree(os.path.join(work, d), ignore_errors=True)
         out = build("rc-ci", ci=True)
-        check("3 stored (3 uploaded)" in out, f"remote cache: CI should upload:\n{out}")
+        n = cached_steps(out)
+        check(f"{n} stored ({n} uploaded)" in out, f"remote cache: CI should upload:\n{out}")
         puts = stats()["put"]
         check(puts > 0, "remote cache: nothing was uploaded")
 
@@ -570,12 +582,12 @@ def test_own_cache_remote(cmakeplus, work):
         # The build fetches the compiles up front (Doc 19 P5) and hits them
         # locally; the link's key needs the objects, so it asks when it runs.
         out = build("rc-dev")
-        check("cache: fetched 2 steps" in out and "cache: 3 hits (1 remote), 0 stored" in out,
+        check("cache: fetched 2 steps" in out and f"cache: {n} hits ({n - 2} remote), 0 stored" in out,
               f"remote cache: developer should hit the remote:\n{out}")
         check(program(root, "debug", "app") == "42", "remote cache: restored program")
         # ... and then hits locally.
         out = build("rc-dev")
-        check("cache: 3 hits, 0 stored" in out and "fetched" not in out,
+        check(f"cache: {n} hits, 0 stored" in out and "fetched" not in out,
               f"remote cache: second build should hit locally:\n{out}")
         # `cmakeplus fetch` does the same without building.
         env5 = dict(base_env, CMAKEPLUS_CACHE_DIR=os.path.join(work, "rc-dev5"), CMAKEPLUS_CACHE_TOKEN="s3cret")
@@ -584,7 +596,7 @@ def test_own_cache_remote(cmakeplus, work):
         check(p.returncode == 0 and "2 out-of-date steps: 0 already cached here, 2 fetched" in p.stdout + p.stderr,
               f"remote cache: fetch:\n{p.stdout}{p.stderr}")
         out = build("rc-dev5", clean=False)
-        check("cache: 3 hits (1 remote), 0 stored" in out and "fetched" not in out, f"remote cache: build after fetch:\n{out}")
+        check(f"cache: {n} hits ({n - 2} remote), 0 stored" in out and "fetched" not in out, f"remote cache: build after fetch:\n{out}")
         # Developers never upload (default mode on a non-CI machine).
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
         out = build("rc-dev", clean=False)
@@ -673,20 +685,6 @@ def test_cache_remote(cmakeplus, work):
     got = lines()
     check(got[2] == "stop" and "mode=READ_WRITE" in got[3], f"cache-remote: CI build should write:\n{got}")
     print("ok: [cache] remote")
-
-
-def test_ide_vs(cmakeplus, work):
-    import json
-    root = os.path.join(work, "explain")  # reuses the project of test_explain
-    out = run(cmakeplus, root, "ide", "vs")
-    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
-        with open(os.path.join(root, rel), encoding="utf-8") as f:
-            data = json.load(f)
-        check(data, f"ide vs: {rel} is empty")
-    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
-        names = [c["name"] for c in json.load(f)["configurations"]]
-    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
-    print("ok: ide vs")
 
 
 def test_explain(cmakeplus, work):
@@ -783,6 +781,20 @@ def test_report(cmakeplus, work):
     check(os.path.exists(other), "report --flamegraph=<file> wrote nothing")
     run(cmakeplus, root, "build", "--flamegraph=", expect=2)
     print("ok: report")
+
+
+def test_ide_vs(cmakeplus, work):
+    import json
+    root = os.path.join(work, "explain")  # reuses the project of test_explain
+    out = run(cmakeplus, root, "ide", "vs")
+    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            data = json.load(f)
+        check(data, f"ide vs: {rel} is empty")
+    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
+        names = [c["name"] for c in json.load(f)["configurations"]]
+    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
+    print("ok: ide vs")
 
 
 def test_pch_unity(cmakeplus, work):
@@ -1063,17 +1075,65 @@ def test_import_std(cmakeplus, work):
         "src/main.cpp": "import std;\nstd::string greet(int);\nint biggest(const std::vector<int>&);\n"
                         "int main() { std::vector<int> v{1, 5, 3}; std::println(\"{} {}\", greet(int(v.size())), biggest(v)); }\n",
     })
-    out = run(cmakeplus, root, "build")
+    env = {k: v for k, v in os.environ.items() if k != "CMAKEPLUS_TOOLCHAIN"}  # [toolchain] prefer decides
+    out = run(cmakeplus, root, "build", env=env)
     std_steps = [l for l in out.splitlines() if "] STD module" in l]
     # util and util2 share one module; app has its own only if its flags differ (-fPIC on Linux).
     check(1 <= len(std_steps) <= 2, f"expected the std module once per flag set:\n{out}")
     check(program(root, "debug", "app") == "hi 3 5", f"app printed {program(root, 'debug', 'app')!r}")
-    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+    check("no work to do" in run(cmakeplus, root, "build", env=env), "second build is not a no-op")
     time.sleep(0.05)
     write(root, {"lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v) + 1; }\n"})
-    out = run(cmakeplus, root, "build")
+    out = run(cmakeplus, root, "build", env=env)
     check("STD module" not in out and "CXX lib2/v.cpp" in out, f"an edit rebuilt the std module:\n{out}")
     check(program(root, "debug", "app") == "hi 3 6", "after the edit")
+
+
+def test_lto(cmakeplus, work):
+    """[configs] lto: a function from a static library is inlined into the
+    program, every compiler here links it, and builds repeat byte for byte."""
+    if WINDOWS:
+        compilers = [None]
+    else:
+        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe)]
+    for compiler in compilers:
+        root = os.path.join(work, f"lto-{compiler or 'default'}")
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "lto"
+                [configs.release]
+                lto = "thin"
+                debug_info = "none"
+                [target.lib]
+                type = "static"
+                sources = ["lib.cpp"]
+                [target.app]
+                type = "executable"
+                sources = ["main.cpp"]
+                deps = ["lib"]
+            """,
+            "lib.cpp": "int lto_value(int x) { return x * 6; }\n",
+            "main.cpp": "#include <cstdio>\nint lto_value(int);\n"
+                        'int main() { std::printf("%d\\n", lto_value(7)); }\n',
+        })
+        env = dict(os.environ)
+        if compiler:
+            env["CMAKEPLUS_TOOLCHAIN"] = compiler
+        exe = os.path.join(root, "out", "release", "bin", "app" + (".exe" if WINDOWS else ""))
+        images = []
+        for _ in range(2):
+            run(cmakeplus, root, "clean", "--all", env=env)
+            out = run(cmakeplus, root, "build", "-c", "release", env=env)
+            check(program(root, "release", "app") == "42", f"lto ({compiler}): program")
+            with open(exe, "rb") as f:
+                images.append(f.read())
+        check(images[0] == images[1], f"lto ({compiler}): two clean builds differ")
+        if not WINDOWS and "lto is off" not in out:
+            code = subprocess.run(["objdump", "-d", exe], capture_output=True, text=True).stdout
+            check("<main>:" in code and not re.search(r"call.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
+        print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
 
 
 def test_own_cache_portable(cmakeplus, work):
@@ -1357,7 +1417,7 @@ def test_cacheable_generate(cmakeplus, work):
     check(runs() == 1, "the generator did not run once")
     # A compile that includes the freshly generated header is stored too.
     # MSVC Debug links write an .ilk and are not cached (Doc 7 §7.1).
-    check(f"cache: 0 hits, {2 if WINDOWS else 3} stored" in out, out)
+    check(f"cache: 0 hits, {2 if WINDOWS and 'with lld-link' not in out else 3} stored" in out, out)
     shutil.rmtree(os.path.join(root, "out"))
     out = go("build")
     check(runs() == 1, f"a clean rebuild ran the cacheable generator again:\n{out}")
@@ -1618,7 +1678,7 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_templates, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in [f for name, f in globals().items() if name.startswith("test_")]:
         try:
             test(a.cmakeplus, a.work)
         except Failure as e:

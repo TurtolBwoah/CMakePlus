@@ -397,6 +397,9 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     }
 
     // Miss: run, then store what it produced.
+#ifdef _WIN32
+    waitForNewSecond(run.outputs);
+#endif
     const auto start = fs::file_time_type::clock::now();
     const auto before = snapshot(run.preserve);
     platform::ProcessSpec spec;

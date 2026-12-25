@@ -315,3 +315,87 @@ TEST_CASE("toolchain cache round trip and stamp validation") {
     { std::ofstream(tool) << "version 2, longer"; }
     CHECK_FALSE(detail::stampsValid(*back));
 }
+
+TEST_CASE("LTO: compile, archive and link flags per toolchain") {
+    CompileOptions c;
+    c.optimize = Optimize::Speed;
+    c.lto = Lto::Thin;
+    LinkOptions l;
+    l.optimize = Optimize::Speed;
+    l.debugInfo = DebugInfo::None;
+    l.lto = Lto::Thin;
+    LinkRequest r;
+    r.objects = {"a.o"};
+    r.output = "app";
+    r.ltoCache = "lto-cache";
+    auto compiled = [&](const Toolchain& tc) { return join(tc.compile(c, {"/p/a.cpp", "/p/a.o", "a.d"}).argv); };
+    auto has = [](const std::string& s, std::string_view x) { return s.find(x) != std::string::npos; };
+
+    GccInstall gi;
+    gi.cc = "gcc";
+    gi.cxx = "g++";
+    gi.ar = "gcc-ar";
+    gi.linker = "lld";    // the normal linker, which cannot read GCC's LTO objects
+    CHECK_FALSE(makeGcc(gi)->supportsLto());  // none found
+    gi.ltoLinker = "";    // GNU ld can
+    auto tc = makeGcc(gi);
+    CHECK(tc->supportsLto());
+    CHECK(has(compiled(*tc), "-flto=auto -frandom-seed=/p/a.o"));
+    std::string rsp = tc->link(l, r, "x.rsp").rspContent;
+    CHECK(has(rsp, "-flto=auto\n-O2\n"));
+    CHECK_FALSE(has(rsp, "-fuse-ld"));
+    c.pathMapRoot = "/p";  // portable cache: the seed must not name the checkout
+    CHECK(has(compiled(*tc), "-frandom-seed=/a.o"));
+    c.pathMapRoot.clear();
+    l.pathMapRoot = "/p";
+    CHECK(has(tc->link(l, r, "x.rsp").rspContent, "-ffile-prefix-map=/p=."));
+    l.pathMapRoot.clear();
+
+    gi.family = Family::Clang;
+    gi.linker = "mold";
+    gi.ltoLinker = "lld";
+    tc = makeGcc(gi);
+    CHECK(has(compiled(*tc), "-flto=thin"));
+    CHECK_FALSE(has(compiled(*tc), "-frandom-seed"));
+    rsp = tc->link(l, r, "x.rsp").rspContent;
+    CHECK(has(rsp, "-fuse-ld=lld\n-flto=thin\n-O2\n-Xlinker\n--thinlto-cache-dir=lto-cache\n"));
+    l.lto = Lto::Full;
+    CHECK_FALSE(has(tc->link(l, r, "x.rsp").rspContent, "thinlto-cache-dir"));
+    l.lto = Lto::Off;
+    CHECK(has(tc->link(l, r, "x.rsp").rspContent, "-fuse-ld=mold"));
+
+    l.lto = Lto::Thin;
+    CHECK(msvc()->supportsLto());
+    CHECK(has(compiled(*msvc()), " /GL"));
+    CHECK(has(msvc()->link(l, r, "x.rsp").rspContent, "/LTCG\r\n"));
+    CHECK(has(join(msvc()->archive({{"a.obj"}, "a.lib", false, Lto::Thin}, "x.rsp").argv), " /LTCG "));
+    CHECK_FALSE(clangCl(false)->supportsLto());  // link.exe cannot read bitcode
+    CHECK(clangCl(true)->supportsLto());
+    CHECK(has(compiled(*clangCl(true)), " -flto=thin"));
+    CHECK(has(clangCl(true)->link(l, r, "x.rsp").rspContent, "/lldltocache:lto-cache"));
+}
+
+TEST_CASE("full links carry no timestamp, so the cache can keep them") {
+    LinkOptions l;  // Debug, not deterministic
+    LinkRequest r;
+    r.output = "app.exe";
+    CHECK(clangCl(true)->link(l, r, "x.rsp").rspContent.find("/Brepro") != std::string::npos);
+    CHECK(clangCl(false)->link(l, r, "x.rsp").rspContent.find("/Brepro") == std::string::npos);
+    for (const bool release : {false, true}) {
+        l.optimize = release ? Optimize::Speed : Optimize::None;
+        l.lto = release ? Lto::Off : Lto::Thin;
+        const auto inv = msvc()->link(l, r, "x.rsp");
+        CHECK(inv.rspContent.find("/Brepro") != std::string::npos);
+        CHECK(inv.removeOutputFirst);  // link.exe would update the old PDB
+    }
+}
+
+TEST_CASE("MSVC import std: environment names match in any case") {
+    MsvcInstall mi;
+    mi.env = {{"VCTOOLSINSTALLDIR", "C:/no-such-folder"}};
+    CompileOptions o;
+    o.cxxStd = CxxStd::Cxx23;
+    const auto src = makeMsvc(mi)->stdModuleSource(o);
+    REQUIRE_FALSE(src);
+    CHECK(src.error().find("does not exist") != std::string::npos);
+}

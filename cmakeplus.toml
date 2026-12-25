@@ -36,6 +36,12 @@ public.compile_options = ["/we4834", "/utf-8"]
 cfg = 'not(toolchain = "msvc")'
 public.compile_options = ["-Wpedantic", "-Werror=unused-result"]
 
+# Newer Clangs (CMake+ Clang 23) warn about code in the vendored Catch2 and
+# toml++ headers; older ones do not know these warnings.
+[[target.flags.when]]
+cfg = 'toolchain = "clang"'
+public.compile_options = ["-Wno-unknown-warning-option", "-Wno-c2y-extensions", "-Wno-deprecated-literal-operator"]
+
 # ---- third party (Doc 11 §11.5), compiled without warnings
 
 # toml++ is header-only; manifest compiles it without exceptions.

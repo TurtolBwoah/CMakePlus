@@ -24,15 +24,15 @@ namespace {
 #ifdef _WIN32
 constexpr std::string_view kUrl =
     "https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-{0}/cmakeplus-clang-{0}-windows-x64.zip";
-constexpr std::string_view kSha256 = "c60803db218e35a9ab3ffc5578d442fb5230b9eadfea11d1f9c37d5532de523e";
-constexpr std::string_view kSize = "39 MB";
+constexpr std::string_view kSha256 = "930c7f73bdbd55d87e6d88b94058f4f97baff2e712f99e988716ddffd3abce09";
+constexpr std::string_view kSize = "59 MB";
 constexpr std::string_view kSpeedup = "about 20% faster than the official LLVM release";
 constexpr std::string_view kCompiler = "clang-cl.exe";
 #else
 constexpr std::string_view kUrl =
     "https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-{0}/cmakeplus-clang-{0}-linux-x64.tar.xz";
-constexpr std::string_view kSha256 = "401fe6cb15d41a09775b21555fef2a25f4f009fba4803c367f83bc7a3e58031e";
-constexpr std::string_view kSize = "32 MB";
+constexpr std::string_view kSha256 = "a4008c033675d70882db091209bc760d8dd37055a713ef0364c2b628026a6c4c";
+constexpr std::string_view kSize = "47 MB";
 constexpr std::string_view kSpeedup = "about twice as fast as GCC and 30% faster than a plain Clang build";
 constexpr std::string_view kCompiler = "clang++";
 #endif
