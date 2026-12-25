@@ -541,7 +541,7 @@ unity_exclude = ["b.cpp"]
     auto dist = model::buildModel(p.m, *tc, "dist", d);
     REQUIRE(dist);
     CHECK(dist->config.unity);
-    CHECK(dist->config.unityBatch == 4);
+    CHECK(dist->config.unityBatch == 4u);
     const auto& core = target(*dist, "core");
     REQUIRE(core.sources.size() == 2);
     CHECK_FALSE(core.sources[0].unityExcluded);
