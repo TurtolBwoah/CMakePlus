@@ -1518,13 +1518,13 @@ def test_own_cache_portable(cmakeplus, work):
 
 
 def test_own_cache_pch(cmakeplus, work):
-    """GCC/Clang precompiled headers go into the own cache (Doc 6 §6.6): a
-    clean rebuild restores the PCH, so the compiles that use it hit too."""
-    if WINDOWS:
-        print("own cache with a PCH: skipped (MSVC /Yc PCHs are not cached, Doc 7 §7.1)")
-        return
+    """Precompiled headers go into the own cache (Doc 6 §6.6): a clean rebuild
+    restores the PCH, so the compiles that use it hit too."""
     root = os.path.join(work, "pch_cache")
-    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "pch_cache_store"))
+    store = os.path.join(work, "pch_cache_store")
+    for d in (root, store):
+        shutil.rmtree(d, ignore_errors=True)
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=store)
     def go(*args):
         p = subprocess.run([cmakeplus, *args], cwd=root, capture_output=True, text=True, env=env)
         check(p.returncode == 0, f"cmakeplus {' '.join(args)}:\n{p.stdout}{p.stderr}")
@@ -1542,8 +1542,9 @@ def test_own_cache_pch(cmakeplus, work):
             backend = "cmakeplus"
         """,
         "src/pch.h": "#pragma once\n#include <vector>\n#include <string>\n",
-        "src/a.cpp": '#include "pch.h"\nint a() { return (int)std::vector<std::string>{"x"}.size(); }\n',
-        "src/main.cpp": '#include "pch.h"\nint a();\nint main() { return a() - 1; }\n',
+        "src/a.cpp": '#include "pch.h"\n#ifndef EXTRA\n#define EXTRA 0\n#endif\n'
+                     'int a() { return (int)std::vector<std::string>{"x"}.size() + EXTRA; }\n',
+        "src/main.cpp": '#include "pch.h"\n#include <cstdio>\nint a();\nint main() { std::printf("%d\\n", a()); }\n',
     })
     time.sleep(0.2)  # sources older than the cache's 100 ms racy guard
     out = go("build")
@@ -1552,8 +1553,36 @@ def test_own_cache_pch(cmakeplus, work):
     out = go("build")
     with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
         status = f.read()
-    check(any(l.startswith("H ") and l.endswith(".gch") for l in status.splitlines()), f"PCH not restored:\n{status}\n{out}")
+    # (Named by the first output; with MSVC that is the PCH's object.)
+    check(any(l.startswith("H ") and "/cmakeplus_pch." in l.replace("\\", "/") for l in status.splitlines()),
+          f"PCH not restored:\n{status}\n{out}")
     check(" 0 stored" in out, f"clean rebuild should be all hits:\n{out}")
+    check(program(root, "debug", "app") == "1", "own cache with a PCH: restored program")
+
+    # Another header and back again: the first PCH and its objects return as a set.
+    header = "#pragma once\n#include <vector>\n#include <string>\n"
+    write(root, {"src/pch.h": header + "#define EXTRA 1\nstruct Extra { int v = 1; };\n"})
+    time.sleep(0.2)
+    go("build")
+    check(program(root, "debug", "app") == "2", "own cache with a PCH: program after the header edit")
+    write(root, {"src/pch.h": header})
+    time.sleep(0.2)
+    out = go("build")
+    check("cache: 3 hits" in out or "cache: 4 hits" in out, f"the earlier header should hit again:\n{out}")
+    check(program(root, "debug", "app") == "1", "own cache with a PCH: program after going back")
+
+    # The PCH's file is gone from the cache, objects made with it are not: the
+    # PCH is built again, and what it is linked with must fit it.
+    blobs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(store, "cas")) for f in fs]
+    size = max(os.path.getsize(b) for b in blobs)
+    for b in blobs:
+        if os.path.getsize(b) > size / 2:
+            os.remove(b)
+    go("clean")
+    out = go("build")
+    check(program(root, "debug", "app") == "1", "own cache with a PCH: program with a rebuilt PCH")
+    # link.exe drops the debug info of objects made with another build of the PCH (LNK4206).
+    check("LNK4" not in out, f"objects do not fit the rebuilt PCH:\n{out}")
     print("ok: own cache with a PCH")
 
 

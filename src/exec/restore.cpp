@@ -368,7 +368,7 @@ private:
             }
         }
         if (!hit) {
-            if (!run.pch) return State::Blocked;
+            if (!run.pch || pchKeyedByContent(run)) return State::Blocked;
             // Everything compiled with a precompiled header waits for it, so it
             // is built here when those compiles are likely to be cached.
             const auto key = knownPchKey(store, askRemote ? remote : nullptr, k1, run, dirs, map_, files_);
@@ -420,7 +420,8 @@ private:
     // may be the old, equivalent one).
     void setFacts(const Hit& hit, const CachedRun& run) {
         for (const auto& out : hit.result.outputs)
-            if (o_.fetchOnly || !std::ranges::contains(run.preserve, out.path)) files_.set(out.path, run.pch ? hit.key : out.digest);
+            if (o_.fetchOnly || !std::ranges::contains(run.preserve, out.path)) 
+                files_.set(out.path, run.pch && !pchKeyedByContent(run) ? hit.key : out.digest);
     }
 
     // Writes down what Ninja would after running the step. `depfile`: its

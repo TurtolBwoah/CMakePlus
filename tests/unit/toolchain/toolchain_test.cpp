@@ -209,12 +209,13 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(rel.find("/Wall") == std::string::npos);
 
     // A shared std PCH: without optimization its inline functions are compiled once, and a user's own
-    // defines give no warning. cl knows neither flag.
+    // defines give no warning. cl knows none of the flags.
     for (const bool create : {true, false}) {
         CompileOptions p = debugOpts();
         p.pch = PchOptions{create ? PchOptions::Mode::Create : PchOptions::Mode::Use, "h.hxx", "h.pch", create};
         const std::string c = join(tc->compile(p, {"a.cpp", "a.obj", ""}).argv);
         CHECK(c.contains("/clang:-fpch-codegen") == create);
+        CHECK(c.contains("-Xclang -fno-pch-timestamp") == create);
         CHECK(c.contains("-Wno-clang-cl-pch") == !create);
         CHECK_FALSE(join(msvc()->compile(p, {"a.cpp", "a.obj", ""}).argv).contains("clang"));
         p.optimize = Optimize::Speed;

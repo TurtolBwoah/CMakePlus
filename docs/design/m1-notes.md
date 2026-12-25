@@ -225,7 +225,7 @@ mode = "auto"                           # default; or "read-only", "read-write"
 - GCC/Clang: the wrapper is compiled with `-x c++-header` to `cmakeplus_pch.hxx.gch`, and users pass `-include <wrapper> -Winvalid-pch` (both compilers look for `<wrapper>.gch` first; clangd ignores a GCC `.gch` with a warning). MSVC: a stub `cmakeplus_pch.cxx` is compiled with `/Yc<wrapper> /Fp<t>.pch /FI<wrapper>`; users get `/Yu<wrapper> /Fp<t>.pch /FI<wrapper>`, and the stub's object is linked into the target and every target that reuses the PCH (it carries the `/Z7` type information).
 - `pch_reuse_from = "core"` uses core's PCH when all compile settings match; otherwise E0424 lists what differs. On Linux an executable cannot reuse a library's PCH (`-fPIC` differs).
 - `pch`, `pch_reuse_from` and `unity_exclude` are not allowed in `[[when]]` blocks yet (E0004).
-- PCH caching (own cache, GCC/Clang), `report --pch` and `std_pch` came later; see below and "M6 progress". With `[cache] backend = "sccache"`, MSVC compiles that use a PCH are not cached by sccache.
+- PCH caching (own cache), `report --pch` and `std_pch` came later; see below and "M6 progress". With `[cache] backend = "sccache"`, MSVC compiles that use a PCH are not cached by sccache.
 
 ### Unity builds (Doc 8 §8.7, Doc 6 §6.6)
 
@@ -315,7 +315,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - With the Ninja executor, every cacheable action runs through a wrapper, `cmakeplus __cache` (Doc 7 §7.11 "wrapper (Ninja v1)"). The wrapper also does the early-cutoff mtime preservation of `__preserve-mtime`.
   - Compiles use two-level keys. K1 covers the schema, the action identity (toolchain fingerprint, argv, environment, paths, working folder) and the content of declared inputs. K2 adds the headers from the depfile or `/showIncludes`. A dependency is recorded with the search folder that resolved it. A candidate set is rejected when a file of the same name now exists in an earlier folder. The sources' own folders count as the first folders, because quoted includes look there first; the rebuild oracle caught that case.
   - Archives (thin ones too: they hold paths relative to themselves) and links use one key over every declared input. The inputs are listed in `out/<cfg>/cache-spec/<id>.txt`, written with build.ninja, so command lines stay short.
-- Not cached (Doc 7 §7.1): MSVC PCH (`/Yc`, path-bound), `/Zi` and `/ZI` compiles (shared PDB), and links that write an `.ilk` or use `/DEBUG:FASTLINK`. MSVC Debug links are therefore not cached; /Z7 compiles are.
+- Not cached (Doc 7 §7.1): MSVC module interfaces, `/Zi` and `/ZI` compiles (shared PDB), and links that write an `.ilk` or use `/DEBUG:FASTLINK`. MSVC Debug links are therefore not cached; /Z7 compiles are.
 - Failed actions are never stored. A compile is not stored when one of its headers was written within 100 ms of its start (it may have changed while the compiler read it), when a source no longer has the content its key was made from, or when a file it read uses `__DATE__`, `__TIME__` or `__TIMESTAMP__`.
 - Absolute mode by default, as Doc 7 makes the local default: the identity contains the project root, so two checkouts don't share entries. Portable mode is below.
 - Blobs are zstd-compressed (vendored zstd 1.5.6, `third_party/zstd`, no asm, single-threaded): one codec byte (0 raw, 1 zstd level 1 above 4 KiB when smaller), since schema `cmakeplus-cache-2`. GCC debug objects of the synthetic project: 8.4 MB of objects, 2.5 MB in the cache (3.4x). The decoder refuses a frame whose stated size exceeds what its blocks can hold (`ZSTD_decompressBound`; the fuzzer found the unbounded allocation). Remote blobs are addressed by their uncompressed content.
@@ -419,7 +419,12 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 
 ### Own cache: precompiled headers
 
-- GCC/Clang PCH steps are cached by the own cache. A `.gch`/`.pch` embeds absolute paths, so with portable keys its entry also depends on the project folder, and the file never goes to the remote. MSVC `/Yc` stays uncached.
+- GCC/Clang PCH steps are cached by the own cache. A `.gch`/`.pch` embeds absolute paths, so with portable keys its entry also depends on the project folder, and the file never goes to the remote.
+- MSVC and clang-cl `/Yc` steps are cached too (local store only), the `.pch` and its `.obj` as one entry. What uses such a PCH is keyed by the `.pch`'s bytes, unlike with GCC and Clang. Measured with cl 19.4x on GitHub's windows-2022:
+  - A restored `.pch` works after a delete, with every header rewritten, and on another machine with the same image; the objects made with it are byte-identical (with `/Brepro`).
+  - Two builds of one PCH had different bytes in every run. Without `/Brepro` (Debug's default) they also have different type signatures: objects made with one build and linked with the other's `.obj` lose their debug info (LNK4206). Keying by source would allow exactly that after the PCH's entry was evicted.
+  - With `/Brepro` the objects and the PCH's `.obj` are equal between builds; only a few stray bytes of the `.pch` differ. clang-cl's PCH is byte-reproducible with `-fno-pch-timestamp`.
+  - Not done: sharing MSVC PCHs through the remote. If another machine's cl refused the file (C1853), its build would fail instead of missing.
 - A PCH's bytes differ from build to build, so the steps that use one are keyed by what it was built from: the key of its own step, kept in `<pch>.key` with the file's size and mtime. They therefore hit in other checkouts and after a rebuild of the PCH, although the PCH itself does not.
 - The remote and the local store also keep that key without the file. The restore phase builds a PCH itself when it finds its key there, because everything that uses the PCH is then probably cached.
 - PCH wrappers and unity chunks include files by absolute path. For portable keys their content is hashed with the root as `$SRC`; the shared `std_pch` folder name is made the same way.

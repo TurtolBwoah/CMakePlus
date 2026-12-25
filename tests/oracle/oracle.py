@@ -490,7 +490,8 @@ class Oracle:
             inc, clean = self.outputs(self.aside), self.outputs(self.root)
             # A killed tool leaves its temp file: lld-link app.pdb.tmp1234abc,
             # Clang main-1234abcd.o.tmp, CMake+ core.interface.tmp1234.0. Nothing reads them.
-            inc = {k: v for k, v in inc.items() if not re.search(r"\.tmp[0-9a-f]+(\.\d+)?$|-[0-9a-f]{8}\.\w+\.tmp$", k)}
+            # Also llvm-ar: libcore.a.temp-archive-e0caeee.a.
+            inc = {k: v for k, v in inc.items() if not re.search(r"\.tmp[0-9a-f]+(\.\d+)?$|-[0-9a-f]{8}\.\w+\.tmp$|\.temp-archive-[0-9a-f]+\.a$", k)}
             if set(inc) != set(clean):
                 raise Divergence(f"output sets differ after '{desc}':\n  only incremental: "
                                  f"{sorted(set(inc) - set(clean))}\n  only clean: {sorted(set(clean) - set(inc))}")

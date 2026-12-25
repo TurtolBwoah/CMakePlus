@@ -8,7 +8,7 @@ Pick one backend in `[cache]`:
 
 | Backend | What it caches | Shared cache | Notes |
 |---|---|---|---|
-| `"cmakeplus"` | Compiles, PCHs (GCC/Clang), archives, links, `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
+| `"cmakeplus"` | Compiles, precompiled headers, archives, links, `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
 | `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
 | `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
 | `"none"` | Nothing | | The default |
@@ -44,9 +44,10 @@ How it stays correct:
 - Failed steps are never stored, nor are compiles that use `__DATE__`, `__TIME__` or
   `__TIMESTAMP__`, or whose files changed while they ran.
 
-What is not cached: MSVC precompiled headers, compiles with `/Zi` (CMake+ uses `/Z7`, so
+What is not cached: MSVC modules (`import_std`), compiles with `/Zi` (CMake+ uses `/Z7`, so
 this only matters for your own `compile_options`), and incremental MSVC links.
-`cmakeplus explain --cache` lists every step's policy.
+Precompiled headers stay in the cache of the machine that built them; a shared cache does not
+get them. `cmakeplus explain --cache` lists every step's policy.
 
 Manage it with `cmakeplus cache` (size and quarantined step kinds), `cmakeplus cache gc` and
 `cmakeplus cache clear`.
