@@ -78,9 +78,6 @@ jobs:
         run: cmake --build build
       - name: Install CMake+ Clang
         if: matrix.compiler == 'cmakeplus-clang'
-        env:  # until the release clang-23.1.7-3 is published
-          CMAKEPLUS_CLANG_URL: https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-23.1.7-2/cmakeplus-clang-23.1.7-2-linux-x64.tar.xz
-          CMAKEPLUS_CLANG_SHA256: 401fe6cb15d41a09775b21555fef2a25f4f009fba4803c367f83bc7a3e58031e
         run: |
           build/bin/cmakeplus toolchain install
           build/bin/cmakeplus -C examples/skeleton doctor | tee doctor.txt
