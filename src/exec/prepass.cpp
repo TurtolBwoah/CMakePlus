@@ -542,20 +542,11 @@ public:
             out += '\n';
         }
         for (; e != edits_.end(); ++e) put(*e);
-        // Ninja's own mtime units: Unix-epoch ns on POSIX; on Windows its FILETIME
-        // count (100 ns) shifted by 400 years (disk_interface.cc TimeStampFromFileTime).
-        const auto ninjaTime = [](std::int64_t ns) {
-#ifdef _WIN32
-            return ns / 100 + 116444736000000000LL - 126227704000000000LL;
-#else
-            return ns;
-#endif
-        };
         for (const auto& [p, o] : overrides) {
             out += std::format("O\t{}\t{}\t{}\n", p, o.first, o.second);
             // Ninja knows a file by the path in build.ninja or the depfile:
             // relative to the root for project files; list the absolute one too.
-            const auto real = ninjaTime(o.first), seen = ninjaTime(o.second);
+            const auto real = ninjaTimestamp(o.first), seen = ninjaTimestamp(o.second);
             mtimes += std::format("{}\t{}\t{}\n", real, seen, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
             mtimes += std::format("{}\t{}\t{}\n", real, seen, p);
         }
@@ -620,6 +611,31 @@ bool cutoffCandidate(const graph::Graph& g, const Input& in) {
 
 }  // namespace
 
+std::int64_t ninjaTimestamp(std::int64_t mtimeNs) {
+#ifdef _WIN32
+    return mtimeNs / 100 + 116444736000000000LL - 126227704000000000LL;
+#else
+    return mtimeNs;
+#endif
+}
+
+NinjaDepsLog parseNinjaDepsLog(std::string_view d) {
+    DepsLog log;
+    log.bytes = d;
+    log.parse();
+    NinjaDepsLog result;
+    result.nodes.reserve(log.nodes.size());
+    for (std::uint32_t i = 0; i < log.nodes.size(); ++i) {
+        result.nodes.emplace_back(log.raw(i));
+        if (!log.has(i)) continue;
+        auto& list = result.deps[i];
+        list.reserve(log.lists[i].count);
+        for (std::size_t k = 0; k < log.lists[i].count; ++k) list.push_back(log.dep(i, k));
+    }
+    result.complete = log.end != 0 && log.end == d.size();
+    return result;
+}
+
 std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file) {
     auto bytes = platform::readFile(platform::fromUtf8(file));
     if (!bytes) return {};
@@ -627,16 +643,13 @@ std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string&
 }
 
 std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view d) {
-    DepsLog log;
-    log.bytes = d;
-    log.parse();
+    const NinjaDepsLog log = parseNinjaDepsLog(d);
     std::map<std::string, std::vector<std::string>> result;
-    for (std::uint32_t i = 0; i < log.nodes.size(); ++i) {
-        if (!log.has(i)) continue;
+    for (const auto& [out, ids] : log.deps) {
         std::vector<std::string> list;
-        list.reserve(log.lists[i].count);
-        for (std::size_t k = 0; k < log.lists[i].count; ++k) list.emplace_back(log.raw(log.dep(i, k)));
-        result[std::string(log.raw(i))] = std::move(list);
+        list.reserve(ids.size());
+        for (auto i : ids) list.push_back(log.nodes[i]);
+        result[log.nodes[out]] = std::move(list);
     }
     return result;
 }

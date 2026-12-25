@@ -37,7 +37,7 @@ General rules:
 | `name` | string | Project name. Required. |
 | `version` | string | Project version, e.g. `"1.2.0"` |
 | `languages` | list | Languages used: `"c"`, `"c++"` |
-| `cxx_std` | string | `"c++17"`, `"c++20"`, `"c++23"` or `"c++26"` |
+| `cxx_std` | string | `"c++11"`, `"c++14"`, `"c++17"`, `"c++20"` (default), `"c++23"` or `"c++26"`. Older standards compile faster, because the standard headers are smaller. MSVC has no C++11 mode: there `"c++11"` means C++14. |
 | `c_std` | string | `"c11"`, `"c17"` or `"c23"` |
 
 ## `[configs.<name>]`
@@ -114,6 +114,7 @@ Applies to every target of this manifest.
 | `rtti` | bool | `true` | Run-time type information |
 | `conformance` | bool | `true` | Standard conformance mode (`/permissive-` and friends on MSVC) |
 | `utf8` | bool | `true` | Source and execution character set UTF-8 (`/utf-8`) |
+| `std_pch` | bool | `false` | [Precompile the standard headers](faster-builds.md#only-the-standard-library) for every target without a precompiled header of its own |
 
 ## `[toolchain]`
 

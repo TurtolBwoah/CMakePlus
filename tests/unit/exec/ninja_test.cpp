@@ -88,19 +88,18 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
         CHECK(contains(text, "--log out/debug/cache.log"));
         CHECK_FALSE(contains(text, "__preserve-mtime"));
-        // Links: declared inputs in a spec file. Thin archives are not cached.
+        // Archives and links: declared inputs in a spec file.
         std::size_t specs = 0;
         for (const auto& a : g.actions()) {
             if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
-            if (a.kind == graph::ActionKind::Archive) CHECK(a.cache == graph::ActionCache::None);
-            if (a.kind == graph::ActionKind::Link) {
+            if (a.kind == graph::ActionKind::Archive || a.kind == graph::ActionKind::Link) {
                 CHECK(a.cache == graph::ActionCache::Declared);
                 const std::string spec = exec::cacheSpecPath(g, a);
                 CHECK(contains(text, "--spec " + spec.substr(g.meta().root.size() + 1)));
                 ++specs;
             }
         }
-        CHECK(specs == 2);
+        CHECK(specs == 3);
         // graph.bin keeps the policy.
         fp::Hash256 key;
         auto back = graph::Graph::deserialize(g.serialize(key), key);
@@ -173,6 +172,9 @@ TEST_CASE("emitNinja: GCC depfiles") {
     // Another Ninja: the mtime-preserving wrapper.
     const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
     CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    // Our Ninja leaves the wrapper out when no output exists yet.
+    CHECK(contains(other, "  wrapper = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK(contains(other, ".o --\n"));
     CHECK_FALSE(contains(other, "preserve = 1"));
     CHECK_FALSE(contains(other, "remove_first"));
     CHECK_FALSE(contains(other, "link_memory"));

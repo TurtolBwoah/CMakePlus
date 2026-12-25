@@ -169,6 +169,23 @@ void readTests(const fs::path& build, const fa::Codemodel& cm, exporter::CmakeIm
     }
 }
 
+// The C++ standard the compiler uses without a flag ("17"), which CMake
+// records in CMakeFiles/<version>/CMakeCXXCompiler.cmake; empty when unknown.
+std::string compilerCxxStandard(const fs::path& build) {
+    std::error_code ec;
+    for (fs::directory_iterator it(build / "CMakeFiles", ec), end; !ec && it != end; it.increment(ec)) {
+        auto text = platform::readFile(it->path() / "CMakeCXXCompiler.cmake");
+        if (!text) continue;
+        constexpr std::string_view key = "set(CMAKE_CXX_STANDARD_COMPUTED_DEFAULT \"";
+        const auto at = text->find(key);
+        if (at == std::string::npos) continue;
+        const auto from = at + key.size();
+        const std::string v = text->substr(from, text->find_first_not_of("0123456789", from) - from);
+        if (!v.empty()) return v;
+    }
+    return {};
+}
+
 }  // namespace
 
 int cmdImport(Session& s, const std::vector<std::string>& args, const std::optional<std::string>& output,
@@ -223,6 +240,7 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
     }
     exporter::CmakeImportOptions opts;
     readTests(build, *cm, opts);
+    opts.compilerCxxStandard = compilerCxxStandard(build);
     const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "cmakeplus.toml"));
     // -o in a folder above the CMake project: paths start there.
     if (out != "-") {

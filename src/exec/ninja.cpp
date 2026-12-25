@@ -40,13 +40,6 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
     return out;
 }
 
-// The vendored Ninja, with the patches of third_party/ninja/PATCHES.md, sits
-// next to cmakeplus.
-bool patchedNinja(const Tools& tools) {
-    return !tools.self.empty() &&
-           fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
-}
-
 // The vendored Ninja keeps unchanged outputs' mtimes by
 // itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
 // per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
@@ -57,12 +50,17 @@ bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& 
         a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
         return false;
     if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
-    return patchedNinja(tools);
+    return isVendoredNinja(tools);
 }
 
 }  // namespace
 
-std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+bool isVendoredNinja(const Tools& tools) {
+    return !tools.self.empty() && platform::fromUtf8(tools.ninja).parent_path() == platform::fromUtf8(tools.self).parent_path();
+}
+
+std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools,
+                                     std::size_t* wrapperArgs) {
     std::vector<std::string> argv;
     if (a.kind == ActionKind::Deploy) {
         argv = {tools.self, "__deploy-dlls", rel(g, g.artifact(a.inputs.at(0)).path),
@@ -84,6 +82,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
             if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
         }
         if (g.meta().cachePortable) argv.push_back("--portable");
+        if (a.kind == ActionKind::Pch) argv.push_back("--pch");
         for (auto id : a.preserveIfEquivalent) {
             argv.push_back("--preserve");
             argv.push_back(rel(g, g.artifact(id).path));
@@ -132,6 +131,8 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
     }
+    const bool cached = a.cache != graph::ActionCache::None;
+    if (wrapperArgs && !cached && a.kind != ActionKind::Generate) *wrapperArgs = argv.size();
     if (a.kind == ActionKind::Compile && !g.meta().compilerLauncher.empty())
         argv.push_back(g.meta().compilerLauncher);  // [cache] backend, e.g. sccache
     if (kWindows && a.removeOutputFirst) {  // no shell for commandFor's `rm -f`
@@ -139,6 +140,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         for (const auto* list : {&a.outputs, &a.implicitOutputs})
             for (auto id : *list) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
+        if (wrapperArgs && !cached) *wrapperArgs = argv.size();
     }
     const std::size_t toolIndex = argv.size();
     argv.insert(argv.end(), a.argv.begin(), a.argv.end());
@@ -166,7 +168,7 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
     if (a.kind == ActionKind::Deploy || (a.kind == ActionKind::Copy && !argv.empty() && argv.front() == tools.self))
         return platform::joinCommandLine(argv);
     std::string cmd;
-    if (a.removeOutputFirst && !kWindows && !patchedNinja(tools)) {  // else `remove_first = 1`
+    if (a.removeOutputFirst && !kWindows && !isVendoredNinja(tools)) {  // else `remove_first = 1`
         cmd = "rm -f";
         for (auto id : a.outputs) cmd += " " + platform::quoteArgPosix(rel(g, g.artifact(id).path));
         cmd += " && ";
@@ -176,6 +178,38 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
 }
 
 }  // namespace
+
+std::string ninjaCommand(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    std::string cmd = commandFor(g, a, tools);
+    std::ranges::replace_if(cmd, [](char c) { return c == '\n' || c == '\r'; }, ' ');  // as ninjaEscapeValue
+    return cmd;
+}
+
+std::uint64_t ninjaCommandHash(std::string_view command) {
+    // MurmurHash64A with Ninja's seed (third_party/ninja/src/build_log.cc).
+    constexpr std::uint64_t m = 0xc6a4a7935bd1e995ULL;
+    constexpr int r = 47;
+    std::uint64_t h = 0xDECAFBADDECAFBADULL ^ (command.size() * m);
+    while (command.size() >= 8) {
+        std::uint64_t k;
+        std::memcpy(&k, command.data(), 8);
+        k *= m;
+        k ^= k >> r;
+        k *= m;
+        h ^= k;
+        h *= m;
+        command.remove_prefix(8);
+    }
+    if (!command.empty()) {
+        for (std::size_t i = command.size(); i-- > 0;)
+            h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(command[i])) << (8 * i);
+        h *= m;
+    }
+    h ^= h >> r;
+    h *= m;
+    h ^= h >> r;
+    return h;
+}
 
 std::string ninjaEscapePath(std::string_view s) {
     std::string out;
@@ -213,7 +247,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     // once. Otherwise a quarter of the cores link.
     const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
     const std::uint64_t cores = std::max(1u, platform::hardwareConcurrency());
-    const std::uint64_t memory = !kWindows && !msvcDeps && patchedNinja(tools) ? std::min<std::uint64_t>(platform::memoryMiB() / 2, 1 << 30) : 0;
+    const std::uint64_t memory = !kWindows && !msvcDeps && isVendoredNinja(tools) ? std::min<std::uint64_t>(platform::memoryMiB() / 2, 1 << 30) : 0;
     const bool byMemory = memory >= cores;
     o += std::format("pool link\n  depth = {}\n\n", byMemory ? memory : std::max<std::uint64_t>(1, cores / 4));
 
@@ -272,7 +306,13 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             o += std::format("  link_memory = {}\n", memory / atOnce);
         }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
-        if (a.removeOutputFirst && !kWindows && patchedNinja(tools)) o += "  remove_first = 1\n";
+        if (a.removeOutputFirst && !kWindows && isVendoredNinja(tools)) o += "  remove_first = 1\n";
+        std::size_t wrapperArgs = 0;
+        auto argv = commandArgv(g, a, tools, &wrapperArgs);
+        if (wrapperArgs > 0) {  // our Ninja skips it when no output exists (PATCHES.md)
+            argv.resize(wrapperArgs);
+            o += "  wrapper = " + ninjaEscapeValue(platform::joinCommandLine(argv)) + "\n";
+        }
         o += "\n";
     }
 
@@ -306,8 +346,11 @@ Result<std::vector<std::string>> parseCacheArgs(const std::vector<std::string>& 
     std::size_t i = 0;
     for (; i < args.size() && args[i] != "--"; ++i) {
         const std::string& opt = args[i];
-        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable") {
-            (opt == "--direct" ? run.direct : opt == "--portable" ? run.portable : run.remoteWritable) = true;
+        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable" || opt == "--pch") {
+            (opt == "--direct"     ? run.direct
+             : opt == "--portable" ? run.portable
+             : opt == "--pch"      ? run.pch
+                                   : run.remoteWritable) = true;
             continue;
         }
         if (i + 1 >= args.size()) return diag::fail("", std::format("__cache: {} needs a value", opt));
@@ -515,10 +558,17 @@ void syncLauncherServer(const graph::Graph& g) {
 namespace {
 
 platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
-    platform::ProcessSpec spec;
+    platform::ProcessSpec spec = stepEnvironment(g);
     spec.exe = platform::fromUtf8(tools.ninja);
     spec.cwd = platform::fromUtf8(g.meta().root);
     spec.args = {"-f", rel(g, g.meta().buildDir + "/build.ninja")};
+    return spec;
+}
+
+}  // namespace
+
+platform::ProcessSpec stepEnvironment(const graph::Graph& g) {
+    platform::ProcessSpec spec;
     // Ninja and therefore every compiler and linker run with the captured
     // toolchain environment (no per-action env wrapper process, see ADR-004).
     spec.env = ninjaEnvironment(g);
@@ -529,8 +579,6 @@ platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
         spec.stableAddresses = std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.kind == graph::ActionKind::Pch; });
     return spec;
 }
-
-}  // namespace
 
 static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
     auto spec = ninjaSpec(g, tools);
@@ -544,7 +592,7 @@ static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools
 }
 
 std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
-    if (!patchedNinja(tools)) return std::nullopt;
+    if (!isVendoredNinja(tools)) return std::nullopt;
     auto child = platform::GatedChild::start(buildSpec(g, tools, opts), "CMAKEPLUS_NINJA_GATE");
     if (!child) return std::nullopt;  // not on Windows; otherwise runNinja starts it again and reports why
     return std::move(*child);

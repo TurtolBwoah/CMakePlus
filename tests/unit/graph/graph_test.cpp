@@ -473,6 +473,45 @@ TEST_CASE("plan: GCC precompiled header, used by C++ only and by pch_reuse_from"
     CHECK(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 1);
 }
 
+TEST_CASE("plan: a source two targets compile with the same command is compiled once") {
+    auto tc = fakeGcc();
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "shared_objects";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    for (const char* f : {"main.cpp", "a.cpp", "b.cpp", "c.cpp"}) std::ofstream(root / f) << "int x;\n";
+    diag::Diagnostics d;
+    auto m = manifest::parse(R"(format = 1
+[project]
+name = "shared"
+[target.t1]
+type = "test"
+sources = ["a.cpp", "main.cpp"]
+[target.t2]
+type = "test"
+sources = ["b.cpp", "main.cpp"]
+[target.t3]
+type = "test"
+sources = ["c.cpp", "main.cpp"]
+defines = ["OTHER"]
+)", "cmakeplus.toml", d);
+    REQUIRE(m);
+    m->dir = root;
+    auto pm = model::buildModel(*m, *tc, "debug", d);
+    REQUIRE(pm);
+    auto g = plan(*pm, *tc);
+    REQUIRE(g);
+    // t1 and t2 share main.o; t3's define makes it another compile.
+    CHECK(std::ranges::count_if(g->actions(), [](const Action& a) { return a.description == "CXX main.cpp"; }) == 2);
+    const auto mainOf = [&](const char* link) {
+        for (auto id : find(*g, link).inputs)
+            if (g->artifact(id).path.ends_with("_main.o")) return id;
+        return ArtifactId{};
+    };
+    REQUIRE(mainOf("LINK out/debug/bin/t1").valid());
+    CHECK(mainOf("LINK out/debug/bin/t1") == mainOf("LINK out/debug/bin/t2"));
+    CHECK_FALSE(mainOf("LINK out/debug/bin/t1") == mainOf("LINK out/debug/bin/t3"));
+}
+
 TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is linked") {
     auto tc = fakeMsvc();
     const auto pm = pchUnityModel(*tc, false);
@@ -496,6 +535,33 @@ TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is
         REQUIRE(l);
         CHECK(std::ranges::find(l->inputs, pch->outputs[0]) != l->inputs.end());
     }
+}
+
+TEST_CASE("plan: MSVC std_pch targets with the same settings share one precompiled header") {
+    auto tc = fakeMsvc();
+    auto pm = pchUnityModel(*tc, false);
+    auto& core = pm.targets.at(0);
+    auto& tool = pm.targets.at(1);
+    core.pch = model::Target::Pch{"", core.id, {"string", "vector"}};
+    tool.pch = model::Target::Pch{"", tool.id, {"map"}};
+    tool.compile.defines.push_back("TOOL=1");  // no standard header reads it
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    REQUIRE(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 1);
+    const Action& pch = *std::ranges::find_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; });
+    CHECK(pch.description.ends_with(" +1)"));
+    CHECK_FALSE(has(pch.argv, "/DTOOL=1"));
+    for (const char* link : {"LINK out/debug/bin/core.exe", "LINK out/debug/bin/tool.exe"}) {
+        const Action* l = findAction(*g, link);
+        REQUIRE(l);
+        CHECK(std::ranges::count(l->inputs, pch.outputs[0]) == 1);
+    }
+
+    // A macro the Windows C runtime reads, or another compile setting: not shared.
+    tool.compile.defines.push_back("WINAPI_FAMILY=2");
+    g = plan(pm, *tc);
+    REQUIRE(g);
+    CHECK(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 2);
 }
 
 TEST_CASE("plan: unity chunks C++ sources, keeps excluded and C files separate") {
