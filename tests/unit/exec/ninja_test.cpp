@@ -335,6 +335,7 @@ TEST_CASE("objects compare equal modulo the COFF timestamp (early cutoff)") {
     CHECK(exec::sameCoffTimestamp(obj(0x8664, 1, 'x'), obj(0x8664, 1, 'y')));
     CHECK_FALSE(exec::sameCoffTimestamp(obj(0x8664, 1, 'x'), obj(0x8664, 2, 'x')));
     CHECK_FALSE(exec::sameCoffTimestamp(obj(0x457f, 1, 'x'), obj(0x457f, 1, 'y')));
+    CHECK_FALSE(exec::sameCoffTimestamp(obj(0x8664, 0, 'x'), obj(0x8664, 0, 'y')));  // clang-cl /Brepro
     // /bigobj: Sig1 = 0, Sig2 = 0xFFFF, timestamp at offset 8.
     auto big1 = std::string(64, '\0'), big2 = big1;
     for (auto* b : {&big1, &big2}) {

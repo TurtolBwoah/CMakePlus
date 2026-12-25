@@ -152,7 +152,7 @@ struct CacheLogCounts {
 // Byte-equal, or equal after zeroing COFF timestamps (archives and objects):
 // what `__preserve-mtime` treats as unchanged.
 [[nodiscard]] bool outputsEquivalent(std::string_view a, std::string_view b);
-// True if both are COFF objects with the same time stamp.
+// True if both are COFF objects with the same time stamp, other than 0 (none).
 [[nodiscard]] bool sameCoffTimestamp(std::string_view a, std::string_view b);
 
 // Internal wrapper behind `cmakeplus __preserve-mtime <file>... -- <cmd...>`:
