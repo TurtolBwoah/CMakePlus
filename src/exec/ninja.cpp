@@ -567,7 +567,7 @@ static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools
 std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
     if (!patchedNinja(tools)) return std::nullopt;
     auto child = platform::GatedChild::start(buildSpec(g, tools, opts), "CMAKEPLUS_NINJA_GATE");
-    if (!child) return std::nullopt;  // not on Windows; otherwise runNinja starts it again and reports why
+    if (!child) return std::nullopt;  // runNinja starts it again and reports why
     return std::move(*child);
 }
 
