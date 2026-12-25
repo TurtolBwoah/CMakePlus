@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        include: [{name: main, ref: main}, {name: pr17, ref: c156c26}]
+        include: [{name: main, ref: main}, {name: pr17, ref: claude/project-thread-1mxwxf}]
     steps:
       - uses: actions/checkout@v4
         with:
