@@ -2,6 +2,8 @@
 
 #include <cmakeplus/platform/process.hpp>
 
+#include <charconv>
+
 namespace cmakeplus::toolchain {
 
 int majorVersion(std::string_view version) {
