@@ -104,7 +104,7 @@ struct ResolvedConfig {
     manifest::Determinism determinism = manifest::Determinism::Off;
     std::vector<std::string> defines;
     bool unity = false;          // unity builds (Doc 8 §8.7), off unless the config enables them
-    unsigned unityBatch = 16;    // average sources per unity chunk
+    std::optional<unsigned> unityBatch;  // average sources per unity chunk; unset: by project size
     // link_mode = "component" (Doc 19 P8): static libraries become shared
     // ones, and consumers relink only when an interface changes.
     bool component = false;

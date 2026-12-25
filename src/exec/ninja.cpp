@@ -201,7 +201,14 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += std::format("builddir = {}\n\n", ninjaEscapePath(rel(g, m.buildDir)));
 
     const unsigned cores = platform::hardwareConcurrency();
-    o += std::format("pool link\n  depth = {}\n\n", std::max(1u, cores / 4));
+    unsigned links = std::max(1u, cores / 4);
+    // An LTO link uses every core for part of its time only, so two of them pay
+    // off on small machines too, if the memory allows for both.
+    const bool lto = std::ranges::any_of(g.actions(), [](const graph::Action& a) {
+        return a.kind == ActionKind::Link && a.rspContent.find("-flto") != std::string::npos;
+    });
+    if (lto && !kWindows && cores > 1 && platform::memoryMiB() >= std::uint64_t{3584} * cores) links = std::max(2u, links);
+    o += std::format("pool link\n  depth = {}\n\n", links);
 
     const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
     // compile_restat: early cutoff (Doc 18 L4). An object whose content did not
@@ -227,6 +234,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "rule generate_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
     o += "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n\n";
 
+    const bool unity = std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
         std::string rule;
@@ -254,6 +262,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
+        if (a.unity || (unity && a.kind == ActionKind::Link)) o += "  unity = 1\n";
         o += "\n";
     }
 
@@ -520,8 +529,71 @@ Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions
     if (opts.verbose) spec.args.push_back("-v");
     if (opts.explain) spec.args.insert(spec.args.end(), {"-d", "explain"});
     for (const auto& out : opts.outputs) spec.args.push_back(rel(g, out));
+    if (opts.unityRetry) {
+        if (!spec.env) spec.env = platform::currentEnvironment();
+        spec.env->emplace_back("CMAKEPLUS_UNITY_RETRY", "1");
+        std::ranges::sort(*spec.env);
+    }
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
     return platform::runInteractive(spec);
+}
+
+std::set<std::size_t> unityCulprits(std::string_view errors, const std::vector<std::string>& members) {
+    std::set<std::size_t> out;
+    std::optional<std::size_t> current;  // the member named last: errors in a header follow "In file included from <member>"
+    while (!errors.empty()) {
+        const auto nl = errors.find('\n');
+        std::string line(errors.substr(0, nl));
+        errors = nl == std::string_view::npos ? std::string_view() : errors.substr(nl + 1);
+        if (kWindows) std::ranges::replace(line, '\\', '/');
+        const auto error = std::min({line.find(" error:"), line.find(" fatal error"), line.find(": error ")});
+        std::size_t best = std::string::npos;
+        for (std::size_t i = 0; i < members.size(); ++i)
+            if (const auto at = line.find(members[i]); at < std::min(best, error)) {
+                best = at;
+                current = i;
+            }
+        if (error != std::string::npos && current) out.insert(*current);
+    }
+    return out;
+}
+
+UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
+    UnityFailures out;
+    const auto membersOf = [&](const graph::Action& a) {
+        std::vector<std::string> members;
+        for (auto id : a.implicitInputs)
+            if (g.artifact(id).kind == graph::ArtifactKind::Source) members.push_back(g.artifact(id).path);
+        return members;
+    };
+    for (const auto& a : g.actions()) {
+        if ((!a.unity && a.kind != ActionKind::Link) || a.outputs.empty()) continue;
+        const fs::path file = platform::fromUtf8(g.artifact(a.outputs.front()).path + ".unity-failed");
+        if (!platform::statFile(file).exists) continue;
+        const auto text = platform::readFile(file);
+        std::error_code ec;
+        fs::remove(file, ec);
+        if (!text) continue;
+        std::set<std::string> culprits;
+        if (a.unity) {
+            const auto members = membersOf(a);
+            std::set<std::size_t> named;
+            if (!wholeChunks) named = unityCulprits(*text, members);
+            for (std::size_t i = 0; i < members.size(); ++i)
+                if (named.empty() || named.contains(i)) culprits.insert(members[i]);
+        } else {
+            // A chunk brings symbols into the program that its members alone would
+            // not: something undefined or defined twice, in the objects named.
+            for (const auto& c : g.actions())
+                if (c.unity && !c.outputs.empty() &&
+                    text->find(fs::path(platform::fromUtf8(g.artifact(c.outputs.front()).path)).filename().string()) != std::string::npos)
+                    for (auto& m : membersOf(c)) culprits.insert(std::move(m));
+            out.fromLinks |= !culprits.empty();
+        }
+        if (culprits.empty()) out.otherErrors += std::format("FAILED: {}\n{}", a.description, *text);
+        out.sources.merge(culprits);
+    }
+    return out;
 }
 
 Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,

@@ -212,6 +212,12 @@ std::set<std::string> editedUnityMembers(const graph::Graph& g) {
     return out;
 }
 
+// Sources that did not compile together with others, one path per line. They
+// compile on their own until `cmakeplus clean`.
+fs::path unityUnsafeFile(const Session& s, const std::string& config) {
+    return s.root / "out" / config / "unity-unsafe.txt";
+}
+
 bool hasUnity(const graph::Graph& g) {
     return std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
 }
@@ -310,6 +316,12 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
 
     const fs::path isolatedFile = s.root / "out" / config / "unity-isolated.txt";
     std::set<std::string> isolated = readIsolated(isolatedFile);
+    const std::set<std::string> unsafe = readIsolated(unityUnsafeFile(s, config));
+    const auto alone = [&] {
+        std::set<std::string> all = isolated;
+        all.insert(unsafe.begin(), unsafe.end());
+        return all;
+    };
 
     // ---- the no-op fast path
     std::optional<graph::Graph> previous;
@@ -323,7 +335,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
                 for (auto& f : editedUnityMembers(*g)) newlyEdited |= isolated.insert(f).second;
                 if (newlyEdited) diag::verbose("unity: isolating files edited since the last build");
             }
-            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, isolated, timeTrace);
+            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, alone(), timeTrace);
             if (!newlyEdited && key == storedKey && exec::responseFilesPresent(*g) &&
                 platform::statFile(platform::fromUtf8(g->meta().buildDir) / "build.ninja").exists) {
                 diag::debug("graph.bin is current; skipping resolve and plan ({} us)",
@@ -351,7 +363,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
             if (auto clean = gitUnmodified(s.root))
                 std::erase_if(isolated, [&](const std::string& f) { return clean->contains(f) && !edited.contains(f); });
         isolated.insert(edited.begin(), edited.end());
-        pm->unityIsolated = isolated;
+        pm->unityIsolated = alone();
     } else {
         isolated.clear();
     }
@@ -416,7 +428,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     std::string dirs;
     for (const auto& d : keyDirs) dirs += d + "\n";
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
-    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, isolated, timeTrace);
+    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, alone(), timeTrace);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
     // Keep .cmakeplus and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");
@@ -555,8 +567,25 @@ void reportPrefetch(const exec::PrefetchStats& st) {
     else diag::debug("cache: prefetch: {} candidates, {} local, none fetched", st.candidates, st.local);
 }
 
+namespace {
+
+#ifdef _WIN32
+constexpr bool kWindowsPaths = true;
+#else
+constexpr bool kWindowsPaths = false;
+#endif
+
+// What a build that starts over without its unsafe unity sources keeps.
+struct UnityRetry {
+    int round = 0;
+    std::int64_t startStamp = 0;
+    std::uint64_t logSize = 0;
+    bool fromLinks = false;
+    std::set<std::string> added;  // sources these rounds took out of their chunks
+};
+
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
-                 std::vector<std::string> outputs) {
+                 std::vector<std::string> outputs, UnityRetry retry) {
     auto ninja = exec::findNinja();
     if (!ninja) {
         s.report(ninja.error());
@@ -569,7 +598,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.verbose = o.verbose;
     ro.explain = o.explain;
     ro.outputs = std::move(outputs);
-    diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
+    ro.unityRetry = hasUnity(*p.graph);
+    if (retry.round == 0) diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
     // Phase timings for `--log=debug` (where CMake+'s own time goes around Ninja).
     auto phase = [t = std::chrono::steady_clock::now()](std::string_view what) mutable {
@@ -597,18 +627,57 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         reportPrefetch(exec::prefetchRemote(*p.graph, tools));
         phase("prefetch");
     }
-    const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
+    if (retry.round == 0) {
+        retry.startStamp = exec::buildStartStamp(*p.graph);
+        retry.logSize = logBefore.exists ? logBefore.size : 0;
+    }
+    const std::int64_t startStamp = retry.startStamp;
     auto rc = exec::runNinja(*p.graph, tools, ro);
     phase("ninja");
     exec::CacheLogCounts cacheLog;
     if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
-    const auto ranActions = writeTrace(*p.graph, ninjaLog, logBefore.exists ? logBefore.size : 0, cacheLog.lines);
+    const auto ranActions = writeTrace(*p.graph, ninjaLog, retry.logSize, cacheLog.lines);
     phase("trace");
     if (p.graph->meta().ownCache) reportCache(cacheLog);
     writeFlameGraph(*p.graph, o.flamegraph);
     if (!rc) {
         s.report(rc.error());
         return kInternal;
+    }
+    if (*rc != 0 && ro.unityRetry) {
+        // Compile what does not work in a unity chunk on its own. The errors name
+        // the culprits; when that did not settle it twice, the whole chunk goes.
+        const auto failures = exec::takeUnityFailures(*p.graph, retry.round >= 2);
+        if (!failures.otherErrors.empty()) diag::write(diag::Stream::Out, failures.otherErrors);
+        if (failures.otherErrors.empty() && !failures.sources.empty()) {
+            retry.fromLinks |= failures.fromLinks;
+            auto unsafe = readIsolated(unityUnsafeFile(s, config));
+            std::string names;
+            for (const auto& f : failures.sources) {
+                unsafe.insert(f);
+                retry.added.insert(f);
+                names += (names.empty() ? "\"" : ", \"") + fp::relativeTo(f, p.graph->meta().root, kWindowsPaths) + "\"";
+            }
+            writeIsolated(unityUnsafeFile(s, config), unsafe);
+            diag::info("unity: compiling on their own, because they clash with other sources of their chunk: {}\n"
+                       "      (a new checkout skips this step if they are in unity_exclude)", names);
+            ++retry.round;
+            auto again = prepare(s, config);
+            if (!again) return kUsage;
+            p = std::move(*again);
+            return buildOutputs(s, p, config, o, std::move(ro.outputs), std::move(retry));
+        }
+    }
+    if (*rc != 0 && !retry.added.empty()) {
+        // Sources that do not compile on their own either were not the chunk's fault.
+        auto unsafe = readIsolated(unityUnsafeFile(s, config));
+        for (const auto& a : p.graph->actions()) {
+            if (a.kind != graph::ActionKind::Compile || a.unity || a.inputs.empty() || a.outputs.empty()) continue;
+            const auto& source = p.graph->artifact(a.inputs.front()).path;
+            if (retry.added.contains(source) && (retry.fromLinks || !platform::statFile(platform::fromUtf8(p.graph->artifact(a.outputs.front()).path)).exists))
+                unsafe.erase(source);
+        }
+        writeIsolated(unityUnsafeFile(s, config), unsafe);
     }
     if (*rc != 0) {
         for (const auto& v : exec::variablesUsedAcrossLibraries(*p.graph)) {
@@ -638,11 +707,6 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         const auto bad = exec::undeclaredGeneratedInputs(*p.graph);
         phase("E2101 check");
         const std::string& root = p.graph->meta().root;
-#ifdef _WIN32
-        constexpr bool kWindowsPaths = true;
-#else
-        constexpr bool kWindowsPaths = false;
-#endif
         for (const auto& u : bad) {
             const std::string in = fp::relativeTo(u.input, root, kWindowsPaths);
             const std::string out = fp::relativeTo(u.output, root, kWindowsPaths);
@@ -664,6 +728,13 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     }
     if (auto w = exec::recordUpToDate(*p.graph, ro.outputs); !w) diag::debug("{}", w.error().message);
     return kOk;
+}
+
+}  // namespace
+
+int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
+                 std::vector<std::string> outputs) {
+    return buildOutputs(s, p, config, o, std::move(outputs), UnityRetry{});
 }
 
 int cmdFetch(Session& s, std::optional<std::string> config) {

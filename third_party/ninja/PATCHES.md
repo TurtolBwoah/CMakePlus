@@ -29,3 +29,8 @@ clean copy: re-apply these after updating.
    only `assert`s these, so a `.ninja_deps` with a damaged tail (crash, full
    disk) made a release Ninja index past its node table and crash; now the
    log is truncated at the first bad record, as for a short read.
+11. `src/build.cc`, `src/build.h` (`Builder::DeferUnityFailure`): with
+    `CMAKEPLUS_UNITY_RETRY` in the environment, a failed edge with `unity = 1`
+    (a unity chunk, or a link of some) whose output was never built writes its errors to `<output>.unity-failed`
+    instead of the terminal and does not stop the build. `cmakeplus` then
+    compiles the sources named there on their own.

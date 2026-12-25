@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -350,6 +351,18 @@ bool installConsoleSink() {
     // stdio is already UTF-8 on POSIX terminals; keep the default sink.
     const char* term = std::getenv("TERM");
     return ::isatty(2) && term && std::string_view(term) != "dumb" && !std::getenv("NO_COLOR");
+}
+
+std::uint64_t memoryMiB() noexcept {
+    const long pages = ::sysconf(_SC_PHYS_PAGES), pageSize = ::sysconf(_SC_PAGESIZE);
+    if (pages <= 0 || pageSize <= 0) return 0;
+    std::uint64_t bytes = static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(pageSize);
+    if (std::FILE* f = std::fopen("/sys/fs/cgroup/memory.max", "r")) {
+        unsigned long long limit = 0;
+        if (std::fscanf(f, "%llu", &limit) == 1 && limit > 0) bytes = std::min<std::uint64_t>(bytes, limit);  // else "max"
+        std::fclose(f);
+    }
+    return bytes >> 20;
 }
 
 void lowerPriority() noexcept { (void)setpriority(PRIO_PROCESS, 0, 10); }

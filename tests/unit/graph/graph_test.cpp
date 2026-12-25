@@ -628,3 +628,50 @@ TEST_CASE("plan: isolated unity members compile on their own") {
     for (const char* f : {"CXX src/a.cpp", "CXX src/b.cpp", "CXX src/c.cpp", "CXX src/d.cpp", "CXX src/e.cpp"})
         CHECK(findAction(*g, f));
 }
+
+TEST_CASE("plan: isolating a source leaves the other unity chunks alone") {
+    auto tc = fakeGcc();
+    auto pm = pchUnityModel(*tc, true);
+    pm.targets[0].sources.clear();
+    for (int i = 0; i < 40; ++i) {
+        const std::string rel = std::format("src/f{:02}.cpp", i);
+        pm.targets[0].sources.push_back({pm.root.generic_string() + "/" + rel, rel, toolchain::Language::Cxx});
+    }
+    pm.config.unityBatch = 4;
+    const auto chunksOf = [&] {
+        auto g = plan(pm, *tc);
+        REQUIRE(g);
+        std::set<std::string> out;
+        for (const auto& [path, content] : g->meta().files)
+            if (path.find("/unity/") != std::string::npos) out.insert(content);
+        return out;
+    };
+    const auto before = chunksOf();
+    CHECK(before.size() > 4);
+    for (const auto& src : std::vector(pm.targets[0].sources)) {
+        pm.unityIsolated = {src.path};
+        std::size_t changed = 0;
+        for (const auto& c : chunksOf()) changed += before.contains(c) ? 0 : 1;
+        CHECK(changed <= 1);
+    }
+}
+
+TEST_CASE("plan: targets with the same sources and settings share unity chunks") {
+    auto tc = fakeGcc();
+    auto pm = pchUnityModel(*tc, true);
+    pm.targets[1].sources = pm.targets[0].sources;
+    pm.targets[1].compile = pm.targets[0].compile;
+    const auto compiles = [](const Graph& g) {
+        return std::ranges::count_if(g.actions(), [](const Action& a) { return a.kind == ActionKind::Compile; });
+    };
+    auto shared = plan(pm, *tc);
+    REQUIRE(shared);
+    pm.targets[1].compile.defines.push_back("OTHER");
+    auto separate = plan(pm, *tc);
+    REQUIRE(separate);
+    CHECK(compiles(*separate) == 2 * compiles(*shared));
+    // Every chunk file that is written is compiled.
+    std::size_t files = 0;
+    for (const auto& [path, content] : shared->meta().files) files += path.find("/unity/") != std::string::npos;
+    CHECK(files == static_cast<std::size_t>(std::ranges::count_if(shared->actions(), [](const Action& a) { return a.unity; })));
+}

@@ -159,6 +159,32 @@ TEST_CASE("import cmake: extra configurations keep CMake's first one the default
     CHECK(msr != std::string::npos);
 }
 
+TEST_CASE("import cmake: optimized configurations keep their optimization level and lack of debug info") {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "import-release";
+    touch(root / "a.cpp");
+    const auto import = [&](std::vector<std::pair<std::string, std::string>> configs) {
+        fa::Codemodel cm;
+        cm.sourceDir = root;
+        cm.buildDir = root / "build";
+        for (const auto& [name, flags] : configs) {
+            fa::Configuration c;
+            c.name = name;
+            c.targets = {target("a", "STATIC_LIBRARY", {"a.cpp"})};
+            c.targets[0].compileGroups[0].fragments = {{flags, {}, false}};
+            cm.configurations.push_back(std::move(c));
+        }
+        return exporter::importCmake(cm, {}).toml;
+    };
+    // debug is declared first, so it stays the default.
+    CHECK(import({{"Release", "-O3 -DNDEBUG"}}).find("[configs.debug]\n\n[configs.release]\noptimize = \"max\"\ndebug_info = \"none\"") != std::string::npos);
+    CHECK(import({{"Release", "-O2 -g -DNDEBUG"}}).find("[configs.") == std::string::npos);
+    // What the others would inherit from release and should not is set back.
+    const auto toml = import({{"Debug", "-g"}, {"Release", "-O3"}, {"RelWithDebInfo", "-O2 -g"}, {"MinSizeRel", "-Os"}});
+    INFO(toml);
+    CHECK(toml.find("[configs.relwithdebinfo]\ninherits = \"release\"\noptimize = \"speed\"\ndebug_info = \"embedded\"\n") != std::string::npos);
+    CHECK(toml.find("[configs.minsizerel]\ninherits = \"release\"\noptimize = \"size\"\n\n") != std::string::npos);
+}
+
 TEST_CASE("import cmake: no standard flag, unread _EXPORTS defines, libraries at the top of the build folder") {
     fa::Codemodel cm;
     cm.sourceDir = fs::path(CMAKEPLUS_TEST_TMP) / "import-exports";

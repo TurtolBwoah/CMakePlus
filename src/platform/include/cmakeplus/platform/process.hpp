@@ -67,6 +67,10 @@ struct ProcessResult {
 
 [[nodiscard]] unsigned hardwareConcurrency() noexcept;
 
+// Memory this process may use, in MiB: the machine's, or its container's limit
+// where that is lower (Linux cgroup v2). 0: unknown.
+[[nodiscard]] std::uint64_t memoryMiB() noexcept;
+
 // Lowers this process's CPU priority (background work that should give way).
 void lowerPriority() noexcept;
 
