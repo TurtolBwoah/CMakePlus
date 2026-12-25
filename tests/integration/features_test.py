@@ -748,20 +748,6 @@ def test_explain(cmakeplus, work):
     print("ok: explain")
 
 
-def test_ide_vs(cmakeplus, work):
-    import json
-    root = os.path.join(work, "explain")  # reuses the project of test_explain
-    out = run(cmakeplus, root, "ide", "vs")
-    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
-        with open(os.path.join(root, rel), encoding="utf-8") as f:
-            data = json.load(f)
-        check(data, f"ide vs: {rel} is empty")
-    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
-        names = [c["name"] for c in json.load(f)["configurations"]]
-    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
-    print("ok: ide vs")
-
-
 def test_report(cmakeplus, work):
     import json
     root = os.path.join(work, "explain")  # reuses the project built by test_explain
@@ -794,6 +780,20 @@ def test_report(cmakeplus, work):
     check(os.path.exists(other), "report --flamegraph=<file> wrote nothing")
     run(cmakeplus, root, "build", "--flamegraph=", expect=2)
     print("ok: report")
+
+
+def test_ide_vs(cmakeplus, work):
+    import json
+    root = os.path.join(work, "explain")  # reuses the project of test_explain
+    out = run(cmakeplus, root, "ide", "vs")
+    for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            data = json.load(f)
+        check(data, f"ide vs: {rel} is empty")
+    with open(os.path.join(root, ".vs", "launch.vs.json"), encoding="utf-8") as f:
+        names = [c["name"] for c in json.load(f)["configurations"]]
+    check("app (debug)" in names and "app (release)" in names, f"ide vs: launch targets {names}")
+    print("ok: ide vs")
 
 
 def test_pch_unity(cmakeplus, work):
