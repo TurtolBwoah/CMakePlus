@@ -1,0 +1,24 @@
+name: tmp-pch
+on:
+  push:
+    branches: [claude/project-thread-2hzr8n]
+permissions:
+  contents: read
+jobs:
+  make:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python .github\tmp-pch\exp.py make
+      - uses: actions/upload-artifact@v4
+        with: {name: pchx, path: 'D:\pchx'}
+  other:
+    needs: make
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: pchx, path: 'D:\pchx'}
+      - run: python .github\tmp-pch\exp.py use
