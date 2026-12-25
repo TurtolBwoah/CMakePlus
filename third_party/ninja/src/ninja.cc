@@ -1252,6 +1252,36 @@ bool WarningEnable(const string& name, Options* options) {
   }
 }
 
+/// CMake+ patch: waits for the go-ahead of the cmakeplus that started this
+/// Ninja while it still checked the inputs (CMAKEPLUS_NINJA_GATE names a
+/// pipe). False when it does not come: there is nothing to build after all.
+bool WaitAtGate() {
+  static bool waited = false, open = true;
+  if (waited)
+    return open;
+  waited = true;
+  const char* gate = getenv("CMAKEPLUS_NINJA_GATE");
+  if (!gate || !*gate)
+    return true;
+  char go;
+#ifdef _WIN32
+  HANDLE pipe = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(strtoull(gate, NULL, 10)));
+  _putenv("CMAKEPLUS_NINJA_GATE=");
+  DWORD n = 0;
+  open = ReadFile(pipe, &go, 1, &n, NULL) && n == 1;
+  CloseHandle(pipe);
+#else
+  const int fd = atoi(gate);
+  unsetenv("CMAKEPLUS_NINJA_GATE");
+  ssize_t n;
+  while ((n = read(fd, &go, 1)) < 0 && errno == EINTR) {
+  }
+  close(fd);
+  open = n == 1;
+#endif
+  return open;
+}
+
 bool NinjaMain::OpenBuildLog(bool recompact_only) {
   string log_path = ".ninja_log";
   if (!build_dir_.empty())
@@ -1279,6 +1309,9 @@ bool NinjaMain::OpenBuildLog(bool recompact_only) {
     return success;
   }
 
+  // Windows cannot replace a log that cmakeplus is still reading.
+  if (build_log_.needs_recompaction() && !WaitAtGate())
+    exit(0);
   if (!config_.dry_run) {
     if (!build_log_.OpenForWrite(log_path, *this, &err)) {
       Error("opening build log: %s", err.c_str());
@@ -1318,6 +1351,8 @@ bool NinjaMain::OpenDepsLog(bool recompact_only) {
     return success;
   }
 
+  if (deps_log_.needs_recompaction() && !WaitAtGate())
+    exit(0);
   if (!config_.dry_run) {
     if (!deps_log_.OpenForWrite(path, &err)) {
       Error("opening deps log: %s", err.c_str());
@@ -1347,29 +1382,6 @@ bool NinjaMain::EnsureBuildDirExists() {
       return false;
     }
   }
-  return true;
-}
-
-/// CMake+ patch: waits for the go-ahead of the cmakeplus that started this
-/// Ninja while it still checked the inputs (CMAKEPLUS_NINJA_GATE names a
-/// pipe). False when it does not come: there is nothing to build after all.
-bool WaitAtGate() {
-#ifndef _WIN32
-  static int fd = -2;
-  if (fd == -2) {
-    const char* gate = getenv("CMAKEPLUS_NINJA_GATE");
-    fd = gate && *gate ? atoi(gate) : -1;
-    unsetenv("CMAKEPLUS_NINJA_GATE");
-    if (fd < 0)
-      return true;
-    char go;
-    ssize_t n;
-    while ((n = read(fd, &go, 1)) < 0 && errno == EINTR) {
-    }
-    close(fd);
-    return n == 1;
-  }
-#endif
   return true;
 }
 

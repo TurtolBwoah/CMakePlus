@@ -8,7 +8,6 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <format>
 #include <optional>
 #include <tuple>
@@ -106,7 +105,7 @@ public:
             // comment leaves the object as it is and need not compile at all
             // (Doc 19 P3); GCC writes none either. A compile option can turn
             // them on again. Clang accepts "none" since version 21.
-            if (install_.family == Family::Clang && majorVersion() >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
+            if (install_.family == Family::Clang && majorVersion(install_.version) >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
         }
         // Split DWARF: the .dwo goes next to the object (same stem). Not for
         // precompiled headers, which have no object.
@@ -247,11 +246,6 @@ public:
     }
 
 private:
-    int majorVersion() const {
-        int v = 0;
-        std::from_chars(install_.version.data(), install_.version.data() + install_.version.size(), v);
-        return v;
-    }
     static std::string optimizeFlag(Optimize o) {
         switch (o) {
             case Optimize::None: return "-O0";

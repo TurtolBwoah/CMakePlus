@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        include: [{name: main, ref: main}, {name: pr17, ref: claude/project-thread-1mxwxf}]
+        include: [{name: main, ref: main}, {name: pr17, ref: claude/project-thread-1mxwxf}, {name: new, ref: ""}]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +25,15 @@ jobs:
           path: |
             build/bin/Release/cmakeplus.exe
             build/bin/Release/ninja.exe
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env: {FLAMEGRAPHER_AUTO_INSTALL: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_WERROR=ON
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure --timeout 900 -j 2 -LE slow -E "oracle|selfhost|vcpkg|package"
   measure:
     needs: build
     runs-on: windows-2022
@@ -40,7 +49,7 @@ jobs:
         with:
           pattern: bin-*
       - run: pip install meson
-      - run: python .github\tmp-rebuild\measure.py ${{ matrix.part }} ${{ matrix.tc }} . D:\w main,pr17
+      - run: python .github\tmp-rebuild\measure.py ${{ matrix.part }} ${{ matrix.tc }} . D:\w main,pr17,new
         env:
           PYTHONUNBUFFERED: "1"
           PYTHONIOENCODING: utf-8

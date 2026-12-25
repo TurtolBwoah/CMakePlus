@@ -21,7 +21,7 @@ cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp std_headers_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
 cmakeplus_test(cache SOURCES cache_test.cpp DEPS cmakeplus::cache)
-cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp component_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS cmakeplus::exec cmakeplus::export)
+cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp checksums_test.cpp component_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS cmakeplus::exec cmakeplus::export)
 cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
 cmakeplus_test(profile SOURCES profile_test.cpp DEPS cmakeplus::profile)
 

@@ -54,8 +54,9 @@ struct FileSig {
 
 // Splits [0, n) into ranges and calls `work(from, to)` for them on several
 // threads (one when n is small); returns when all are done. For checking many
-// files: the kernel answers in parallel (Doc 19 P10).
-void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work);
+// files: the kernel answers in parallel (Doc 19 P10). A thread starts for at
+// least `perThread` items: a few when each takes long.
+void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work, std::size_t perThread = 256);
 
 // Sets a file's modification time (used to preserve an import library's mtime
 // when its content did not change).

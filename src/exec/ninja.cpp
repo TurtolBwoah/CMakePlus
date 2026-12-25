@@ -49,8 +49,8 @@ bool patchedNinja(const Tools& tools) {
 
 // The vendored Ninja keeps unchanged outputs' mtimes by
 // itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
-// per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
-// whose timestamps the wrapper ignores.
+// per compile (Doc 19 P4b). On Windows the command keeps the wrapper, which
+// Ninja leaves out when it can (its patches 11 and 12).
 bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     if constexpr (kWindows) return false;
     if (tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
@@ -62,7 +62,8 @@ bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& 
 
 }  // namespace
 
-std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools,
+                                     std::size_t* wrapperArgs) {
     std::vector<std::string> argv;
     if (a.kind == ActionKind::Deploy) {
         argv = {tools.self, "__deploy-dlls", rel(g, g.artifact(a.inputs.at(0)).path),
@@ -132,6 +133,8 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
     }
+    const bool cached = a.cache != graph::ActionCache::None;
+    if (wrapperArgs && !cached && a.kind != ActionKind::Generate) *wrapperArgs = argv.size();
     if (a.kind == ActionKind::Compile && !g.meta().compilerLauncher.empty())
         argv.push_back(g.meta().compilerLauncher);  // [cache] backend, e.g. sccache
     if (kWindows && a.removeOutputFirst) {  // no shell for commandFor's `rm -f`
@@ -139,6 +142,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         for (const auto* list : {&a.outputs, &a.implicitOutputs})
             for (auto id : *list) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
+        if (wrapperArgs && !cached) *wrapperArgs = argv.size();
     }
     const std::size_t toolIndex = argv.size();
     argv.insert(argv.end(), a.argv.begin(), a.argv.end());
@@ -213,8 +217,13 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     // once. Otherwise a quarter of the cores link.
     const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
     const std::uint64_t cores = std::max(1u, platform::hardwareConcurrency());
-    const std::uint64_t memory = !kWindows && !msvcDeps && patchedNinja(tools) ? std::min<std::uint64_t>(platform::memoryMiB() / 2, 1 << 30) : 0;
+    const std::uint64_t memory = patchedNinja(tools) ? std::min<std::uint64_t>(platform::memoryMiB() / 2, 1 << 30) : 0;
     const bool byMemory = memory >= cores;
+    // (link.exe and lld-link get no such option for every kind of LTO.)
+    const bool msvcLto = msvcDeps && std::ranges::any_of(g.actions(), [](const graph::Action& a) {
+        return a.kind == ActionKind::Compile &&
+               std::ranges::any_of(a.argv, [](const std::string& x) { return x == "/GL" || x.starts_with("-flto"); });
+    });
     o += std::format("pool link\n  depth = {}\n\n", byMemory ? memory : std::max<std::uint64_t>(1, cores / 4));
 
     // compile_restat: early cutoff (Doc 18 L4). An object whose content did not
@@ -267,12 +276,24 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
         if (byMemory && a.pool == "link") {
+            const bool lto = msvcDeps ? msvcLto : a.rspContent.find("-flto") != std::string::npos;
             // LTO links generate the code on many threads: at most a quarter of the cores.
-            const std::uint64_t atOnce = a.rspContent.find("-flto") == std::string::npos ? cores : std::max<std::uint64_t>(1, cores / 4);
+            const std::uint64_t atOnce = lto ? std::max<std::uint64_t>(1, cores / 4) : cores;
             o += std::format("  link_memory = {}\n", memory / atOnce);
         }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
         if (a.removeOutputFirst && !kWindows && patchedNinja(tools)) o += "  remove_first = 1\n";
+        std::size_t wrapperArgs = 0;
+        auto argv = commandArgv(g, a, tools, &wrapperArgs);
+        if (wrapperArgs > 0) {  // our Ninja skips it when no output exists (PATCHES.md)
+            argv.resize(wrapperArgs);
+            o += "  wrapper = " + ninjaEscapeValue(platform::joinCommandLine(argv)) + "\n";
+            // And with outputs, where one of these says all that the wrapper does.
+            if (kWindows && patchedNinja(tools)) {
+                if (!a.removeOutputFirst && a.preserveIfEquivalent == a.outputs) o += "  preserve = 1\n";
+                if (a.removeOutputFirst && a.preserveIfEquivalent.empty()) o += "  remove_first = 1\n";
+            }
+        }
         o += "\n";
     }
 
@@ -544,7 +565,7 @@ static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools
 }
 
 std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
-    if (kWindows || !patchedNinja(tools)) return std::nullopt;
+    if (!patchedNinja(tools)) return std::nullopt;
     auto child = platform::GatedChild::start(buildSpec(g, tools, opts), "CMAKEPLUS_NINJA_GATE");
     if (!child) return std::nullopt;  // runNinja starts it again and reports why
     return std::move(*child);

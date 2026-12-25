@@ -377,9 +377,9 @@ Result<GatedChild> GatedChild::start(ProcessSpec spec, const std::string& gateVa
 }
 
 GatedChild::~GatedChild() {
-    if (pid_ < 0) return;
-    ::close(gate_);
-    while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {
+    if (child_ < 0) return;
+    ::close(static_cast<int>(gate_));
+    while (::waitpid(static_cast<pid_t>(child_), nullptr, 0) < 0 && errno == EINTR) {
     }
 }
 
@@ -387,11 +387,11 @@ int GatedChild::finish() {
     return *waitInteractive([&]() -> Result<pid_t> {
         // A child that already gave up reports why through its exit code.
         const auto old = ::signal(SIGPIPE, SIG_IGN);
-        while (::write(gate_, "1", 1) < 0 && errno == EINTR) {
+        while (::write(static_cast<int>(gate_), "1", 1) < 0 && errno == EINTR) {
         }
         ::signal(SIGPIPE, old);
-        ::close(gate_);
-        return std::exchange(pid_, -1);
+        ::close(static_cast<int>(gate_));
+        return static_cast<pid_t>(std::exchange(child_, -1));
     });
 }
 

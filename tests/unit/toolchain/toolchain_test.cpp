@@ -391,6 +391,13 @@ TEST_CASE("Clang 21 and later: no source checksums in debug info, so comment edi
     CHECK_FALSE(flagged(Family::Gcc, "23.1.0"));
     o.debugInfo = DebugInfo::None;
     CHECK_FALSE(flagged(Family::Clang, "23.1.7"));
+    o.debugInfo = DebugInfo::Embedded;
+    for (const char* version : {"20.1.8", "23.1.7"}) {
+        ClangClInstall ci;
+        ci.version = version;
+        const auto argv = makeClangCl(ci)->compile(o, {"C:/p/a.cpp", "C:/p/a.obj", ""}).argv;
+        CHECK(std::ranges::contains(argv, "-gsrc-hash=none") == std::string_view(version).starts_with("23"));
+    }
 }
 
 TEST_CASE("full links carry no timestamp, so the cache can keep them") {

@@ -75,6 +75,7 @@ public:
         h_ = nullptr;
     }
     [[nodiscard]] HANDLE get() const noexcept { return h_; }
+    [[nodiscard]] HANDLE release() noexcept { return std::exchange(h_, nullptr); }
     [[nodiscard]] explicit operator bool() const noexcept { return h_ && h_ != INVALID_HANDLE_VALUE; }
 
 private:
@@ -97,6 +98,7 @@ public:
     }
     [[nodiscard]] HANDLE get() const noexcept { return h_.get(); }
     void terminate(UINT code) noexcept { ::TerminateJobObject(h_.get(), code); }
+    [[nodiscard]] HANDLE release() noexcept { return h_.release(); }
 
 private:
     UniqueHandle h_;
@@ -143,7 +145,8 @@ struct Child {
 // Spawns suspended, assigns to a fresh Job Object, then resumes, so no
 // grandchild can escape the job (Doc 16 §16.2). Only the explicitly listed
 // handles are inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST).
-Result<Child> spawn(const ProcessSpec& spec, bool capture, bool inheritStdio) {
+// `keep`: one more inheritable handle to pass on.
+Result<Child> spawn(const ProcessSpec& spec, bool capture, bool inheritStdio, HANDLE keep = nullptr) {
     auto exe = resolveExe(spec.exe);
     if (!exe) return diag::fail("", std::format("program '{}' not found on PATH", toUtf8(spec.exe)));
     auto job = JobObject::create();
@@ -180,6 +183,8 @@ Result<Child> spawn(const ProcessSpec& spec, bool capture, bool inheritStdio) {
             }
         }
     }
+
+    if (keep) inherit.push_back(keep);
 
     SIZE_T attrSize = 0;
     ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
@@ -483,31 +488,73 @@ std::uint64_t memoryMiB() noexcept {
     return ::GlobalMemoryStatusEx(&m) ? m.ullTotalPhys >> 20 : 0;
 }
 
-Result<GatedChild> GatedChild::start(ProcessSpec, const std::string&) {
-    return diag::fail("", "not supported on Windows");
-}
-GatedChild::~GatedChild() = default;
-int GatedChild::finish() { return -1; }
+namespace {
 
-Result<int> runInteractive(const ProcessSpec& spec) {
-    g_interrupts = 0;
-    ::SetConsoleCtrlHandler(ctrlHandler, TRUE);
-    auto child = spawn(spec, false, /*inheritStdio=*/true);
-    if (!child) {
-        ::SetConsoleCtrlHandler(ctrlHandler, FALSE);
-        return std::unexpected(child.error());
+// Counts Ctrl+C presses while an interactive child runs.
+struct InterruptScope {
+    InterruptScope() {
+        g_interrupts = 0;
+        ::SetConsoleCtrlHandler(ctrlHandler, TRUE);
     }
+    ~InterruptScope() { ::SetConsoleCtrlHandler(ctrlHandler, FALSE); }
+    InterruptScope(const InterruptScope&) = delete;
+    InterruptScope& operator=(const InterruptScope&) = delete;
+};
+
+int waitInteractive(HANDLE process, HANDLE job) {
     bool killed = false;
-    while (::WaitForSingleObject(child->process.get(), 100) == WAIT_TIMEOUT) {
+    while (::WaitForSingleObject(process, 100) == WAIT_TIMEOUT) {
         if (g_interrupts.load() >= 2 && !killed) {
-            child->job.terminate(STATUS_CONTROL_C_EXIT);
+            ::TerminateJobObject(job, STATUS_CONTROL_C_EXIT);
             killed = true;
         }
     }
     DWORD code = 1;
-    ::GetExitCodeProcess(child->process.get(), &code);
-    ::SetConsoleCtrlHandler(ctrlHandler, FALSE);
+    ::GetExitCodeProcess(process, &code);
     return static_cast<int>(code);
+}
+
+HANDLE asHandle(std::intptr_t h) { return reinterpret_cast<HANDLE>(h); }
+
+}  // namespace
+
+Result<int> runInteractive(const ProcessSpec& spec) {
+    const InterruptScope interrupts;
+    auto child = spawn(spec, false, /*inheritStdio=*/true);
+    if (!child) return std::unexpected(child.error());
+    return waitInteractive(child->process.get(), child->job.get());
+}
+
+Result<GatedChild> GatedChild::start(ProcessSpec spec, const std::string& gateVar) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE r = nullptr, w = nullptr;
+    if (!::CreatePipe(&r, &w, &sa, 0)) return diag::fail("", "CreatePipe failed: " + lastErrorMessage());
+    UniqueHandle readEnd(r), writeEnd(w);
+    ::SetHandleInformation(w, HANDLE_FLAG_INHERIT, 0);
+    if (!spec.env) spec.env = currentEnvironment();
+    spec.env->emplace_back(gateVar, std::to_string(reinterpret_cast<std::uintptr_t>(r)));
+    auto child = spawn(spec, false, /*inheritStdio=*/true, r);
+    if (!child) return std::unexpected(child.error());
+    const auto number = [](HANDLE h) { return reinterpret_cast<std::intptr_t>(h); };
+    return GatedChild(number(child->process.release()), number(writeEnd.release()), number(child->job.release()));
+}
+
+GatedChild::~GatedChild() {
+    if (child_ == -1) return;
+    ::CloseHandle(asHandle(gate_));
+    ::WaitForSingleObject(asHandle(child_), INFINITE);
+    ::CloseHandle(asHandle(child_));
+    ::CloseHandle(asHandle(job_));
+}
+
+int GatedChild::finish() {
+    const InterruptScope interrupts;
+    const UniqueHandle process(asHandle(std::exchange(child_, -1))), job(asHandle(job_));
+    // A child that already gave up reports why through its exit code.
+    DWORD written = 0;
+    ::WriteFile(asHandle(gate_), "1", 1, &written, nullptr);
+    ::CloseHandle(asHandle(gate_));
+    return waitInteractive(process.get(), job.get());
 }
 
 namespace {

@@ -1,3 +1,4 @@
+#include <cmakeplus/exec/checksums.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 
 #include <cmakeplus/diag/log.hpp>
@@ -572,28 +573,41 @@ private:
     bool usesTimestamp_ = false;
 };
 
-// Whether comment-only edits may skip compiles at all in this build.
-bool cutoffEnabled(const graph::Graph& g) {
-    if (auto v = platform::getEnv("CMAKEPLUS_TOKEN_CUTOFF"); v && *v == "0") return false;
+// MSVC options that put the checksums elsewhere (/Zi: a shared PDB, /GL: code
+// for the linker), hash the object (/Brepro) or write other paths into it.
+bool hidesChecksums(std::string_view x) {
+    return x.starts_with("/Zi") || x.starts_with("/ZI") || x == "/GL" || x == "/Brepro" || x.starts_with("/ZH:") ||
+           x.contains("pathmap") || x.contains("trimfile") || x.contains("deterministic");
+}
+
+// Whether comment-only edits may skip compiles at all in this build, and if
+// so whether the checksums in debug info have to follow (checksums.hpp).
+enum class Cutoff : std::uint8_t { Off, On, OnWithChecksums };
+Cutoff cutoffMode(const graph::Graph& g) {
+    const bool msvc = g.meta().family == toolchain::Family::Msvc;
+    Cutoff mode = Cutoff::On;
+    if (auto v = platform::getEnv("CMAKEPLUS_TOKEN_CUTOFF"); v && *v == "0") return Cutoff::Off;
     for (const auto& a : g.actions()) {
         if (a.kind != graph::ActionKind::Compile && a.kind != graph::ActionKind::Pch) continue;
         bool debugInfo = false, checksums = true;
         for (const auto& x : a.argv) {
             if (x.size() < 2 || (x[0] != '-' && x[0] != '/')) continue;
             // Comments kept in the output, or preprocessing tricks the lexer does not model.
-            if (x == "-C" || x == "-CC" || x == "-fdirectives-only" || x == "-trigraphs" || x == "/C") return false;
+            if (x == "-C" || x == "-CC" || x == "-fdirectives-only" || x == "-trigraphs" || x == "/C") return Cutoff::Off;
             // The source text itself in debug info, and Clang's coverage map,
             // which lists the regions that comments cover.
-            if (x == "-gembed-source" || x == "-fcoverage-mapping") return false;
+            if (x == "-gembed-source" || x == "-fcoverage-mapping") return Cutoff::Off;
             // Clang and MSVC put a checksum of every source file into debug
             // info (DWARF 5 MD5, CodeView): a comment edit changes the object.
             // -gsrc-hash=none leaves it out (toolchain/gcc, Clang 21 and later).
             if (x.starts_with("-gsrc-hash=")) checksums = x != "-gsrc-hash=none";
             else if (x.starts_with("-g") || x.starts_with("/Z7") || x.starts_with("/Zi") || x.starts_with("/ZI")) debugInfo = true;
         }
-        if (g.meta().family != toolchain::Family::Gcc && debugInfo && checksums) return false;
+        if (g.meta().family == toolchain::Family::Gcc || !debugInfo || !checksums) continue;
+        if (!msvc || a.cache != graph::ActionCache::None || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
+        mode = Cutoff::OnWithChecksums;
     }
-    return true;
+    return mode;
 }
 
 // A project C/C++ source or header...
@@ -721,8 +735,27 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
     std::unordered_map<const char*, std::string> restamped;  // old line -> new line
     TokenState tokens;
     if (!changedFiles.empty()) tokens = TokenState::load(g);
-    std::optional<bool> cutoff;
+    std::optional<Cutoff> cutoff;
     bool tokensChanged = false;
+    // Files of which only comments or whitespace changed, no token moved: the
+    // readers' outputs stay as they are (Doc 19 P3). With the mtime they had.
+    std::map<std::size_t, std::int64_t> commentsOnly;
+    std::vector<ChecksumEdit> checksumEdits;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!differs[i] || lines[i].line[0] != 'F' || lines[i].sig.starts_with(kRacy) || !sigs[i].exists) continue;
+        const auto it = inputs.find(key(lines[i].path));
+        if (it == inputs.end() || !cutoffCandidate(g, it->second)) continue;
+        if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
+        if (*cutoff == Cutoff::Off) break;
+        const auto rec = tokens.find(it->second.path);
+        if (!rec || rec->hash == "-" || rec->usesTimestamp) continue;
+        const auto content = platform::readFile(platform::fromUtf8(it->second.path));
+        const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
+        if (!th || th->usesTimestamp || th->hash.hex() != rec->hash) continue;
+        commentsOnly.emplace(i, rec->mtimeNs);
+        checksumEdits.push_back({it->second.path, it->second.readers});
+    }
+    if (!commentsOnly.empty() && *cutoff == Cutoff::OnWithChecksums && !updateChecksums(g, checksumEdits)) commentsOnly.clear();
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (!differs[i] || lines[i].line[0] != 'F') continue;
         const auto it = inputs.find(key(lines[i].path));
@@ -731,23 +764,13 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         const auto& now = sigs[i];
         const std::string& path = in.path;
         const bool racy = lines[i].sig.starts_with(kRacy);
-        if (!racy && now.exists && cutoffCandidate(g, in)) {
-            if (!cutoff) cutoff = !tokens.usesTimestamp() && cutoffEnabled(g);
-            const auto rec = *cutoff ? tokens.find(path) : std::nullopt;
-            if (rec && rec->hash != "-" && !rec->usesTimestamp) {
-                const auto content = platform::readFile(platform::fromUtf8(path));
-                const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
-                if (th && !th->usesTimestamp && th->hash.hex() == rec->hash) {
-                    // Only comments or whitespace changed, no token moved: the
-                    // readers' outputs stay as they are (Doc 19 P3).
-                    diag::debug("pre-pass: {} changed only in comments", path);
-                    tokens.overrides[path] = {now.mtimeNs, rec->mtimeNs};
-                    restamped[lines[i].line.data()] = std::format("F\t{}\t{}", lines[i].path, sigText(now));
-                    tokensChanged = true;
-                    ++st.cutoff;
-                    continue;
-                }
-            }
+        if (const auto c = commentsOnly.find(i); c != commentsOnly.end()) {
+            diag::debug("pre-pass: {} changed only in comments", path);
+            tokens.overrides[path] = {now.mtimeNs, c->second};
+            restamped[lines[i].line.data()] = std::format("F\t{}\t{}", lines[i].path, sigText(now));
+            tokensChanged = true;
+            ++st.cutoff;
+            continue;
         }
         if (onChange) onChange();
         // Ninja may now run readers with this content: until a successful

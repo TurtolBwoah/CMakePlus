@@ -113,7 +113,7 @@ cmakeplus_module(cache
   PRIVATE_DEPS cmakeplus_third_party_zstd)
 
 cmakeplus_module(exec
-  SOURCES ninja.cpp prepass.cpp component.cpp deploy.cpp explain.cpp cached.cpp configure.cpp
+  SOURCES ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp configure.cpp
   DEPS cmakeplus::graph cmakeplus::cache)
 
 cmakeplus_module(export

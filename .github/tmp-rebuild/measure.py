@@ -16,7 +16,7 @@ def sh(cmd, cwd=None, env=None, ok=True):
 def vcenv():
     vs = subprocess.run([r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe","-latest","-property","installationPath"],capture_output=True,text=True).stdout.strip()
     out = subprocess.run(f'"{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul && set', capture_output=True, text=True, shell=True).stdout
-    return dict(l.split("=",1) for l in out.splitlines() if "=" in l)
+    return {k.upper(): v for k, v in (l.split("=",1) for l in out.splitlines() if "=" in l)}
 env = dict(os.environ, CMAKEPLUS_TOOLCHAIN=tc)
 if tc == "cmakeplus-clang": sh([exe(versions[-1]), "toolchain", "install"], cwd=src, env=env)
 n = 0

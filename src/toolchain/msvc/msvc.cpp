@@ -143,7 +143,11 @@ public:
             case Optimize::Speed: a.insert(a.end(), {"/O2", "/Ob2", "/Gy", "/Gw"}); break;
             case Optimize::Max: a.insert(a.end(), {"/O2", clang_ ? "/Ob2" : "/Ob3", "/Gy", "/Gw"}); break;
         }
-        if (o.debugInfo != DebugInfo::None) a.push_back("/Z7");  // D5: no shared PDB, cacheable
+        if (o.debugInfo != DebugInfo::None) {
+            a.push_back("/Z7");  // D5: no shared PDB, cacheable
+            // No checksums of the sources: see toolchain/gcc.
+            if (clang_ && majorVersion(clang_->version) >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
+        }
         switch (o.runtime) {
             case Runtime::Dynamic: a.push_back("/MD"); break;
             case Runtime::DynamicDebug: a.push_back("/MDd"); break;

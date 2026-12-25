@@ -296,6 +296,9 @@ struct GccInstall {
 // ("x86_64-pc-windows-msvc" -> {"x64", "windows"}).
 [[nodiscard]] std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view targetTriple);
 
+// "23.1.7-3" -> 23.
+[[nodiscard]] int majorVersion(std::string_view version);
+
 [[nodiscard]] std::string encodeRsp(std::string_view utf8, RspEncoding enc);
 
 // Quotes one response-file argument (MSVC and GCC both use Windows-style

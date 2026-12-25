@@ -160,19 +160,23 @@ TEST_CASE("emitNinja: GCC depfiles") {
     CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
     CHECK(contains(n, ": compile_restat "));
 #ifdef _WIN32
-    // Windows always uses the wrapper (the vendored Ninja's preserve is POSIX-only).
+    // The command keeps the wrapper; the vendored Ninja leaves it out when it can.
     CHECK(contains(n, "__preserve-mtime"));
+    CHECK(contains(n, ".o --\n  preserve = 1\n"));
 #else
     CHECK(contains(n, "  preserve = 1\n"));
     CHECK_FALSE(contains(n, "__preserve-mtime"));
     // It also deletes archives before `ar` itself, and limits links by memory.
     CHECK(contains(n, "  remove_first = 1\n"));
     CHECK_FALSE(contains(n, "rm -f"));
-    CHECK(contains(n, "  pool = link\n  link_memory = "));
 #endif
+    CHECK(contains(n, "  pool = link\n  link_memory = "));
     // Another Ninja: the mtime-preserving wrapper.
     const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
     CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    // Our Ninja leaves the wrapper out when no output exists yet.
+    CHECK(contains(other, "  wrapper = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK(contains(other, ".o --\n"));
     CHECK_FALSE(contains(other, "preserve = 1"));
     CHECK_FALSE(contains(other, "remove_first"));
     CHECK_FALSE(contains(other, "link_memory"));

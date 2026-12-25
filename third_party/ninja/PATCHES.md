@@ -47,3 +47,8 @@ clean copy: re-apply these after updating.
     no output yet) and at least that number, instead of 1. The `link` pool's
     depth is then a memory budget: many small links run side by side, huge
     ones do not.
+11. `src/build.cc` (`RealCommandRunner::StartCommand`): `wrapper = <prefix>` on
+   an edge names the start of its command that is only needed when an output
+   exists already (`__preserve-mtime`, `__remove-first` on Windows). When none
+   does, as in a build from scratch, Ninja starts the rest directly. The log
+   still records the whole command, so this never causes a rebuild.

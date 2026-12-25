@@ -51,15 +51,17 @@ struct ProcessResult {
 [[nodiscard]] Result<int> runInteractive(const ProcessSpec& spec);
 
 // An interactive child started before it may do its work: it finds the number
-// of a pipe in the environment variable `gateVar` and waits there. POSIX only
-// (start() fails elsewhere).
+// of a pipe (on Windows an inherited handle) in the environment variable
+// `gateVar` and waits there.
 class GatedChild {
 public:
     [[nodiscard]] static Result<GatedChild> start(ProcessSpec spec, const std::string& gateVar);
-    GatedChild(GatedChild&& o) noexcept : pid_(std::exchange(o.pid_, -1)), gate_(std::exchange(o.gate_, -1)) {}
+    GatedChild(GatedChild&& o) noexcept
+        : child_(std::exchange(o.child_, -1)), gate_(std::exchange(o.gate_, -1)), job_(std::exchange(o.job_, -1)) {}
     GatedChild& operator=(GatedChild&& o) noexcept {
-        std::swap(pid_, o.pid_);
+        std::swap(child_, o.child_);
         std::swap(gate_, o.gate_);
+        std::swap(job_, o.job_);
         return *this;
     }
     // Not finished: closes the gate without the go-ahead and waits for the child to leave.
@@ -68,8 +70,9 @@ public:
     [[nodiscard]] int finish();
 
 private:
-    GatedChild(int pid, int gate) : pid_(pid), gate_(gate) {}
-    int pid_ = -1, gate_ = -1;
+    // A process id and a descriptor; on Windows handles, with the child's job.
+    GatedChild(std::intptr_t child, std::intptr_t gate, std::intptr_t job = -1) : child_(child), gate_(gate), job_(job) {}
+    std::intptr_t child_ = -1, gate_ = -1, job_ = -1;
 };
 
 // Environment access (UTF-8).

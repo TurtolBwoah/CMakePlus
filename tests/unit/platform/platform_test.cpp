@@ -245,10 +245,18 @@ TEST_CASE("runProcess returns when the child exits even if a grandchild holds th
     CHECK(elapsed < std::chrono::seconds(10));
 }
 
-#ifndef _WIN32
 TEST_CASE("GatedChild waits for the go-ahead") {
     const fs::path d = tmpDir("gate");
     ProcessSpec spec;
+#ifdef _WIN32
+    // (Only the vendored Ninja reads the handle; the integration tests cover that.)
+    spec.exe = "cmd";
+    spec.args = {"/c", "if defined GATE exit 7"};
+    { REQUIRE(GatedChild::start(spec, "GATE")); }
+    auto child = GatedChild::start(spec, "GATE");
+    REQUIRE(child);
+    CHECK(child->finish() == 7);
+#else
     spec.exe = "sh";
     // Leaves with 7 when told to go on, writes nothing when the gate just closes.
     spec.args = {"-c", "eval \"read -r x <&$GATE\"; [ \"$x\" = 1 ] && echo ran > ran && exit 7; exit 0"};
@@ -260,9 +268,9 @@ TEST_CASE("GatedChild waits for the go-ahead") {
     CHECK_FALSE(statFile(d / "ran").exists);
     CHECK(child->finish() == 7);
     CHECK(statFile(d / "ran").exists);
+#endif
     CHECK(memoryMiB() > 0);
 }
-#endif
 
 TEST_CASE("findOnPath and environment access") {
 #ifdef _WIN32

@@ -42,6 +42,7 @@ struct BuildLogUser {
 /// 3) restat information
 struct BuildLog {
   BuildLog();
+  bool needs_recompaction() const { return needs_recompaction_; }  // CMake+ patch
   ~BuildLog();
 
   /// Prepares writing to the log file without actually opening it - that will
