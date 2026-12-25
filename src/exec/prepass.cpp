@@ -146,7 +146,7 @@ struct DepsLog {
             } else {
                 std::size_t n = size - 4;
                 while (n > 0 && d[rec + n - 1] == '\0') --n;
-                if (~u32At(d, rec + size - 4) != nodes.size()) return;
+                if (u32At(d, rec + size - 4) != ~static_cast<std::uint32_t>(nodes.size())) return;
                 nodes.push_back({rec, n});
                 lists.emplace_back();
             }
