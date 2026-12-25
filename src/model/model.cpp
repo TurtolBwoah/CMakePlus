@@ -69,6 +69,8 @@ tc::Warnings conv(mf::Warnings v) {
 }
 tc::CxxStd conv(mf::CxxStd v) {
     switch (v) {
+        case mf::CxxStd::Cxx11: return tc::CxxStd::Cxx11;
+        case mf::CxxStd::Cxx14: return tc::CxxStd::Cxx14;
         case mf::CxxStd::Cxx17: return tc::CxxStd::Cxx17;
         case mf::CxxStd::Cxx20: return tc::CxxStd::Cxx20;
         case mf::CxxStd::Cxx23: return tc::CxxStd::Cxx23;
@@ -166,6 +168,21 @@ private:
         for (const auto& o : u.linkOptions) e.linkOptions.push_back(o.value);
         for (const auto& l : u.linkLibraries) e.linkLibraries.push_back(l.value);
     }
+    // What a source or header of the project includes, read once.
+    struct FileIncludes {
+        std::vector<std::string> standard;
+        std::vector<IncludeLine> other;
+        bool definesLibraryMacro = false;
+    };
+    struct StdHeaderScan {
+        std::set<std::string> headers;
+        // Files that define a macro the standard headers read, or include one that does.
+        std::set<std::string> needMacroFirst;
+    };
+    const FileIncludes& includesOf(const std::string& path);
+    StdHeaderScan scanStdHeaders(const Target& t);
+    bool wantsDefaultStdPch(const mf::Target& mt, const Target& t) const;
+
     // Package usage (Doc 9 §9.6): includes are external, link items go with
     // the target's link libraries. Unresolved references were reported by
     // checkPackages.
@@ -234,6 +251,8 @@ private:
     std::vector<std::optional<Exported>> exported_;
     const pkg::PackageSet* pkgs_ = nullptr;
     bool debugRuntime_ = false;
+    std::map<std::string, FileIncludes> fileIncludes_;
+    std::map<std::string, bool> isFile_;
     std::vector<std::string> binDirs_;  // package bin folders linked by the current target
 };
 
@@ -603,6 +622,69 @@ void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
     }
 }
 
+const Builder::FileIncludes& Builder::includesOf(const std::string& path) {
+    auto [it, isNew] = fileIncludes_.try_emplace(path);
+    if (isNew)
+        if (auto text = platform::readFile(platform::fromUtf8(path))) {
+            it->second.standard = standardIncludes(*text);
+            // libstdc++'s <execution> makes programs need TBB; <strstream> warns that it is deprecated.
+            std::erase_if(it->second.standard, [](const std::string& h) { return h == "execution" || h == "strstream"; });
+            it->second.other = projectIncludes(*text);
+            it->second.definesLibraryMacro = definesLibraryMacro(*text);
+        }
+    return it->second;
+}
+
+// The standard headers a target's C++ sources include, themselves or through
+// headers in the project's include folders (not those of packages).
+Builder::StdHeaderScan Builder::scanStdHeaders(const Target& t) {
+    StdHeaderScan out;
+    std::vector<std::string> todo, macroFiles;
+    std::set<std::string> seen;
+    std::map<std::string, std::vector<std::string>> includers;
+    for (const auto& src : t.sources)
+        if (src.language == tc::Language::Cxx && seen.insert(src.path).second) todo.push_back(src.path);
+    const auto exists = [&](const std::string& p) {
+        const auto [it, isNew] = isFile_.try_emplace(p, false);
+        if (isNew) {
+            const auto st = platform::statFile(platform::fromUtf8(p));
+            it->second = st.exists && !st.isDirectory;
+        }
+        return it->second;
+    };
+    while (!todo.empty()) {
+        const std::string path = std::move(todo.back());
+        todo.pop_back();
+        const FileIncludes& f = includesOf(path);
+        out.headers.insert(f.standard.begin(), f.standard.end());
+        if (f.definesLibraryMacro && out.needMacroFirst.insert(path).second) macroFiles.push_back(path);
+        for (const auto& inc : f.other) {
+            std::string found;
+            if (inc.quoted)
+                if (auto p = fp::joinPath(path.substr(0, path.find_last_of('/')), inc.name); exists(p)) found = std::move(p);
+            for (std::size_t i = 0; found.empty() && i < t.compile.includes.size(); ++i)
+                if (const auto& dir = t.compile.includes[i]; !dir.external)
+                    if (auto p = fp::joinPath(dir.path, inc.name); exists(p)) found = std::move(p);
+            if (found.empty()) continue;
+            includers[found].push_back(path);
+            if (seen.insert(found).second) todo.push_back(std::move(found));
+        }
+    }
+    while (!macroFiles.empty()) {
+        const std::string path = std::move(macroFiles.back());
+        macroFiles.pop_back();
+        for (const auto& by : includers[path])
+            if (out.needMacroFirst.insert(by).second) macroFiles.push_back(by);
+    }
+    return out;
+}
+
+// [defaults] std_pch, for targets without a precompiled header of their own.
+bool Builder::wantsDefaultStdPch(const mf::Target& mt, const Target& t) const {
+    const auto& defs = defaultsOf(mt);
+    return defs.stdPch && defs.stdPch->value && !mt.pchReuseFrom && !t.importStd;
+}
+
 Result<ProjectModel> Builder::run(std::string_view configName) {
     auto cfg = resolveConfig(m_, configName);
     if (!cfg) return std::unexpected(cfg.error());
@@ -667,6 +749,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         }
     }
 
+    std::vector<std::size_t> defaultStdPch;  // targets whose PCH comes from [defaults] std_pch
     for (std::size_t k = 0; k < order.size(); ++k) {
         const std::size_t i = order[k];
         const auto& mt = m_.targets[i];
@@ -800,19 +883,32 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             } else {
                 t.pch = Target::Pch{header, t.id, {}};
             }
-        } else if (mt.stdPch && mt.stdPch->value) {
+        } else if (mt.stdPch ? mt.stdPch->value : wantsDefaultStdPch(mt, t)) {
             // The standard headers the sources include now. A header added
             // later without a replan is only a missed speedup: sources still
             // include what they use.
-            std::set<std::string> headers;
-            for (const auto& src : t.sources) {
-                if (src.language != tc::Language::Cxx) continue;
-                if (auto text = platform::readFile(platform::fromUtf8(src.path)))
-                    for (auto& h : standardIncludes(*text)) headers.insert(std::move(h));
+            const StdHeaderScan scan = scanStdHeaders(t);
+            if (!scan.headers.empty()) t.pch = Target::Pch{"", t.id, {scan.headers.begin(), scan.headers.end()}};
+            if (t.pch && !mt.stdPch) {
+                for (auto& src : t.sources) src.pchExcluded = scan.needMacroFirst.contains(src.path);
+                defaultStdPch.push_back(k);
             }
-            if (!headers.empty()) t.pch = Target::Pch{"", t.id, {headers.begin(), headers.end()}};
         }
         pm.targets.push_back(std::move(t));
+    }
+    // [defaults] std_pch applies where the PCH pays for itself. Targets share one,
+    // so all their sources count.
+    {
+        constexpr std::ptrdiff_t kMinSources = 4;
+        const auto sourcesOf = [&](std::size_t k) {
+            return std::ranges::count_if(pm.targets[k].sources, [](const SourceFile& s) {
+                return s.language == tc::Language::Cxx && !s.pchExcluded;
+            });
+        };
+        std::ptrdiff_t total = 0;
+        for (const auto k : defaultStdPch) total += sourcesOf(k);
+        for (const auto k : defaultStdPch)
+            if (sourcesOf(k) == 0 || total < kMinSources) pm.targets[k].pch.reset();
     }
     // pch_reuse_from: the other target's PCH, if the compile flags match (Doc 8 §8.6).
     for (std::size_t k = 0; k < order.size(); ++k) {

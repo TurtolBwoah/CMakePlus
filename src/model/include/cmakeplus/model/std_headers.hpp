@@ -17,6 +17,18 @@ namespace cmakeplus::model {
 // inclusion is not evaluated (a header under #if counts).
 [[nodiscard]] std::vector<std::string> standardIncludes(std::string_view text);
 
+// The other `#include` lines: headers of the project or of packages.
+struct IncludeLine {
+    std::string name;
+    bool quoted = false;  // "name", looked up next to the including file first
+};
+[[nodiscard]] std::vector<IncludeLine> projectIncludes(std::string_view text);
+
+// True when `text` defines or undefines a macro that changes what the standard
+// headers declare (_GLIBCXX_DEBUG, _USE_MATH_DEFINES, private): it must stay
+// ahead of them, so `[defaults] std_pch` leaves out the sources that read it.
+[[nodiscard]] bool definesLibraryMacro(std::string_view text);
+
 // A preprocessor line that comes before the last standard include of a file:
 // with the standard headers force-included it would run after them instead,
 // which can change what they declare (e.g. _USE_MATH_DEFINES before <cmath>).

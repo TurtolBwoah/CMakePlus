@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        include: [{name: base, ref: main}, {name: prev, ref: 8c470c5ded37d9128d6c219d3afc4ef0fb950a4b}, {name: new, ref: ""}]
+        include: [{name: new, ref: ""}]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,8 +33,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tc: [msvc, cmakeplus-clang]
-        part: [self]
+        tc: [msvc, clang-cl, cmakeplus-clang]
+        part: [import]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

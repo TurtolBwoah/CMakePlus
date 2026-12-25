@@ -68,6 +68,26 @@ def synthetic(names):
 both = (("base", BASE), ("new", NEW))
 if part == "self": selfbuild((("prev", os.path.join(src, "bin-prev", "cmakeplus.exe")), ("new", NEW)), 3)
 elif part == "synthetic": synthetic(both)
+elif part == "syn-new": synthetic(both[1:])
+elif part == "import":
+    e = {**vcenv(), "CMAKEPLUS_TOOLCHAIN": tc}; install(e)
+    if tc == "msvc": cc = "cl"
+    elif tc == "clang-cl": cc = r"C:/Program Files/LLVM/bin/clang-cl.exe"
+    else:
+        d = os.path.join(os.environ["LOCALAPPDATA"], "cmakeplus", "clang"); cc = os.path.join(d, os.listdir(d)[0], "bin", "clang-cl.exe").replace("\\", "/")
+    for name, url, tag, opts in (("abseil", "abseil/abseil-cpp", "20250127.1", ["-DABSL_PROPAGATE_CXX_STD=ON", "-DCMAKE_CXX_STANDARD=17", "-DBUILD_TESTING=OFF"]), ("yaml-cpp", "jbeder/yaml-cpp", "0.8.0", ["-DYAML_CPP_BUILD_TESTS=OFF", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"]), ("fmt", "fmtlib/fmt", "11.2.0", [])):
+        r = os.path.join(work, name); sh(["git", "clone", "-q", "--depth", "1", "-b", tag, "https://github.com/" + url, r])
+        for cfg, ct in (("debug", "Debug"), ("release", "Release")):
+            b = os.path.join(r, "b-" + cfg); ninja = os.path.join(os.path.dirname(exe), "ninja.exe")
+            t1, _ = sh(["cmake", "-S", r, "-B", b, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}", f"-DCMAKE_BUILD_TYPE={ct}", f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cc}", "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW", "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=" + ("Embedded" if cfg == "debug" else ""), *opts], env=e)
+            t2, _ = sh([ninja, "-C", b], env=e)
+            if cfg == "debug": sh([exe, "import", "cmake", b, "--force", "-o", os.path.join(r, "cmakeplus.toml")], cwd=r, env=e, show=True)
+            for rep in range(2):
+                clean(r, cfg); t3, p = sh([exe, "build", "-c", cfg], cwd=r, env=e)
+                print(f"RESULT import {name} {cfg}: cmake configure {t1:.1f} build {t2:.1f} | cmakeplus {t3:.1f} rc {p.returncode}", flush=True)
+            try: summary(f"{name} {cfg}", t3, os.path.join(r, "out", cfg, ".ninja_log"))
+            except Exception as x: print(x)
+            w = [l for l in (p.stdout + p.stderr).splitlines() if "warning" in l]; print(len(w), "warnings"); print("\n".join(w[:6]))
 else:
     CFG = part.split('-')[1]; selfbuild(both[1:], 1, (CFG,))
     import runpy
