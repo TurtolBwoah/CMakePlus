@@ -167,3 +167,34 @@ The gain comes from `[defaults] std_pch` and from compiling a source once when s
 use it with the same settings (re2's `util/test.cc`, rocksdb's static and shared library). Before
 these changes CMake+ was about as fast as CMake on abseil and re2, and re2 was imported as C++20,
 which took it longer than CMake.
+
+## Full builds on Windows
+
+GitHub `windows-2022` runner (4 cores), old and new Release cmakeplus taking turns, 2 runs each.
+The change: targets share one precompiled header of the standard library with MSVC and clang-cl
+too, and a step whose outputs do not exist yet starts the compiler without a helper process.
+
+CMake+'s own code (`cmakeplus.toml`), seconds before and after:
+
+| Compiler | Debug | Release |
+|---|---|---|
+| MSVC | 61.2 -> 41.2 | 188.1 -> 168.5 |
+| clang-cl (LLVM of the runner) | 64.7 -> 45.3 | 123.8 -> 105.1 |
+| CMake+ Clang | 65.2 -> 45.3 | 114.5 -> 96.2 |
+
+501 near-empty sources, debug, seconds, next to CMake with Ninja:
+
+| Compiler | CMake | Before | After |
+|---|---|---|---|
+| MSVC | 6.0 | 6.2 | 5.3 |
+| clang-cl | 3.9 | 3.6 | 2.8 |
+| CMake+ Clang | 3.4 | 3.3 | 2.6 |
+
+On top of that, clang-cl compiles the inline functions of that header once in debug builds
+(`-fpch-codegen`; CMake+ Clang, medians of 3 to 5 runs): the self-build went from 52.0 s to 48.4 s,
+abseil, yaml-cpp and fmt did not change (within 2%). In release it is off: it saved the self-build
+4%, but made abseil 13% (18.2 s -> 20.5 s) and yaml-cpp 17% (6.9 s -> 8.1 s) slower.
+
+Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
+jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
+it was (217 s against 218 s). Links and archives are a small part of a full build.

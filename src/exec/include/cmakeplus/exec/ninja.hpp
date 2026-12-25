@@ -89,8 +89,10 @@ struct CachedRun {
 [[nodiscard]] Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv);
 // Parses `__cache` options up to `--` into `run`; returns the command after it.
 [[nodiscard]] Result<std::vector<std::string>> parseCacheArgs(const std::vector<std::string>& args, CachedRun& run);
-// The argv of an action as build.ninja runs it, wrappers included.
-[[nodiscard]] std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools);
+// The argv of an action as build.ninja runs it, wrappers included. `wrapperArgs`
+// gets the number of leading arguments that only matter when an output exists.
+[[nodiscard]] std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools,
+                                                   std::size_t* wrapperArgs = nullptr);
 
 // Doc 19 P5: looks up, in parallel, every cached step whose outputs are
 // missing or older than its declared inputs, and downloads remote hits into

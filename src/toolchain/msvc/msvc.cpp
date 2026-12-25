@@ -183,6 +183,12 @@ public:
             a.push_back((create ? "/Yc" : "/Yu") + o.pch->header);
             a.push_back("/Fp" + o.pch->file);
             a.push_back("/FI" + o.pch->header);
+            // clang-cl warns about each define that a shared std PCH was built
+            // without; the planner only shares it when none of them matter.
+            if (clang_ && !create) a.push_back("-Wno-clang-cl-pch");
+            // Optimizing every inline function of the headers costs a small project
+            // more than its own compiles save (yaml-cpp release: 6.9 s -> 8.1 s).
+            if (clang_ && create && o.pch->codegen && o.optimize == Optimize::None) a.push_back("/clang:-fpch-codegen");
         }
         a.push_back("/c");
         a.push_back(r.source);

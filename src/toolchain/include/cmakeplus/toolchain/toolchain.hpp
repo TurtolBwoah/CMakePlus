@@ -63,6 +63,10 @@ struct PchOptions {
     enum class Mode : std::uint8_t { Create, Use } mode = Mode::Use;
     std::string header;
     std::string file;
+    // Compile the header's inline functions once, into the PCH's object, where
+    // there is one (clang-cl, without optimization). Only for standard headers: a project's inline
+    // function may call code that a user of the PCH does not link.
+    bool codegen = false;
 };
 
 // The standard library module (`import std;`, Doc 18 L7). Build compiles the

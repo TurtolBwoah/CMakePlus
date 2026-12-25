@@ -127,11 +127,11 @@ global function or variable of yours has the name of one in the standard library
 with `using namespace std;`), or a call such as `abs(x)` finds a better overload. Set
 `std_pch = false` for that target. Build once without it to find missing `#include` lines.
 
-It is cheap to turn on everywhere: with GCC and Clang, all `std_pch` targets with the same
+It is cheap to turn on everywhere: all `std_pch` targets with the same
 compile settings share one precompiled header (include folders and the project's own
 defines don't count, since standard headers don't depend on them), so a project of many
 small libraries builds it once or twice, not once per target. On CMake+'s own code this cut
-a full debug build from 69 s to 51 s. With MSVC each target still builds its own.
+a full debug build from 69 s to 51 s with Clang on Linux, and from 61 s to 41 s with MSVC.
 With `std_pch = true` in a target itself, check first that no source defines macros that should affect standard headers (such as
 `_USE_MATH_DEFINES` or `NOMINMAX`) before including them: `cmakeplus check --std-pch` lists
 them.

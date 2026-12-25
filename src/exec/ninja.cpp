@@ -55,7 +55,8 @@ bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& 
 
 }  // namespace
 
-std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools,
+                                     std::size_t* wrapperArgs) {
     std::vector<std::string> argv;
     if (a.kind == ActionKind::Deploy) {
         argv = {tools.self, "__deploy-dlls", rel(g, g.artifact(a.inputs.at(0)).path),
@@ -125,6 +126,8 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
     }
+    const bool cached = a.cache != graph::ActionCache::None;
+    if (wrapperArgs && !cached && a.kind != ActionKind::Generate) *wrapperArgs = argv.size();
     if (a.kind == ActionKind::Compile && !g.meta().compilerLauncher.empty())
         argv.push_back(g.meta().compilerLauncher);  // [cache] backend, e.g. sccache
     if (kWindows && a.removeOutputFirst) {  // no shell for commandFor's `rm -f`
@@ -132,6 +135,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         for (const auto* list : {&a.outputs, &a.implicitOutputs})
             for (auto id : *list) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
+        if (wrapperArgs && !cached) *wrapperArgs = argv.size();
     }
     const std::size_t toolIndex = argv.size();
     argv.insert(argv.end(), a.argv.begin(), a.argv.end());
@@ -254,6 +258,12 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
+        std::size_t wrapperArgs = 0;
+        auto argv = commandArgv(g, a, tools, &wrapperArgs);
+        if (wrapperArgs > 0) {  // our Ninja skips it when no output exists (PATCHES.md)
+            argv.resize(wrapperArgs);
+            o += "  wrapper = " + ninjaEscapeValue(platform::joinCommandLine(argv)) + "\n";
+        }
         o += "\n";
     }
 

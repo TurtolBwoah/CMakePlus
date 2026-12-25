@@ -896,8 +896,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         }
         pm.targets.push_back(std::move(t));
     }
-    // [defaults] std_pch applies where the PCH pays for itself. GCC and Clang share
-    // one between targets, so all their sources count; MSVC builds one per target.
+    // [defaults] std_pch applies where the PCH pays for itself. Targets share one,
+    // so all their sources count.
     {
         constexpr std::ptrdiff_t kMinSources = 4;
         const auto sourcesOf = [&](std::size_t k) {
@@ -908,7 +908,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         std::ptrdiff_t total = 0;
         for (const auto k : defaultStdPch) total += sourcesOf(k);
         for (const auto k : defaultStdPch)
-            if (sourcesOf(k) == 0 || (tc_.naming().pchHasObject ? sourcesOf(k) : total) < kMinSources) pm.targets[k].pch.reset();
+            if (sourcesOf(k) == 0 || total < kMinSources) pm.targets[k].pch.reset();
     }
     // pch_reuse_from: the other target's PCH, if the compile flags match (Doc 8 §8.6).
     for (std::size_t k = 0; k < order.size(); ++k) {
