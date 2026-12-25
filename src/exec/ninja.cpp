@@ -689,7 +689,8 @@ bool outputsEquivalent(std::string_view a, std::string_view b) {
 
 bool sameCoffTimestamp(std::string_view a, std::string_view b) {
     const auto at = coffTimestampAt(a, 0, a.size()), bt = coffTimestampAt(b, 0, b.size());
-    return at && bt && a.substr(*at, 4) == b.substr(*bt, 4);
+    // Clang writes 0 with /Brepro: compiling again would not change that.
+    return at && bt && a.substr(*at, 4) == b.substr(*bt, 4) && a.substr(*at, 4) != std::string_view("\0\0\0\0", 4);
 }
 
 Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs, bool always,
