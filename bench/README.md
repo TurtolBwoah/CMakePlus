@@ -167,3 +167,29 @@ The gain comes from `[defaults] std_pch` and from compiling a source once when s
 use it with the same settings (re2's `util/test.cc`, rocksdb's static and shared library). Before
 these changes CMake+ was about as fast as CMake on abseil and re2, and re2 was imported as C++20,
 which took it longer than CMake.
+
+## Full builds on Windows
+
+GitHub `windows-2022` runner (4 cores), old and new Release cmakeplus taking turns, 2 runs each.
+The change: targets share one precompiled header of the standard library with MSVC and clang-cl
+too, clang-cl compiles that header's inline functions once, and a step whose outputs do not
+exist yet starts the compiler without a helper process.
+
+CMake+'s own code (`cmakeplus.toml`), seconds before and after:
+
+| Compiler | Debug | Release |
+|---|---|---|
+| MSVC | 61.2 -> 41.2 | 188.1 -> 168.5 |
+| clang-cl (LLVM of the runner) | 64.7 -> 45.3 | 123.8 -> 105.1 |
+| CMake+ Clang | 65.2 -> 45.3 | 114.5 -> 96.2 |
+
+501 near-empty sources, debug, seconds, next to CMake with Ninja:
+
+| Compiler | CMake | Before | After |
+|---|---|---|---|
+| MSVC | 6.0 | 6.2 | 5.3 |
+| clang-cl | 3.9 | 3.6 | 2.8 |
+| CMake+ Clang | 3.4 | 3.3 | 2.6 |
+
+Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
+jobs instead of 4. Links and archives are a small part of a full build.
