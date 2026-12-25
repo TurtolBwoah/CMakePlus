@@ -71,22 +71,25 @@ TEST_CASE("import cmake: usage requirements become public or private") {
     fa::Codemodel cm;
     cm.sourceDir = root;
     cm.buildDir = root / "build";
-    cm.projectName = "demo";
+    cm.projectName = "Demo";
+    cm.cache["CMAKE_CXX_FLAGS_DEBUG"] = "-g -O1";
     for (const char* cfgName : {"Debug", "Release"}) {
         fa::Configuration c;
         c.name = cfgName;
         // core: public include, private define, a Debug-only define, -Wall.
         auto core = target("core", "STATIC_LIBRARY", {"core/a.cpp", "core/b.cpp"});
         core.compileGroups[0].includes = {own((root / "core/include").generic_string())};
-        core.compileGroups[0].defines = {own("CORE_BUILDING", "target_compile_definitions")};
+        core.compileGroups[0].defines = {own("CORE_BUILDING", "target_compile_definitions"),
+                                         {"ADDED", {}, false}, {"CMAKE_INTDIR=\"x\"", {}, false}};  // add_definitions; CMake's own
         if (std::string(cfgName) == "Debug")
             core.compileGroups[0].defines.push_back(own("CORE_DEBUG", "target_compile_definitions"));
-        core.compileGroups[0].fragments = {{"-g", {}, false}, own("-Wall", "target_compile_options")};
+        core.compileGroups[0].fragments = {{"-g -O1 -fno-rtti -DFROM_FLAGS=1", {}, false}, own("-Wall", "target_compile_options")};
         core.artifacts = {std::string(cfgName) + "/libcore.a"};
         // mid: shared, links core and passes it on.
         auto mid = target("mid", "SHARED_LIBRARY", {"mid/m.cpp"});
         mid.dependencies = {"core::@1"};
         mid.compileGroups[0].includes = {inherited((root / "core/include").generic_string())};
+        mid.compileGroups[0].defines = {{"MID_BUILDING", {}, false}, {"CMAKE_INTDIR=\"x\"", {}, false}};  // DEFINE_SYMBOL; CMake's own
         mid.artifacts = {std::string(cfgName) + "/libmid.so"};
         // app: links mid only, sees core's include through it, plus an
         // include of an INTERFACE target the File API does not list.
@@ -94,7 +97,7 @@ TEST_CASE("import cmake: usage requirements become public or private") {
         app.dependencies = {"mid::@1", "core::@1"};
         app.compileGroups[0].includes = {inherited((root / "core/include").generic_string()),
                                          inherited((root / "iface").generic_string())};
-        app.link = {{std::string(cfgName) + "/libmid.so", "libraries", {}},
+        app.link = {{std::string(cfgName) + "/libmid.so.1.2", "libraries", {}},
                     {std::string(cfgName) + "/libcore.a", "libraries", {}},
                     {"-lm", "libraries", {}}};
         app.artifacts = {std::string(cfgName) + "/app"};
@@ -109,7 +112,7 @@ TEST_CASE("import cmake: usage requirements become public or private") {
         cm.configurations.push_back(std::move(c));
     }
     exporter::CmakeImportOptions opts;
-    opts.tests.push_back({"unit", "unit", {(root / "t/data").generic_string()}, {"fast"}, 30, {"ENVIRONMENT"}});
+    opts.tests.push_back({"unit", "unit", {(root / "t/data").generic_string()}, {"fast"}, 30, {"ENVIRONMENT"}, (root / "t").generic_string()});
 
     const auto r = exporter::importCmake(cm, opts);
     const std::string& toml = r.toml;
@@ -117,21 +120,22 @@ TEST_CASE("import cmake: usage requirements become public or private") {
     CHECK(r.targets == 4);
     CHECK(toml.find("name = \"demo\"") != std::string::npos);
     CHECK(toml.find("cxx_std = \"c++20\"") != std::string::npos);
-    // core: the include is public (dependents inherited it), the rest private.
-    CHECK(toml.find("[target.core]\ntype = \"static\"\nsources = [\"core/*.cpp\"]\ndefines = [\"CORE_BUILDING\"]\n"
-                    "compile_options = [\"-Wall\"]\npublic.includes = [\"core/include\"]\n") != std::string::npos);
+    // core: the include is public (dependents inherited it), the rest private. Flags the
+    // project added to CMAKE_CXX_FLAGS stay, CMake's defaults (in the cache) go.
+    CHECK(toml.find("[target.core]\ntype = \"static\"\nsources = [\"core/*.cpp\"]\ndefines = [\"FROM_FLAGS=1\", \"CORE_BUILDING\", \"ADDED\"]\n"
+                    "compile_options = [\"-fno-rtti\", \"-Wall\"]\npublic.includes = [\"core/include\"]\n") != std::string::npos);
     CHECK(toml.find("[[target.core.when]]\ncfg = 'config = \"debug\"'\ndefines = [\"CORE_DEBUG\"]") !=
           std::string::npos);
     // mid passes core on (app sees core's include through mid only).
     CHECK(toml.find("[target.mid]\ntype = \"shared\"\nsources = [\"mid/m.cpp\"]\npublic_deps = [\"core\"]\n"
-                    "defines = [\"mid_EXPORTS\"]") != std::string::npos);
+                    "defines = [\"MID_BUILDING\"]\n") != std::string::npos);
     // app: only its direct dep; the unexplained include stays, with a TODO.
     CHECK(toml.find("deps = [\"mid\"]\nincludes = [\"iface\"]\nlink_libraries = [\"m\"]") != std::string::npos);
     CHECK(toml.find("INTERFACE or IMPORTED target") != std::string::npos);
     // The test: type, args relative to the project, labels, timeout, TODO for the rest.
     CHECK(toml.find("[target.unit]\n# TODO: test 'unit' sets ENVIRONMENT") != std::string::npos);
     CHECK(toml.find("type = \"test\"") != std::string::npos);
-    CHECK(toml.find("test.args = [\"t/data\"]\ntest.labels = [\"fast\"]\ntest.timeout = 30") != std::string::npos);
+    CHECK(toml.find("test.args = [\"t/data\"]\ntest.labels = [\"fast\"]\ntest.timeout = 30\ntest.working_dir = \"t\"") != std::string::npos);
     // The custom target is a project-wide TODO; no [configs] for Debug/Release only.
     CHECK(toml.find("custom target 'docs'") != std::string::npos);
     CHECK(toml.find("[configs.") == std::string::npos);
@@ -153,4 +157,30 @@ TEST_CASE("import cmake: extra configurations keep CMake's first one the default
     CHECK(release < rwdi);
     CHECK(rwdi < msr);
     CHECK(msr != std::string::npos);
+}
+
+TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tests judged by output") {
+    fa::Codemodel cm;
+    cm.sourceDir = fs::path(CMAKEPLUS_TEST_TMP) / "import-c";
+    cm.buildDir = cm.sourceDir / "build";
+    auto cbc = target("suite.cbc", "EXECUTABLE", {"cbc.c"});
+    cbc.compileGroups[0].language = "C";
+    cbc.compileGroups[0].standard = "99";
+    cbc.compileGroups[0].fragments = {{"-std=gnu99", {}, false}};
+    cbc.artifacts = {"Debug/suite.cbc"};
+    auto old = target("old", "EXECUTABLE", {"old.cpp"});
+    old.compileGroups[0].standard = "98";
+    old.artifacts = {"Debug/old.exe"};
+    cm.configurations.push_back({"Debug", {cbc, old}});
+    exporter::CmakeImportOptions opts;
+    opts.tests.push_back({"old", "old_fails", {}, {}, 0, {"WILL_FAIL"}, {}});
+    const auto toml = exporter::importCmake(cm, opts).toml;
+    INFO(toml);
+    CHECK(toml.find("cxx_std = \"c++17\"") != std::string::npos);  // 98 is older than 17
+    CHECK(toml.find("c_std =") == std::string::npos);
+    CHECK(toml.find("c_std is left out") != std::string::npos);
+    CHECK(toml.find("output_name = \"suite.cbc\"") != std::string::npos);
+    CHECK(toml.find("output_name = \"old") == std::string::npos);
+    CHECK(toml.find("type = \"test\"") == std::string::npos);  // CMake+ judges by exit code only
+    CHECK(toml.find("left out: old_fails") != std::string::npos);
 }

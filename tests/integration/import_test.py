@@ -46,7 +46,8 @@ def run(cmd, cwd, expect=0, env=None):
 
 
 CMAKELISTS = """cmake_minimum_required(VERSION 3.21)
-project(demo CXX)
+project(Demo CXX)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFROM_FLAGS=1")
 set(CMAKE_CXX_STANDARD 20)
 enable_testing()
 configure_file(version.h.in ${CMAKE_BINARY_DIR}/gen/version.h)
@@ -55,10 +56,13 @@ target_compile_definitions(iface INTERFACE USE_IFACE=1)
 add_library(core STATIC src/core/a.cpp src/core/b.cpp src/core/include/core/core.h)
 target_include_directories(core PUBLIC src/core/include)
 target_compile_definitions(core PRIVATE CORE_BUILDING $<$<CONFIG:Debug>:CORE_DEBUG>)
+add_library(ver SHARED src/ver/ver.cpp)
+target_include_directories(ver PRIVATE ${CMAKE_BINARY_DIR}/gen)
+set_target_properties(ver PROPERTIES VERSION 1.2.3 SOVERSION 1 DEFINE_SYMBOL VER_BUILDING)
 add_library(mid STATIC src/mid/mid.cpp)
 target_link_libraries(mid PUBLIC core)
 add_executable(app app/main.cpp)
-target_link_libraries(app PRIVATE mid iface)
+target_link_libraries(app PRIVATE mid ver iface)
 add_executable(unit tests/unit.cpp)
 target_link_libraries(unit PRIVATE core)
 add_test(NAME unit COMMAND unit data)
@@ -73,9 +77,13 @@ SOURCES = {
                       "int core_value() { return 40; }\n",
     "src/core/b.cpp": "#include <core/core.h>\n#ifdef CORE_DEBUG\nint core_debug() { return 1; }\n"
                       "#else\nint core_debug() { return 0; }\n#endif\n",
+    # Uses a generated header, DEFINE_SYMBOL and a define from CMAKE_CXX_FLAGS; built with a VERSION.
+    "src/ver/ver.cpp": "#include <version.h>\n#if !defined(VER_BUILDING) || !FROM_FLAGS\n#error flags\n#endif\n"
+                       "#ifdef _WIN32\n__declspec(dllexport)\n#endif\nint ver_value() { return DEMO_VERSION; }\n",
     "src/mid/mid.cpp": "#include <core/core.h>\nint mid_value() { return core_value() + 2; }\n",
     "app/main.cpp": "#include <cstdio>\n#include <core/core.h>\n#ifndef USE_IFACE\n#error USE_IFACE\n#endif\n"
-                    "int mid_value();\nint main() { std::printf(\"answer %d debug %d\\n\", mid_value(), core_debug()); "
+                    "int mid_value();\nint ver_value();\n"
+                    "int main() { std::printf(\"answer %d debug %d\\n\", mid_value() + ver_value() - 1, core_debug()); "
                     "return 0; }\n",
     "tests/unit.cpp": "#include <core/core.h>\n#include <cstring>\n"
                       "int main(int argc, char** argv) { return argc == 2 && std::strcmp(argv[1], \"data\") == 0 "
@@ -109,17 +117,18 @@ def test_project(cmakeplus, cmake, ninja, work):
     check("E3130" in out, f"expected E3130:\n{out}")
 
     out = run([cmakeplus, "import", "cmake", "build"], cwd=root)
-    check("wrote" in out and "4 targets" in out, out)
+    check("wrote" in out and "5 targets" in out, out)
     toml = read(os.path.join(root, "cmakeplus.toml"))
     print(toml)
     expect = [
         'name = "demo"',
         'cxx_std = "c++20"',
-        '[target.core]\ntype = "static"\nsources = ["src/core/*.cpp"]\ndefines = ["CORE_BUILDING"]\n'
+        '[target.core]\ntype = "static"\nsources = ["src/core/*.cpp"]\ndefines = ["FROM_FLAGS=1", "CORE_BUILDING"]\n'
         'public.includes = ["src/core/include"]',
         "[[target.core.when]]\ncfg = 'config = \"debug\"'\ndefines = [\"CORE_DEBUG\"]",
         '[target.mid]\ntype = "static"\nsources = ["src/mid/mid.cpp"]\npublic_deps = ["core"]',
-        'deps = ["mid"]\ndefines = ["USE_IFACE=1"]',
+        'defines = ["FROM_FLAGS=1", "USE_IFACE=1"]',
+        'defines = ["FROM_FLAGS=1", "VER_BUILDING"]',
         'type = "test"',
         'test.args = ["data"]\ntest.labels = ["fast"]\ntest.timeout = 30',
         "custom target 'docs'",
@@ -134,6 +143,10 @@ def test_project(cmakeplus, cmake, ninja, work):
     check("E3131" in out, out)
     run([cmakeplus, "import", "cmake", "build", "--force"], cwd=root)
     check(read(os.path.join(root, "cmakeplus.toml")) == toml, "re-import must be deterministic")
+
+    # From a folder above the project: paths start there.
+    run([cmakeplus, "import", "cmake", "build", "-o", os.path.join(work, "above.toml"), "--force"], cwd=root)
+    check('sources = ["demo/src/core/*.cpp"]' in read(os.path.join(work, "above.toml")), read(os.path.join(work, "above.toml")))
 
     # The draft builds and its test passes, in both configurations.
     run([cmakeplus, "build"], cwd=root)
