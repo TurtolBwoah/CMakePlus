@@ -1,0 +1,57 @@
+diff --git a/include/gargantuan/assets/FontProvider.hpp b/include/gargantuan/assets/FontProvider.hpp
+index 6f4081e..a2630f9 100644
+--- a/include/gargantuan/assets/FontProvider.hpp
++++ b/include/gargantuan/assets/FontProvider.hpp
+@@ -31,12 +31,6 @@ namespace gargantuan {
+ 
+ 	G_ENUM(FontStyle, Normal, Italic);
+ 
+-	struct FontVariant {
+-		SDL_GPUTexture *AtlasTexture = nullptr;
+-		std::unordered_map<char, GlyphInfo> Glyphs;
+-		float LineHeight = 0.0f;
+-	};
+-
+ 	struct FontManifestVariant {
+ 		std::optional<std::string> Normal;
+ 		std::optional<std::string> Italic;
+diff --git a/include/gargantuan/render/RenderPass.hpp b/include/gargantuan/render/RenderPass.hpp
+index f98915f..240d3c1 100644
+--- a/include/gargantuan/render/RenderPass.hpp
++++ b/include/gargantuan/render/RenderPass.hpp
+@@ -36,7 +36,7 @@ namespace gargantuan {
+ 
+ 	class RenderPass {
+ 	  public:
+-		static constexpr std::string LABEL;
++		static constexpr const char *LABEL = "";
+ 
+ 		Shader Shader;
+ 		SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+diff --git a/src/assets/FontProvider.cpp b/src/assets/FontProvider.cpp
+index aa23c8f..5a4aa44 100644
+--- a/src/assets/FontProvider.cpp
++++ b/src/assets/FontProvider.cpp
+@@ -82,8 +82,8 @@ namespace gargantuan {
+ 		SourcePaths[sourceKey] = realVariantPath;
+ 	}
+ 
+-	const FontAtlas *FontProvider::Get(
+-		const std::string &name, const Enums::FontWeight &weight, const Enums::FontStyle &style, uint32_t pointSize
++	const FontAtlas *FontProvider::GetAtlas(
++		const std::string &name, const Enums::FontWeight &weight, const Enums::FontStyle &style, float pointSize
+ 	) {
+ 		AtlasKey atlasKey{name, weight, style, pointSize};
+ 		auto variant = Atlases.find(atlasKey);
+diff --git a/src/render/passes/GuiPass.cpp b/src/render/passes/GuiPass.cpp
+index 9f28ff6..90d6890 100644
+--- a/src/render/passes/GuiPass.cpp
++++ b/src/render/passes/GuiPass.cpp
+@@ -4,6 +4,7 @@
+ #include "gargantuan/render/RenderPrimitives.hpp"
+ #include "gargantuan/render/Renderer.hpp"
+ 
++#include <cstring>
+ #include <SDL3/SDL.h>
+ #include <memory>
+ 
