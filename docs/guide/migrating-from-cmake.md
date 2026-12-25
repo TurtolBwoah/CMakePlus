@@ -34,8 +34,11 @@ What it cannot carry over is marked with a `# TODO` comment: custom commands and
 platform conditions (the File API only shows the platform you configured on). Search the
 draft for `TODO`, fix each one, and delete the comment.
 
-Three things to know:
+Four things to know:
 
+- Options that a project picks per compiler are the ones for the compiler CMake used. Use the
+  same one for CMake+ (`CMAKEPLUS_TOOLCHAIN=gcc cmakeplus build` after a GCC configure), or
+  configure CMake with Clang before you import, if you build with CMake+ Clang.
 - Sources and headers that CMake generated are used from the CMake build folder, so the draft
   builds right away. Keep that folder until a `[[target.X.generate]]` step replaces it.
 - When `CMakeLists.txt` lies below the sources (`build/cmake/CMakeLists.txt`), put the manifest
