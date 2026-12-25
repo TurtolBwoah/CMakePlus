@@ -416,10 +416,10 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 
 ### Own cache: precompiled headers
 
-- GCC/Clang PCH steps are cached by the own cache. A `.gch`/`.pch` embeds absolute paths, so with portable keys its entry also depends on the project folder, and the file never goes to the remote. 
+- GCC/Clang PCH steps are cached by the own cache. A `.gch`/`.pch` embeds absolute paths, so with portable keys its entry also depends on the project folder, and the file never goes to the remote.
 - MSVC and clang-cl `/Yc` steps are cached too (local store only), the `.pch` and its `.obj` as one entry. What uses such a PCH is keyed by the `.pch`'s bytes, unlike with GCC and Clang. Measured with cl 19.4x on GitHub's windows-2022:
   - A restored `.pch` works after a delete, with every header rewritten, and on another machine with the same image; the objects made with it are byte-identical (with `/Brepro`).
-  - Two builds of one PCH never have equal bytes. Without `/Brepro` (Debug's default) they also have different type signatures: objects made with one build and linked with the other's `.obj` lose their debug info (LNK4206). Keying by source would allow exactly that after the PCH's entry was evicted.
+  - Two builds of one PCH had different bytes in every run. Without `/Brepro` (Debug's default) they also have different type signatures: objects made with one build and linked with the other's `.obj` lose their debug info (LNK4206). Keying by source would allow exactly that after the PCH's entry was evicted.
   - With `/Brepro` the objects and the PCH's `.obj` are equal between builds; only a few stray bytes of the `.pch` differ. clang-cl's PCH is byte-reproducible with `-fno-pch-timestamp`.
   - Not done: sharing MSVC PCHs through the remote. If another machine's cl refused the file (C1853), its build would fail instead of missing.
 - A PCH's bytes differ from build to build, so the steps that use one are keyed by what it was built from: the key of its own step, kept in `<pch>.key` with the file's size and mtime. They therefore hit in other checkouts and after a rebuild of the PCH, although the PCH itself does not.
