@@ -86,6 +86,15 @@ delay:
 | 2 ms | 1.15 | 0.30 |
 | 20 ms | 3.91 | 0.56 |
 
+GitHub's `windows-2022` runner, Debug, everything cached locally:
+
+| Project | Compiler | CMake+ before | CMake+ now |
+|---|---|---|---|
+| 201 TUs, light code | MSVC | 0.73 | 0.24 |
+| 201 TUs, light code | clang-cl | 1.18 | 0.18 |
+| 601 empty TUs | MSVC | 1.18 | 0.28 |
+| 601 empty TUs | clang-cl | 1.23 | 0.27 |
+
 By default CMake+ compiles 1% of local and 5% of remote hits again to check them. That is on top
 of these times.
 
