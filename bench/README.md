@@ -262,6 +262,40 @@ Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads
 jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
 it was (217 s against 218 s). Links and archives are a small part of a full build.
 
+## Release builds on Windows
+
+GitHub `windows-2022` runners (4 cores), clean builds that take turns on one machine per compiler
+and table; medians of 3 runs, and means of 2 with LTO. "main" is the version before the speed work of
+2026-12-25. Both CMake and imported projects build without debug information.
+
+| CMake+'s own release build | main | this version | with a unity build |
+|---|---|---|---|
+| MSVC | 168 s | 148 s | 119 s |
+| clang-cl | 171 s | 120 s | 89 s |
+| CMake+ Clang | 89 s | 58 s | 46 s |
+
+| The same with LTO | main | this version |
+|---|---|---|
+| MSVC | 377 s | 337 s |
+| clang-cl, thin / full | 334 s / 414 s | 198 s / 183 s |
+| CMake+ Clang, thin / full | 254 s / 312 s | 149 s / 132 s |
+
+| Imported project: CMake, CMake+, unity build | MSVC | clang-cl | CMake+ Clang |
+|---|---|---|---|
+| abseil | 50.9 s, 24.9 s, 22.1 s | 23.4 s, 10.5 s, 9.5 s | 22.9 s, 9.7 s, 8.7 s |
+| fmt (with tests) | 106.0 s, 93.1 s, 91.8 s | 31.9 s, 29.6 s, 29.5 s | 29.2 s, 27.2 s, 26.9 s |
+| yaml-cpp | 11.8 s, 6.9 s, 5.5 s | 6.5 s, 5.4 s, 3.1 s | 6.2 s, 3.5 s, 2.5 s |
+| leveldb | 10.5 s, 6.0 s, 5.1 s | 5.5 s, 2.4 s, 2.2 s | 5.3 s, 2.2 s, 2.0 s |
+
+With full debug information instead of line numbers only (`debug_info = "embedded"`), the self-build
+takes 143 s with clang-cl and 73 s with CMake+ Clang; with MSVC the two are the same.
+
+Only the LTO links, seconds for 1, 2, 3 and 4 at once: 235, 168, 167, 166 with thin LTO and 305, 172,
+140, 127 with full LTO (CMake+ Clang); 384, 368, 369, 367 with MSVC.
+
+Tried without a gain worth its price: `-fpch-debuginfo`, `/Zo-`, `/Zc:throwingNew`, `/CGTHREADS`,
+and fewer ThinLTO jobs per link.
+
 ## Small edits and no-change builds, 2026-12-25
 
 1,001 near-empty translation units (`--size 20,50,10 --empty`), Debug, medians of 5 runs in
