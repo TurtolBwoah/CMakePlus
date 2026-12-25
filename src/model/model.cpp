@@ -85,6 +85,15 @@ tc::CStd conv(mf::CStd v) {
     return tc::CStd::C17;
 }
 
+tc::Lto conv(mf::Lto v) {
+    switch (v) {
+        case mf::Lto::Off: return tc::Lto::Off;
+        case mf::Lto::Thin: return tc::Lto::Thin;
+        case mf::Lto::Full: return tc::Lto::Full;
+    }
+    return tc::Lto::Off;
+}
+
 ResolvedConfig builtin(std::string_view name) {
     ResolvedConfig c;
     c.name = std::string(name);
@@ -617,6 +626,13 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     const bool posix = !tc_.naming().hasImportLibs;
     if (cfg->component && !posix)
         diag::warn("link_mode = \"component\" is not supported with {} yet; static libraries stay static", tc_.describe());
+    tc::Lto lto = conv(cfg->lto);
+    if (lto != tc::Lto::Off && !tc_.supportsLto()) {
+        diag::warn("lto is off: no linker here reads the LTO objects of {}; install {} and run "
+                   "`cmakeplus --refresh-toolchain build`, or choose another compiler with [toolchain] prefer", tc_.describe(),
+                   tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
+        lto = tc::Lto::Off;
+    }
 
     for (std::size_t k = 0; k < order.size(); ++k) {
         const std::size_t i = order[k];
@@ -685,6 +701,9 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         c.optimize = conv(cfg->optimize);
         c.debugInfo = conv(cfg->debugInfo);
         c.runtime = conv(cfg->runtime);
+        c.lto = lto;
+        // With LTO the link writes the code and its debug info: no .dwo to split off.
+        if (lto != tc::Lto::Off && c.debugInfo == tc::DebugInfo::Split) c.debugInfo = tc::DebugInfo::Embedded;
         c.deterministic = cfg->determinism == mf::Determinism::Strict;
         c.warnings = defs.warnings ? conv(defs.warnings->value) : tc::Warnings::Default;
         c.warningsAsErrors = defs.warningsAsErrors && defs.warningsAsErrors->value;
@@ -710,6 +729,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             l.optimize = c.optimize;
             l.debugInfo = c.debugInfo;
             l.runtime = c.runtime;
+            l.lto = c.lto;
             l.deterministic = c.deterministic;
             l.subsystem = mt.subsystem && mt.subsystem->value == mf::Subsystem::Windows ? tc::Subsystem::Windows
                                                                                        : tc::Subsystem::Console;
@@ -799,7 +819,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         if (want && canMap) {
             pm.cachePortable = true;
             const std::string rootText = fp::normalizePath(platform::toUtf8(pm.root));
-            for (auto& t : pm.targets) t.compile.pathMapRoot = rootText;
+            for (auto& t : pm.targets) t.compile.pathMapRoot = t.link.pathMapRoot = rootText;
         } else if (want && m_.cache->portable) {
             diag::Error e = diag::makeError(
                 "E3006", std::format("[cache] portable = true, but {} has no reliable path mapping yet", tc::toString(tc_.family())));
@@ -945,6 +965,7 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view nam
         if (c->runtime) rc.runtime = c->runtime->value;
         if (c->determinism) rc.determinism = c->determinism->value;
         for (const auto& d : c->defines) rc.defines.push_back(d.value);
+        if (c->lto) rc.lto = c->lto->value;
         if (c->linkMode) rc.component = c->linkMode->value == mf::LinkMode::Component;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;

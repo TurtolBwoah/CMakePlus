@@ -1,4 +1,5 @@
 // MSVC option mapping (Doc 8 §8.3, §8.4). Pure: produces argv only.
+#include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
@@ -151,6 +152,7 @@ public:
         }
         if (!isDebugRuntime(o.runtime)) a.push_back("/DNDEBUG");
         if (o.deterministic) a.push_back("/Brepro");
+        if (o.lto != Lto::Off) a.push_back(!clang_ ? "/GL" : o.lto == Lto::Thin ? "-flto=thin" : "-flto");
 
         for (const auto& d : o.defines) a.push_back("/D" + d);
         bool anyExternal = false;
@@ -190,7 +192,7 @@ public:
         if (clang_) return std::unexpected("clang-cl builds of import std are not supported yet; use MSVC or Clang with libc++");
         if (o.cxxStd < CxxStd::Cxx23) return std::unexpected("import std needs cxx_std = \"c++23\" or later");
         for (const auto& [k, v] : install_.env) {
-            if (k != "VCToolsInstallDir") continue;
+            if (fp::asciiLower(k) != "vctoolsinstalldir") continue;  // Git Bash upper-cases names
             const auto p = platform::fromUtf8(v) / "modules" / "std.ixx";
             if (platform::statFile(p).exists) return platform::toUtf8(p);
             return std::unexpected(std::format("{} does not exist (Visual Studio 2022 17.5 or later ships it)", platform::toUtf8(p)));
@@ -198,6 +200,10 @@ public:
         return std::unexpected("VCToolsInstallDir is not set in the captured MSVC environment");
     }
     std::string bmiSuffix() const override { return ".ifc"; }
+    // link.exe and lib.exe cannot read Clang's LTO objects; lld-link and llvm-lib can.
+    bool supportsLto() const override {
+        return !clang_ || (clang_->lldLink && clang_->archiverPath.ends_with("llvm-lib.exe"));
+    }
 
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
@@ -218,6 +224,10 @@ public:
             args.push_back(o.subsystem == Subsystem::Windows ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE");
         }
         const bool release = o.optimize != Optimize::None;
+        const bool lld = clang_ && clang_->lldLink;
+        // lld-link does not link incrementally. An incremental link depends on
+        // the previous one, so strict determinism links in full, as does /LTCG.
+        const bool incremental = !release && o.debugInfo != DebugInfo::None && !lld && !o.deterministic && o.lto == Lto::Off;
         if (o.debugInfo != DebugInfo::None) {
             args.push_back("/DEBUG:FULL");
             if (!r.pdb.empty()) {
@@ -225,25 +235,28 @@ public:
                 inv.implicitOutputs.push_back(r.pdb);
             }
         }
+        if (o.lto != Lto::Off) {
+            if (!clang_) args.push_back("/LTCG");
+            else if (o.lto == Lto::Thin && !r.ltoCache.empty()) args.push_back("/lldltocache:" + r.ltoCache);
+        }
         if (release) {
             args.insert(args.end(), {"/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF"});
-        } else if (o.debugInfo != DebugInfo::None && !(clang_ && clang_->lldLink) && !o.deterministic) {
-            // An incremental link depends on the previous one, so strict
-            // determinism links in full (below).
+        } else if (incremental) {
             args.insert(args.end(), {"/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF"});
             std::string ilk = r.output;
             const auto dot = ilk.find_last_of('.');
             if (dot != std::string::npos && ilk.find_last_of("/\\") < dot) ilk.resize(dot);
             inv.implicitOutputs.push_back(ilk + ".ilk");
         } else {
-            // lld-link does not link incrementally (and writes no .ilk); a full
-            // link without REF/ICF is its fast Debug mode.
+            // A full link without REF/ICF is the fast Debug mode.
             args.push_back("/INCREMENTAL:NO");
             if (o.debugInfo != DebugInfo::None) args.insert(args.end(), {"/OPT:NOREF", "/OPT:NOICF"});
         }
-        if (o.deterministic) args.insert(args.end(), {"/Brepro", "/PDBALTPATH:%_PDB%"});
+        // The cache keeps the results of full links: no timestamp in them.
+        if (!incremental) args.push_back("/Brepro");
+        if (o.deterministic) args.push_back("/PDBALTPATH:%_PDB%");
         // link.exe updates an existing PDB (and the age the binary records).
-        inv.removeOutputFirst = o.deterministic && !(clang_ && clang_->lldLink);
+        inv.removeOutputFirst = !incremental && !lld;
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.insert(args.end(), r.objects.begin(), r.objects.end());
         args.insert(args.end(), r.libraries.begin(), r.libraries.end());
@@ -267,6 +280,8 @@ public:
         // lib.exe stamps members with the time; an incremental link.exe uses
         // those stamps to find changed members, so only strict builds drop them.
         if (r.deterministic && !clang_) inv.argv.insert(inv.argv.begin() + 2, "/Brepro");
+        // Without it lib.exe notices /GL objects late and starts over.
+        if (r.lto != Lto::Off && !clang_) inv.argv.insert(inv.argv.begin() + 2, "/LTCG");
         inv.rspContent = rspQuote("/OUT:" + r.output, Family::Msvc) + "\r\n";
         for (const auto& obj : r.objects) inv.rspContent += rspQuote(obj, Family::Msvc) + "\r\n";
         return inv;

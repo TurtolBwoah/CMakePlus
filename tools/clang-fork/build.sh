@@ -17,14 +17,20 @@
 #   trcs  s2cs compiles CMake+ again -> clang-cs.profdata (both profiles merged)
 #   mi    mimalloc (static, overrides malloc: clang allocates a lot)
 #   s3    CS-PGO + ThinLTO clang, cold code split out, with mimalloc
+#   lld   LLVM's linker with mimalloc, plain Release, built by s3: LTO needs the
+#         lld of the same LLVM version, and few systems have it
 #   pkg   the release archive and its .sha256
+#
+# REUSE=<published cmakeplus-clang-*.tar.xz> takes clang from that archive and
+# runs only mi, lld and pkg (under an hour): for a build that changes just what
+# is packaged next to clang.
 # BOLT is left out: instrumenting clang needs more than 15 GB of RAM, and
 # sampled BOLT without LBR (as in VMs) made clang slower. Worth retrying on
 # hardware with LBR (perf record -b).
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=2   # our build number of this LLVM version; bump when the recipe changes
+BUILD=3   # our build number of this LLVM version; bump when the recipe changes
 MIMALLOC_TAG=v2.2.4
 MIMALLOC_COMMIT=fbd8b99c2b828428947d70fdc046bb55609be93e
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
@@ -49,8 +55,14 @@ if [ ! -f "$W/src/llvm/CMakeLists.txt" ]; then
   mkdir -p "$W/src" && tar -xJf "$tarball" -C "$W/src" --strip-components=1
 fi
 
+S1="$W/s1" S3="$W/s3"
+if [ -n "${REUSE:-}" ]; then
+  S3="$W/reuse-$(basename "$REUSE" .tar.xz)"  # not s3: a full build must not take it for its own
+  [ -x "$S3/bin/clang" ] || { mkdir -p "$S3" && tar -xJf "$REUSE" -C "$S3" --strip-components=1; }
+  S1=$S3
+else
+
 # ---- s1
-S1="$W/s1"
 if [ ! -x "$S1/bin/clang" ] || [ ! -x "$S1/bin/llvm-profdata" ]; then
   step "s1: plain Release clang"
   cmake -S "$W/src/llvm" -B "$S1" "${COMMON[@]}" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
@@ -100,6 +112,8 @@ if [ ! -f "$CSPROF" ]; then
   "$S1/bin/llvm-profdata" merge -o "$CSPROF" "$W"/csraw/*.profraw "$PROF"
 fi
 
+fi  # REUSE
+
 # ---- mi: mimalloc
 MI="$W/mimalloc"
 if [ ! -f "$MI/build/mimalloc.o" ]; then
@@ -113,7 +127,6 @@ if [ ! -f "$MI/build/mimalloc.o" ]; then
 fi
 
 # ---- s3: CS-PGO + ThinLTO + code splitting + mimalloc
-S3="$W/s3"
 if [ ! -x "$S3/bin/clang" ]; then
   step "s3: CS-PGO + ThinLTO clang with mimalloc"
   # mimalloc.o first on the link line, so its malloc/free win (mimalloc's static override).
@@ -128,6 +141,17 @@ if [ ! -x "$S3/bin/clang" ]; then
   ninja -C "$S3" -j"$JOBS" clang llvm-ar
 fi
 
+# ---- lld
+LLD="$W/lld"
+if [ ! -x "$LLD/bin/lld" ]; then
+  step "lld: the linker, with mimalloc"
+  cmake -S "$W/src/llvm" -B "$LLD" "${COMMON[@]}" -DCMAKE_C_COMPILER="$S3/bin/clang" \
+    -DCMAKE_CXX_COMPILER="$S3/bin/clang++" -DLLVM_USE_LINKER=lld -DCMAKE_AR="$S3/bin/llvm-ar" \
+    -DCMAKE_RANLIB="$S3/bin/llvm-ranlib" -DLLVM_ENABLE_PROJECTS=lld \
+    -DCMAKE_EXE_LINKER_FLAGS="$MI/build/mimalloc.o"
+  ninja -C "$LLD" -j"$JOBS" lld
+fi
+
 # ---- pkg
 step "pkg"
-"$HERE/package.sh" "$W" "$VERSION-$BUILD" "$(readlink -f "$S3/bin/clang")" "$S3"
+"$HERE/package.sh" "$W" "$VERSION-$BUILD" "$(readlink -f "$S3/bin/clang")" "$S3" "$LLD/bin/lld"

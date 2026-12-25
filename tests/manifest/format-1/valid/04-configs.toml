@@ -16,6 +16,7 @@ determinism = "strict"
 [configs.profile]
 inherits = "release"
 defines = ["PROFILING=1"]
+lto = "thin"
 
 [target.t]
 type = "executable"

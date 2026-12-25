@@ -107,6 +107,20 @@ if(Python3_FOUND)
               --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
               --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-component)
   endif()
+  # Link-time optimization: ThinLTO with its cache on Clang, GCC's LTO.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    foreach(_lto_tc gcc clang)
+      find_program(_lto_${_lto_tc} ${_lto_tc})
+      if(_lto_${_lto_tc})
+        add_test(NAME oracle.small.lto.${_lto_tc}
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+                  --cmakeplus $<TARGET_FILE:cmakeplus> --lto
+                  --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+                  --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-lto-${_lto_tc})
+        set_tests_properties(oracle.small.lto.${_lto_tc} PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_lto_tc})
+      endif()
+    endforeach()
+  endif()
   add_test(NAME oracle.unity
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
             --cmakeplus $<TARGET_FILE:cmakeplus>

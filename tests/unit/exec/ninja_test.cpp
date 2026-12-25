@@ -1,6 +1,7 @@
 #include "catch_amalgamated.hpp"
 
 #include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/export/export.hpp>
 
 #include <algorithm>
@@ -325,6 +326,16 @@ TEST_CASE("objects compare equal modulo the COFF timestamp (early cutoff)") {
     big2[50] = 'z';
     CHECK_FALSE(exec::outputsEquivalent(big1, big2));
     CHECK(exec::outputsEquivalent(fakeImportLib(1, 2), fakeImportLib(3, 4)));
+}
+
+TEST_CASE("waitForNewSecond: the next write gets a later second") {
+    const auto f = fs::path(CMAKEPLUS_TEST_TMP) / "new-second.obj";
+    fs::create_directories(f.parent_path());
+    REQUIRE(platform::atomicWrite(f, "x"));
+    const auto before = platform::statFile(f).mtimeNs;
+    exec::waitForNewSecond({f.string(), "does-not-exist"});
+    REQUIRE(platform::atomicWrite(f, "y"));
+    CHECK(platform::statFile(f).mtimeNs / 1'000'000'000 > before / 1'000'000'000);
 }
 
 TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent") {
