@@ -77,6 +77,7 @@ class Oracle:
         self.aside = os.path.join(work, "w.incremental")
         self.config = config
         self.history = []
+        self.snapshots = []  # with the cache: the sources at every step
         self.counter = 0
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(corpus, self.root)
@@ -385,6 +386,37 @@ class Oracle:
         os.remove(os.path.join(base, rel))
         return f"delete output {rel.replace(os.sep, '/')}"
 
+    def sources(self):
+        files = {}
+        for dirpath, dirnames, names in os.walk(self.root):
+            dirnames[:] = [d for d in dirnames if d not in ("out", ".cmakeplus", ".git")]
+            for name in names:
+                full = os.path.join(dirpath, name)
+                with open(full, "rb") as f:
+                    files[os.path.relpath(full, self.root)] = f.read()
+        return files
+
+    def op_go_back(self, rng):
+        # With the cache only: a branch switch to an earlier state of the
+        # sources, sometimes in a clean build folder. Its results are in the
+        # cache, and a wrong one restored here would differ from a clean build.
+        if not self.cache or not self.snapshots:
+            return None
+        i = rng.randrange(len(self.snapshots))
+        wanted, now = self.snapshots[i], self.sources()
+        for rel in now.keys() - wanted.keys():
+            os.remove(self.path(rel))
+        time.sleep(0.02)
+        for rel, data in wanted.items():
+            if now.get(rel) != data:
+                os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
+                with open(self.path(rel), "wb") as f:
+                    f.write(data)
+        clean = rng.random() < 0.5
+        if clean:
+            shutil.rmtree(self.path("out"), ignore_errors=True)
+        return f"go back to the sources of step {i}" + (", clean" if clean else "")
+
     # Operators for gaps the plan schedules but that are not implemented yet;
     # run with --known-gaps to see them fail. (Empty right now.)
     KNOWN_GAPS = []
@@ -394,7 +426,7 @@ class Oracle:
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
                  "op_delete_header", "op_modify_during_build", "op_delete_output",
-                 "op_comment_edit", "op_move_token"]
+                 "op_comment_edit", "op_move_token", "op_go_back"]
 
     # ---- comparison
     def outputs(self, root):
@@ -405,7 +437,8 @@ class Oracle:
             for dirpath, dirnames, filenames in os.walk(top):
                 dirnames[:] = [x for x in dirnames if x != ".new"]
                 for name in filenames:
-                    if name.endswith((".d", ".rsp", ".ilk", ".exp")):
+                    # (.key: the cache's note on a precompiled header, if it was stored.)
+                    if name.endswith((".d", ".rsp", ".ilk", ".exp", ".key")):
                         continue
                     # GNU ar's and objcopy's temporary files (mkstemp "stXXXXXX"
                     # next to the archive, or the object whose debug info is
@@ -425,6 +458,8 @@ class Oracle:
 
     def check_step(self, desc):
         self.history.append(desc)
+        if self.cache:
+            self.snapshots.append(self.sources())
         code, out, steps = self.build(self.root)
         if code != 0:
             raise Divergence(f"incremental build failed after '{desc}':\n{out}")
@@ -495,7 +530,7 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_modify_during_build", "op_modify_during_build", "op_modify_during_build",
                  "op_delete_output", "op_edit_cpp", "op_delete_output",
                  "op_comment_edit", "op_comment_edit", "op_move_token", "op_comment_edit", "op_move_token",
-                 "op_comment_edit"]
+                 "op_comment_edit", "op_go_back", "op_go_back", "op_edit_header", "op_go_back", "op_go_back"]
 
 
 def main():

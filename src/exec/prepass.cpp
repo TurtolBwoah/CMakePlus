@@ -52,50 +52,6 @@ std::string absolute(const graph::Graph& g, std::string_view p) {
 
 std::string key(std::string_view p) { return kCaseInsensitive ? fp::asciiLower(p) : std::string(p); }
 
-// Ninja's deps log: node paths, and per output node the node ids it read.
-struct DepsLog {
-    std::vector<std::string> nodes;
-    std::map<std::uint32_t, std::vector<std::uint32_t>> deps;
-};
-
-DepsLog parseDepsLog(std::string_view d) {
-    DepsLog result;
-    std::vector<std::string>& nodes = result.nodes;
-    constexpr std::string_view kSignature = "# ninjadeps\n";
-    if (!d.starts_with(kSignature) || d.size() < kSignature.size() + 4) return result;
-    if (u32At(d, kSignature.size()) != 4) return result;
-    std::size_t pos = kSignature.size() + 4;
-    while (pos + 4 <= d.size()) {
-        const std::uint32_t header = u32At(d, pos);
-        const bool isDeps = (header >> 31) != 0;
-        const std::uint32_t size = header & 0x7FFFFFFFu;
-        pos += 4;
-        if (size > d.size() - pos || size < 4) break;  // truncated tail: Ninja recovers the same way
-        const std::string_view rec = d.substr(pos, size);
-        pos += size;
-        if (isDeps) {
-            if (size % 4 != 0 || size < 12) break;
-            const std::uint32_t outId = u32At(rec, 0);
-            if (outId >= nodes.size()) break;
-            std::vector<std::uint32_t> list;
-            list.reserve((size - 12) / 4);
-            for (std::size_t off = 12; off + 4 <= size; off += 4) {
-                const std::uint32_t id = u32At(rec, off);
-                if (id >= nodes.size()) return result;
-                list.push_back(id);
-            }
-            result.deps[outId] = std::move(list);  // later records win
-        } else {
-            std::size_t n = size - 4;
-            while (n > 0 && rec[n - 1] == '\0') --n;
-            const std::uint32_t id = ~u32At(rec, size - 4);
-            if (id != nodes.size()) break;
-            nodes.emplace_back(rec.substr(0, n));
-        }
-    }
-    return result;
-}
-
 // The deps log with every node path made absolute once (nodes are unique,
 // and one header shows up in many lists).
 struct Deps {
@@ -118,7 +74,7 @@ const Deps& absoluteDeps(const graph::Graph& g) {
     if (id == cachedFor && sig == cachedSig && sig.exists) return cached;
     cached = Deps{};
     if (auto bytes = platform::readFile(platform::fromUtf8(file))) {
-        DepsLog log = parseDepsLog(*bytes);
+        const NinjaDepsLog log = parseNinjaDepsLog(*bytes);
         cached.nodes.reserve(log.nodes.size());
         for (const auto& n : log.nodes) cached.nodes.push_back(absolute(g, n));
         cached.entries.reserve(log.deps.size());
@@ -349,20 +305,11 @@ Result<void> storeTokens(const graph::Graph& g, const TokenState& st) {
     std::string out(kTokensHeader), mtimes;
     for (const auto& [p, r] : st.records)
         out += std::format("T\t{}\t{}\t{}\t{}\n", p, r.hash, r.usesTimestamp ? 1 : 0, r.sig);
-    // Ninja's own mtime units: Unix-epoch ns on POSIX; on Windows its FILETIME
-    // count (100 ns) shifted by 400 years (disk_interface.cc TimeStampFromFileTime).
-    const auto ninjaTime = [](std::int64_t ns) {
-#ifdef _WIN32
-        return ns / 100 + 116444736000000000LL - 126227704000000000LL;
-#else
-        return ns;
-#endif
-    };
     for (const auto& [p, o] : st.overrides) {
         out += std::format("O\t{}\t{}\t{}\n", p, o.first, o.second);
         // Ninja knows a file by the path in build.ninja or the depfile:
         // relative to the root for project files; list the absolute one too.
-        const auto real = ninjaTime(o.first), seen = ninjaTime(o.second);
+        const auto real = ninjaTimestamp(o.first), seen = ninjaTimestamp(o.second);
         mtimes += std::format("{}\t{}\t{}\n", real, seen, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
         mtimes += std::format("{}\t{}\t{}\n", real, seen, p);
     }
@@ -407,6 +354,53 @@ bool cutoffCandidate(const graph::Graph& g, const std::string& path, const std::
 
 }  // namespace
 
+std::int64_t ninjaTimestamp(std::int64_t mtimeNs) {
+#ifdef _WIN32
+    return mtimeNs / 100 + 116444736000000000LL - 126227704000000000LL;
+#else
+    return mtimeNs;
+#endif
+}
+
+NinjaDepsLog parseNinjaDepsLog(std::string_view d) {
+    NinjaDepsLog result;
+    std::vector<std::string>& nodes = result.nodes;
+    constexpr std::string_view kSignature = "# ninjadeps\n";
+    if (!d.starts_with(kSignature) || d.size() < kSignature.size() + 4) return result;
+    if (u32At(d, kSignature.size()) != 4) return result;
+    std::size_t pos = kSignature.size() + 4;
+    while (pos + 4 <= d.size()) {
+        const std::uint32_t header = u32At(d, pos);
+        const bool isDeps = (header >> 31) != 0;
+        const std::uint32_t size = header & 0x7FFFFFFFu;
+        pos += 4;
+        if (size > d.size() - pos || size < 4) break;  // truncated tail: Ninja recovers the same way
+        const std::string_view rec = d.substr(pos, size);
+        pos += size;
+        if (isDeps) {
+            if (size % 4 != 0 || size < 12) break;
+            const std::uint32_t outId = u32At(rec, 0);
+            if (outId >= nodes.size()) break;
+            std::vector<std::uint32_t> list;
+            list.reserve((size - 12) / 4);
+            for (std::size_t off = 12; off + 4 <= size; off += 4) {
+                const std::uint32_t id = u32At(rec, off);
+                if (id >= nodes.size()) return result;
+                list.push_back(id);
+            }
+            result.deps[outId] = std::move(list);  // later records win
+        } else {
+            std::size_t n = size - 4;
+            while (n > 0 && rec[n - 1] == '\0') --n;
+            const std::uint32_t id = ~u32At(rec, size - 4);
+            if (id != nodes.size()) break;
+            nodes.emplace_back(rec.substr(0, n));
+        }
+    }
+    result.complete = pos == d.size();
+    return result;
+}
+
 std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file) {
     auto bytes = platform::readFile(platform::fromUtf8(file));
     if (!bytes) return {};
@@ -414,7 +408,7 @@ std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string&
 }
 
 std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view d) {
-    const DepsLog log = parseDepsLog(d);
+    const NinjaDepsLog log = parseNinjaDepsLog(d);
     std::map<std::string, std::vector<std::string>> result;
     for (const auto& [out, ids] : log.deps) {
         std::vector<std::string> list;

@@ -131,6 +131,10 @@ public:
         }
         if (o.pch && o.language == Language::Cxx) {
             if (o.pch->mode == PchOptions::Mode::Create) {
+                // Clang records each header's mtime in the PCH and refuses it when
+                // one differs, although CMake+ rebuilds or restores PCHs by
+                // content: a checkout that rewrites a header would break the build.
+                if (install_.family == Family::Clang) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
                 // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
                 a.insert(a.end(), {"-MD", "-MF", r.depfile, "-x", "c++-header", "-c", r.source, "-o", r.object});
                 return inv;
