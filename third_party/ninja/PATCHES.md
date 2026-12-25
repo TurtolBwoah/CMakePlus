@@ -29,21 +29,24 @@ clean copy: re-apply these after updating.
    only `assert`s these, so a `.ninja_deps` with a damaged tail (crash, full
    disk) made a release Ninja index past its node table and crash; now the
    log is truncated at the first bad record, as for a short read.
-7. `src/ninja.cc` (`WaitAtGate`), POSIX only: `CMAKEPLUS_NINJA_GATE=<fd>` makes
+7. `src/ninja.cc` (`WaitAtGate`): `CMAKEPLUS_NINJA_GATE=<fd>` (on Windows an
+   inherited handle) makes
    Ninja load the manifest and its logs, then wait for a byte on that pipe
    before it looks at any file. `cmakeplus` starts Ninja as soon as it knows
    that an input changed and opens the gate when its own checks are done; a
    pipe closed without a byte means there is nothing to do. The mtime
-   overrides of patch 2 are loaded after the gate.
+   overrides of patch 2 are loaded after the gate, and a log that has to be
+   rewritten waits for it too: Windows cannot replace a file that `cmakeplus`
+   is reading.
 8. `src/ninja.cc` (`NinjaMain::StatAllNodes`), POSIX only: a build of the
    default targets stats all files up front on several threads. Not under
    `-d stats`, whose counters are not thread-safe.
 9. `src/build.cc` (`RealCommandRunner::StartCommand`), POSIX only:
    `remove_first = 1` on an edge deletes its explicit outputs before the
    command starts, replacing `rm -f <out> && ar ...` and its shell.
-10. `src/graph.h`, `src/graph.cc` (`Edge::weight`), POSIX only: an edge with
+10. `src/graph.h`, `src/graph.cc` (`Edge::weight`): an edge with
     `link_memory = <MiB>` counts against its pool's depth with the memory it
-    may need, three times the size of its output (of its inputs when there is
+    may need, three times the size of its outputs (of its inputs when there is
     no output yet) and at least that number, instead of 1. The `link` pool's
     depth is then a memory budget: many small links run side by side, huge
     ones do not.
@@ -52,3 +55,10 @@ clean copy: re-apply these after updating.
    exists already (`__preserve-mtime`, `__remove-first` on Windows). When none
    does, as in a build from scratch, Ninja starts the rest directly. The log
    still records the whole command, so this never causes a rebuild.
+12. `src/build.cc` (`RealCommandRunner`), Windows only: with `preserve = 1` or
+    `remove_first = 1` next to `wrapper` (patch 11), Ninja does the wrapper's
+    work itself when outputs exist and starts the tool directly: it deletes
+    the outputs first, or keeps the mtime of an object that is the same but
+    for the time in its COFF header. An object written in the current second
+    still goes through the wrapper, which waits for the next one (link.exe
+    compares whole seconds).
