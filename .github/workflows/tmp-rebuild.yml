@@ -28,6 +28,7 @@ jobs:
             build/bin/Release/cmakeplus.exe
             build/bin/Release/ninja.exe
   test:
+    if: "!contains(github.event.head_commit.message, '[notest]')"
     runs-on: windows-2022
     timeout-minutes: 60
     env: {FLAMEGRAPHER_AUTO_INSTALL: "1"}

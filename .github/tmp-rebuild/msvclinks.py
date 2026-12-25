@@ -20,7 +20,7 @@ def run(c):
     return p.stdout + p.stderr
 
 pathcpp = os.path.join(root, "src", "fp", "path.cpp")
-cp = next(c for c in comp if "src/fp/path.cpp" in c); lb = next(c for c in libs if re.search(r"\bfp\.lib|[/\\]fp\b|fp-?\w*\.rsp", c))
+cp = next(c for c in comp if "src/fp/path.cpp" in c); lb = next(c for c in libs if b"lib/fp.lib" in open(os.path.join(root, re.search(r'@("?)([^" ]+)', c)[2]), "rb").read().replace(b"\0", b""))
 print(lb)
 def rsp(c, add, tag):
     m = re.search(r'@("?)([^" ]+)', c); raw = open(os.path.join(root, m[2]), "rb").read()
