@@ -161,7 +161,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 for (auto dll : dlls) a.implicitInputs.push_back(primary[dll]);
             } else {
                 a.argv.push_back(ga.tool);
-                a.implicitInputs.push_back(b.artifact(ga.tool, ArtifactKind::Source));
+                if (!ga.tool.starts_with("__")) a.implicitInputs.push_back(b.artifact(ga.tool, ArtifactKind::Source));
             }
             a.argv.insert(a.argv.end(), ga.args.begin(), ga.args.end());
             for (const auto& in : ga.inputs) a.inputs.push_back(b.artifact(in, ArtifactKind::Source));
@@ -174,7 +174,24 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             a.cacheable = ga.cacheable;
             // Restored from the cache, unchanged outputs keep their mtime too.
             if (ga.cacheable && ga.restat) a.preserveIfEquivalent = a.outputs;
+            // runtime_dir: copies next to the program, part of building the target.
+            std::vector<Action> copies;
+            if (!ga.runtimeDir.empty())
+                for (std::size_t i = 0; i < ga.outputs.size(); ++i) {
+                    Action c;
+                    c.kind = ActionKind::Copy;
+                    c.target = t.id.v;
+                    const std::string to = std::format("{}/bin/{}/{}", bd, ga.runtimeDir, fp::relativeTo(ga.outputs[i], t.genDir, kCaseInsensitive));
+                    c.description = std::format("COPY {}", fp::relativeTo(to, meta.root, kCaseInsensitive));
+                    c.argv = {"__copy", ga.outputs[i], to};
+                    c.inputs.push_back(a.outputs[i]);
+                    c.outputs.push_back(b.artifact(to, ArtifactKind::Aux));
+                    c.restat = true;
+                    info.outputs.push_back(c.outputs.front());
+                    copies.push_back(std::move(c));
+                }
             b.addAction(std::move(a));
+            for (auto& c : copies) b.addAction(std::move(c));
         }
         std::vector<ArtifactId> genHeaders;
         for (const auto& h : t.genHeaderDeps) genHeaders.push_back(b.artifact(h, ArtifactKind::Generated));

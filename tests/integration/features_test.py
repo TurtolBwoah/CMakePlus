@@ -1085,7 +1085,8 @@ def test_import_std(cmakeplus, work):
     write(root, {"lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v) + 1; }\n"})
     out = run(cmakeplus, root, "build", env=env)
     check("STD module" not in out and "CXX lib2/v.cpp" in out, f"an edit rebuilt the std module:\n{out}")
-    check(program(root, "debug", "app") == "hi 3 6", "after the edit")
+    got = program(root, "debug", "app")
+    check(got == "hi 3 6", f"after the edit the app printed {got!r}; the build said:\n{out}")
 
 
 def test_lto(cmakeplus, work):
@@ -1716,6 +1717,147 @@ def test_watch(cmakeplus, work):
 def program_rc(root, config, name):
     exe = os.path.join(root, "out", config, "bin", name + (".exe" if WINDOWS else ""))
     return subprocess.run([exe]).returncode
+
+
+def test_configure(cmakeplus, work):
+    """[[configure]] with checks, for_each with runtime_dir, generate steps in [[when]]."""
+    root = os.path.join(work, "configure")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "configure"
+            [target.upper]
+            type = "executable"
+            host_tool = true
+            sources = ["tools/upper.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["app/main.cpp"]
+            [[target.app.configure]]
+            template = "app/config.h.in"
+            output = "config.h"
+            defines = ['APP_NAME="cfg"', "OPT_OFF=OFF"]
+            check_headers = ["stdio.h", "no/such_header.h"]
+            check_functions = ["malloc", "cmakeplus_no_such_function", "free"]
+            [[target.app.generate]]
+            name = "data"
+            for_each = ["data/*.txt"]
+            tool = "upper"
+            args = ["${item}", "${out:${stem}.up}"]
+            outputs = ["${stem}.up"]
+            runtime_dir = "data"
+            [[target.app.when]]
+            cfg = 'config = "debug"'
+            [[target.app.when.configure]]
+            template = "app/config.h.in"
+            output = "debug_only.h"
+        """,
+        "app/config.h.in": """
+            #cmakedefine APP_NAME @APP_NAME@
+            #cmakedefine OPT_OFF
+            #cmakedefine01 HAVE_STDIO_H
+            #cmakedefine01 HAVE_NO_SUCH_HEADER_H
+            #cmakedefine01 HAVE_MALLOC
+            #cmakedefine01 HAVE_FREE
+            #cmakedefine01 HAVE_CMAKEPLUS_NO_SUCH_FUNCTION
+        """,
+        "app/main.cpp": """
+            #include "config.h"
+            #include <cstdio>
+            #if defined(OPT_OFF)
+            #error OPT_OFF is false
+            #endif
+            #if __has_include("debug_only.h")
+            #define MODE "debug"
+            #else
+            #define MODE "other"
+            #endif
+            int main() {
+                std::printf("%s %d%d%d%d%d %s\\n", APP_NAME, HAVE_STDIO_H, HAVE_NO_SUCH_HEADER_H, HAVE_MALLOC, HAVE_FREE,
+                            HAVE_CMAKEPLUS_NO_SUCH_FUNCTION, MODE);
+            }
+        """,
+        "tools/upper.cpp": """
+            #include <cctype>
+            #include <fstream>
+            int main(int, char** argv) {
+                std::ifstream in(argv[1]);
+                std::ofstream out(argv[2]);
+                for (char c; in.get(c);) out.put(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+            }
+        """,
+        "data/one.txt": "one\n",
+    })
+    def copied(name):
+        with open(os.path.join(root, "out", "debug", "bin", "data", name), encoding="utf-8") as f:
+            return f.read()
+
+    run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "cfg 10110 debug", f"configure: {program(root, 'debug', 'app')}")
+    check(copied("one.up") == "ONE\n", "for_each: output next to the program")
+    check(steps_of(run(cmakeplus, root, "build")) == [], "configure: second build is not a no-op")
+    # A new matching file is a new step; a changed one updates its copy only.
+    write(root, {"data/two.txt": "two\n"})
+    steps = steps_of(run(cmakeplus, root, "build"))
+    check(steps == ["GEN app/data:two.txt", "COPY out/debug/bin/data/two.up"], f"for_each: new file ran {steps}")
+    write(root, {"data/one.txt": "1st\n"})
+    steps = steps_of(run(cmakeplus, root, "build", "app"))
+    check(steps == ["GEN app/data:one.txt", "COPY out/debug/bin/data/one.up"], f"for_each: changed file ran {steps}")
+    check(copied("one.up") == "1ST\n", "for_each: the copy follows its source")
+    run(cmakeplus, root, "build", "-c", "release")
+    check(program(root, "release", "app") == "cfg 10110 other", "configure: [[when]] steps apply per configuration")
+    print("ok: [[configure]], for_each and runtime_dir")
+
+
+def test_pkg_config(cmakeplus, work):
+    if not (shutil.which("pkg-config") or shutil.which("pkgconf")):
+        print("skipped: pkg-config dependencies (no pkg-config)")
+        return
+    root = os.path.join(work, "pkgconfig")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "pc"
+            [dependencies]
+            greet = { pkg_config = ["greet"] }
+            elsewhere = { pkg_config = ["no-such-module"], platform = "all(windows, linux)" }
+            elsewhere-vcpkg = { platform = "all(windows, linux)" }
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            packages = ["greet"]
+            [[target.app.when]]
+            cfg = "all(windows, linux)"
+            packages = ["elsewhere", "elsewhere-vcpkg"]
+        """,
+        "main.cpp": """
+            #include <cstdio>
+            #include <greet.h>
+            int main() { std::puts(GREETING GREET_NAME); }
+        """,
+        "system/include/greet.h": '#define GREETING "hello "\n',
+        "pc/greet.pc": """
+            Name: greet
+            Description: test
+            Version: 1
+            Cflags: -I${pcfiledir}/../system/include -DGREET_NAME=__FILE_NAME_FALLBACK
+        """.replace("__FILE_NAME_FALLBACK", "GREETING"),
+    })
+    env = {**os.environ, "PKG_CONFIG_PATH": os.path.join(root, "pc")}
+    # Strawberry Perl's pkg-config.BAT fails on every call when started from Git Bash.
+    tool = shutil.which("pkg-config") or shutil.which("pkgconf")
+    p = subprocess.run([tool, "--cflags", "greet"], env=env, capture_output=True, text=True)
+    if "-DGREET_NAME" not in p.stdout:
+        print(f"skipped: pkg-config dependencies ({tool} does not work: {p.stderr.strip()})")
+        return
+    run(cmakeplus, root, "build", env=env)
+    check(program(root, "debug", "app") == "hello hello", "pkg_config: wrong output")
+    check("no work to do" in run(cmakeplus, root, "build", env=env), "pkg_config: second build is not a no-op")
+    out = run(cmakeplus, root, "build", expect=2, env={**os.environ, "PKG_CONFIG_PATH": ""})
+    check("E3115" in out, f"pkg_config: missing module gave\n{out}")
+    print("ok: pkg_config dependencies")
 
 
 def main():

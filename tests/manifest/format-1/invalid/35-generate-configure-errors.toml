@@ -1,0 +1,42 @@
+format = 1
+
+[project]
+name = "configured"
+
+[dependencies]
+mixed = { pkg_config = ["x11"], version = "1.0" }
+nolink = { version = "*", link = false }
+
+[tools.gen]
+find = ["gen"]
+
+[target.lib]
+type = "static"
+sources = ["src/*.cpp"]
+
+[[target.lib.generate]]
+name = "no-loop"
+tool = "gen"
+args = ["${item}"]
+outputs = ["${stem}.h"]
+
+[[target.lib.generate]]
+name = "copies"
+for_each = ["data/*"]
+tool = "gen"
+args = ["${out:other.bin}"]
+outputs = ["${stem}.bin"]
+runtime_dir = "data"
+
+[[target.lib.configure]]
+template = "config.h.in"
+check_functions = ["not a name"]
+check_headers = ["<stdio.h>"]
+
+[[target.lib.when]]
+cfg = "linux"
+
+[[target.lib.when.generate]]
+name = "unknown-tool"
+tool = "missing"
+outputs = ["x.h"]

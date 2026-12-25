@@ -159,6 +159,15 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0606", "Generator did not produce an output",
      "A [[generate]] step finished successfully but did not write one of its declared outputs. Check the\n"
      "${out:...} argument the tool writes to, or remove the file from 'outputs'."},
+    {"E0607", "Two generate steps write one file",
+     "Every generated file has one step that writes it. A for_each step runs once per file, so its\n"
+     "'outputs' need ${stem} or ${name}, and two matching files need different names."},
+    {"E0608", "runtime_dir on a library",
+     "runtime_dir copies generated files next to a program, so it belongs to the executable (or test)\n"
+     "that reads them."},
+    {"E0609", "Configure checks cannot run",
+     "The C compiler failed on a program that should always work, so check_headers and check_functions\n"
+     "of a [[configure]] step have no answer. Check the compiler and the check_libraries."},
 
     // ---- E07xx: packages and ABI settings
     {"E0701", "Contradictory ABI settings",
@@ -173,6 +182,9 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0704", "Configs need different vcpkg triplets",
      "Two configs use different runtime kinds (static and dynamic), so they need different vcpkg\n"
      "triplets. Build them separately (-c), or give them the same runtime kind."},
+    {"E0705", "pkg_config mixed with vcpkg keys",
+     "A dependency with 'pkg_config' is a library installed on the system. Only 'link' and 'platform' go\n"
+     "with it; version, features and the other keys belong to vcpkg packages."},
 
     // ---- E08xx: cache
     {"E0801", "[cache] program not found",
@@ -238,6 +250,12 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E3114", "Package not resolved",
      "A target uses a package that the dependency step did not resolve, usually after an earlier error.\n"
      "Fix the first error, or run `cmakeplus deps` to see the packages."},
+    {"E3115", "pkg-config module not found",
+     "pkg-config does not know a module named in a dependency's 'pkg_config'. Install the library's\n"
+     "development package, or add the folder of its .pc file to PKG_CONFIG_PATH."},
+    {"E3116", "pkg-config not found",
+     "A dependency uses 'pkg_config', and neither pkg-config nor pkgconf is on PATH. Install one, or set\n"
+     "the PKG_CONFIG environment variable to its path."},
     {"E3120", "Invalid CPS file",
      "A Common Package Specification (.cps) file could not be used: invalid JSON, or missing required\n"
      "fields (name, components, cps_path or prefix)."},

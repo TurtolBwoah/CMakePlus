@@ -185,6 +185,7 @@ struct TargetData {
     bool windowsSubsystem = false;
     bool groupsDiffer = false;
     bool pch = false;
+    bool gnuC = false;  // C sources compiled as GNU C or without a -std flag
     std::string cxxStd, cStd, outputName;
 };
 
@@ -264,9 +265,11 @@ TargetData Importer::analyze(const fa::Target& t, const std::map<std::string, st
         if (auto [it, fresh] = groupKey.emplace(g.language, key); !fresh && it->second != key) d.groupsDiffer = true;
 
         std::string standard = g.standard;
+        bool strict = false;  // -std=c17, not -std=gnu17
         for (const auto& f : g.fragments) {
             for (const auto& tok : pkg::splitFragment(f.value)) {
                 if (tok.starts_with("-std=") || tok.starts_with("/std:") || tok.starts_with("-std:")) {
+                    strict = tok.find("gnu") == std::string::npos;
                     if (standard.empty()) {
                         const auto digits = tok.find_first_of("0123456789");
                         if (digits != std::string::npos) standard = tok.substr(digits);
@@ -278,6 +281,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::map<std::string, st
                 addUnique((isInherited(f.origin) ? d.inherited : d.own)["compile_options"], tok);
             }
         }
+        if (g.language == "C" && !strict) d.gnuC = true;
         if (!standard.empty()) {
             if (g.language == "CXX" && (d.cxxStd.empty() || std::stoi(standard) > std::stoi(d.cxxStd)))
                 d.cxxStd = standard;
@@ -328,6 +332,8 @@ TargetData Importer::analyze(const fa::Target& t, const std::map<std::string, st
             if (looksLikePath) {
                 const std::string key = p.lexically_normal().generic_string();
                 if (artifacts.contains(key)) continue;
+                // A versioned library (libx.so.1.2) is listed by its plain name.
+                if (const auto so = key.rfind(".so."); so != std::string::npos && artifacts.contains(key.substr(0, so + 3))) continue;
                 if (const std::string port = owners_.portOf(p); !port.empty()) {
                     if (port == "?") addUnique(d.unknownLinks, key);
                     else addUnique(d.ports, port);
@@ -538,8 +544,8 @@ CmakeImport Importer::run() {
         if (file == "CMakeLists.txt" || file.ends_with(".cmake") || file == "CMakePresets.json" ||
             file == "CMakeUserPresets.json" || file == "vcpkg.json" || file == "vcpkg-configuration.json")
             continue;
-        todo("", std::format("'{}' is read by the configure step (configure_file?); generate its output "
-                             "with a [[target.<name>.generate]] step or commit it",
+        todo("", std::format("'{}' is read by the configure step (configure_file?); write its output "
+                             "with a [[target.<name>.configure]] step or commit it",
                              f.path));
     }
 
@@ -570,7 +576,7 @@ CmakeImport Importer::run() {
             continue;
         }
         todo("", std::format("find_package({}) has no known vcpkg port; find it in the vcpkg registry, or "
-                             "describe it with a 'manual' dependency",
+                             "use the system's with {{ pkg_config = [\"<module>\"] }}",
                              p.name));
     }
 
@@ -579,6 +585,10 @@ CmakeImport Importer::run() {
     for (const auto& [n, d] : first_) {
         if (!d.cxxStd.empty() && (cxx.empty() || std::stoi(d.cxxStd) > std::stoi(cxx))) cxx = d.cxxStd;
         if (!d.cStd.empty() && (c.empty() || std::stoi(d.cStd) > std::stoi(c))) c = d.cStd;
+    }
+    if (std::ranges::any_of(first_, [](const auto& t) { return t.second.gnuC; })) {
+        if (!c.empty()) todo("", "some C code is compiled as GNU C, so c_std is not set (it means strict C); set it if no source needs extensions");
+        c.clear();
     }
     std::string cxxStd, cStd;
     if (!cxx.empty()) {

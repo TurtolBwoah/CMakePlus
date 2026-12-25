@@ -46,7 +46,8 @@ struct TestSpec {
 // One generator step, resolved (Doc 10 §10.6).
 struct GenerateAction {
     std::string name;
-    std::string tool;                    // absolute program path; empty when toolTarget is set
+    std::string tool;                    // absolute program path; empty when toolTarget is set;
+                                         // "__configure": this binary ([[configure]])
     std::optional<TargetId> toolTarget;  // a host_tool executable of this build
     // Arguments with placeholders substituted. ${out:x} becomes the staging
     // path <genDir>/.new/x; the executor's wrapper moves staged files into
@@ -56,6 +57,7 @@ struct GenerateAction {
     std::vector<std::string> outputs;  // absolute final paths under genDir
     bool restat = true;
     bool cacheable = false;  // cacheable = true: may be stored in CMake+'s own cache
+    std::string runtimeDir;  // runtime_dir: the outputs are also copied here, next to the program
 };
 
 struct Target {

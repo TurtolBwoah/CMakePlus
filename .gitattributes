@@ -2,6 +2,7 @@
 # Golden files and manifests are compared byte for byte.
 tests/** text eol=lf
 *.bat text eol=crlf
+*.patch text eol=lf
 tests/fuzz/corpus/deps/** -text binary
 tests/unit/exec/pe/*.dll binary
 tests/unit/exec/pe/*.exe binary

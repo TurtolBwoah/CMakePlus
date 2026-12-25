@@ -521,6 +521,12 @@
             "type": "string"
           },
           "description": "Sources compiled on their own in unity builds"
+        },
+        "configure": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/configure"
+          }
         }
       },
       "additionalProperties": false,
@@ -650,6 +656,18 @@
         "std_pch": {
           "type": "boolean",
           "description": "Precompile the standard library headers the sources include"
+        },
+        "generate": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/generate"
+          }
+        },
+        "configure": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/configure"
+          }
         }
       },
       "additionalProperties": false,
@@ -706,6 +724,17 @@
         "cacheable": {
           "type": "boolean",
           "description": "The step is deterministic and may be cached"
+        },
+        "for_each": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs: one step per matching file; args and outputs use ${item}, ${name} and ${stem}"
+        },
+        "runtime_dir": {
+          "type": "string",
+          "description": "Also copy the outputs into this folder next to the program"
         }
       },
       "additionalProperties": false,
@@ -956,6 +985,17 @@
                   "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
                 }
               }
+            },
+            "pkg_config": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "pkg-config modules of a library installed on the system (instead of vcpkg)"
+            },
+            "link": {
+              "type": "boolean",
+              "description": "With pkg_config: false uses the headers only"
             }
           },
           "additionalProperties": false,
@@ -1017,6 +1057,62 @@
             "type": "string"
           },
           "description": "\"=key\" replaces the list instead of appending to it"
+        }
+      }
+    },
+    "configure": {
+      "type": "object",
+      "properties": {
+        "template": {
+          "type": "string",
+          "description": "CMake configure_file() template, relative to this manifest"
+        },
+        "output": {
+          "type": "string",
+          "description": "File written, relative to the target's generated folder"
+        },
+        "defines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "NAME or NAME=value for #cmakedefine and @NAME@"
+        },
+        "check_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Headers to look for: \"sys/types.h\" sets HAVE_SYS_TYPES_H"
+        },
+        "check_functions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "C functions to look for: \"setenv\" sets HAVE_SETENV"
+        },
+        "check_libraries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Libraries check_functions links, e.g. \"m\""
+        },
+        "public_headers": {
+          "type": "boolean",
+          "description": "Dependents may include the output"
+        }
+      },
+      "additionalProperties": false,
+      "description": "A header written from a template, with checks of the compiler and system",
+      "required": [
+        "template",
+        "output"
+      ],
+      "patternProperties": {
+        "^x-": {
+          "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
         }
       }
     }

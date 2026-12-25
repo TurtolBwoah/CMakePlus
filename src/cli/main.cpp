@@ -4,6 +4,7 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/component.hpp>
 #include <cmakeplus/exec/deploy.hpp>
+#include <cmakeplus/exec/configure.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/fp/tokens.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -235,6 +236,41 @@ int run(std::vector<std::string> argv) {
         while (a.more()) f.push_back(a.next());
         if (f.size() != 2) return usageError("usage: __export-symbols <object list> <def file>");
         if (auto r = exec::writeExportDefinitions(f[0], f[1]); !r) {
+            s.report(r.error());
+            return kBuildFailed;
+        }
+        return kOk;
+    }
+    if (a.more() && a.peek() == "__copy") {
+        a.next();
+        std::vector<std::string> f;
+        while (a.more()) f.push_back(a.next());
+        if (f.size() != 2) return usageError("usage: __copy <from> <to>");
+        auto text = platform::readFile(platform::fromUtf8(f[0]));
+        std::error_code ec;
+        std::filesystem::create_directories(platform::fromUtf8(f[1]).parent_path(), ec);
+        auto w = text ? platform::writeIfChanged(platform::fromUtf8(f[1]), *text) : std::unexpected(text.error());
+        if (!w) {
+            s.report(w.error());
+            return kBuildFailed;
+        }
+        return kOk;
+    }
+    if (a.more() && a.peek() == "__configure") {
+        a.next();
+        std::vector<std::string> f;
+        while (a.more()) f.push_back(a.next());
+        if (f.size() < 4) return usageError("usage: __configure <template> <output> <cc> <toolchain id> [-D|-H|-F|-L<value>]...");
+        exec::ConfigureRequest req{f[0], f[1], f[2], {}, {}, {}, {}};
+        for (std::size_t i = 4; i < f.size(); ++i) {
+            const std::string v = f[i].substr(std::min<std::size_t>(2, f[i].size()));
+            if (f[i].starts_with("-D")) req.defines.push_back(v);
+            else if (f[i].starts_with("-H")) req.headers.push_back(v);
+            else if (f[i].starts_with("-F")) req.functions.push_back(v);
+            else if (f[i].starts_with("-L")) req.libraries.push_back(v);
+            else return usageError("__configure: unexpected argument '" + f[i] + "'");
+        }
+        if (auto r = exec::runConfigure(req); !r) {
             s.report(r.error());
             return kBuildFailed;
         }

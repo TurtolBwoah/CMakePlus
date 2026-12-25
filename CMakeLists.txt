@@ -96,7 +96,7 @@ cmakeplus_module(toolchain
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg
-  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp fileapi.cpp
+  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp fileapi.cpp pkgconfig.cpp
   DEPS cmakeplus::manifest cmakeplus::toolchain)
 
 cmakeplus_module(model
@@ -113,7 +113,7 @@ cmakeplus_module(cache
   PRIVATE_DEPS cmakeplus_third_party_zstd)
 
 cmakeplus_module(exec
-  SOURCES ninja.cpp prepass.cpp component.cpp deploy.cpp explain.cpp cached.cpp
+  SOURCES ninja.cpp prepass.cpp component.cpp deploy.cpp explain.cpp cached.cpp configure.cpp
   DEPS cmakeplus::graph cmakeplus::cache)
 
 cmakeplus_module(export
