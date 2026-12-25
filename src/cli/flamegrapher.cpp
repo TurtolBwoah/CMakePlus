@@ -7,9 +7,11 @@
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
+#include <chrono>
 #include <format>
 #include <iostream>
 #include <string>
+#include <thread>
 
 namespace cmakeplus::cli {
 
@@ -105,7 +107,13 @@ int ensureFlamegrapher(bool install) {
         }
     }
     diag::info("installing Flamegrapher...");
-    if (!runInstaller() || !findFlamegrapher()) {
+    // GitHub answers 503 now and then, to the script or to the download inside it.
+    bool installed = false;
+    for (int attempt = 0; attempt < 3 && !installed; ++attempt) {
+        if (attempt > 0) std::this_thread::sleep_for(std::chrono::seconds(3));
+        installed = runInstaller() && findFlamegrapher();
+    }
+    if (!installed) {
         diag::write(diag::Stream::Err,
                     std::format("error: Flamegrapher could not be installed; not building.\n  try: {}\n", installCommand()));
         return kUsage;

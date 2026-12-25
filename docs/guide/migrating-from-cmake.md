@@ -8,6 +8,7 @@ reads CMake's File API, so it sees the targets as CMake resolved them, after eve
 
 ```console
 > cmake -S . -B build -G Ninja             # any generator; a multi-config one is best
+> cmake --build build                      # only if CMake generates sources or headers
 > cmakeplus import cmake build
 wrote cmakeplus.toml: 12 targets, 3 TODOs
 > cmakeplus build
@@ -17,12 +18,14 @@ The draft has:
 
 - one `[target.X]` per executable, static library and shared library, with sources as
   globs where a glob lists exactly the same files;
-- include folders, defines and compile options, split into `public` and `private` by looking
+- include folders, defines and compile options (also those the project adds with
+  `add_definitions` or to `CMAKE_CXX_FLAGS`), split into `public` and `private` by looking
   at what dependents inherited;
 - dependencies between targets (only the direct ones);
-- tests from `add_test`, with their arguments, labels and timeouts;
+- tests from `add_test`, with their arguments, labels, timeouts and working folders;
 - vcpkg packages, when the build used vcpkg's toolchain file, as `packages = [...]` and
-  `[dependencies]`;
+  `[dependencies]`. Packages that came from elsewhere, such as the system, are listed as
+  commented-out `[dependencies]` lines with the vcpkg port they probably match;
 - `[[target.X.when]] cfg = 'config = "..."'` blocks for `$<CONFIG:...>` values, when the
   build folder is multi-config.
 
@@ -30,6 +33,19 @@ What it cannot carry over is marked with a `# TODO` comment: custom commands and
 `configure_file`, per-source flags, OBJECT and INTERFACE libraries, precompiled headers, and
 platform conditions (the File API only shows the platform you configured on). Search the
 draft for `TODO`, fix each one, and delete the comment.
+
+Four things to know:
+
+- Options that a project picks per compiler are the ones for the compiler CMake used. Use the
+  same one for CMake+ (`CMAKEPLUS_TOOLCHAIN=gcc cmakeplus build` after a GCC configure), or
+  configure CMake with Clang before you import, if you build with CMake+ Clang.
+- Sources and headers that CMake generated are used from the CMake build folder, so the draft
+  builds right away. Keep that folder until a `[[target.X.generate]]` step replaces it.
+- When `CMakeLists.txt` lies below the sources (`build/cmake/CMakeLists.txt`), put the manifest
+  in the folder above them all: `cmakeplus import cmake build -o ../../cmakeplus.toml`.
+- CTest runs a test in its build folder, CMake+ in the manifest's folder. If a test does not
+  find its files, set `test.working_dir`. Tests that CMake judged by their output
+  (`PASS_REGULAR_EXPRESSION`) or expected to fail (`WILL_FAIL`) are left out, with a TODO.
 
 ## How CMake concepts map
 

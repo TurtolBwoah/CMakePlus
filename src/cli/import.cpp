@@ -76,12 +76,16 @@ std::vector<std::string> cmakeArgs(std::string_view s) {
 void readTests(const fs::path& build, const fa::Codemodel& cm, exporter::CmakeImportOptions& opts) {
     // Artifact path (any configuration) -> target name.
     std::map<std::string, std::string> programs;
+    // File name -> target: add_test(x ${CMAKE_CURRENT_BINARY_DIR}/x) names a path
+    // without the configuration folder.
+    std::map<std::string, std::string> byName;
     for (const auto& c : cm.configurations)
         for (const auto& t : c.targets)
             for (const auto& a : t.artifacts) {
                 fs::path p = platform::fromUtf8(a);
                 if (p.is_relative()) p = cm.buildDir / p;
                 programs[p.lexically_normal().generic_string()] = t.name;
+                if (t.type == "EXECUTABLE") byName[platform::toUtf8(p.filename())] = t.name;
             }
     std::set<std::string> seen, propsSeen, foreign;
     std::vector<fs::path> files;
@@ -117,6 +121,9 @@ void readTests(const fs::path& build, const fa::Codemodel& cm, exporter::CmakeIm
                 if (args[1] == "NOT_AVAILABLE" || !seen.insert(name).second) continue;
                 const std::string exe = platform::fromUtf8(args[1]).lexically_normal().generic_string();
                 auto p = programs.find(exe);
+                if (p == programs.end() && !platform::statFile(platform::fromUtf8(exe)).exists)
+                    if (auto n = byName.find(platform::toUtf8(platform::fromUtf8(exe).filename())); n != byName.end())
+                        p = programs.emplace(exe, n->second).first;
                 if (p == programs.end()) {
                     if (foreign.insert(name).second)
                         opts.foreignTests.push_back(std::format("{} ({})", name, platform::toUtf8(platform::fromUtf8(exe).filename())));
@@ -145,6 +152,8 @@ void readTests(const fs::path& build, const fa::Codemodel& cm, exporter::CmakeIm
                             if (semi == std::string::npos) break;
                             pos = semi + 1;
                         }
+                    } else if (k == "WORKING_DIRECTORY") {
+                        t->workingDir = v;
                     } else if (k == "TIMEOUT") {
                         try {
                             t->timeout = std::stod(v);
@@ -214,9 +223,13 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
     }
     exporter::CmakeImportOptions opts;
     readTests(build, *cm, opts);
-    const auto result = exporter::importCmake(*cm, opts);
-
     const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "cmakeplus.toml"));
+    // -o in a folder above the CMake project: paths start there.
+    if (out != "-") {
+        const fs::path dir = fs::absolute(platform::fromUtf8(out), ec).lexically_normal().parent_path();
+        if (!cm->sourceDir.lexically_normal().lexically_relative(dir).generic_string().starts_with("..")) opts.root = dir;
+    }
+    const auto result = exporter::importCmake(*cm, opts);
     if (out == "-") {
         diag::write(diag::Stream::Out, result.toml);
     } else {

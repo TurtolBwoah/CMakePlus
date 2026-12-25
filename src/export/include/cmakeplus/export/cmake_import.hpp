@@ -4,6 +4,7 @@
 
 #include <cmakeplus/pkg/fileapi.hpp>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -15,9 +16,11 @@ struct ImportedTest {
     std::vector<std::string> args, labels;
     double timeout = 0;                        // seconds; 0 = none
     std::vector<std::string> otherProperties;  // set_tests_properties CMake+ can't express ("ENVIRONMENT")
+    std::string workingDir;                    // WORKING_DIRECTORY; empty: CTest's default, the build folder
 };
 
 struct CmakeImportOptions {
+    std::filesystem::path root;               // the manifest's folder; empty: the CMake source folder
     std::vector<ImportedTest> tests;          // from the CTestTestfile.cmake files
     std::vector<std::string> foreignTests;    // "name (program)": tests that run something else
 };

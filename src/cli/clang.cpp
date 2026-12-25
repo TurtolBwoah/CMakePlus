@@ -120,7 +120,7 @@ int installTunedClang(bool force) {
     fs::create_directories(tmp / "x", ec);
     const fs::path archive = tmp / "clang-archive";  // tar -xf detects .tar.xz or .zip from the content
     diag::info("downloading CMake+ Clang {} from {}", toolchain::kTunedClangVersion, url);
-    if (run(*curl, {"-fL", "--progress-bar", "-o", platform::toUtf8(archive), url}) != 0) {
+    if (run(*curl, {"-fL", "--retry", "3", "--progress-bar", "-o", platform::toUtf8(archive), url}) != 0) {
         diag::write(diag::Stream::Err, "error: the CMake+ Clang download failed\n");
         fs::remove_all(tmp, ec);
         return kUsage;
