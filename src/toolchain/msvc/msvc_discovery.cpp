@@ -147,6 +147,23 @@ diag::Result<ProbeResult> probeCl(const std::string& cl, const std::vector<std::
     fs::remove_all(dir, ec);
     return p;
 }
+
+std::optional<MsvcInstall> fromRecord(const CacheRecord& rec) {
+    const auto h = fp::Hash256::fromHex(rec.field("fingerprint"));
+    if (!h) return std::nullopt;
+    MsvcInstall mi;
+    mi.clPath = rec.field("cl");
+    mi.linkPath = rec.field("link");
+    mi.libPath = rec.field("lib");
+    mi.version = rec.field("version");
+    mi.vcToolsVersion = rec.field("vctools");
+    mi.windowsSdkVersion = rec.field("sdk");
+    mi.installationPath = rec.field("install");
+    mi.showIncludesPrefix = rec.field("prefix");
+    mi.env = rec.env;
+    mi.fingerprint = *h;
+    return mi;
+}
 #endif
 
 }  // namespace
@@ -167,23 +184,17 @@ diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req) {
 
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && rec->field("source") == source && stampsValid(*rec)) {
-            MsvcInstall mi;
-            mi.clPath = rec->field("cl");
-            mi.linkPath = rec->field("link");
-            mi.libPath = rec->field("lib");
-            mi.version = rec->field("version");
-            mi.vcToolsVersion = rec->field("vctools");
-            mi.windowsSdkVersion = rec->field("sdk");
-            mi.installationPath = rec->field("install");
-            mi.showIncludesPrefix = rec->field("prefix");
-            mi.env = rec->env;
-            if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
-                mi.fingerprint = *h;
+            if (auto mi = fromRecord(*rec)) {
                 diag::debug("using cached MSVC discovery from {}", platform::toUtf8(cacheFile));
-                return mi;
+                return std::move(*mi);
             }
         }
     }
+
+    // Shared by all of the user's projects (Doc 8 §8.1). Not for a developer
+    // prompt, whose environment belongs to that one shell.
+    std::optional<fs::path> sharedFile;
+    if (auto dir = platform::userCacheDir(); dir && !devPrompt) sharedFile = *dir / "toolchains" / "msvc.txt";
 
     std::vector<std::pair<std::string, std::string>> env;
     std::string install;
@@ -195,6 +206,18 @@ diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req) {
         auto vs = findVsInstall();
         if (!vs) return std::unexpected(vs.error());
         install = *vs;
+        // vswhere has just run, so a newer Visual Studio is noticed here.
+        if (auto shared = sharedFile && !req.refresh ? loadCache(*sharedFile) : std::nullopt;
+            shared && shared->field("install") == install && stampsValid(*shared)) {
+            for (auto& [k, v] : shared->env)  // the temp folder may be another shell's
+                if (const auto l = fp::asciiLower(k); l == "temp" || l == "tmp") v = platform::getEnv(k).value_or(v);
+            if (auto mi = fromRecord(*shared)) {
+                diag::debug("using the shared MSVC discovery from {}", platform::toUtf8(*sharedFile));
+                if (auto w = storeCache(cacheFile, *shared); !w)
+                    diag::debug("toolchain cache not written: {}", w.error().message);
+                return std::move(*mi);
+            }
+        }
         const fs::path vcvarsall = platform::fromUtf8(install) / "VC" / "Auxiliary" / "Build" / "vcvarsall.bat";
         if (!fs::exists(vcvarsall))
             return diag::fail("E3002", std::format("'{}' does not exist", platform::toUtf8(vcvarsall)));
@@ -206,6 +229,11 @@ diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req) {
         const fs::path defaultVer = platform::fromUtf8(install) / "VC" / "Auxiliary" / "Build" /
                                     "Microsoft.VCToolsVersion.default.txt";
         if (auto s = stamp(defaultVer)) rec.stamps.push_back(*s);
+        // Optional components with a PATH entry, such as the bundled clang-cl, add a folder here.
+        if (auto s = stamp(platform::fromUtf8(install) / "VC" / "Tools")) rec.stamps.push_back(*s);
+        // vcvarsall picks the newest Windows SDK: the folder changes when one is added or removed.
+        if (auto sdk = lookup(env, "WindowsSdkDir"))
+            if (auto s = stamp(platform::fromUtf8(*sdk) / "Include")) rec.stamps.push_back(*s);
     }
 
     const auto toolsDir = lookup(env, "VCToolsInstallDir");
@@ -256,8 +284,9 @@ diag::Result<MsvcInstall> discoverMsvcInstall(const DiscoveryRequest& req) {
     rec.env = env;
     if (auto w = storeCache(cacheFile, rec); !w)
         diag::debug("toolchain cache not written: {}", w.error().message);
-    // Machine-global copy shared across projects (Doc 8 §8.1) is planned with the
-    // user cache directory work in M2; the per-project cache already avoids vcvars.
+    if (sharedFile)
+        if (auto w = storeCache(*sharedFile, rec); !w)
+            diag::debug("shared toolchain cache not written: {}", w.error().message);
     return mi;
 #endif
 }

@@ -11,7 +11,7 @@ M1 retrospective.
 | Objects in `out/<cfg>/<target>/` (Doc 5 §5.1) | `out/<cfg>/obj/<target>/<hash8>_<stem>.obj`; executables and DLLs in `out/<cfg>/bin/`, static and import libraries in `out/<cfg>/lib/` | A shared `bin/` means project DLLs are already next to the executables that load them, so no runtime-DLL copy action is needed for project targets (vcpkg DLLs in M2 still need one). A target named `bin` or `lib` cannot collide with these directories because they are one level below the config. |
 | Per-action env wrapper (Doc 5 §5.13) | Ninja runs in the toolchain environment | ADR-004 |
 | Linux in M4 | A minimal GCC/Clang backend exists now | CMake+ is developed partly on Linux; the backend lets the whole pipeline and the integration test run there. It is not a supported user platform yet. |
-| Machine-global toolchain cache in `%LOCALAPPDATA%` (Doc 8 §8.1) | Per-project cache in `.cmakeplus/toolchains/` only | The per-project cache already removes `vcvarsall` from every build after the first. The shared cache comes with M2's user cache directory. |
+| Machine-global toolchain cache in `%LOCALAPPDATA%` (Doc 8 §8.1) | `.cmakeplus/toolchains/` per project, plus `%LOCALAPPDATA%\cmakeplus\toolchains\msvc.txt` for the MSVC environment | Only `vcvarsall` is slow. A developer prompt is never shared, and `vswhere` still runs once per project to notice a newer Visual Studio. |
 | Bootstrap B1 (`bootstrap.ps1`, Doc 11 §11.2) | Not yet | Not on the M1 checklist; B0 (CMake) is the bootstrap for now. |
 | Fuzz harness for the manifest parser (Doc 16 §16.4) | Done in M2 | `tests/fuzz` (libFuzzer with Clang on Linux; see "M2 progress" and "M6 progress"). Not in CI yet. |
 
