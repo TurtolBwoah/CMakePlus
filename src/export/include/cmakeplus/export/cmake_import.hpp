@@ -23,6 +23,7 @@ struct CmakeImportOptions {
     std::filesystem::path root;               // the manifest's folder; empty: the CMake source folder
     std::vector<ImportedTest> tests;          // from the CTestTestfile.cmake files
     std::vector<std::string> foreignTests;    // "name (program)": tests that run something else
+    std::string compilerCxxStandard;          // the compiler's default C++ standard ("17"); empty: unknown
 };
 
 struct CmakeImport {

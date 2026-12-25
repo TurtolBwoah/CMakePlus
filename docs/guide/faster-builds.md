@@ -108,19 +108,41 @@ writes the suggested header and sets `pch` for you.
 ### Only the standard library
 
 ```toml
-[target.game]
+[defaults]
 std_pch = true
 ```
 
-precompiles the standard headers the target's sources include, with no header to write.
+precompiles the standard headers that your sources and your own headers include, with no
+header to write. It is the largest single saving for most C++ projects: with it, full debug
+builds of abseil, re2, leveldb and yaml-cpp took 28 to 58% less time than with CMake and the
+same compiler. `cmakeplus import cmake` writes it for you.
+
+A target can say `std_pch = false`, or be the only one with `std_pch = true`. The project-wide
+setting leaves out targets that have a `pch`, and sources that define a macro the standard
+headers read (such as `_USE_MATH_DEFINES` or `_GLIBCXX_DEBUG`), themselves or in a header of yours. It also does nothing for
+fewer than four source files.
+
+With it, every source sees the standard headers of all of them. Rarely, that breaks code: a
+global function or variable of yours has the name of one in the standard library (`y1`, `count`
+with `using namespace std;`), or a call such as `abs(x)` finds a better overload. Set
+`std_pch = false` for that target. Build once without it to find missing `#include` lines.
+
 It is cheap to turn on everywhere: with GCC and Clang, all `std_pch` targets with the same
 compile settings share one precompiled header (include folders and the project's own
 defines don't count, since standard headers don't depend on them), so a project of many
 small libraries builds it once or twice, not once per target. On CMake+'s own code this cut
 a full debug build from 69 s to 51 s. With MSVC each target still builds its own.
-Check first that no source defines macros that should affect standard headers (such as
+With `std_pch = true` in a target itself, check first that no source defines macros that should affect standard headers (such as
 `_USE_MATH_DEFINES` or `NOMINMAX`) before including them: `cmakeplus check --std-pch` lists
 them.
+
+## Sources used by several targets
+
+Nothing to configure. When targets compile the same source with the same settings, such as a
+`test_main.cpp` in every test program, or a static and a shared library of the same sources,
+CMake+ compiles it once and links the object into each. Different `defines`, `includes` or
+options make it a compile of its own. On Linux, static and shared libraries use the same
+settings by default.
 
 ## `import std`
 

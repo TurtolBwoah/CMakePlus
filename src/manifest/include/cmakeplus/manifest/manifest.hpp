@@ -34,7 +34,7 @@ enum class DebugInfo : std::uint8_t { None, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
 enum class Warnings : std::uint8_t { Off, Default, High, Max };
 enum class Subsystem : std::uint8_t { Console, Windows };
-enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
+enum class CxxStd : std::uint8_t { Cxx11, Cxx14, Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Determinism : std::uint8_t { Off, Strict };
 // How internal static libraries are built in a config (Doc 19 P8).
@@ -112,6 +112,7 @@ struct Defaults {
     std::optional<Located<bool>> rtti;
     std::optional<Located<bool>> conformance;
     std::optional<Located<bool>> utf8;
+    std::optional<Located<bool>> stdPch;  // std_pch of targets that set no PCH themselves
 };
 
 struct When;

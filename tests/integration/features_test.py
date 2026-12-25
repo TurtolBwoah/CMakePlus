@@ -975,7 +975,7 @@ def test_std_pch(cmakeplus, work):
         wrapper = found[0]
     with open(wrapper, encoding="utf-8") as f:
         text = f.read()
-    check("#include <string>\n#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
+    check("#include <string>\n" in text and "#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
     p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)])
     check(p.returncode == 0, f"app exited {p.returncode}")
     check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
@@ -1022,6 +1022,52 @@ def test_std_pch(cmakeplus, work):
         f.write('\n[target.other]\ntype = "static"\nsources = ["src/a.cpp"]\nstd_pch = true\npch = "src/local.h"\n')
     out = run(cmakeplus, root, "build", expect=2)
     check("E0425" in out, out)
+
+
+def test_default_std_pch(cmakeplus, work):
+    """[defaults] std_pch: every target without a PCH of its own, also with the
+    standard headers its project headers include, except where a macro must stay
+    ahead of them; and nothing for a handful of sources."""
+    root = os.path.join(work, "default_std_pch")
+    manifest = """
+            format = 1
+            [project]
+            name = "defpch"
+            cxx_std = "c++14"
+            [defaults]
+            std_pch = true
+            [target.core]
+            type = "static"
+            sources = ["core/*.cpp"]
+            public.includes = ["inc"]
+            [target.off]
+            type = "static"
+            sources = ["core/a.cpp"]
+            includes = ["inc"]
+            defines = ["OFF"]
+            std_pch = false
+            [target.macro]
+            type = "static"
+            sources = ["macro/*.cpp"]
+        """
+    files = {f"core/{n}.cpp": f'#include "core.h"\nint {n}() {{ return int(std::vector<int>(2).size()); }}\n' for n in "abcd"}
+    write(root, {
+        "cmakeplus.toml": manifest,
+        "inc/core.h": "#pragma once\n#include <vector>\n#if __cplusplus > 209900L\n#include <no_such_header>\n#include <generator>\n#endif\n",
+        "macro/early.h": "#define _USE_MATH_DEFINES\n",
+        "macro/m.cpp": '#include "early.h"\n#include <cmath>\ndouble m() { return M_PI; }\n',
+        **files,
+    })
+    out = run(cmakeplus, root, "build")
+    check(out.count("] PCH") == 1 and "PCH std (core)" in out, f"expected one PCH, for core:\n{out}")
+    with open(os.path.join(root, "out", "debug", "build.ninja"), encoding="utf-8") as f:
+        users = [line for line in f if "cmd = " in line and "cmakeplus_pch.hxx" in line]
+    check(len(users) == 5, f"the PCH step and core's four sources should name the PCH, got {len(users)}")
+    shutil.rmtree(root)
+    write(root, {"cmakeplus.toml": manifest, "inc/core.h": "#include <vector>\n", "core/a.cpp": files["core/a.cpp"],
+                 "macro/m.cpp": "int m;\n"})
+    out = run(cmakeplus, root, "build")
+    check("] PCH" not in out, f"two sources do not pay for a PCH:\n{out}")
 
 
 def test_import_std(cmakeplus, work):

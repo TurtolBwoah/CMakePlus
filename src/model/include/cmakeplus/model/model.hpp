@@ -31,6 +31,7 @@ struct SourceFile {
     std::string relPath;  // relative to the project root (for object naming)
     toolchain::Language language = toolchain::Language::Cxx;
     bool unityExcluded = false;  // listed in unity_exclude: always compiled on its own
+    bool pchExcluded = false;    // [defaults] std_pch: a macro must come before its standard headers
 };
 
 // How `cmakeplus test` runs a test target (from [target.X.test]).

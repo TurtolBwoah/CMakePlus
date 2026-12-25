@@ -46,7 +46,9 @@ constexpr std::array kWarnings{EnumEntry<Warnings>{"off", Warnings::Off},
                                EnumEntry<Warnings>{"max", Warnings::Max}};
 constexpr std::array kSubsystem{EnumEntry<Subsystem>{"console", Subsystem::Console},
                                 EnumEntry<Subsystem>{"windows", Subsystem::Windows}};
-constexpr std::array kCxxStd{EnumEntry<CxxStd>{"c++17", CxxStd::Cxx17},
+constexpr std::array kCxxStd{EnumEntry<CxxStd>{"c++11", CxxStd::Cxx11},
+                             EnumEntry<CxxStd>{"c++14", CxxStd::Cxx14},
+                             EnumEntry<CxxStd>{"c++17", CxxStd::Cxx17},
                              EnumEntry<CxxStd>{"c++20", CxxStd::Cxx20},
                              EnumEntry<CxxStd>{"c++23", CxxStd::Cxx23},
                              EnumEntry<CxxStd>{"c++26", CxxStd::Cxx26}};
@@ -949,7 +951,7 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"warnings", "warnings_as_errors", "exceptions",
-                                                "rtti", "conformance", "utf8"};
+                                                "rtti", "conformance", "utf8", "std_pch"};
     for (auto [kp, np] : ordered(*t)) {
         const toml::key& k = *kp;
         const toml::node& n = *np;
@@ -966,6 +968,8 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
             d.conformance = getBool(k, n, "[defaults]");
         else if (k.str() == "utf8")
             d.utf8 = getBool(k, n, "[defaults]");
+        else if (k.str() == "std_pch")
+            d.stdPch = getBool(k, n, "[defaults]");
         else
             unknownKey(k, "[defaults]", kKeys, {});
     }

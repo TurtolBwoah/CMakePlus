@@ -92,6 +92,8 @@ public:
         if (o.language == Language::Cxx) {
             a.push_back("/TP");
             switch (o.cxxStd) {
+                case CxxStd::Cxx11:  // cl has no switch below C++14
+                case CxxStd::Cxx14: a.push_back("/std:c++14"); break;
                 case CxxStd::Cxx17: a.push_back("/std:c++17"); break;
                 case CxxStd::Cxx20: a.push_back("/std:c++20"); break;
                 // No stable /std:c++23 switch in MSVC 19.4x; c++latest is the documented way.
