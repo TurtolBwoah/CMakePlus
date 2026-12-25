@@ -106,6 +106,7 @@ struct ResolvedConfig {
     // link_mode = "component" (Doc 19 P8): static libraries become shared
     // ones (ELF only), and consumers relink only when an interface changes.
     bool component = false;
+    manifest::Lto lto = manifest::Lto::Off;
 };
 
 struct ProjectModel {

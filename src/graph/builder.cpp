@@ -439,7 +439,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 b.addTarget(std::move(info));
                 continue;
             }
-            toolchain::ArchiveRequest req{members, out, t.compile.deterministic};
+            toolchain::ArchiveRequest req{members, out, t.compile.deterministic, t.compile.lto};
             auto inv = tc.archive(req, "");  // rsp path filled below (depends on content)
             const std::string rsp = rspPathFor(inv.rspContent, out);
             inv = tc.archive(req, rsp);
@@ -472,6 +472,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         toolchain::LinkRequest req;
         req.objects = objPaths;
         req.output = out;
+        req.ltoCache = bd + "/lto-cache";
         if (shared && nm.hasImportLibs)
             req.importLib = std::format("{}/lib/{}{}", bd, t.outputName, nm.importSuffix);
         if (shared && !nm.hasImportLibs) req.soname = std::format("{}{}{}", nm.sharedPrefix, t.outputName, nm.sharedSuffix);

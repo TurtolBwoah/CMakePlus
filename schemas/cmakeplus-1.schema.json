@@ -862,6 +862,15 @@
           ],
           "description": "component: static libraries are built as shared libraries (Linux), and consumers relink only when a library's exported symbols change"
         },
+        "lto": {
+          "type": "string",
+          "enum": [
+            "off",
+            "thin",
+            "full"
+          ],
+          "description": "Link-time optimization: functions are inlined across source files. thin is Clang's ThinLTO (parallel, incremental); GCC and MSVC have one mode"
+        },
         "defines": {
           "type": "array",
           "items": {

@@ -56,6 +56,8 @@ constexpr std::array kDeterminism{EnumEntry<Determinism>{"off", Determinism::Off
                                   EnumEntry<Determinism>{"strict", Determinism::Strict}};
 constexpr std::array kLinkMode{EnumEntry<LinkMode>{"static", LinkMode::Static},
                                EnumEntry<LinkMode>{"component", LinkMode::Component}};
+constexpr std::array kLto{EnumEntry<Lto>{"off", Lto::Off}, EnumEntry<Lto>{"thin", Lto::Thin},
+                          EnumEntry<Lto>{"full", Lto::Full}};
 
 template <class E, std::size_t N>
 std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
@@ -70,7 +72,7 @@ std::string_view nameOf(const std::array<EnumEntry<E>, N>& table, E v) {
 const std::set<std::string, std::less<>> kFutureRootKeys{"pools", "unstable"};
 const std::set<std::string, std::less<>> kFutureTargetKeys{};
 const std::set<std::string, std::less<>> kFutureConfigKeys{
-    "iterator_debug_level", "lto", "link", "imported_config"};
+    "iterator_debug_level", "link", "imported_config"};
 const std::set<std::string, std::less<>> kFutureToolchainKeys{"msvc", "windows_sdk", "clang", "gcc",
                                                               "file", "env_passthrough"};
 
@@ -901,7 +903,7 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"inherits", "optimize", "debug_info", "runtime",
-                                                "determinism", "defines", "unity", "link_mode"};
+                                                "determinism", "defines", "unity", "link_mode", "lto"};
     for (auto [ckp, cnp] : ordered(*t)) {
         const std::string where = std::format("[configs.{}]", ckp->str());
         const toml::table* ct = asTable(*ckp, *cnp, "[configs]");
@@ -934,6 +936,8 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
                 c.unity = parseUnity(k, n, where);
             else if (k.str() == "link_mode")
                 c.linkMode = getEnum(k, n, where, kLinkMode);
+            else if (k.str() == "lto")
+                c.lto = getEnum(k, n, where, kLto);
             else
                 unknownKey(k, where, kKeys, kFutureConfigKeys);
         }
