@@ -623,23 +623,24 @@ std::uint16_t rd16(std::string_view d, std::size_t o) {
     return static_cast<std::uint16_t>(static_cast<unsigned char>(d[o]) | (static_cast<unsigned char>(d[o + 1]) << 8));
 }
 
-// Zeroes the TimeDateStamp of the COFF object (or short import object, or
-// /bigobj object) at d[body, body + size). False if it is not one.
-bool zeroCoffTimestamp(std::string& d, std::size_t body, std::size_t size) {
-    if (size < 20) return false;
+// Where the TimeDateStamp of the COFF object (or short import object, or
+// /bigobj object) at d[body, body + size) is; nullopt if it is not one.
+std::optional<std::size_t> coffTimestampAt(std::string_view d, std::size_t body, std::size_t size) {
+    if (size < 20) return std::nullopt;
     const std::uint16_t sig1 = rd16(d, body), sig2 = rd16(d, body + 2);
-    if (sig1 == 0 && sig2 == 0xFFFF) {
-        // Import object or /bigobj header: Sig1 Sig2 Version Machine TimeDateStamp ...
-        std::memset(d.data() + body + 8, 0, 4);
-        return true;
-    }
+    // Import object or /bigobj header: Sig1 Sig2 Version Machine TimeDateStamp ...
+    if (sig1 == 0 && sig2 == 0xFFFF) return body + 8;
     // A regular COFF object: Machine NumberOfSections TimeDateStamp ...
     switch (sig1) {
-        case 0x8664: case 0x014c: case 0xAA64: case 0x01c4: case 0xA641:
-            std::memset(d.data() + body + 4, 0, 4);
-            return true;
-        default: return false;
+        case 0x8664: case 0x014c: case 0xAA64: case 0x01c4: case 0xA641: return body + 4;
+        default: return std::nullopt;
     }
+}
+
+bool zeroCoffTimestamp(std::string& d, std::size_t body, std::size_t size) {
+    const auto at = coffTimestampAt(d, body, size);
+    if (at) std::memset(d.data() + *at, 0, 4);
+    return at.has_value();
 }
 
 // Returns the archive with timestamps zeroed, or nullopt if it is not a COFF archive.
@@ -684,6 +685,11 @@ bool outputsEquivalent(std::string_view a, std::string_view b) {
     // when the code did not change.
     std::string na(a), nb(b);
     return zeroCoffTimestamp(na, 0, na.size()) && zeroCoffTimestamp(nb, 0, nb.size()) && na == nb;
+}
+
+bool sameCoffTimestamp(std::string_view a, std::string_view b) {
+    const auto at = coffTimestampAt(a, 0, a.size()), bt = coffTimestampAt(b, 0, b.size());
+    return at && bt && a.substr(*at, 4) == b.substr(*bt, 4);
 }
 
 Result<int> runGenerator(const std::vector<std::pair<std::string, std::string>>& outputs, bool always,
