@@ -16,8 +16,6 @@ namespace cmakeplus::cli {
 
 namespace fs = std::filesystem;
 
-namespace {
-
 // The literal folder in front of a sources pattern: "core/src/**/*.cpp" -> "core/src".
 std::string literalDir(std::string_view pattern) {
     std::string dir;
@@ -38,8 +36,6 @@ std::string trim(std::string_view s) {
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
     return std::string(s);
 }
-
-}  // namespace
 
 int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std::string>& args, bool apply) {
     if (args.size() != 1) {

@@ -98,7 +98,7 @@ cmakeplus report [-c <config>] [--top N] [--pch] [--flamegraph[=<file>]]
 Where the last build's time went: wall time and parallelism, the slowest compiles and links,
 time per target and the critical path of a full build. After a `--time-trace` build it also
 lists the most expensive headers (with the include they mostly come through) and the most
-expensive template instantiations.
+expensive template instantiations (`cmakeplus templates` finds the ones to share).
 
 | Option | Meaning |
 |---|---|
@@ -114,6 +114,28 @@ cmakeplus pch <target> [--apply]
 
 Shows the precompiled header suggested for a target. `--apply` writes it next to the
 target's sources and sets `pch = ...` in the manifest.
+
+## `templates`
+
+```text
+cmakeplus templates [-c <config>] [--top N]
+cmakeplus templates <target> [--apply] [-c <config>] [--top N]
+```
+
+Lists template instantiations that three or more compiles repeat and that a target can
+instantiate once instead, each with the header that would declare it. It reads the last traced
+build, so run `cmakeplus build --time-trace` first (Clang or clang-cl).
+
+`--apply` makes the edit for one target:
+
+1. It compiles up to six of the affected files with and without the edit. If one no longer
+   compiles, or the saving is under 1%, nothing in the project changes.
+2. It adds `extern template` lines to the target's headers and writes
+   `<target>_templates.cpp` with the instantiations. If no `sources` pattern matches that file,
+   it is added to the manifest.
+3. It builds the project. If that fails, every file is put back.
+
+See [faster builds](faster-builds.md#shared-template-instantiations) for when it helps.
 
 ## `check`
 

@@ -292,6 +292,66 @@ TEST_CASE("profile: template costs and include edges (Doc 19 P9)") {
     CHECK(profile::headerReport(costs, 2, 200000, "/p", 5).find("(83% via a.h)") != std::string::npos);
 }
 
+TEST_CASE("profile: templates that can be instantiated once (Doc 19 P9)") {
+    auto trace = [](std::vector<profile::CompileTrace::FunctionInstantiation> f) {
+        profile::CompileTrace t;
+        t.functions = std::move(f);
+        return t;
+    };
+    std::map<std::uint32_t, profile::CompileTrace> traces;
+    traces[1] = trace({{"g::M<float>::invert", 5000, -1},
+                       {"std::sort<g::V *>", 2000, 0},                   // inside invert
+                       {"std::vector<g::V>::push_back", 1000, 1},        // also inside invert
+                       {"std::vector<g::V>::insert<g::V *, void>", 900, -1},  // a member template: not part of the class
+                       {"std::vector<int>::push_back", 800, -1},         // no project type
+                       {"std::vector<(lambda at a.cpp:1:2)>::push_back", 700, -1},
+                       {"std::_Rb_tree<g::V>::find", 650, -1},           // a libstdc++ internal
+                       {"g::sum<int>", 600, -1},
+                       {"g::hidden<int>", 500, -1},                      // no symbol: internal or inlined
+                       {"g::M<int>::operator->", 400, -1},
+                       {"g::M<int>::operator=<char>", 300, -1}});
+    traces[2] = trace({{"g::M<float>::M", 100, -1}, {"std::vector<g::V>::push_back", 50, -1}});
+    const std::map<std::uint32_t, std::vector<std::string>> symbols{
+        {1, {"int g::sum<int>(std::vector<int, std::allocator<int> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >)",
+             "g::V* g::sum<g::V>(g::V*)", "g::M<float>::invert()", "void std::sort<g::V*>(g::V*, g::V*)"}}};
+    const auto uses = profile::templateUses(traces, symbols);
+    std::vector<std::string> decls;
+    for (const auto& u : uses) decls.push_back(u.decl);
+    CHECK(decls == std::vector<std::string>{"class g::M<float>", "class g::M<int>", "g::V* g::sum<g::V>(g::V*)",
+                                            "int g::sum<int>(std::vector<int> const&, std::string)", "class std::vector<g::V>"});
+    CHECK(uses[0].us == std::map<std::uint32_t, std::uint64_t>{{1, 5000}, {2, 100}});
+    CHECK(uses[2].us.at(1) == 300);  // the two sum<> share its time
+
+    CHECK(profile::externTemplates("extern template class g::M<float>;\nextern  int x;\nextern template int f<int>( int );") ==
+          std::vector<std::string>{"templateclassg::M<float>", "templateintf<int>(int)"});
+}
+
+TEST_CASE("profile: adding lines to a header") {
+    const std::string mark = "// here:";
+    CHECK(profile::addToHeader("#pragma once\nint a;", mark, "x;\n") == "#pragma once\nint a;\n\n// here:\nx;\n");
+    const std::string guarded = "// (c)\n#ifndef A_H\n#define A_H\nint a;\n#endif  // A_H\n";
+    const auto once = profile::addToHeader(guarded, mark, "x;\n");
+    CHECK(once == "// (c)\n#ifndef A_H\n#define A_H\nint a;\n\n// here:\nx;\n\n#endif  // A_H\n");
+    CHECK(profile::addToHeader(*once, mark, "y;\n") == "// (c)\n#ifndef A_H\n#define A_H\nint a;\n\n// here:\ny;\nx;\n\n#endif  // A_H\n");
+    CHECK(profile::addToHeader("#pragma once\r\nint a;\r\n", mark, "x;\n") == "#pragma once\r\nint a;\r\n\r\n// here:\r\nx;\r\n");
+    // No guard, or code after it.
+    CHECK_FALSE(profile::addToHeader("int a;\n", mark, "x;\n"));
+    CHECK_FALSE(profile::addToHeader("", mark, "x;\n"));
+    CHECK_FALSE(profile::addToHeader("#ifndef A_H\n#define A_H\n#endif\nint a;\n", mark, "x;\n"));
+}
+
+TEST_CASE("profile: which probe lines Clang's errors come from") {
+    using Lines = std::vector<std::size_t>;
+    const std::string inst = "In file included from /o/probe.cpp:1:\n/usr/include/v.h:5:1: error: no copy\n"
+                             "/o/probe.cpp:3:7: note: in instantiation of 'std::vector<H>' requested here\n";
+    CHECK(profile::probeErrorLines(inst, "probe.cpp") == Lines{3});
+    CHECK(profile::probeErrorLines(inst + "/usr/include/v.h:9:1: error: no copy\n", "probe.cpp") == Lines{3});  // same origin
+    CHECK(profile::probeErrorLines("C:\\o\\probe.cpp(4,2): error: unknown type\n1 error generated.\n", "probe.cpp") == Lines{4});
+    CHECK(profile::probeErrorLines("", "probe.cpp") == Lines{});
+    CHECK_FALSE(profile::probeErrorLines("/p/a.h:2:1: error: unknown type name 'X'\n", "probe.cpp"));  // the header itself
+    CHECK_FALSE(profile::probeErrorLines("/o/probe.cpp:1:10: fatal error: 'a.h' file not found\n", "probe.cpp"));
+}
+
 TEST_CASE("profile: direct <...> includes") {
     const auto inc = profile::angleIncludes(
         "#include <vector>\n"

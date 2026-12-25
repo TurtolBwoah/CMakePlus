@@ -12,6 +12,7 @@
   pch      precompiled headers (pch, pch_reuse_from) and unity builds
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
+  templates `cmakeplus templates <target> --apply` shares repeated instantiations
 """
 import argparse
 import glob
@@ -1240,6 +1241,78 @@ def test_time_trace(cmakeplus, work):
     print("ok: build --time-trace")
 
 
+def test_templates(cmakeplus, work):
+    """templates [--apply] (Doc 19 P9): repeated instantiations move into one
+    source file; an edit that breaks a file leaves the project untouched."""
+    if os.name == "nt" or not shutil.which("clang++"):
+        print("templates: skipped (needs clang++ on Linux/macOS)")
+        return
+    root = os.path.join(work, "templates")
+    # Enough generated work per instantiation that sharing it always shows.
+    big = "".join(f"template <class T> T Table<T>::m{i}(T v) {{ std::map<int, T> m; m[{i}] = v; "
+                  f"std::vector<T> s(3, v); std::sort(s.begin(), s.end(), [](const T& a, const T& b) {{ return a.x < b.x; }}); "
+                  f"return m.at({i}).x < s[0].x ? v : s[0]; }}\n" for i in range(40))
+    files = {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "ti"
+            [toolchain]
+            prefer = ["clang"]
+            [target.geo]
+            type = "static"
+            sources = ["geo/src/geo.cpp"]
+            public.includes = ["geo/include"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["geo"]
+        """,
+        "geo/include/geo.h": "#ifndef GEO_H\n#define GEO_H\n#include <algorithm>\n#include <map>\n#include <vector>\n"
+                             "namespace geo {\nstruct V { double x = 0; };\n"
+                             "template <class T> struct Table {\n" + "".join(f"T m{i}(T v);\n" for i in range(40)) + "};\n" + big +
+                             "template <class T> int count(const std::vector<T>& v) { std::map<int, std::vector<T>> m; "
+                             "m[1] = v; return (int)m[1].size(); }\n}\n#endif\n",
+        "geo/src/geo.cpp": "#include <geo.h>\nint geo_version() { return 1; }\n",
+        "app/main.cpp": "int f0(); int f1(); int f2(); int f3();\nint main() { return f0() + f1() + f2() + f3() - 8; }\n",
+    }
+    calls = "".join(f"t.m{i}(v);" for i in range(40))
+    for i in range(4):
+        files[f"app/f{i}.cpp"] = (f"#include <geo.h>\nint f{i}() {{ geo::Table<geo::V> t; geo::V v; {calls} "
+                                  "return geo::count(std::vector<geo::V>(2)); }\n")
+    write(root, files)
+    env = dict(os.environ)
+    env.pop("CMAKEPLUS_TOOLCHAIN", None)
+    out = run(cmakeplus, root, "templates", env=env, expect=2)
+    check("--time-trace" in out, out)
+    run(cmakeplus, root, "build", "--time-trace", env=env)
+    out = run(cmakeplus, root, "templates", env=env)
+    check("'geo' can instantiate once" in out and "class geo::Table<geo::V>  (geo/include/geo.h)" in out, out)
+
+    def snapshot():
+        return {f: open(os.path.join(root, f), encoding="utf-8").read() for f in ("cmakeplus.toml", "geo/include/geo.h")}
+
+    # A member specialized after the declaration no longer compiles.
+    before = snapshot()
+    good = files["app/f1.cpp"]
+    write(root, {"app/f1.cpp": good.replace("int f1()", "template <> geo::V geo::Table<geo::V>::m0(geo::V v) { return v; }\nint f1()")})
+    out = run(cmakeplus, root, "templates", "geo", "--apply", env=env, expect=1)
+    check("nothing was changed" in out and "m0" in out, out)
+    check(snapshot() == before and not os.path.exists(os.path.join(root, "geo/src/geo_templates.cpp")), "files changed by a failed --apply")
+
+    write(root, {"app/f1.cpp": good})
+    out = run(cmakeplus, root, "templates", "geo", "--apply", env=env)
+    check("less compile time" in out and "wrote geo/src/geo_templates.cpp" in out, out)
+    after = snapshot()
+    check("extern template class geo::Table<geo::V>;" in after["geo/include/geo.h"] and after["geo/include/geo.h"].endswith("#endif\n"),
+          after["geo/include/geo.h"][-600:])
+    check('sources = ["geo/src/geo_templates.cpp", "geo/src/geo.cpp"]' in after["cmakeplus.toml"], after["cmakeplus.toml"])
+    check(program_rc(root, "debug", "app") == 0, "program after --apply")
+    out = run(cmakeplus, root, "templates", "geo", env=env)
+    check("Table" not in out, f"already shared templates are listed again:\n{out}")
+    print("ok: templates --apply")
+
+
 def test_cacheable_generate(cmakeplus, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""
@@ -1545,7 +1618,7 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_templates, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
         try:
             test(a.cmakeplus, a.work)
         except Failure as e:

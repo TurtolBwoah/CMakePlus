@@ -644,7 +644,7 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
         std::string path;
     };
     CompileTrace t;
-    std::vector<Span> sources, insts;
+    std::vector<Span> sources, insts, functions;
     // Clang 20+ writes "Source" as async begin/end pairs ("b"/"e", the detail
     // on the begin) instead of complete events.
     struct Mark {
@@ -680,7 +680,9 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
         } else if (name == "InstantiateClass" || name == "InstantiateFunction") {
             const auto* args = e.get("args");
             const std::string_view detail = args ? args->str("detail") : std::string_view();
-            if (!detail.empty()) insts.push_back({num(e, "ts"), dur, std::string(detail)});
+            if (detail.empty()) continue;
+            insts.push_back({num(e, "ts"), dur, std::string(detail)});
+            if (name == "InstantiateFunction") functions.push_back(insts.back());
         } else if (name == "Source") {
             const auto* args = e.get("args");
             const std::string_view detail = args ? args->str("detail") : std::string_view();
@@ -702,22 +704,23 @@ std::optional<CompileTrace> parseTimeTrace(std::string_view text) {
         }
     }
     // Nest by time: an include is inside the one that was open when it started.
-    std::ranges::stable_sort(sources, [](const Span& a, const Span& b) { return a.ts != b.ts ? a.ts < b.ts : a.dur > b.dur; });
-    std::vector<std::size_t> open;
-    t.includes.reserve(sources.size());
-    for (auto& s : sources) {
-        while (!open.empty()) {
-            const auto& o = sources[open.back()];
-            if (s.ts >= o.ts + o.dur || s.ts + s.dur > o.ts + o.dur) open.pop_back();
-            else break;
+    // Sorts the spans and calls add(span, parent index or -1) for each.
+    auto nest = [](std::vector<Span>& spans, auto add) {
+        std::ranges::stable_sort(spans, [](const Span& a, const Span& b) { return a.ts != b.ts ? a.ts < b.ts : a.dur > b.dur; });
+        std::vector<std::size_t> open;
+        for (std::size_t i = 0; i < spans.size(); ++i) {
+            while (!open.empty()) {
+                const auto& o = spans[open.back()];
+                if (spans[i].ts >= o.ts + o.dur || spans[i].ts + spans[i].dur > o.ts + o.dur) open.pop_back();
+                else break;
+            }
+            add(spans[i], open.empty() ? -1 : static_cast<std::int32_t>(open.back()));
+            open.push_back(i);
         }
-        CompileTrace::Include inc;
-        inc.path = std::move(s.path);
-        inc.us = s.dur;
-        inc.parent = open.empty() ? -1 : static_cast<std::int32_t>(open.back());
-        open.push_back(t.includes.size());
-        t.includes.push_back(std::move(inc));
-    }
+    };
+    t.includes.reserve(sources.size());
+    nest(sources, [&](Span& s, std::int32_t parent) { t.includes.push_back({std::move(s.path), s.dur, parent}); });
+    nest(functions, [&](Span& s, std::int32_t parent) { t.functions.push_back({std::move(s.path), s.dur, parent}); });
     // Instantiations nest too (one triggers others); only the outermost
     // ones count, so nothing is counted twice.
     std::ranges::stable_sort(insts, [](const Span& a, const Span& b) { return a.ts != b.ts ? a.ts < b.ts : a.dur > b.dur; });
@@ -841,8 +844,8 @@ std::string templateReport(const std::vector<TemplateCost>& families, const std:
     rows(families);
     out += "  By instantiation:\n";
     rows(each);
-    out += "  (an instantiation repeated in many compiles can be declared `extern template` in a header and\n"
-           "   instantiated once in one source file)\n";
+    out += "  (an instantiation repeated in many compiles can be instantiated once instead:\n"
+           "   `cmakeplus templates` lists the ones that can, per target)\n";
     return out;
 }
 

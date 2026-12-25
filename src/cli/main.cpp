@@ -84,6 +84,13 @@ commands:
       --flamegraph[=<file>]  also write the flame graph (.flamegraph) of step times
   pch <target>         show the precompiled header suggested for a target
       --apply                write it next to the sources and set pch = ...
+  templates [target]   list template instantiations that many compiles repeat
+                       (needs a Clang build with --time-trace)
+      -c, --config <name>
+      --top <n>              at most n templates per target (default 10)
+      --apply                instantiate them in one source file of the target,
+                             declare them `extern template` in its headers,
+                             if that measurably saves compile time, and build
   check --unity        compile every unity chunk, and every chunk member on
                        its own, and report code that is not unity-safe
   check --std-pch      list #define/#undef/#pragma pack lines that come before
@@ -293,7 +300,7 @@ int run(std::vector<std::string> argv) {
     std::size_t top = 10;
     bool reportPch = false;
     bool checkUnity = false, checkStdPch = false, explainCache = false;
-    bool pchApply = false;
+    bool apply = false;
     std::optional<std::string> importOutput;
     bool importForce = false;
     bool force = false;
@@ -330,8 +337,8 @@ int run(std::vector<std::string> argv) {
             bo.installFlamegrapher = true;
         } else if (command == "build" && (x == "--time-trace" || x == "--time-trace=on" || x == "--time-trace=off")) {
             s.timeTrace = x != "--time-trace=off";
-        } else if (command == "pch" && x == "--apply") {
-            pchApply = true;
+        } else if ((command == "pch" || command == "templates") && x == "--apply") {
+            apply = true;
         } else if (command == "import" && (x == "-o" || x == "--output")) {
             auto v = value("output");
             if (!v) return usageError(x + " needs a file name (or - for stdout)");
@@ -348,7 +355,7 @@ int run(std::vector<std::string> argv) {
             checkStdPch = true;
         } else if (command == "report" && x == "--pch") {
             reportPch = true;
-        } else if (command == "report" && x == "--top") {
+        } else if ((command == "report" || command == "templates") && x == "--top") {
             auto v = value("top");
             unsigned n = 0;
             if (!v || std::from_chars(v->data(), v->data() + v->size(), n).ec != std::errc() || n == 0)
@@ -383,7 +390,7 @@ int run(std::vector<std::string> argv) {
             return usageError("usage: cmakeplus deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" &&
+        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
         command != "watch" && command != "toolchain")
         return usageError(std::format("unknown command '{}'", command));
@@ -426,7 +433,12 @@ int run(std::vector<std::string> argv) {
         if (!bo.targets.empty()) return usageError("usage: cmakeplus fetch [-c <config>]");
         return cmdFetch(s, bo.config);
     }
-    if (command == "pch") return cmdPch(s, bo.config, bo.targets, pchApply);
+    if (command == "pch") return cmdPch(s, bo.config, bo.targets, apply);
+    if (command == "templates") {
+        if (bo.targets.size() > 1 || (apply && bo.targets.empty()))
+            return usageError("usage: cmakeplus templates [<target> [--apply]] [--top <n>] [-c <config>]");
+        return cmdTemplates(s, bo, top, apply);
+    }
     if (command == "check") {
         if (checkUnity == checkStdPch || !bo.targets.empty())
             return usageError("usage: cmakeplus check --unity|--std-pch [-c <config>]");

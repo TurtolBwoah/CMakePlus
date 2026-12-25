@@ -98,6 +98,14 @@ struct CompileTrace {
         std::uint64_t us = 0;
     };
     std::vector<Instantiation> instantiations;
+    // Every InstantiateFunction event, nested ones too: `cmakeplus templates`
+    // looks for the project's own templates inside others.
+    struct FunctionInstantiation {
+        std::string name;          // "game::Matrix<float>::invert"
+        std::uint64_t us = 0;      // inclusive
+        std::int32_t parent = -1;  // index of the instantiation it ran inside, -1 = none
+    };
+    std::vector<FunctionInstantiation> functions;
 };
 
 // Parses a Clang -ftime-trace JSON file. Includes shorter than Clang's
@@ -143,6 +151,44 @@ struct TemplateCost {
 // The "Most expensive templates" section of `cmakeplus report`.
 [[nodiscard]] std::string templateReport(const std::vector<TemplateCost>& families, const std::vector<TemplateCost>& each,
                                          std::uint64_t totalUs, std::size_t top);
+
+// ---- Explicit instantiations (`cmakeplus templates`, Doc 19 P9)
+
+// A template instantiation that `extern template` can keep out of the
+// compiles that repeat it.
+struct TemplateUse {
+    std::string decl;  // what follows "template ": "class game::Matrix<float>", "int game::sum<int>(int)"
+    std::map<std::uint32_t, std::uint64_t> us;  // compile (ActionId::v) -> time in its function bodies
+};
+
+// The candidates of all traced compiles, most expensive first. Only function
+// bodies count: `extern template` never saves instantiating a class
+// definition. Traces name function templates without their signature, so
+// `symbols` gives each compile's demangled weak functions
+// ("int game::sum<int>(int)", from nm). Left out: names no other file can
+// spell (lambdas, unnamed namespaces), the standard library's internals, and
+// what the C++ standard forbids to instantiate explicitly (std templates
+// without a project type, std function templates). Pure.
+[[nodiscard]] std::vector<TemplateUse> templateUses(const std::map<std::uint32_t, CompileTrace>& traces,
+                                                    const std::map<std::uint32_t, std::vector<std::string>>& symbols);
+
+// The `extern template` lines of a header, as "template <decl>" without
+// spaces (compare with squeeze()).
+[[nodiscard]] std::vector<std::string> externTemplates(std::string_view header);
+// `text` without spaces.
+[[nodiscard]] std::string squeeze(std::string_view text);
+
+// `header` with `block` (whole lines) added after its last declaration: at
+// the end with #pragma once, else before the include guard's #endif. When the
+// line `marker` is there already, right below it (and without repeating it).
+// nullopt when the header has neither. Pure.
+[[nodiscard]] std::optional<std::string> addToHeader(std::string_view header, std::string_view marker,
+                                                     std::string_view block);
+
+// Which lines of the probe file (named `file`, first line 1) Clang's errors
+// lead to. nullopt when the first error leads to none, or one leads to line 1
+// (the include). the "file:line:" and "file(line" styles. Pure.
+[[nodiscard]] std::optional<std::vector<std::size_t>> probeErrorLines(std::string_view output, std::string_view file);
 
 // ---- Flame graph (`cmakeplus build --flamegraph`, `cmakeplus report --flamegraph`)
 
