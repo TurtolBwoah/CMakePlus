@@ -66,6 +66,29 @@ What this shows so far:
   scenarios (9), configure with vcpkg (10), the large projects of Doc 13 §13.6,
   peak memory and I/O.
 
+## Builds from the cache (December 2026)
+
+Clean build folder, everything cached. Linux container with 4 cores, GCC 13, Debug, median of
+3 builds in seconds. CMake+ uses its own cache with the sampling check off
+(`CMAKEPLUS_CACHE_VERIFY=0`); ccache 4.9.1 and sccache 0.16.0 run under `ninja` on the CMake
+tree, without the time CMake needs to configure.
+
+| Project | CMake+ before | CMake+ now | ccache | sccache |
+|---|---|---|---|---|
+| 201 TUs, light code | 0.36-0.41 | 0.08 | 0.56 | 0.69 |
+| 1,001 empty TUs | 1.09-1.13 | 0.12 | 1.00 | 1.27 |
+
+The same 201 TUs with an empty local cache, from bazel-remote 2.6.1 behind a proxy that adds a
+delay:
+
+| Round trip | CMake+ before | CMake+ now |
+|---|---|---|
+| 2 ms | 1.15 | 0.30 |
+| 20 ms | 3.91 | 0.56 |
+
+By default CMake+ compiles 1% of local and 5% of remote hits again to check them. That is on top
+of these times.
+
 ## Meson comparison (0.0.1, same container)
 
 Meson 1.12.1 + the same ninja, GCC 13, Debug. Medians in seconds; the raw

@@ -310,11 +310,11 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - A local store in `src/cache` (layer 6): `cas/` blobs named by BLAKE3 digest and verified on every read, `ac/` action results, `mf/` manifests of the two-level compile keys. It lives in `CMAKEPLUS_CACHE_DIR` or `<user cache dir>/cache/v1`. A blob is written before the result that names it. Writes are atomic renames. A damaged blob is deleted when read, and replaced when stored again.
 - With the Ninja executor, every cacheable action runs through a wrapper, `cmakeplus __cache` (Doc 7 §7.11 "wrapper (Ninja v1)"). The wrapper also does the early-cutoff mtime preservation of `__preserve-mtime`.
   - Compiles use two-level keys. K1 covers the schema, the action identity (toolchain fingerprint, argv, environment, paths, working folder) and the content of declared inputs. K2 adds the headers from the depfile or `/showIncludes`. A dependency is recorded with the search folder that resolved it. A candidate set is rejected when a file of the same name now exists in an earlier folder. The sources' own folders count as the first folders, because quoted includes look there first; the rebuild oracle caught that case.
-  - Archives and links use one key over every declared input. The inputs are listed in `out/<cfg>/cache-spec/<id>.txt`, written with build.ninja, so command lines stay short.
-- Not cached (Doc 7 §7.1): MSVC PCH (`/Yc`, path-bound) and any PCH when keys are portable, `/Zi` and `/ZI` compiles (shared PDB), and links that write an `.ilk` or use `/DEBUG:FASTLINK`. MSVC Debug links are therefore not cached; /Z7 compiles are.
-- Failed actions are never stored. A compile is not stored when one of its headers was written within 100 ms of its start (it may have changed while the compiler read it).
+  - Archives (thin ones too: they hold paths relative to themselves) and links use one key over every declared input. The inputs are listed in `out/<cfg>/cache-spec/<id>.txt`, written with build.ninja, so command lines stay short.
+- Not cached (Doc 7 §7.1): MSVC PCH (`/Yc`, path-bound), `/Zi` and `/ZI` compiles (shared PDB), and links that write an `.ilk` or use `/DEBUG:FASTLINK`. MSVC Debug links are therefore not cached; /Z7 compiles are.
+- Failed actions are never stored. A compile is not stored when one of its headers was written within 100 ms of its start (it may have changed while the compiler read it), when a source no longer has the content its key was made from, or when a file it read uses `__DATE__`, `__TIME__` or `__TIMESTAMP__`.
 - Absolute mode by default, as Doc 7 makes the local default: the identity contains the project root, so two checkouts don't share entries. Portable mode is below.
-- Blobs are zstd-compressed (vendored zstd 1.5.6, `third_party/zstd`, no asm, single-threaded): one codec byte (0 raw, 1 zstd level 1 above 4 KiB when smaller), schema `cmakeplus-cache-2`. GCC debug objects of the synthetic project: 8.4 MB of objects, 2.5 MB in the cache (3.4x). The decoder refuses a frame whose stated size exceeds what its blocks can hold (`ZSTD_decompressBound`; the fuzzer found the unbounded allocation). Remote blobs stay raw (the bazel-remote protocol addresses uncompressed content).
+- Blobs are zstd-compressed (vendored zstd 1.5.6, `third_party/zstd`, no asm, single-threaded): one codec byte (0 raw, 1 zstd level 1 above 4 KiB when smaller), since schema `cmakeplus-cache-2`. GCC debug objects of the synthetic project: 8.4 MB of objects, 2.5 MB in the cache (3.4x). The decoder refuses a frame whose stated size exceeds what its blocks can hold (`ZSTD_decompressBound`; the fuzzer found the unbounded allocation). Remote blobs are addressed by their uncompressed content.
 - GC: LRU by AC/manifest mtime (refreshed on every hit), then mark and sweep of unnamed blobs older than an hour. After a build that stored something, at most once an hour (`gc.stamp`). The quota is `CMAKEPLUS_CACHE_MAX_SIZE`, default 10G.
 - The sampling verifier (Doc 7 §7.5) rebuilds 1% of local hits and 5% of remote hits and compares (COFF timestamps ignored); `CMAKEPLUS_CACHE_VERIFY=<rate>` sets both (0 turns it off). PCH outputs are never verified (not byte-reproducible). A mismatch is reported in the build summary and quarantines the step's rule class (the tool's file name and the output's extension, e.g. `g++ -> .o`): later steps of that class run without the cache (`Q` in cache-status.txt). Both copies are kept in `<cache>/quarantine/<id>/` and listed by `cmakeplus cache`; `cache clear` lifts it. Deviations: the rule is re-run in the foreground, not in the background, and there is no `cache.verify_rate` manifest key (the environment variable only).
 - Each wrapper appends a line to `out/<cfg>/cache.log`. After the build, cmakeplus prints `cache: N hits, M stored` and empties the log. `cmakeplus cache [stats|gc|clear]` manages the store.
@@ -326,6 +326,16 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - Linux numbers: generated project, 212 steps, -j4, Release cmakeplus.
   - Cold build with the cache: 19.3 s; without the cache: 19.3–19.7 s.
   - Clean rebuild from the cache: 0.59 s.
+
+### Restoring before Ninja starts (Doc 19 P5)
+
+- `exec::restoreFromCache` (`src/exec/restore.cpp`) runs inside cmakeplus between the pre-pass and Ninja. It walks the needed steps in dependency order on a thread pool, finds the out-of-date ones by Ninja's own rules (outputs, `.ninja_log`, `.ninja_deps`, `.ninja_mtimes`), looks them up with the wrapper's code (`cache_step.hpp`), restores hits and appends what Ninja would have recorded to `.ninja_log` and `.ninja_deps`. An all-hit build then starts no process per step.
+- Ninja stays the judge: a step this phase skips or misjudges runs through the `__cache` wrapper as before. A miss blocks every step that needs it. The logged time of a restored step is the build's start, or the newest input this phase wrote, so a source saved meanwhile is still newer.
+- Only with the vendored Ninja, whose log formats are known. A damaged `.ninja_deps` or an unknown log version turns the phase off for that build.
+- Remote lookups use up to 64 threads, each with one kept-alive connection. Keys the remote lacked go to `out/<cfg>/remote-misses.txt`, so the wrappers of the same build do not ask again. `cmakeplus fetch` is the same phase without writing outputs.
+- Outputs whose encoded form is at most 8 KiB live in the action result (local), and at most 32 KiB in `OutputFile.contents` (remote): fewer files to open, fewer requests. bazel-remote sends other blobs zstd-compressed. HTTPS uses the system's libcurl when it is installed, else the `curl` program.
+- Cache entries and restored outputs are written without fsync: entries are checked on every read. After a power cut an output can be empty although Ninja's log lists it, as with any compiler's output.
+- Linux numbers (4 cores, GCC, Debug, verifier off): see `bench/README.md`.
 
 ### Shared remote for the own cache (Doc 7 §7.6)
 
@@ -382,7 +392,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux, static libraries (`-fPIC`) and executables get separate modules. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
 - Clang: libc++'s `std.cppm`, found through `clang++ -print-file-name=libc++.modules.json`. The target must use libc++ (`-stdlib=libc++` in `compile_options`; E3005 says so otherwise). One step writes object and BMI (`-fmodule-output=`); importers get `-fmodule-file=std=<bmi>`. Tested on Clang 18.
 - MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. **Not tried on Windows yet.** clang-cl and GCC (GCC 15's `bits/std.cc`) give E3005 for now.
-- The module step is a `Pch`-kind action: never cached (BMIs are path-bound), not in `compile_commands.json`. Importers list the BMI as an input, so a rebuilt module recompiles them, and with the own cache its content is part of their key.
+- The module step is a `Pch`-kind action: cached like a precompiled header with Clang, never with MSVC, not in `compile_commands.json`. Importers list the BMI as an input, so a rebuilt module recompiles them, and with the own cache its content is part of their key.
 - Deviation from Doc 18: per project build folder, not shared machine-wide. `std.compat` is not provided. No scan for `import` lines (a target either uses the module or not; user modules need the dyndep work of D7).
 - Tests: `features_test.py test_import_std` (shared module, program output, no-op, an edit does not rebuild the module; skipped without libc++'s module), conformance `valid/21` and `invalid/34`.
 
@@ -401,7 +411,11 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 
 ### Own cache: precompiled headers
 
-- GCC/Clang PCH steps are cached by the own cache with direct (non-portable) keys: a `.gch`/`.pch` embeds absolute paths, so it is reused only on the same machine and folder. With `[cache] portable` on (the default with a remote) they are not cached. MSVC `/Yc` and C++ module interfaces stay uncached. A clean rebuild restores the PCH and then every compile that uses it hits.
+- GCC/Clang PCH steps are cached by the own cache. A `.gch`/`.pch` embeds absolute paths, so with portable keys its entry also depends on the project folder, and the file never goes to the remote. MSVC `/Yc` stays uncached.
+- A PCH's bytes differ from build to build, so the steps that use one are keyed by what it was built from: the key of its own step, kept in `<pch>.key` with the file's size and mtime. They therefore hit in other checkouts and after a rebuild of the PCH, although the PCH itself does not.
+- The remote and the local store also keep that key without the file. The restore phase builds a PCH itself when it finds its key there, because everything that uses the PCH is then probably cached.
+- PCH wrappers and unity chunks include files by absolute path. For portable keys their content is hashed with the root as `$SRC`; the shared `std_pch` folder name is made the same way.
+- Clang PCHs are made with `-Xclang -fno-pch-timestamp`. Without it, a header rewritten with the same content (a branch switch and back) made every later compile fail with "file has been modified since the precompiled header was built".
 
 ### Per-header cost: `build --time-trace`
 

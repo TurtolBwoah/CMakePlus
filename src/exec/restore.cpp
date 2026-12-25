@@ -34,7 +34,7 @@ constexpr bool kWindows = false;
 #endif
 
 // Lookups wait for the network, not for a core.
-constexpr unsigned kRemoteThreads = 32;
+constexpr unsigned kRemoteThreads = 64;
 
 struct LoggedCommand {
     std::int64_t mtime = 0;
@@ -162,7 +162,7 @@ class Phase {
 public:
     Phase(const graph::Graph& g, const Tools& tools, const RestoreOptions& o, fs::path root)
         : g_(g), tools_(tools), o_(o), root_(std::move(root)), map_(rootMapFor(g.meta().cachePortable)), files_(map_.root),
-          cores_(static_cast<std::ptrdiff_t>(std::max(1u, platform::hardwareConcurrency()))) {}
+          cores_(static_cast<std::ptrdiff_t>(o.jobs ? o.jobs : std::max(1u, platform::hardwareConcurrency()))) {}
 
     RestoreStats run() {
         if (!loadLogs() || !schedule()) return stats_;

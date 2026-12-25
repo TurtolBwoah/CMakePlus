@@ -106,6 +106,7 @@ struct RestoreOptions {
     std::vector<std::string> outputs;  // as RunOptions::outputs
     std::int64_t startStamp = 0;       // buildStartStamp() of this build
     bool commandsChanged = false;      // compare command lines too (after re-planning)
+    unsigned jobs = 0;                 // commands at a time (precompiled headers, checks); 0: as many as cores
     // `cmakeplus fetch`: only bring remote results into the local cache.
     bool fetchOnly = false;
 };

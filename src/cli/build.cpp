@@ -589,7 +589,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
     // Doc 19 P5: take what is cached before Ninja starts.
     if (p.graph->meta().ownCache && !ro.explain) {
-        const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated});
+        const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
         diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
                     static_cast<double>(st.bytes) / (1024.0 * 1024.0));
         phase("restore");
@@ -677,7 +677,8 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
     }
     exec::Tools tools{*ninja, ""};
     if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
-    const auto st = exec::restoreFromCache(*p->graph, tools, {.outputs = {}, .startStamp = 0, .commandsChanged = true, .fetchOnly = true});
+    const auto st = exec::restoreFromCache(*p->graph, tools, {.outputs = {}, .startStamp = 0,
+                                                                  .commandsChanged = true, .jobs = 0, .fetchOnly = true});
     diag::info("cache: {} out-of-date step{}: {} already cached here, {} fetched ({:.1f} MiB){}", st.candidates,
                st.candidates == 1 ? "" : "s", st.local, st.fetched, static_cast<double>(st.bytes) / (1024.0 * 1024.0),
                st.remoteFailed ? "; the remote failed (see --log=debug)" : "");
