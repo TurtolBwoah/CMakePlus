@@ -395,8 +395,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not thin archives (GCC, Clang) nor incremental links (link.exe)."""
-    return 4 if "with lld-link" in out else 3
+    stores: not incremental links (link.exe)."""
+    return 3 if WINDOWS and "with lld-link" not in out else 4
 
 
 def test_own_cache(cmakeplus, work):
@@ -445,11 +445,15 @@ def test_own_cache(cmakeplus, work):
             wrapped = [l for l in open(ninja_file, encoding="utf-8").read().splitlines() if "__cache" in l] \
                 if os.path.exists(ninja_file) else ["(no build.ninja)"]
             out += "\nbuild.ninja lines with __cache:\n" + "\n".join(wrapped[:4])
-        check(f"cache: 0 hits, {n} stored" in out, f"own cache: first build should store {n} results (thin archives are not cached):\n{out}")
+        check(f"cache: 0 hits, {n} stored" in out, f"own cache: first build should store {n} results:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program")
         out = rebuild_clean()
         check(f"cache: {n} hits, 0 stored" in out, f"own cache: a clean rebuild should be all hits:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: restored program")
+        if n == 4:
+            check("[1/" not in out, f"own cache: Ninja ran steps although everything is cached:\n{out}")
+            out = build()
+            check("no work to do" in out, f"own cache: a build after a restored one should have nothing to do:\n{out}")
         # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
         if os.name != "nt":
             objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")) for f in fs]
@@ -476,10 +480,15 @@ def test_own_cache(cmakeplus, work):
         check(f"cache: {n} hits" in out, f"own cache: the earlier results should be reused:\n{out}")
 
         # Corrupted blobs are never restored: the build compiles instead.
-        for dirpath, _, files in os.walk(os.path.join(cache_dir, "cas")):
-            for name in files:
-                with open(os.path.join(dirpath, name), "r+b") as f:
-                    f.write(b"\0poison")
+        # (Small outputs are kept in the results, `ac`.)
+        for area in ("ac", "cas"):
+            for dirpath, _, files in os.walk(os.path.join(cache_dir, area)):
+                for name in files:
+                    with open(os.path.join(dirpath, name), "r+b") as f:
+                        f.seek(os.path.getsize(f.name) // 2)
+                        byte = f.read(1)
+                        f.seek(-1, os.SEEK_CUR)
+                        f.write(bytes([byte[0] ^ 0xFF]))
         out = rebuild_clean()
         check("cache: 0 hits" in out, f"own cache: corrupted blobs must be misses:\n{out}")
         check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program after corruption")
@@ -502,6 +511,24 @@ def test_own_cache(cmakeplus, work):
         finally:
             os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
         check("MISMATCH" not in out and f"cache: {n} hits" in out, f"own cache: verifier:\n{out}")
+
+        # __DATE__ and __TIME__ change without any input: never stored.
+        write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 7 + (__TIME__[0] == 0); }\n'})
+        build()
+        out = rebuild_clean()
+        check("1 not cacheable" in out, f"own cache: a compile that uses __TIME__ was cached:\n{out}")
+        check(program(root, "debug", "app") == "value 7 extra 0", "own cache: program with __TIME__")
+
+        # An input saved while its step runs: the output belongs to the new
+        # text and must not be found under the old one.
+        write(root, {"in.txt": "old"})
+        def step(code):
+            time.sleep(0.15)
+            return subprocess.run([cmakeplus, "__cache", "--key", "ab" * 32, "--direct", "--in", "in.txt", "--out", "out.txt",
+                                   "--", sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+        check(step("open('in.txt', 'w').write('new'); open('out.txt', 'w').write('new')").returncode == 0, "own cache: step")
+        write(root, {"in.txt": "old"})
+        check(step("raise SystemExit(3)").returncode == 3, "own cache: a result made from a newer input was reused")
 
         stats = run(cmakeplus, root, "cache")
         check("results:" in stats and cache_dir.replace("\\", "/") in stats.replace("\\", "/"), stats)
@@ -579,24 +606,22 @@ def test_own_cache_remote(cmakeplus, work):
         check(puts > 0, "remote cache: nothing was uploaded")
 
         # A developer with an empty local cache downloads everything.
-        # The build fetches the compiles up front (Doc 19 P5) and hits them
-        # locally; the link's key needs the objects, so it asks when it runs.
         out = build("rc-dev")
-        check("cache: fetched 2 steps" in out and f"cache: {n} hits ({n - 2} remote), 0 stored" in out,
+        check(f"cache: {n} hits ({n} remote), 0 stored" in out,
               f"remote cache: developer should hit the remote:\n{out}")
         check(program(root, "debug", "app") == "42", "remote cache: restored program")
         # ... and then hits locally.
         out = build("rc-dev")
-        check(f"cache: {n} hits, 0 stored" in out and "fetched" not in out,
+        check(f"cache: {n} hits, 0 stored" in out,
               f"remote cache: second build should hit locally:\n{out}")
         # `cmakeplus fetch` does the same without building.
         env5 = dict(base_env, CMAKEPLUS_CACHE_DIR=os.path.join(work, "rc-dev5"), CMAKEPLUS_CACHE_TOKEN="s3cret")
         subprocess.run([cmakeplus, "clean", "--all"], cwd=root, capture_output=True, env=env5)
         p = subprocess.run([cmakeplus, "fetch"], cwd=root, capture_output=True, text=True, env=env5)
-        check(p.returncode == 0 and "2 out-of-date steps: 0 already cached here, 2 fetched" in p.stdout + p.stderr,
+        check(p.returncode == 0 and f"{n} out-of-date steps: 0 already cached here, {n} fetched" in p.stdout + p.stderr,
               f"remote cache: fetch:\n{p.stdout}{p.stderr}")
         out = build("rc-dev5", clean=False)
-        check(f"cache: {n} hits ({n - 2} remote), 0 stored" in out and "fetched" not in out, f"remote cache: build after fetch:\n{out}")
+        check(f"cache: {n} hits, 0 stored" in out, f"remote cache: build after fetch:\n{out}")
         # Developers never upload (default mode on a non-CI machine).
         write(root, {"lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 43; }\n'})
         out = build("rc-dev", clean=False)
@@ -967,15 +992,12 @@ def test_std_pch(cmakeplus, work):
     check("PCH std (core)" in out, f"no std PCH step:\n{out}")
     check(out.count("] PCH") == 1, f"app has no std_pch, core has one PCH:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-    if os.name == "nt":  # MSVC: one PCH per target
-        wrapper = os.path.join(root, "out", "debug", "obj", "core", "pch", "cmakeplus_pch.hxx")
-    else:  # GCC/Clang: shared std PCHs in out/<cfg>/pch/std-<key>/
-        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
-        check(len(found) == 1, f"shared std PCH wrappers: {found}")
-        wrapper = found[0]
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+    check(len(found) == 1, f"shared std PCH wrappers: {found}")
+    wrapper = found[0]
     with open(wrapper, encoding="utf-8") as f:
         text = f.read()
-    check("#include <string>\n#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
+    check("#include <string>\n" in text and "#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
     p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)])
     check(p.returncode == 0, f"app exited {p.returncode}")
     check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
@@ -994,34 +1016,80 @@ def test_std_pch(cmakeplus, work):
     check("core (std_pch on):" in out and "src/c.cpp:1: #define _USE_MATH_DEFINES  (before <map>)" in out, out)
 
     # Another library with std_pch, other include folders and other defines
-    # shares core's PCH (GCC/Clang): one PCH step for both, the union of headers.
+    # shares core's PCH: one PCH step for both, the union of headers.
     # A third whose include folder has a file named like a standard header
     # keeps its own.
-    if os.name != "nt":
-        write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\nint l() { return int(std::deque<int>{1}.size()); }\n",
-                     "lib2/inc/l2.h": "#pragma once\n",
-                     "lib3/s.cpp": "#include <vector>\nint s() { return int(std::vector<int>{}.size()); }\n",
-                     "lib3/inc/vector": "#include_next <vector>\n"})
-        with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
-            f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
-                    'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
-                    '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
-        out = run(cmakeplus, root, "build")
-        check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
-        check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
-        check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
-        check(len(found) == 1, f"shared std PCH wrappers: {found}")
-        with open(found[0], encoding="utf-8") as f:
-            text = f.read()
-        check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
-        check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "cmakeplus_pch.hxx")), "lib3 PCH")
+    write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\nint l() { return int(std::deque<int>{1}.size()); }\n",
+                 "lib2/inc/l2.h": "#pragma once\n",
+                 "lib3/s.cpp": "#include <vector>\nint s() { return int(std::vector<int>{}.size()); }\n",
+                 # cl has no #include_next; this path only exists next to MSVC's own headers
+                 "lib3/inc/vector": "#include <../include/vector>\n" if os.name == "nt" else "#include_next <vector>\n"})
+    with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
+                'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
+                '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
+    out = run(cmakeplus, root, "build")
+    check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
+    check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
+    check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+    check(len(found) == 1, f"shared std PCH wrappers: {found}")
+    with open(found[0], encoding="utf-8") as f:
+        text = f.read()
+    check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
+    check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "cmakeplus_pch.hxx")), "lib3 PCH")
 
     # std_pch with pch is E0425.
     with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
         f.write('\n[target.other]\ntype = "static"\nsources = ["src/a.cpp"]\nstd_pch = true\npch = "src/local.h"\n')
     out = run(cmakeplus, root, "build", expect=2)
     check("E0425" in out, out)
+
+
+def test_default_std_pch(cmakeplus, work):
+    """[defaults] std_pch: every target without a PCH of its own, also with the
+    standard headers its project headers include, except where a macro must stay
+    ahead of them; and nothing for a handful of sources."""
+    root = os.path.join(work, "default_std_pch")
+    manifest = """
+            format = 1
+            [project]
+            name = "defpch"
+            cxx_std = "c++14"
+            [defaults]
+            std_pch = true
+            [target.core]
+            type = "static"
+            sources = ["core/*.cpp"]
+            public.includes = ["inc"]
+            [target.off]
+            type = "static"
+            sources = ["core/a.cpp"]
+            includes = ["inc"]
+            defines = ["OFF"]
+            std_pch = false
+            [target.macro]
+            type = "static"
+            sources = ["macro/*.cpp"]
+        """
+    files = {f"core/{n}.cpp": f'#include "core.h"\nint {n}() {{ return int(std::vector<int>(2).size()); }}\n' for n in "abcd"}
+    write(root, {
+        "cmakeplus.toml": manifest,
+        "inc/core.h": "#pragma once\n#include <vector>\n#if __cplusplus > 209900L\n#include <no_such_header>\n#include <generator>\n#endif\n",
+        "macro/early.h": "#define _USE_MATH_DEFINES\n",
+        "macro/m.cpp": '#include "early.h"\n#include <cmath>\ndouble m() { return M_PI; }\n',
+        **files,
+    })
+    out = run(cmakeplus, root, "build")
+    check(out.count("] PCH") == 1 and "PCH std (core)" in out, f"expected one PCH, for core:\n{out}")
+    with open(os.path.join(root, "out", "debug", "build.ninja"), encoding="utf-8") as f:
+        users = [line for line in f if "cmd = " in line and "cmakeplus_pch.hxx" in line]
+    check(len(users) == 5, f"the PCH step and core's four sources should name the PCH, got {len(users)}")
+    shutil.rmtree(root)
+    write(root, {"cmakeplus.toml": manifest, "inc/core.h": "#include <vector>\n", "core/a.cpp": files["core/a.cpp"],
+                 "macro/m.cpp": "int m;\n"})
+    out = run(cmakeplus, root, "build")
+    check("] PCH" not in out, f"two sources do not pay for a PCH:\n{out}")
 
 
 def test_import_std(cmakeplus, work):
@@ -1352,9 +1420,9 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    check("4 stored" in out, f"first checkout:\n{out}")
+    check("5 stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("cache: 4 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
     with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
         check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -1367,7 +1435,7 @@ def test_own_cache_portable(cmakeplus, work):
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
     out = go(roots[1], "explain", "--cache")
-    check("4 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
     check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)

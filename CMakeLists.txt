@@ -79,6 +79,8 @@ cmakeplus_module(platform
   DEPS cmakeplus::diag)
 if(WIN32)
   target_link_libraries(cmakeplus_platform PRIVATE winhttp)
+else()
+  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 cmakeplus_module(fp
@@ -113,7 +115,7 @@ cmakeplus_module(cache
   PRIVATE_DEPS cmakeplus_third_party_zstd)
 
 cmakeplus_module(exec
-  SOURCES ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp configure.cpp
+  SOURCES ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp restore.cpp configure.cpp
   DEPS cmakeplus::graph cmakeplus::cache)
 
 cmakeplus_module(export

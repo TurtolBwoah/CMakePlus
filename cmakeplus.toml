@@ -9,9 +9,9 @@
 # whose public include folder is its own include/; modules see only the
 # modules they list in public_deps, as tools/layers.toml requires.
 #
-# Every module and test sets std_pch = true: with GCC and Clang, targets with
-# the same flags share one precompiled header of the standard library (two
-# here: libraries and programs differ in -fPIC). A full Clang debug build on
+# Every module and test sets std_pch = true: targets with the same flags share
+# one precompiled header of the standard library (two with GCC and Clang on
+# Linux: libraries and programs differ in -fPIC). A full Clang debug build on
 # 4 cores went from 69 s to 51 s with it.
 format = 1
 
@@ -39,7 +39,7 @@ public.compile_options = ["-Wpedantic", "-Werror=unused-result"]
 # Newer Clangs (CMake+ Clang 23) warn about code in the vendored Catch2 and
 # toml++ headers; older ones do not know these warnings.
 [[target.flags.when]]
-cfg = 'toolchain = "clang"'
+cfg = 'any(toolchain = "clang", toolchain = "clang-cl")'
 public.compile_options = ["-Wno-unknown-warning-option", "-Wno-c2y-extensions", "-Wno-deprecated-literal-operator"]
 
 # ---- third party (Doc 11 §11.5), compiled without warnings

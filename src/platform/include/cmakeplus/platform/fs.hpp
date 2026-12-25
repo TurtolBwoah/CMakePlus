@@ -25,6 +25,12 @@ namespace fs = std::filesystem;
 // the new content, never a partial file. Creates parent directories.
 [[nodiscard]] Result<void> atomicWrite(const fs::path& p, std::string_view bytes);
 
+// atomicWrite without flushing to the disk, for files that are checked when
+// read or can be made again (cache entries, restored build outputs): after a
+// power cut the file may be empty or partial. `executable` adds the POSIX
+// execute bits before the file appears.
+[[nodiscard]] Result<void> atomicWriteUnflushed(const fs::path& p, std::string_view bytes, bool executable = false);
+
 // Like atomicWrite, but leaves the file (and its mtime) untouched when it
 // already holds exactly `bytes`. Returns true if the file was written.
 [[nodiscard]] Result<bool> writeIfChanged(const fs::path& p, std::string_view bytes);

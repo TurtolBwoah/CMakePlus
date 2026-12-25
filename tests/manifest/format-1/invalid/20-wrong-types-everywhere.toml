@@ -2,7 +2,7 @@ format = 1
 
 [project]
 name = "x"
-cxx_std = "c++14"
+cxx_std = "c++98"
 
 [defaults]
 warnings_as_errors = "yes"

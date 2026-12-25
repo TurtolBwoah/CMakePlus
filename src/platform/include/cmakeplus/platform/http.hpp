@@ -7,6 +7,7 @@
 #include <cmakeplus/diag/error.hpp>
 
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,11 +27,26 @@ struct HttpRequest {
 struct HttpResponse {
     int status = 0;
     std::string body;
+    std::string contentEncoding;  // lower case; empty when the body is as is
 };
 
 // Transport errors (no connection, timeout, bad URL) are errors; any HTTP
 // status, 404 included, is a response.
-[[nodiscard]] diag::Result<HttpResponse> httpRequest(const HttpRequest& request);
+//
+// One client keeps its connection open between requests to the same server,
+// so only the first one pays for connecting. Not thread-safe: one per thread.
+class HttpClient {
+public:
+    HttpClient();
+    ~HttpClient();
+    HttpClient(HttpClient&&) noexcept;
+    HttpClient& operator=(HttpClient&&) noexcept;
+    [[nodiscard]] diag::Result<HttpResponse> request(const HttpRequest& request);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 struct Url {
     std::string scheme;  // "http" or "https"

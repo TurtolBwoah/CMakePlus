@@ -64,6 +64,8 @@ public:
         if (o.language == Language::Cxx) {
             a.push_back(install_.cxx);
             switch (o.cxxStd) {
+                case CxxStd::Cxx11: a.push_back("-std=c++11"); break;
+                case CxxStd::Cxx14: a.push_back("-std=c++14"); break;
                 case CxxStd::Cxx17: a.push_back("-std=c++17"); break;
                 case CxxStd::Cxx20: a.push_back("-std=c++20"); break;
                 case CxxStd::Cxx23: a.push_back("-std=c++23"); break;
@@ -138,6 +140,14 @@ public:
         }
         if (o.pch && o.language == Language::Cxx) {
             if (o.pch->mode == PchOptions::Mode::Create) {
+                // Templates the headers use are instantiated once here, not in every
+                // source (MSVC always does this, and CMake asks for it too).
+                if (install_.family == Family::Clang && majorVersion(install_.version) >= 11)
+                    a.push_back("-fpch-instantiate-templates");
+                // Clang records each header's mtime in the PCH and refuses it when
+                // one differs, although CMake+ rebuilds or restores PCHs by
+                // content: a checkout that rewrites a header would break the build.
+                if (install_.family == Family::Clang) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
                 // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
                 a.insert(a.end(), {"-MD", "-MF", r.depfile, "-x", "c++-header", "-c", r.source, "-o", r.object});
                 return inv;

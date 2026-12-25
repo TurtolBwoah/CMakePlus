@@ -254,6 +254,31 @@ diag::Result<void> replaceFile(const std::filesystem::path& from, const std::fil
     }
 }
 
+diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::filesystem::path& to,
+                                  std::string_view bytes, bool /*executable*/) {
+    const auto src = longPathSafe(tmp).wstring();
+    const auto dst = longPathSafe(to).wstring();
+    const HANDLE h = ::CreateFileW(src.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return diag::fail("", std::format("cannot write '{}': {}", toUtf8(to), lastErrorMessage()));
+    bool ok = true;
+    while (ok && !bytes.empty()) {
+        DWORD n = 0;
+        ok = ::WriteFile(h, bytes.data(), static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1u << 30)), &n, nullptr) && n > 0;
+        bytes.remove_prefix(n);
+    }
+    DWORD err = ok ? 0 : ::GetLastError();
+    ::CloseHandle(h);
+    // Antivirus scanners or indexers can hold a file briefly; retry a few times.
+    for (int attempt = 0; ok; ++attempt) {
+        if (::MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING)) return {};
+        err = ::GetLastError();
+        if ((err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION) || attempt >= 20) break;
+        ::Sleep(static_cast<DWORD>(attempt == 0 ? 1 : 10 * attempt));
+    }
+    ::DeleteFileW(src.c_str());
+    return diag::fail("", std::format("cannot {} '{}': {}", ok ? "replace" : "write", toUtf8(to), lastErrorMessage(err)));
+}
+
 }  // namespace detail
 
 fs::path longPathSafe(const fs::path& p) {

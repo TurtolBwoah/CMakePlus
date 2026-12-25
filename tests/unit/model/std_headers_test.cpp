@@ -33,6 +33,24 @@ TEST_CASE("standardIncludes lists each standard angle include once, in order", "
     CHECK(hs == std::vector<std::string>{"vector", "set", "string", "cstdio"});
 }
 
+TEST_CASE("projectIncludes lists the other includes", "[std_pch]") {
+    const auto in = projectIncludes("#include \"a/b.h\"\n#include <vector>\n#include <fmt/core.h> // x\n#include MACRO\n");
+    REQUIRE(in.size() == 2);
+    CHECK(in[0].name == "a/b.h");
+    CHECK(in[0].quoted);
+    CHECK(in[1].name == "fmt/core.h");
+    CHECK_FALSE(in[1].quoted);
+}
+
+TEST_CASE("definesLibraryMacro finds macros the standard headers read", "[std_pch]") {
+    CHECK(definesLibraryMacro("#define _GLIBCXX_DEBUG\n"));
+    CHECK(definesLibraryMacro("#  define _USE_MATH_DEFINES 1\n"));
+    CHECK(definesLibraryMacro("#undef _FORTIFY_SOURCE\n"));
+    CHECK(definesLibraryMacro("#define private public\n#include <sstream>\n"));
+    CHECK_FALSE(definesLibraryMacro("#ifndef __MY_HEADER_H__\n#define __MY_HEADER_H__\n#define NOMINMAX\n#endif\n"));
+    CHECK_FALSE(definesLibraryMacro("// #define _GLIBCXX_DEBUG\n#define privateer 1\n"));
+}
+
 TEST_CASE("stdPchHazards finds defines before the last standard include", "[std_pch]") {
     const auto hz = stdPchHazards(
         "#include \"pch_free.h\"\n"

@@ -4,7 +4,10 @@
   GET/HEAD/PUT /cas/<sha256>   blobs; a PUT whose body does not hash to the name is refused
   GET/PUT      /ac/<key>       action results (stored as given)
   GET  /admin/stats            JSON counters
-  POST /admin/corrupt          from now on, serve every CAS blob with a flipped byte
+  POST /admin/corrupt          from now on, serve everything with a flipped byte
+
+Like bazel-remote, a CAS blob is sent zstd-compressed, in chunks and without a
+Content-Length, to a client that accepts that (here: a zstd frame of raw blocks).
 
 Prints the port it listens on, then serves until killed. With --token, every
 request must carry "Authorization: Bearer <token>".
@@ -20,6 +23,14 @@ STORE = {"ac": {}, "cas": {}}
 STATS = {"get": 0, "put": 0, "head": 0, "hits": 0}
 STATE = {"corrupt": False, "token": None}
 LOCK = threading.Lock()
+
+
+def zstd_frame(body):
+    out = b"\x28\xb5\x2f\xfd\xe0" + len(body).to_bytes(8, "little")  # one segment, 8-byte size
+    parts = [body[i:i + (1 << 17)] for i in range(0, len(body), 1 << 17)] or [b""]
+    for i, part in enumerate(parts):
+        out += ((len(part) << 3) | (i == len(parts) - 1)).to_bytes(3, "little") + part
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -61,8 +72,20 @@ class Handler(BaseHTTPRequestHandler):
                 STATS["hits"] += 1
         if body is None:
             return self.reply(404)
-        if area == "cas" and STATE["corrupt"] and body:
-            body = bytes([body[0] ^ 0xFF]) + body[1:]
+        if STATE["corrupt"] and body:
+            at = len(body) // 2
+            body = body[:at] + bytes([body[at] ^ 0xFF]) + body[at + 1:]
+        if area == "cas" and "zstd" in self.headers.get("Accept-Encoding", ""):
+            self.send_response(200)
+            self.send_header("Content-Encoding", "zstd")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            frame = zstd_frame(body)
+            for i in range(0, len(frame), 50000):
+                part = frame[i:i + 50000]
+                self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
         self.reply(200, body)
 
     def do_HEAD(self):
