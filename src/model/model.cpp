@@ -627,7 +627,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     tc::Lto lto = conv(cfg->lto);
     if (lto != tc::Lto::Off && !tc_.supportsLto()) {
         diag::warn("lto is off: no linker here reads the LTO objects of {}; install {} and run "
-                   "`cmakeplus clean --all`, or choose another compiler with [toolchain] prefer", tc_.describe(),
+                   "`cmakeplus --refresh-toolchain build`, or choose another compiler with [toolchain] prefer", tc_.describe(),
                    tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
         lto = tc::Lto::Off;
     }

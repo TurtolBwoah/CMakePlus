@@ -9,7 +9,10 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
+#include <cstdlib>
 #include <format>
+#include <set>
 
 namespace cmakeplus::toolchain {
 
@@ -284,6 +287,22 @@ std::string pickLinker(const std::string& cxx, const std::string& want, const st
 #endif
 }
 
+// The first linker that reads this compiler's LTO objects; nullopt if none does.
+std::optional<std::string> pickLtoLinker(const std::string& cxx, bool clang, const std::string& version,
+                                         const std::string& linker, const std::filesystem::path& dir) {
+    std::vector<std::string> candidates{linker, ""};
+    // lld first, the only one with a ThinLTO cache CMake+ knows. An older lld may
+    // read the probe's objects and still fail on real code, so its version counts.
+    if (clang) {
+        candidates.insert(candidates.begin(), "lld");
+        const auto out = runCapture(cxx, {"-fuse-ld=lld", "-Wl,--version"});
+        const auto at = out ? out->find("LLD ") : std::string::npos;
+        if (at == std::string::npos || std::atoi(out->c_str() + at + 4) < std::atoi(version.c_str()))
+            std::erase(candidates, "lld");
+    }
+    return probeLinker(cxx, candidates, {clang ? "-flto=thin" : "-flto=auto", "-O2"}, dir);
+}
+
 }  // namespace
 
 std::optional<std::string> probeLinker(const std::string& cxx, const std::vector<std::string>& candidates,
@@ -368,12 +387,14 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     std::string wantLinker = req.linker;
     if (auto env = platform::getEnv("CMAKEPLUS_LINKER"); env && !env->empty()) wantLinker = *env;
 
-    const auto probeDir = req.stateDir / "toolchains" / "probe";
+    // A folder of its own: another cmakeplus may be probing in this project too.
+    const auto probeDir = req.stateDir / "toolchains" /
+                          std::format("probe-{}", std::chrono::steady_clock::now().time_since_epoch().count());
 
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
-                                             rec->field("linker-request") == wantLinker) {
+                                             rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker")) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -382,7 +403,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             gi.version = rec->field("version");
             gi.targetTriple = rec->field("target");
             gi.linker = rec->field("linker");
-            gi.probeDir = probeDir;
+            if (const auto lto = rec->field("lto-linker"); lto != "none") gi.ltoLinker = lto;
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
                 return makeGcc(std::move(gi));
@@ -395,6 +416,9 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     auto target = runCapture(*cxx, {"-dumpmachine"});
     if (!target) return std::unexpected(target.error());
     const std::string linker = pickLinker(*cxx, wantLinker, probeDir);
+    const auto ltoLinker = pickLtoLinker(*cxx, clang, *version, linker, probeDir);
+    std::error_code ec;
+    std::filesystem::remove_all(probeDir, ec);
     // Not part of the fingerprint: compiles do not depend on the linker, and
     // links name it in their arguments (-fuse-ld). Its binary is stamped, so
     // removing or updating it re-probes.
@@ -403,15 +427,17 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
 
     CacheRecord rec;
     std::vector<std::string> files{*cxx, *cc, *ar};
-    if (!linker.empty())
+    for (const auto& ld : std::set<std::string>{linker, ltoLinker.value_or("")})
         // Clang looks next to itself first (CMake+ Clang ships ld.lld there).
-        if (auto p = binDir ? inBin(("ld." + linker).c_str()) : std::nullopt; p || (p = resolveTool(nullptr, "ld." + linker)))
+        if (auto p = binDir && !ld.empty() ? inBin(("ld." + ld).c_str()) : std::nullopt;
+            !ld.empty() && (p || (p = resolveTool(nullptr, "ld." + ld))))
             files.push_back(*p);
     for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},
                   {"target", *target}, {"fingerprint", fph->hex()},
-                  {"linker", linker}, {"linker-request", wantLinker}};
+                  {"linker", linker}, {"linker-request", wantLinker},
+                  {"lto-linker", ltoLinker.value_or("none")}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
 
     GccInstall gi;
@@ -422,7 +448,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.version = *version;
     gi.targetTriple = *target;
     gi.linker = linker;
-    gi.probeDir = probeDir;
+    gi.ltoLinker = ltoLinker;
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
 }

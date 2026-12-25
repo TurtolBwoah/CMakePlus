@@ -155,6 +155,7 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
     h.field("manifest", s.manifestText);
     h.field("config", config);
     h.field("toolchain", tc.fingerprint().hash);
+    for (const auto& [k, v] : tc.details()) h.field(k, v);  // the linkers, which the fingerprint leaves out
     h.field("packages", packagesKey);
     // [cache] remote: whether this machine writes depends on the environment (CI).
     h.field("cache-writable", static_cast<std::uint64_t>(model::cacheRemoteWritable(manifest::CacheMode::Auto)));

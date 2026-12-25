@@ -336,7 +336,7 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     gi.cxx = "g++";
     gi.ar = "gcc-ar";
     gi.linker = "lld";    // the normal linker, which cannot read GCC's LTO objects
-    CHECK_FALSE(makeGcc(gi)->supportsLto());  // nothing probed: no probe folder
+    CHECK_FALSE(makeGcc(gi)->supportsLto());  // none found
     gi.ltoLinker = "";    // GNU ld can
     auto tc = makeGcc(gi);
     CHECK(tc->supportsLto());
@@ -358,7 +358,7 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(has(compiled(*tc), "-flto=thin"));
     CHECK_FALSE(has(compiled(*tc), "-frandom-seed"));
     rsp = tc->link(l, r, "x.rsp").rspContent;
-    CHECK(has(rsp, "-fuse-ld=lld\n-flto=thin\n-O2\n-Wl,--thinlto-cache-dir=lto-cache\n"));
+    CHECK(has(rsp, "-fuse-ld=lld\n-flto=thin\n-O2\n-Xlinker\n--thinlto-cache-dir=lto-cache\n"));
     l.lto = Lto::Full;
     CHECK_FALSE(has(tc->link(l, r, "x.rsp").rspContent, "thinlto-cache-dir"));
     l.lto = Lto::Off;
@@ -375,12 +375,19 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(has(clangCl(true)->link(l, r, "x.rsp").rspContent, "/lldltocache:lto-cache"));
 }
 
-TEST_CASE("lld-link results carry no timestamp, so the cache can keep them") {
+TEST_CASE("full links carry no timestamp, so the cache can keep them") {
     LinkOptions l;  // Debug, not deterministic
     LinkRequest r;
     r.output = "app.exe";
     CHECK(clangCl(true)->link(l, r, "x.rsp").rspContent.find("/Brepro") != std::string::npos);
     CHECK(clangCl(false)->link(l, r, "x.rsp").rspContent.find("/Brepro") == std::string::npos);
+    for (const bool release : {false, true}) {
+        l.optimize = release ? Optimize::Speed : Optimize::None;
+        l.lto = release ? Lto::Off : Lto::Thin;
+        const auto inv = msvc()->link(l, r, "x.rsp");
+        CHECK(inv.rspContent.find("/Brepro") != std::string::npos);
+        CHECK(inv.removeOutputFirst);  // link.exe would update the old PDB
+    }
 }
 
 TEST_CASE("MSVC import std: environment names match in any case") {

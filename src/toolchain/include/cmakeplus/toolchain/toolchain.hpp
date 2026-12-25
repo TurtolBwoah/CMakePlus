@@ -285,9 +285,8 @@ struct GccInstall {
     std::string targetTriple;
     std::string linker;  // -fuse-ld value ("mold", "lld", "gold"); empty: the compiler default
     // The same for LTO links, which need a linker that reads this compiler's
-    // LTO objects (lld cannot read GCC's). Unset: probed in probeDir on first use.
+    // LTO objects (lld cannot read GCC's). Unset: there is none.
     std::optional<std::string> ltoLinker;
-    std::filesystem::path probeDir;
     fp::Hash256 fingerprint;
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);
