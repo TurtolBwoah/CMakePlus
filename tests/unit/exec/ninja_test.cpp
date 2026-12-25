@@ -395,3 +395,18 @@ TEST_CASE("emitNinja: DLL deployment edges") {
                       "out/debug/obj/app/deploy.stamp.d -- C:/vcpkg/installed/x64/debug/bin"));
     CHECK(contains(n, "  depfile = out/debug/obj/app/deploy.stamp.d\n"));
 }
+
+TEST_CASE("unityCulprits: the sources whose errors broke a unity chunk") {
+    const std::vector<std::string> m{"/p/src/a.cpp", "/p/src/b.cpp", "/p/src/c.cpp"};
+    const auto of = [&](std::string_view text) { return exec::unityCulprits(text, m); };
+    // The second definition is at fault, not the first, which a note names.
+    CHECK(of("In file included from out/unity_1.cxx:3:\n/p/src/b.cpp:1:12: error: redefinition of 'helper'\n"
+             "    1 | static int helper()\nIn file included from out/unity_1.cxx:2:\n"
+             "/p/src/a.cpp:1:12: note: previous definition is here\n") == std::set<std::size_t>{1});
+    // In a header: the source that includes it.
+    CHECK(of("In file included from /p/src/c.cpp:1,\n                 from out/unity_1.cxx:4:\n/p/inc/h.h:7:1: error: expected ';'\n") ==
+          std::set<std::size_t>{2});
+    CHECK(of("D:/x/unity_1.cxx\n/p/src/b.cpp(3): error C2084: function already has a body\n") == std::set<std::size_t>{1});
+    CHECK(of("/p/src/a.cpp:1:1: warning: unused\n").empty());
+    CHECK(of("cc1plus: error: out of memory\n").empty());
+}

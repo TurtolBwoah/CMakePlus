@@ -43,7 +43,7 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
 // The vendored Ninja keeps unchanged outputs' mtimes by
 // itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
 // per compile (Doc 19 P4b). On Windows the command keeps the wrapper, which
-// Ninja leaves out when it can (its patches 11 and 12).
+// Ninja leaves out when it can (its patches 11 and 13).
 bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     if constexpr (kWindows) return false;
     if (tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
@@ -279,6 +279,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "rule generate_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n\n";
     o += "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n\n";
 
+    const bool unity = std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
         std::string rule;
@@ -308,13 +309,16 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         if (byMemory && a.pool == "link") {
             const bool lto = msvcDeps ? msvcLto : a.rspContent.find("-flto") != std::string::npos;
             const bool incremental = std::ranges::any_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".ilk"); });
-            // LTO links generate the code on many threads: at most a quarter of the cores.
+            // LTO links generate the code on many threads, but only part of the time: a quarter
+            // of the cores, and two on small machines too if the memory allows for both.
+            const std::uint64_t ltoAtOnce = std::max<std::uint64_t>(cores > 1 && platform::memoryMiB() >= 3584 * cores ? 2 : 1, cores / 4);
             // The more links of link.exe run at once, the more often it gives up on an
             // incremental link ("precompiled types found; performing full link").
-            const std::uint64_t atOnce = lto ? std::max<std::uint64_t>(1, cores / 4) : incremental ? std::min<std::uint64_t>(2, cores) : cores;
+            const std::uint64_t atOnce = lto ? ltoAtOnce : incremental ? std::min<std::uint64_t>(2, cores) : cores;
             o += std::format("  link_memory = {}\n", memory / atOnce);
         }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
+        if (a.unity || (unity && a.kind == ActionKind::Link)) o += "  unity = 1\n";
         if (a.removeOutputFirst && !kWindows && isVendoredNinja(tools)) o += "  remove_first = 1\n";
         std::size_t wrapperArgs = 0;
         auto argv = commandArgv(g, a, tools, &wrapperArgs);
@@ -601,6 +605,11 @@ static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools
     if (opts.verbose) spec.args.push_back("-v");
     if (opts.explain) spec.args.insert(spec.args.end(), {"-d", "explain"});
     for (const auto& out : opts.outputs) spec.args.push_back(rel(g, out));
+    if (opts.unityRetry) {
+        if (!spec.env) spec.env = platform::currentEnvironment();
+        spec.env->emplace_back("CMAKEPLUS_UNITY_RETRY", "1");
+        std::ranges::sort(*spec.env);
+    }
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
     return spec;
 }
@@ -615,6 +624,68 @@ std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const
 Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts, platform::GatedChild* early) {
     if (early) return early->finish();
     return platform::runInteractive(buildSpec(g, tools, opts));
+}
+
+std::set<std::size_t> unityCulprits(std::string_view errors, const std::vector<std::string>& members) {
+    std::set<std::size_t> out;
+    std::optional<std::size_t> current;  // the member named last: errors in a header follow "In file included from <member>"
+    while (!errors.empty()) {
+        const auto nl = errors.find('\n');
+        std::string line(errors.substr(0, nl));
+        errors = nl == std::string_view::npos ? std::string_view() : errors.substr(nl + 1);
+        if (kWindows) std::ranges::replace(line, '\\', '/');
+        const auto error = std::min({line.find(" error:"), line.find(" fatal error"), line.find(": error ")});
+        std::size_t best = std::string::npos;
+        for (std::size_t i = 0; i < members.size(); ++i)
+            if (const auto at = line.find(members[i]); at < std::min(best, error)) {
+                best = at;
+                current = i;
+            }
+        if (error != std::string::npos && current) out.insert(*current);
+    }
+    return out;
+}
+
+UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
+    UnityFailures out;
+    const auto membersOf = [&](const graph::Action& a) {
+        std::vector<std::string> members;
+        for (auto id : a.implicitInputs)
+            if (g.artifact(id).kind == graph::ArtifactKind::Source) members.push_back(g.artifact(id).path);
+        return members;
+    };
+    for (const auto& a : g.actions()) {
+        if ((!a.unity && a.kind != ActionKind::Link) || a.outputs.empty()) continue;
+        const fs::path file = platform::fromUtf8(g.artifact(a.outputs.front()).path + ".unity-failed");
+        if (!platform::statFile(file).exists) continue;
+        const auto text = platform::readFile(file);
+        std::error_code ec;
+        fs::remove(file, ec);
+        if (!text) continue;
+        std::set<std::string> culprits;
+        if (a.unity) {
+            const auto members = membersOf(a);
+            std::set<std::size_t> named;
+            if (!wholeChunks) named = unityCulprits(*text, members);
+            for (std::size_t i = 0; i < members.size(); ++i)
+                if (named.empty() || named.contains(i)) culprits.insert(members[i]);
+        } else {
+            // A chunk brings symbols into the program that its members alone would
+            // not: something undefined or defined twice, in the objects named.
+            // With debug info, gold names the source instead.
+            for (const auto& c : g.actions()) {
+                if (!c.unity || c.outputs.empty()) continue;
+                const auto members = membersOf(c);
+                if (text->find(fs::path(platform::fromUtf8(g.artifact(c.outputs.front()).path)).filename().string()) != std::string::npos ||
+                    std::ranges::any_of(members, [&](const std::string& m) { return text->find(rel(g, m)) != std::string::npos; }))
+                    culprits.insert(members.begin(), members.end());
+            }
+            out.fromLinks |= !culprits.empty();
+        }
+        if (culprits.empty()) out.otherErrors += std::format("FAILED: {}\n{}", a.description, *text);
+        out.sources.merge(culprits);
+    }
+    return out;
 }
 
 Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,
