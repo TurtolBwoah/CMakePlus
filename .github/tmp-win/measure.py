@@ -66,7 +66,7 @@ def synthetic(names):
             summary(f"synthetic {size} {name}", 0, os.path.join(w, "F-N", "out", "debug", ".ninja_log"))
             summary(f"synthetic cmake {size}", 0, os.path.join(w, "B-CN", "build-cmake", ".ninja_log"))
 both = (("base", BASE), ("new", NEW))
-if part == "self": selfbuild(both, 2)
+if part == "self": selfbuild((("prev", os.path.join(src, "bin-prev", "cmakeplus.exe")), ("new", NEW)), 3)
 elif part == "synthetic": synthetic(both)
 else:
     CFG = part.split('-')[1]; selfbuild(both[1:], 1, (CFG,))

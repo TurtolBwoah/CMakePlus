@@ -244,7 +244,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 }
                 toolchain::CompileOptions opts = shared ? stdPchOptions(t.compile) : t.compile;
                 opts.language = toolchain::Language::Cxx;
-                opts.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, wrapper, file};
+                opts.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, wrapper, file, t.pch->header.empty()};
                 const std::string out = msvcPch ? object : file;
                 toolchain::CompileRequest req{source, out, out + ".d"};
                 auto inv = tc.compile(opts, req);
