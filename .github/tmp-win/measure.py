@@ -2,6 +2,7 @@ import collections, os, re, shutil, subprocess, sys, time, tempfile
 part, tc, src, work = sys.argv[1:5]
 src, work = map(os.path.abspath, (src, work))
 BASE, NEW = (os.path.join(src, d, "cmakeplus.exe") for d in ("bin-base", "bin-new"))
+ALT = os.path.join(src, "bin-alt", "cmakeplus.exe")
 exe = NEW
 COPY = ["cmakeplus.toml","src","tests/unit","tests/manifest","third_party/blake3","third_party/catch2","third_party/flamegrapher","third_party/tomlplusplus","third_party/zstd"]
 def sh(cmd, cwd=None, env=None, ok=True, show=False):
@@ -66,7 +67,7 @@ def synthetic(names):
             summary(f"synthetic {size} {name}", 0, os.path.join(w, "F-N", "out", "debug", ".ninja_log"))
             summary(f"synthetic cmake {size}", 0, os.path.join(w, "B-CN", "build-cmake", ".ninja_log"))
 both = (("base", BASE), ("new", NEW))
-if part == "self": selfbuild((("prev", os.path.join(src, "bin-prev", "cmakeplus.exe")), ("new", NEW)), 3)
+if part == "self": selfbuild((("alt", ALT), ("new", NEW)), 3)
 elif part == "synthetic": synthetic(both)
 elif part == "syn-new": synthetic(both[1:])
 elif part == "import":
@@ -80,11 +81,12 @@ elif part == "import":
         for cfg, ct in (("debug", "Debug"), ("release", "Release")):
             b = os.path.join(r, "b-" + cfg); ninja = os.path.join(os.path.dirname(exe), "ninja.exe")
             t1, _ = sh(["cmake", "-S", r, "-B", b, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}", f"-DCMAKE_BUILD_TYPE={ct}", f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cc}", "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW", "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=" + ("Embedded" if cfg == "debug" else ""), *opts], env=e)
-            t2, _ = sh([ninja, "-C", b], env=e)
+            t2 = 0; b == b and cfg == "debug" and sh([ninja, "-C", b, "-t", "clean"], env=e)
             if cfg == "debug": sh([exe, "import", "cmake", b, "--force", "-o", os.path.join(r, "cmakeplus.toml")], cwd=r, env=e, show=True)
-            for rep in range(2):
-                clean(r, cfg); t3, p = sh([exe, "build", "-c", cfg], cwd=r, env=e)
-                print(f"RESULT import {name} {cfg}: cmake configure {t1:.1f} build {t2:.1f} | cmakeplus {t3:.1f} rc {p.returncode}", flush=True)
+            for rep in range(5):
+                for vn, vx in (("new", NEW), ("alt", ALT)):
+                    clean(r, cfg); t3, p = sh([vx, "build", "-c", cfg], cwd=r, env=e)
+                    print(f"RESULT import {name} {cfg} {vn}: {t3:.2f} rc {p.returncode}", flush=True)
             try: summary(f"{name} {cfg}", t3, os.path.join(r, "out", cfg, ".ninja_log"))
             except Exception as x: print(x)
             w = [l for l in (p.stdout + p.stderr).splitlines() if "warning" in l]; print(len(w), "warnings"); print("\n".join(w[:6]))
