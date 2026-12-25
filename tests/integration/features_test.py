@@ -1088,6 +1088,54 @@ def test_import_std(cmakeplus, work):
     check(program(root, "debug", "app") == "hi 3 6", "after the edit")
 
 
+def test_shared_msvc(cmakeplus, work):
+    """The captured MSVC environment is shared between projects (Doc 8 §8.1)."""
+    if os.name != "nt":
+        print("shared MSVC environment: skipped (Windows only)")
+        return
+    local, temp = os.path.join(work, "shared_msvc_user"), os.path.join(work, "shared_msvc_temp")
+    os.makedirs(local)
+    os.makedirs(temp)
+    # Not a developer prompt: its environment is never shared.
+    env = {k: v for k, v in os.environ.items() if k.lower() not in ("vctoolsinstalldir", "include", "lib")}
+    env.update(LOCALAPPDATA=local, CMAKEPLUS_TOOLCHAIN="msvc")
+
+    def build(name, **extra):
+        root = os.path.join(work, "shared_msvc_" + name)
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "shared"
+                [target.app]
+                type = "executable"
+                sources = ["main.cpp"]
+            """,
+            "main.cpp": '#include <cstdio>\nint main() { std::puts("hi"); }\n',
+        })
+        start = time.time()
+        out = run(cmakeplus, root, "build", env={**env, **extra})
+        check(program(root, "debug", "app") == "hi", out)
+        return "capturing the MSVC environment" in out, time.time() - start
+
+    captured, first = build("a")
+    check(captured, "the first project captures the environment")
+    captured, second = build("b", TEMP=temp, TMP=temp)
+    check(not captured, "the second project reuses it")
+    with open(os.path.join(work, "shared_msvc_b", ".cmakeplus", "toolchains", "msvc.txt"), encoding="utf-8") as f:
+        check("shared_msvc_temp" in f.read(), "the second project uses its own temp folder")
+    shared = os.path.join(local, "cmakeplus", "toolchains", "msvc.txt")
+    with open(shared, encoding="utf-8") as f:
+        text = f.read()
+    for name, damaged in (("cut", text[:len(text) // 2]),
+                          ("old", re.sub(r"(?m)^(stamp\t.*\t)\d+$", r"\g<1>1", text, count=1))):
+        check(damaged != text, name)
+        with open(shared, "w", encoding="utf-8", newline="\n") as f:
+            f.write(damaged)
+        check(build(name)[0], f"a shared record that is {name} is not used")
+    print(f"ok: shared MSVC environment (first project {first:.1f} s, next {second:.1f} s)")
+
+
 def test_lto(cmakeplus, work):
     """[configs] lto: a function from a static library is inlined into the
     program, every compiler here links it, and builds repeat byte for byte."""
@@ -1605,7 +1653,7 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_lto, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_shared_msvc, test_lto, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
         try:
             test(a.cmakeplus, a.work)
         except Failure as e:
