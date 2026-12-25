@@ -1,0 +1,41 @@
+name: tmp-win-release
+on:
+  push:
+    branches: [claude/project-thread-lnp0t1]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-win-release-${{ github.sha }}
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
+      - run: cmake --build build --config Release --parallel --target cmakeplus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-new
+          path: |
+            build/bin/Release/cmakeplus.exe
+            build/bin/Release/ninja.exe
+  measure:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        tc: [msvc, cmakeplus-clang]
+        part: [self, flags, lto, import]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: bins
+      - run: python .github\tmp-win\measure.py ${{ matrix.part }} ${{ matrix.tc }} . D:\w
+        env:
+          PYTHONUNBUFFERED: "1"
+          PYTHONIOENCODING: utf-8

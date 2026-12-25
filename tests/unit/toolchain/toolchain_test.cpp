@@ -208,7 +208,7 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(rel.find("/W4 -Wextra") != std::string::npos);
     CHECK(rel.find("/Wall") == std::string::npos);
 
-    // A shared std PCH: its inline functions are compiled once, and a user's own
+    // A shared std PCH: without optimization its inline functions are compiled once, and a user's own
     // defines give no warning. cl knows neither flag.
     for (const bool create : {true, false}) {
         CompileOptions p = debugOpts();
@@ -217,6 +217,8 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
         CHECK(c.contains("/clang:-fpch-codegen") == create);
         CHECK(c.contains("-Wno-clang-cl-pch") == !create);
         CHECK_FALSE(join(msvc()->compile(p, {"a.cpp", "a.obj", ""}).argv).contains("clang"));
+        p.optimize = Optimize::Speed;
+        CHECK_FALSE(join(tc->compile(p, {"a.cpp", "a.obj", ""}).argv).contains("-fpch-codegen"));
     }
 
     // lld-link: no incremental linking and no .ilk in Debug.
