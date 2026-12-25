@@ -244,8 +244,23 @@ the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s wi
 
 Links run side by side as long as memory allows: each counts with about three times the size
 of the program it writes, and together they may use half of the machine's memory (or of the
-container's limit). LTO links use at most a quarter of the cores. At most two incremental links
+container's limit). LTO links are
+[limited further](manifest.md#link-time-optimization). At most two incremental links
 of MSVC run at once: with more, `link.exe` often links in full instead.
+
+## Debug information in release builds
+
+Release builds contain line numbers and function names only (`debug_info = "lines"`), which is
+enough for stack traces and profilers. Debuggers then show no variables. With CMake+ Clang on
+Windows this compiles CMake+'s own code about 20% faster than full debug information does. To get
+the variables back, or to leave debug information out completely:
+
+```toml
+[configs.release]
+debug_info = "embedded"  # or "none"
+```
+
+MSVC has no such mode: there `lines` means full debug information, which costs it only about 5%.
 
 ## Component builds
 
