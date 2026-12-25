@@ -1,0 +1,39 @@
+name: component-windows-tmp
+on:
+  push:
+    branches: [claude/project-thread-0ief40]
+jobs:
+  self:
+    strategy:
+      fail-fast: false
+      matrix:
+        tc: [msvc, clang-cl]
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      CMAKEPLUS_TOOLCHAIN: ${{ matrix.tc }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build --config Release --parallel --target cmakeplus ninja
+      - run: printf '\n[configs.debug]\nlink_mode = "component"\n' >> cmakeplus.toml
+      - name: Build
+        timeout-minutes: 12
+        run: time build/bin/Release/cmakeplus.exe build
+      - name: Counts
+        run: ls out/debug/bin/*.dll | wc -l; wc -l out/debug/obj/*/exports.def
+      - name: Tests one by one
+        timeout-minutes: 12
+        run: |
+          for t in out/debug/bin/test_*.exe; do echo "== $t"; timeout -k 5 60 $t < /dev/null 2>&1 | tail -15; echo "exit ${PIPESTATUS[0]}"; done
+      - name: Edits
+        timeout-minutes: 8
+        run: |
+          time build/bin/Release/cmakeplus.exe build
+          sed -i 's/it is too short/it is much too short/' src/exec/component.cpp
+          time build/bin/Release/cmakeplus.exe build
+          sed -i 's/unknown optional header magic/unknown optional header magix/' src/exec/deploy.cpp
+          time build/bin/Release/cmakeplus.exe build
