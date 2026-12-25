@@ -23,7 +23,7 @@ enum class Family : std::uint8_t { Msvc, ClangCl, Clang, Gcc };
 [[nodiscard]] std::string_view toString(Family) noexcept;
 
 enum class Language : std::uint8_t { C, Cxx };
-enum class CxxStd : std::uint8_t { Cxx17, Cxx20, Cxx23, Cxx26 };
+enum class CxxStd : std::uint8_t { Cxx11, Cxx14, Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
 // Split (Doc 19 P2): GCC/Clang keep most DWARF in a .dwo next to each object

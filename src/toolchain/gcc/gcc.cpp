@@ -8,6 +8,7 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 #include <optional>
 #include <tuple>
@@ -64,6 +65,8 @@ public:
         if (o.language == Language::Cxx) {
             a.push_back(install_.cxx);
             switch (o.cxxStd) {
+                case CxxStd::Cxx11: a.push_back("-std=c++11"); break;
+                case CxxStd::Cxx14: a.push_back("-std=c++14"); break;
                 case CxxStd::Cxx17: a.push_back("-std=c++17"); break;
                 case CxxStd::Cxx20: a.push_back("-std=c++20"); break;
                 case CxxStd::Cxx23: a.push_back("-std=c++23"); break;
@@ -131,6 +134,10 @@ public:
         }
         if (o.pch && o.language == Language::Cxx) {
             if (o.pch->mode == PchOptions::Mode::Create) {
+                // Templates the headers use are instantiated once here, not in every
+                // source (MSVC always does this, and CMake asks for it too).
+                if (install_.family == Family::Clang && std::atoi(install_.version.c_str()) >= 11)
+                    a.push_back("-fpch-instantiate-templates");
                 // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
                 a.insert(a.end(), {"-MD", "-MF", r.depfile, "-x", "c++-header", "-c", r.source, "-o", r.object});
                 return inv;

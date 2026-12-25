@@ -148,3 +148,22 @@ turns; GitHub `windows-2022` runner (4 cores), MSVC, Release cmakeplus, near-emp
 | 2,001 sources, 6,082 recorded files and folders | 107.7 | 35.7 |
 
 The same script on Linux (GCC, this container): 4.7 -> 4.5 and 19.5 -> 15.0.
+
+## Full builds of real projects
+
+Debug, CMake+ Clang 23.1.7-3 for both tools, 4 cores, this container. The manifests come from
+`cmakeplus import cmake`. Medians of 3 runs, CMake+ and CMake (Ninja, default linker) taking
+turns; rocksdb once each, with its generated `build_version.cc` copied into the project.
+
+| Project | CMake: wall, CPU | CMake+: wall, CPU |
+|---|---|---|
+| abseil 20220623 (library) | 11.6 s, 45.5 s | 4.9 s, 16.8 s |
+| re2 2023-03-01 (with tests) | 7.2 s, 27.6 s | 3.6 s, 11.5 s |
+| leveldb 1.23 (library, leveldbutil) | 2.3 s, 8.5 s | 1.5 s, 3.9 s |
+| yaml-cpp 0.8 (library, tools) | 2.9 s, 10.8 s | 2.1 s, 6.0 s |
+| rocksdb 8.9 (static, shared, tools) | 269 s, 1,066 s | 111 s, 435 s |
+
+The gain comes from `[defaults] std_pch` and from compiling a source once when several targets
+use it with the same settings (re2's `util/test.cc`, rocksdb's static and shared library). Before
+these changes CMake+ was about as fast as CMake on abseil and re2, and re2 was imported as C++20,
+which took it longer than CMake.

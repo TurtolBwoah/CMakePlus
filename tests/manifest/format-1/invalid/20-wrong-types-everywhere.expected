@@ -1,9 +1,8 @@
-error[E0103]: [project].cxx_std = "c++14"; expected one of: c++17, c++20, c++23, c++26
+error[E0103]: [project].cxx_std = "c++98"; expected one of: c++11, c++14, c++17, c++20, c++23, c++26
  --> 20-wrong-types-everywhere.toml:5:11
   |
-5 | cxx_std = "c++14"
+5 | cxx_std = "c++98"
   |           ^^^^^^^
-  = help: did you mean "c++17"?
 error[E0102]: [defaults].warnings_as_errors must be a boolean, found string
  --> 20-wrong-types-everywhere.toml:8:22
   |

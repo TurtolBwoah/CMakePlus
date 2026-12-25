@@ -78,12 +78,12 @@ std::vector<Directive> directives(std::string_view text) {
     return out;
 }
 
-// The header of an `include <x>` directive, or "".
-std::string_view angleInclude(std::string_view d) {
+// The header of an `include <x>` directive, or "" (`open` = '"': of `include "x"`).
+std::string_view angleInclude(std::string_view d, char open = '<') {
     if (!d.starts_with("include")) return {};
     d = trim(d.substr(7));
-    if (!d.starts_with('<')) return {};
-    const auto close = d.find('>');
+    if (!d.starts_with(open)) return {};
+    const auto close = d.find(open == '<' ? '>' : open, 1);
     if (close == std::string_view::npos) return {};
     return trim(d.substr(1, close - 1));
 }
@@ -101,6 +101,33 @@ std::vector<std::string> standardIncludes(std::string_view text) {
         if (!h.empty() && isStandardHeader(h) && std::ranges::find(out, h) == out.end()) out.emplace_back(h);
     }
     return out;
+}
+
+std::vector<IncludeLine> projectIncludes(std::string_view text) {
+    std::vector<IncludeLine> out;
+    for (const auto& d : directives(text)) {
+        if (const auto q = angleInclude(d.text, '"'); !q.empty()) out.push_back({std::string(q), true});
+        else if (const auto h = angleInclude(d.text); !h.empty() && !isStandardHeader(h)) out.push_back({std::string(h), false});
+    }
+    return out;
+}
+
+bool definesLibraryMacro(std::string_view text) {
+    static constexpr std::array<std::string_view, 18> kPrefixes{
+        "_GLIBCXX_", "_LIBCPP_", "_USE_MATH_DEFINES", "_ITERATOR_DEBUG_LEVEL", "_SILENCE_", "_SCL_",
+        "_CRT", "_SECURE_", "_ALLOW_", "_ENABLE_", "_DISABLE_", "_FILE_OFFSET_BITS", "_LARGEFILE", "_TIME_BITS",
+        "_POSIX_", "_XOPEN_", "__STDC_WANT_", "_FORTIFY_SOURCE"};
+    static constexpr std::array<std::string_view, 4> kKeywords{"private", "protected", "class", "struct"};
+    for (const auto& d : directives(text)) {
+        const std::size_t skip = d.text.starts_with("define") ? 6 : d.text.starts_with("undef") ? 5 : 0;
+        if (!skip) continue;
+        std::string_view name = trim(d.text.substr(skip));
+        name = name.substr(0, name.find_first_of(" \t(/"));
+        if (std::ranges::any_of(kPrefixes, [&](std::string_view p) { return name.starts_with(p); }) ||
+            std::ranges::find(kKeywords, name) != kKeywords.end())
+            return true;
+    }
+    return false;
 }
 
 std::vector<StdPchHazard> stdPchHazards(std::string_view text) {
