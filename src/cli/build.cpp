@@ -548,13 +548,6 @@ void reportCache(const exec::CacheLogCounts& c) {
                    r.blobsRemoved);
 }
 
-void reportPrefetch(const exec::PrefetchStats& st) {
-    if (st.fetched)
-        diag::info("cache: fetched {} step{} ({:.1f} MiB) from the remote", st.fetched, st.fetched == 1 ? "" : "s",
-                   static_cast<double>(st.bytes) / (1024.0 * 1024.0));
-    else diag::debug("cache: prefetch: {} candidates, {} local, none fetched", st.candidates, st.local);
-}
-
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
                  std::vector<std::string> outputs) {
     auto ninja = exec::findNinja();
@@ -563,6 +556,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         return kUsage;
     }
     exec::Tools tools{*ninja, ""};
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
     exec::RunOptions ro;
     ro.jobs = o.jobs;
     ro.keepGoing = o.keepGoing;
@@ -592,12 +586,14 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     }
     exec::forgetUpToDate(*p.graph);
     exec::syncLauncherServer(*p.graph);
-    // Doc 19 P5: fetch the remote's hits in parallel before Ninja starts.
-    if (p.graph->meta().ownCache && !p.graph->meta().cacheRemote.empty() && !ro.explain) {
-        reportPrefetch(exec::prefetchRemote(*p.graph, tools));
-        phase("prefetch");
-    }
     const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
+    // Doc 19 P5: take what is cached before Ninja starts.
+    if (p.graph->meta().ownCache && !ro.explain) {
+        const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
+        diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
+                    static_cast<double>(st.bytes) / (1024.0 * 1024.0));
+        phase("restore");
+    }
     auto rc = exec::runNinja(*p.graph, tools, ro);
     phase("ninja");
     exec::CacheLogCounts cacheLog;
@@ -679,7 +675,10 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
         s.report(ninja.error());
         return kUsage;
     }
-    const auto st = exec::prefetchRemote(*p->graph, exec::Tools{*ninja, ""});
+    exec::Tools tools{*ninja, ""};
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
+    const auto st = exec::restoreFromCache(*p->graph, tools, {.outputs = {}, .startStamp = 0,
+                                                                  .commandsChanged = true, .jobs = 0, .fetchOnly = true});
     diag::info("cache: {} out-of-date step{}: {} already cached here, {} fetched ({:.1f} MiB){}", st.candidates,
                st.candidates == 1 ? "" : "s", st.local, st.fetched, static_cast<double>(st.bytes) / (1024.0 * 1024.0),
                st.remoteFailed ? "; the remote failed (see --log=debug)" : "");

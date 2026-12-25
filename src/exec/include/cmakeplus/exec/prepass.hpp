@@ -28,6 +28,20 @@ using diag::Result;
 [[nodiscard]] std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file);
 [[nodiscard]] std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view bytes);
 
+// The same log as it is stored: node paths, and per output node the nodes it
+// read. `complete` is false when the file ends in a damaged or cut record.
+struct NinjaDepsLog {
+    std::vector<std::string> nodes;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> deps;
+    bool complete = false;
+};
+[[nodiscard]] NinjaDepsLog parseNinjaDepsLog(std::string_view bytes);
+
+// An mtime in Ninja's own units: Unix-epoch ns on POSIX; on Windows its
+// FILETIME count (100 ns) shifted by 400 years (disk_interface.cc
+// TimeStampFromFileTime).
+[[nodiscard]] std::int64_t ninjaTimestamp(std::int64_t mtimeNs);
+
 struct PrepassStats {
     std::size_t inputs = 0;       // signatures compared
     std::size_t changed = 0;      // inputs whose signature changed

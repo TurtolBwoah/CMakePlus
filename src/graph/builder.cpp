@@ -127,7 +127,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         toolchain::CompileOptions o = stdPchOptions(t.compile);
         o.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, "HDR", "PCH"};
         std::string keyText;
-        for (const auto& x : tc.compile(o, toolchain::CompileRequest{"HDR", "PCH", "PCH.d"}).argv) keyText += x + "\n";
+        for (const auto& x : tc.compile(o, toolchain::CompileRequest{"HDR", "PCH", "PCH.d"}).argv)
+            keyText += fp::mapRoot(x, meta.root, "$SRC") + "\n";  // the same folder name in every checkout
         const std::string key = fp::hashBytes(keyText).hexPrefix(12);
         auto& s = sharedStd[key];
         s.headers.insert(t.pch->stdHeaders.begin(), t.pch->stdHeaders.end());
