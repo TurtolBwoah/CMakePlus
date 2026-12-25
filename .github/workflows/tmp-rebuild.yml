@@ -4,6 +4,7 @@ on:
     branches: [claude/project-thread-sd9sug]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: tmp-rebuild-${{ github.sha }}
 jobs:
@@ -27,6 +28,7 @@ jobs:
             build/bin/Release/cmakeplus.exe
             build/bin/Release/ninja.exe
   test:
+    if: "!contains(github.event.head_commit.message, '[exp]')"
     runs-on: windows-2022
     timeout-minutes: 60
     env: {FLAMEGRAPHER_AUTO_INSTALL: "1"}
@@ -55,3 +57,17 @@ jobs:
           PYTHONUNBUFFERED: "1"
           PYTHONIOENCODING: utf-8
           EXP: "1"
+  exp:
+    if: contains(github.event.head_commit.message, '[exp]')
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-new
+          path: bin-new
+          run-id: 51788378417
+          github-token: ${{ github.token }}
+      - run: python .github\tmp-rebuild\ghash.py
+        env: {PYTHONUNBUFFERED: "1", PYTHONIOENCODING: utf-8}
