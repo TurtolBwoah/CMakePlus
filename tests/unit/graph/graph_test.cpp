@@ -525,6 +525,9 @@ TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is
     CHECK(has(pch->argv, dir + "/cmakeplus_pch.cxx"));
     CHECK(g->artifact(pch->outputs.at(0)).path == dir + "/cmakeplus_pch.obj");
     CHECK(g->artifact(pch->implicitOutputs.at(0)).path == dir + "/core.pch");
+    // The object goes through the helper that waits for link.exe's 1-second stamps.
+    CHECK(pch->preserveIfEquivalent == pch->outputs);
+    CHECK(pch->restat);
     CHECK(g->meta().files.size() == 2);
     const Action* cxx = findAction(*g, "CXX src/a.cpp");
     REQUIRE(cxx);
