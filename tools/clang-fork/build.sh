@@ -57,6 +57,7 @@ fi
 
 S1="$W/s1" S3="$W/s3"
 if [ -n "${REUSE:-}" ]; then
+  S3="$W/reuse-$(basename "$REUSE" .tar.xz)"  # not s3: a full build must not take it for its own
   [ -x "$S3/bin/clang" ] || { mkdir -p "$S3" && tar -xJf "$REUSE" -C "$S3" --strip-components=1; }
   S1=$S3
 else

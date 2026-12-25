@@ -51,6 +51,7 @@ public:
                 {"c++ compiler", install_.cxx},
                 {"archiver", install_.ar},
                 {"linker", install_.linker.empty() ? "default (bfd)" : install_.linker},
+                {"lto linker", !install_.ltoLinker ? "none" : install_.ltoLinker->empty() ? "default (bfd)" : *install_.ltoLinker},
                 {"version", install_.version},
                 {"target", install_.targetTriple},
                 {"fingerprint", fp_.hash.hexPrefix(16)}};
@@ -180,13 +181,6 @@ public:
     }
 
     bool supportsLto() const override {
-        if (!ltoProbed_ && !install_.ltoLinker && !install_.probeDir.empty()) {
-            ltoProbed_ = true;
-            // Clang: lld first, the only one with a ThinLTO cache CMake+ knows.
-            std::vector<std::string> candidates{install_.linker, ""};
-            if (install_.family == Family::Clang) candidates.insert(candidates.begin(), "lld");
-            install_.ltoLinker = detail::probeLinker(install_.cxx, candidates, {ltoFlag(Lto::Thin), "-O2"}, install_.probeDir);
-        }
         return install_.ltoLinker.has_value();
     }
 
@@ -207,7 +201,8 @@ public:
             args.push_back(optimizeFlag(o.optimize));
             if (!o.pathMapRoot.empty()) args.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
             if (o.lto == Lto::Thin && install_.family == Family::Clang && linker == "lld" && !r.ltoCache.empty())
-                args.push_back("-Wl,--thinlto-cache-dir=" + r.ltoCache);
+                // Not -Wl, which splits paths at commas.
+                args.insert(args.end(), {"-Xlinker", "--thinlto-cache-dir=" + r.ltoCache});
         }
         // Executables and shared libraries find sibling shared libraries.
         args.push_back("-Wl,-rpath,$ORIGIN");
@@ -258,8 +253,7 @@ private:
         return l == Lto::Thin ? "-flto=thin" : "-flto";
     }
 
-    mutable GccInstall install_;  // ltoLinker is filled by supportsLto()
-    mutable bool ltoProbed_ = false;
+    GccInstall install_;
     mutable std::optional<std::string> stdModuleJson_;  // libc++.modules.json, looked up once
     ToolFingerprint fp_;
     Naming naming_;
