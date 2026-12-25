@@ -29,10 +29,13 @@ SRC = {
 }
 CONF = {
  "debug": ["/Od", "/RTC1", "/Z7", "/MDd"], "release": ["/O2", "/Ob2", "/Gy", "/Gw", "/Z7", "/MD", "/DNDEBUG"],
+ "debug-nobrepro": ["/Od", "/RTC1", "/Z7", "/MDd"],
+ "release-nobrepro": ["/O2", "/Ob2", "/Gy", "/Gw", "/Z7", "/MD", "/DNDEBUG"],
  "ltcg": ["/O2", "/Z7", "/MD", "/DNDEBUG", "/GL"],
 }
 def flags(cl, conf):
     f = ["/nologo", "/showIncludes", "/FC", "/TP", "/std:c++20", "/EHsc", "/permissive-", "/Zc:__cplusplus", *CONF[conf], "/Brepro"]
+    if "nobrepro" in conf: f.remove("/Brepro")
     if cl == "clang-cl": f = [x for x in f if x not in ("/RTC1", "/GL")]
     return f
 def create(cl, conf, d):
@@ -42,8 +45,10 @@ def create(cl, conf, d):
     return r, time.time() - t
 def use(cl, conf, d, s, o):
     t = time.time()
-    r = run(cl, *flags(cl, conf), "/YuD:/pchx/pch/h.hxx", f"/Fp{d}/h.pch", "/FID:/pchx/pch/h.hxx", "/c", s, f"/Fo{o}")
-    return r, time.time() - t
+    r = run(cl, *flags(cl, conf), "/YuD:/pchx/pch/h.hxx", f"/Fp{d}/h.pch", "/FID:/pchx/pch/h.hxx", "/c", s, f"/Fo{d}/{s[0]}.obj")
+    dt = time.time() - t
+    if r[0] == 0: shutil.move(f"{W}/{d}/{s[0]}.obj", f"{W}/{o}")
+    return r, dt
 def link(objs, exe, extra=()):
     r = run("link", "/nologo", "/DEBUG", "/Brepro", *extra, "/OUT:" + exe, "/PDB:" + exe + ".pdb", *objs)
     if r[0] == 0: r = (r[0], r[1] + f" ran={run(os.path.join(W, exe))[0]}")
@@ -75,7 +80,7 @@ if phase == "make":
             fresh(p); time.sleep(1.2); rewrite()
             for f in ("h.pch", "h.obj"): open(f"{W}/{p}/{f}", "wb").write(open(f"{W}/{k}/{f}", "rb").read())
             r, _ = use(cl, conf, p, "a.cpp", f"{k}/a4.obj"); print(tag, "restored, headers rewritten:", r, "object equal:", h(f"{k}/a.obj") == h(f"{k}/a4.obj"))
-            print(tag, "link restored", link([f"{k}/a4.obj", f"{k}/main.obj", f"{p}/h.obj"], f"{k}/z.exe"), "exe equal:", h(f"{k}/x.exe") == h(f"{k}/z.exe"))
+            print(tag, "link restored", link([f"{k}/a.obj", f"{k}/main.obj", f"{p}/h.obj"], f"{k}/z.exe"), "exe equal:", h(f"{k}/x.exe") == h(f"{k}/z.exe"))
             sys.stdout.flush()
 else:  # another machine, same path: files of the first one under D:\pchx
     print("machine", os.environ.get("COMPUTERNAME"))
