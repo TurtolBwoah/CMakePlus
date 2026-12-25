@@ -215,11 +215,12 @@ public:
             args.push_back("/DLL");
             if (!r.importLib.empty()) {
                 args.push_back("/IMPLIB:" + r.importLib);
-                // The .exp file sits next to the import library.
+                // link.exe puts an .exp file next to the import library; lld-link writes none.
                 std::string exp = r.importLib;
                 if (exp.ends_with(".lib")) exp.resize(exp.size() - 4);
-                inv.implicitOutputs.push_back(exp + ".exp");
+                if (!(clang_ && clang_->lldLink)) inv.implicitOutputs.push_back(exp + ".exp");
             }
+            if (!r.defFile.empty()) args.push_back("/DEF:" + r.defFile);
         } else {
             args.push_back(o.subsystem == Subsystem::Windows ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE");
         }

@@ -6,4 +6,5 @@ tests/** text eol=lf
 tests/fuzz/corpus/deps/** -text binary
 tests/unit/exec/pe/*.dll binary
 tests/unit/exec/pe/*.exe binary
+tests/unit/exec/coff/*.obj binary
 tests/fuzz/corpus/pkg/lib* binary

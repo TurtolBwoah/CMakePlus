@@ -112,6 +112,7 @@ compile_options = ["/w"]
 [target.blake3_avx2]
 type = "static"
 sources = ["third_party/blake3/blake3_avx2.c"]
+deps = ["blake3_sse41"]
 
 [[target.blake3_avx2.when]]
 cfg = 'not(toolchain = "msvc")'

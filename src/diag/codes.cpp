@@ -291,6 +291,15 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E4101", "Invalid PE image",
      "Windows: a DLL or executable to be deployed next to a program could not be read. It may be\n"
      "truncated or not a Windows binary."},
+    {"E4102", "Cannot read an object's symbols",
+     "Windows, link_mode = \"component\": each static library is built as a DLL that exports the functions\n"
+     "found in its object files. This object holds no readable symbols, for example because a\n"
+     "compile_options entry turns on link-time optimization."},
+    {"E4103", "Variable used across DLLs",
+     "Windows, link_mode = \"component\": a program or library uses a global variable or static data member\n"
+     "of another library directly. Functions cross DLLs without changes, variables do not, so the linker\n"
+     "reports the variable as unresolved. Put it behind a function that returns a reference to it, or\n"
+     "define it in the header with `inline` if each DLL may have its own copy (constants)."},
 
     // ---- E7xxx: the build cache
     {"E7001", "Cache folder problem",

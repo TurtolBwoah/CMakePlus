@@ -422,12 +422,11 @@ std::vector<FlameFrame> flameGraphTree(const graph::Graph& g, const std::vector<
     std::vector<FlameNode> nodes(1);
     nodes[0].name = "all steps";
     auto child = [&](std::size_t parent, const std::string& name) {
-        auto it = nodes[parent].kids.find(name);
-        if (it == nodes[parent].kids.end()) {
-            it = nodes[parent].kids.emplace(name, nodes.size()).first;
-            nodes.emplace_back().name = name;
-        }
-        return it->second;
+        // The index, not an iterator: MSVC's std::map may be copied when `nodes` grows.
+        const auto [it, added] = nodes[parent].kids.emplace(name, nodes.size());
+        const std::size_t index = it->second;
+        if (added) nodes.emplace_back().name = name;
+        return index;
     };
     for (const auto& s : latest) {
         const auto& a = g.action(s.action);

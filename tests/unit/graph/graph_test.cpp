@@ -189,6 +189,61 @@ TEST_CASE("identity changes when anything in the command changes") {
     CHECK(g1->contentHash() != g2->contentHash());
 }
 
+TEST_CASE("plan: component builds with MSVC export a static library's symbols from its objects") {
+    auto tc = fakeMsvc();
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "component";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    for (const char* f : {"core.cpp", "tool.cpp", "app.cpp"}) std::ofstream(root / f) << "int x;\n";
+    auto planWith = [&](const std::string& setting) {
+        diag::Diagnostics d;
+        auto m = manifest::parse("format = 1\n[project]\nname = \"c\"\n[configs.debug]\nlink_mode = \"component\"\n" + setting + R"(
+[target.headers]
+type = "static"
+[target.core]
+type = "static"
+sources = ["core.cpp"]
+deps = ["headers"]
+[target.tool]
+type = "executable"
+host_tool = true
+sources = ["tool.cpp"]
+deps = ["core"]
+[target.app]
+type = "executable"
+sources = ["app.cpp"]
+[[target.app.generate]]
+name = "g"
+tool = "tool"
+args = ["${out:g.h}"]
+outputs = ["g.h"]
+)", "cmakeplus.toml", d);
+        REQUIRE(m);
+        m->dir = root;
+        auto pm = model::buildModel(*m, *tc, "debug", d);
+        REQUIRE(pm);
+        auto g = plan(*pm, *tc);
+        REQUIRE(g);
+        return std::move(*g);
+    };
+    const auto g = planWith("");
+    const auto& exports = find(g, "EXPORTS core");
+    CHECK(exports.restat);
+    const auto def = exports.outputs.at(0);
+    CHECK(g.artifact(def).path.ends_with("/out/debug/obj/core/exports.def"));
+    const auto& dll = find(g, "LINK out/debug/bin/core.dll");
+    CHECK(dll.rspContent.contains("/DEF:" + g.artifact(def).path));
+    CHECK(std::ranges::find(dll.implicitInputs, def) != dll.implicitInputs.end());
+    // The generator loads core.dll: new code in it may change what it writes.
+    const auto& gen = find(g, "GEN app/g");
+    CHECK(std::ranges::find(gen.implicitInputs, dll.outputs.at(0)) != gen.implicitInputs.end());
+    // Nothing to put in a DLL: stays a static library without a file.
+    for (const auto& a : g.actions()) CHECK_FALSE(a.description.contains("headers"));
+
+    for (const char* setting : {"lto = \"thin\"", "runtime = \"static-debug\""})
+        CHECK(find(planWith(setting), "LIB out/debug/lib/core.lib").kind == ActionKind::Archive);
+}
+
 TEST_CASE("graph.bin round trip and corruption detection") {
     auto tc = fakeMsvc();
     auto g = plan(skeletonModel(*tc), *tc);

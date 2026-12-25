@@ -21,7 +21,7 @@ cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
 cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp std_headers_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
 cmakeplus_test(cache SOURCES cache_test.cpp DEPS cmakeplus::cache)
-cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS cmakeplus::exec cmakeplus::export)
+cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp component_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS cmakeplus::exec cmakeplus::export)
 cmakeplus_test(testrun SOURCES testrun_test.cpp DEPS cmakeplus::testrun)
 cmakeplus_test(profile SOURCES profile_test.cpp DEPS cmakeplus::profile)
 
@@ -98,15 +98,13 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus> --cache
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-cache)
-  # Component builds (Doc 19 P8, ELF only): consumers relink only when a
-  # library's interface changes.
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_test(NAME oracle.small.component
-      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
-              --cmakeplus $<TARGET_FILE:cmakeplus> --component
-              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
-              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-component)
-  endif()
+  # Component builds (Doc 19 P8): consumers relink only when a library's
+  # interface changes.
+  add_test(NAME oracle.small.component
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+            --cmakeplus $<TARGET_FILE:cmakeplus> --component
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+            --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-component)
   # Link-time optimization: ThinLTO with its cache on Clang, GCC's LTO.
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     foreach(_lto_tc gcc clang)

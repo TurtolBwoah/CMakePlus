@@ -64,6 +64,7 @@ struct Target {
     TargetId id;
     std::string name;
     TargetKind kind = TargetKind::Executable;
+    bool exportAll = false;  // Windows: a static library built as a DLL (link_mode = "component")
     std::string outputName;
     diag::SourceLoc loc;
     std::vector<SourceFile> sources;          // sorted by path
@@ -104,7 +105,7 @@ struct ResolvedConfig {
     bool unity = false;          // unity builds (Doc 8 §8.7), off unless the config enables them
     unsigned unityBatch = 16;    // average sources per unity chunk
     // link_mode = "component" (Doc 19 P8): static libraries become shared
-    // ones (ELF only), and consumers relink only when an interface changes.
+    // ones, and consumers relink only when an interface changes.
     bool component = false;
     manifest::Lto lto = manifest::Lto::Off;
 };

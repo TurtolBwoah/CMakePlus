@@ -649,14 +649,22 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     bool ok = true;
 
     const bool posix = !tc_.naming().hasImportLibs;
-    if (cfg->component && !posix)
-        diag::warn("link_mode = \"component\" is not supported with {} yet; static libraries stay static", tc_.describe());
     tc::Lto lto = conv(cfg->lto);
     if (lto != tc::Lto::Off && !tc_.supportsLto()) {
         diag::warn("lto is off: no linker here reads the LTO objects of {}; install {} and run "
                    "`cmakeplus --refresh-toolchain build`, or choose another compiler with [toolchain] prefer", tc_.describe(),
                    tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
         lto = tc::Lto::Off;
+    }
+    if (pm.config.component && !posix) {
+        // The exports are read from the objects, which hold no symbols with
+        // LTO; and with a static runtime each DLL has a heap of its own.
+        const bool ownHeap = cfg->runtime == mf::Runtime::Static || cfg->runtime == mf::Runtime::StaticDebug;
+        if (lto != tc::Lto::Off || ownHeap) {
+            diag::warn("link_mode = \"component\" does not work with {} on Windows; static libraries stay static",
+                       ownHeap ? "a static runtime" : "lto");
+            pm.config.component = false;
+        }
     }
 
     for (std::size_t k = 0; k < order.size(); ++k) {
@@ -669,9 +677,6 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         t.kind = mt.type.value == mf::TargetType::Static   ? TargetKind::StaticLibrary
                  : mt.type.value == mf::TargetType::Shared ? TargetKind::SharedLibrary
                                                            : TargetKind::Executable;
-        // Component builds (Doc 19 P8). shortcut: ELF only; Windows needs
-        // generated .def exports (CMake's WINDOWS_EXPORT_ALL_SYMBOLS) first.
-        if (cfg->component && posix && t.kind == TargetKind::StaticLibrary) t.kind = TargetKind::SharedLibrary;
         if (mt.type.value == mf::TargetType::Test) {
             TestSpec ts;
             ts.workingDir = fp::normalizePath(platform::toUtf8(dirOf(mt)));
@@ -686,6 +691,11 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         t.outputName = mt.outputName ? mt.outputName->value : mt.name.value;
         expandSources(mt, t, dirs, ok);
         planGenerates(mt, t, ok);
+        // Component builds (Doc 19 P8). link.exe cannot make a DLL of no objects.
+        if (pm.config.component && t.kind == TargetKind::StaticLibrary && (posix || !t.sources.empty())) {
+            t.kind = TargetKind::SharedLibrary;
+            t.exportAll = !posix;
+        }
         for (std::size_t g = 0; g < t.generates.size() && g < mt.generates.size(); ++g)
             if (isToolTarget(mt.generates[g].tool.value))
                 t.generates[g].toolTarget = idOf[index_.at(mt.generates[g].tool.value)];

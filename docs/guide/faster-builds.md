@@ -202,7 +202,7 @@ the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s wi
 ## Component builds
 
 In a large program, an edit in a library deep down relinks every executable and test above it.
-On Linux, a configuration can build its static libraries as shared libraries instead:
+A configuration can build its static libraries as shared libraries (DLLs on Windows) instead:
 
 ```toml
 [configs.debug]
@@ -216,8 +216,21 @@ affected.
 
 Shared libraries behave a little differently from static ones: each has its own copy of a
 `static` variable in a header-only function, and global constructors run when the library is
-loaded. Run your tests in this mode before relying on it. On Windows the setting is ignored
-for now (static libraries stay static), with a warning.
+loaded. Run your tests in this mode before relying on it.
+
+On Windows no `__declspec(dllexport)` is needed: CMake+ reads the functions of each library from
+its object files and exports them. Some code that links statically needs a change, though:
+
+- A **variable** of one library that another uses directly (`extern int counter;`, or a static
+  data member defined in a `.cpp` file) cannot be shared this way, and the link fails with error
+  `E4103`, which names the variable. Put it behind a function that returns a reference to it; for a
+  constant, define it in the header with `inline`.
+- Every library must list the libraries it uses in `deps`, because a DLL is linked on its own.
+- A library and a program need different names (`output_name`), because both write
+  `bin/<name>.pdb`.
+
+With `lto`, or with a static `runtime`, the setting does not work on Windows: static libraries stay
+static, with a warning.
 
 ## Windows: Defender and Dev Drive
 
