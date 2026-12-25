@@ -282,6 +282,11 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                     a.implicitInputs.push_back(b.artifact(wrapper, ArtifactKind::Source));
                     a.outputs.push_back(pchObject);
                     a.implicitOutputs.push_back(pchFile);
+                    // As for compiles below. The step then also waits when the object
+                    // was written this second: link.exe tells archive members apart by
+                    // whole seconds, and fails (LNK1236) when this one changed in place.
+                    a.preserveIfEquivalent.push_back(pchObject);
+                    a.restat = true;
                 } else {
                     a.outputs.push_back(pchFile);
                 }
