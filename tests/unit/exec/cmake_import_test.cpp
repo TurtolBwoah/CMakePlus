@@ -162,7 +162,7 @@ TEST_CASE("import cmake: extra configurations keep CMake's first one the default
 TEST_CASE("import cmake: optimized configurations keep their optimization level and lack of debug info") {
     const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "import-release";
     touch(root / "a.cpp");
-    const auto import = [&](std::vector<std::pair<std::string, std::string>> configs) {
+    const auto import = [&](std::vector<std::pair<std::string, std::string>> configs, const std::string& releaseFlags = {}) {
         fa::Codemodel cm;
         cm.sourceDir = root;
         cm.buildDir = root / "build";
@@ -173,11 +173,15 @@ TEST_CASE("import cmake: optimized configurations keep their optimization level 
             c.targets[0].compileGroups[0].fragments = {{flags, {}, false}};
             cm.configurations.push_back(std::move(c));
         }
+        cm.cache["CMAKE_CXX_FLAGS_RELEASE"] = releaseFlags;
         return exporter::importCmake(cm, {}).toml;
     };
     // debug is declared first, so it stays the default.
     CHECK(import({{"Release", "-O3 -DNDEBUG"}}).find("[configs.debug]\n\n[configs.release]\noptimize = \"max\"\ndebug_info = \"none\"") != std::string::npos);
     CHECK(import({{"Release", "-O2 -g -DNDEBUG"}}).find("[configs.") == std::string::npos);
+    // A tree without a Release configuration: its cache has the flags.
+    CHECK(import({{"Debug", "/Zi /Od"}}, "/MD /O2 /Ob2 /DNDEBUG").find("[configs.debug]\n\n[configs.release]\ndebug_info = \"none\"") != std::string::npos);
+    CHECK(import({{"RelWithDebInfo", "-O2 -g"}}, "-O3").find("debug_info = \"embedded\"\n\n[configs.release]\noptimize = \"max\"\ndebug_info = \"none\"") != std::string::npos);
     // What the others would inherit from release and should not is set back.
     const auto toml = import({{"Debug", "-g"}, {"Release", "-O3"}, {"RelWithDebInfo", "-O2 -g"}, {"MinSizeRel", "-Os"}});
     INFO(toml);

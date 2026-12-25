@@ -28,7 +28,8 @@ The draft has:
   commented-out `[dependencies]` lines with the vcpkg port they probably match;
 - the optimization level of each optimized configuration, and `debug_info = "none"` where CMake built
   without `-g`. CMake+'s own release default includes debug information, which takes about 25% more
-  compile time;
+  compile time. Release settings come from CMake's cache when the build folder has no Release
+  configuration;
 - `[[target.X.when]] cfg = 'config = "..."'` blocks for `$<CONFIG:...>` values, when the
   build folder is multi-config.
 

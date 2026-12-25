@@ -279,6 +279,7 @@ private:
                        const std::map<std::string, std::string>& idToName);
     std::map<std::string, Lists> resolveConfig(const fa::Configuration& c);
     bool isUnusedExportsDefine(const fa::Target& t, const std::string& define) const;
+    void noteFlag(const std::string& config, const std::string& flag);
     void todo(std::string target, std::string text) { todos_[std::move(target)].push_back(std::move(text)); }
 
     const fa::Codemodel& cm_;
@@ -329,6 +330,21 @@ std::string Importer::relSource(const std::string& p, bool* inBuild, bool* outsi
     return path.generic_string();
 }
 
+// /O2 and -O2 are the same to cl and clang-cl.
+std::string dashed(std::string x) {
+    if (x.starts_with("/")) x[0] = '-';
+    return x;
+}
+
+void Importer::noteFlag(const std::string& config, const std::string& flag) {
+    if (const std::string x = dashed(flag); x.starts_with("-O") && x != "-O0" && x != "-Od") {
+        optimized_.insert(config);
+        if (x == "-O3") max_.insert(config);
+    } else if ((x.starts_with("-g") && x != "-g0") || x == "-Zi" || x == "-ZI" || x == "-Z7") {
+        debugInfo_.insert(config);
+    }
+}
+
 TargetData Importer::analyze(const fa::Target& t, const std::string& config, const std::map<std::string, std::string>& artifacts,
                              const std::map<std::string, std::string>& idToName) {
     TargetData d;
@@ -366,10 +382,6 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
         // CMAKE_<LANG>_FLAGS[_<CONFIG>] as the cache has them: CMake's defaults and the
         // user's own. What a project's CMakeLists.txt adds to them has no origin either.
         std::set<std::string> defaults;
-        auto dashed = [](std::string x) {
-            if (x.starts_with("/")) x[0] = '-';
-            return x;
-        };
         for (const std::string& k : {"CMAKE_" + g.language + "_FLAGS", "CMAKE_" + g.language + "_FLAGS_" + upper(config)})
             if (auto it = cm_.cache.find(k); it != cm_.cache.end())
                 for (const auto& x : pkg::splitFragment(it->second)) defaults.insert(dashed(x));
@@ -380,12 +392,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
         for (const auto& f : g.fragments) {
             if (f.origin.command.empty() && f.value.find("cmake_pch") != std::string::npos) continue;
             for (const auto& tok : pkg::splitFragment(f.value)) {
-                if (const std::string x = dashed(tok); x.starts_with("-O") && x != "-O0" && x != "-Od") {
-                    optimized_.insert(config);
-                    if (x == "-O3") max_.insert(config);
-                } else if ((x.starts_with("-g") && x != "-g0") || x == "-Zi" || x == "-ZI" || x == "-Z7") {
-                    debugInfo_.insert(config);
-                }
+                noteFlag(config, tok);
                 if (tok.starts_with("-std=") || tok.starts_with("/std:") || tok.starts_with("-std:")) {
                     standardFlag = true;
                     strict = tok.find("gnu") == std::string::npos;
@@ -807,8 +814,17 @@ CmakeImport Importer::run() {
         return v;
     };
     Settings release{"speed", "embedded"};
+    bool hasRelease = false;
     for (const auto& c2 : cm_.configurations)
-        if (configName(c2.name) == "release") release = settingsOf(c2.name);
+        if (configName(c2.name) == "release") {
+            hasRelease = true;
+            release = settingsOf(c2.name);
+        }
+    if (!hasRelease) {  // a tree configured as Debug, say, still knows the flags of Release
+        if (auto it = cm_.cache.find("CMAKE_CXX_FLAGS_RELEASE"); it != cm_.cache.end())
+            for (const auto& tok : pkg::splitFragment(it->second)) noteFlag("Release", tok);
+        release = settingsOf("Release");
+    }
     const auto keysOf = [&](const Settings& v, const Settings& base) {
         std::string keys;
         if (v.first != base.first) keys += std::format("optimize = \"{}\"\n", v.first);
@@ -826,6 +842,10 @@ CmakeImport Importer::run() {
         }
         o += std::format("[configs.{}]\ninherits = \"release\"\n", n);
         o += keys + "\n";
+    }
+    if (const std::string keys = keysOf(release, {"speed", "embedded"}); !hasRelease && !keys.empty()) {
+        if (!extraConfigs) o += "[configs.debug]\n\n";  // stays the default
+        o += "[configs.release]\n" + keys + "\n";
     }
     if (!multiConfig) {
         const std::string n = cm_.configurations.front().name;
