@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view kActionHeader = "cmakeplus-ac 1\n";
+constexpr std::string_view kActionHeader = "cmakeplus-ac 2\n";
 constexpr std::string_view kManifestHeader = "cmakeplus-mf 1\n";
 constexpr std::size_t kMaxDepSets = 8;
 
@@ -95,6 +95,11 @@ std::string encode(const ActionResult& r) {
         out += std::format("out {} {} {} ", o.digest.hex(), o.size, o.executable ? 1 : 0);
         putField(out, o.path);
         out += '\n';
+        if (o.content) {
+            out += "data ";
+            putField(out, encodeBlob(*o.content));
+            out += '\n';
+        }
     }
     return out;
 }
@@ -116,6 +121,10 @@ std::optional<ActionResult> decodeActionResult(std::string_view text) {
             o.executable = r.number<int>() != 0;
             o.path = r.field();
             a.outputs.push_back(std::move(o));
+        } else if (tag == "data" && !a.outputs.empty()) {
+            auto content = decodeBlob(r.field());
+            if (!content) return std::nullopt;
+            a.outputs.back().content = std::move(*content);
         } else {
             return std::nullopt;
         }
@@ -217,7 +226,7 @@ diag::Result<fp::Hash256> Store::putBlob(std::string_view content) {
     if (platform::statFile(p).exists)
         if (auto old = platform::readFile(p))
             if (auto body = decodeBlob(*old); body && fp::hashBytes(*body) == digest) return digest;
-    if (auto w = platform::atomicWrite(p, encodeBlob(content)); !w) return std::unexpected(w.error());
+    if (auto w = platform::atomicWriteUnflushed(p, encodeBlob(content)); !w) return std::unexpected(w.error());
     return digest;
 }
 
@@ -235,10 +244,30 @@ std::optional<std::string> Store::getBlob(const fp::Hash256& digest) {
     return std::move(*text);
 }
 
+diag::Result<OutputEntry> Store::putOutput(std::string path, std::string_view content, bool executable) {
+    OutputEntry o{std::move(path), {}, content.size(), executable, std::nullopt};
+    // (Large contents go straight to putBlob, so they are not compressed twice.)
+    if (content.size() <= kMaxInline * 16 && encodeBlob(content).size() <= kMaxInline) {
+        o.digest = fp::hashBytes(content);
+        o.content = std::string(content);
+        return o;
+    }
+    auto d = putBlob(content);
+    if (!d) return std::unexpected(d.error());
+    o.digest = *d;
+    return o;
+}
+
+std::optional<std::string> Store::contentOf(const OutputEntry& o) {
+    if (!o.content) return getBlob(o.digest);
+    if (fp::hashBytes(*o.content) != o.digest) return std::nullopt;
+    return o.content;
+}
+
 bool Store::hasBlob(const fp::Hash256& digest) const { return platform::statFile(pathOf("cas", digest)).exists; }
 
 diag::Result<void> Store::putAction(const fp::Hash256& key, const ActionResult& r) {
-    return platform::atomicWrite(pathOf("ac", key), encode(r));
+    return platform::atomicWriteUnflushed(pathOf("ac", key), encode(r));
 }
 
 std::optional<ActionResult> Store::getAction(const fp::Hash256& key) {
@@ -269,7 +298,7 @@ diag::Result<void> Store::addToManifest(const fp::Hash256& k1, const DepSet& set
     std::erase(sets, set);
     sets.insert(sets.begin(), set);
     if (sets.size() > kMaxDepSets) sets.resize(kMaxDepSets);
-    return platform::atomicWrite(pathOf("mf", k1), encode(sets));
+    return platform::atomicWriteUnflushed(pathOf("mf", k1), encode(sets));
 }
 
 Usage Store::usage() const {
@@ -324,7 +353,8 @@ GcResult Store::gc(std::uint64_t quota, std::chrono::seconds grace) {
         if (e.path.parent_path().parent_path().filename() == "ac")
             if (auto text = platform::readFile(e.path))
                 if (auto r = decodeActionResult(*text))
-                    for (const auto& o : r->outputs) projected -= std::min(projected, o.size);
+                    for (const auto& o : r->outputs)
+                        if (!o.content) projected -= std::min(projected, o.size);
         fs::remove(e.path, ec);
         evicted.insert(e.path);
         ++res.entriesRemoved;
@@ -335,7 +365,8 @@ GcResult Store::gc(std::uint64_t quota, std::chrono::seconds grace) {
         if (evicted.contains(e.path) || e.path.parent_path().parent_path().filename() != "ac") continue;
         if (auto text = platform::readFile(e.path))
             if (auto r = decodeActionResult(*text)) {
-                for (const auto& o : r->outputs) live.insert(o.digest.hex());
+                for (const auto& o : r->outputs)
+                    if (!o.content) live.insert(o.digest.hex());
                 if (r->stdoutDigest) live.insert(r->stdoutDigest->hex());
             }
     }

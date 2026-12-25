@@ -5,6 +5,7 @@
 #include <cmakeplus/diag/error.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -48,6 +49,28 @@ struct ProcessResult {
 // forwarded: the first press lets the child shut down gracefully, the second
 // press terminates the whole process tree (Doc 5 §5.9).
 [[nodiscard]] Result<int> runInteractive(const ProcessSpec& spec);
+
+// An interactive child started before it may do its work: it finds the number
+// of a pipe in the environment variable `gateVar` and waits there. POSIX only
+// (start() fails elsewhere).
+class GatedChild {
+public:
+    [[nodiscard]] static Result<GatedChild> start(ProcessSpec spec, const std::string& gateVar);
+    GatedChild(GatedChild&& o) noexcept : pid_(std::exchange(o.pid_, -1)), gate_(std::exchange(o.gate_, -1)) {}
+    GatedChild& operator=(GatedChild&& o) noexcept {
+        std::swap(pid_, o.pid_);
+        std::swap(gate_, o.gate_);
+        return *this;
+    }
+    // Not finished: closes the gate without the go-ahead and waits for the child to leave.
+    ~GatedChild();
+    // Lets the child go on and waits like runInteractive.
+    [[nodiscard]] int finish();
+
+private:
+    GatedChild(int pid, int gate) : pid_(pid), gate_(gate) {}
+    int pid_ = -1, gate_ = -1;
+};
 
 // Environment access (UTF-8).
 [[nodiscard]] std::optional<std::string> getEnv(std::string_view name);

@@ -236,7 +236,12 @@ struct Edge {
 
   const Rule& rule() const { return *rule_; }
   Pool* pool() const { return pool_; }
-  int weight() const { return 1; }
+  /// Share of the pool's depth this edge takes: 1, or (CMake+ patch) with a
+  /// `link_memory` binding the memory in MiB that the link may need. Fixed at
+  /// the first call, when the edge's inputs are ready.
+  int weight() const { return weight_ ? weight_ : (weight_ = ComputeWeight()); }
+  int ComputeWeight() const;
+  mutable int weight_ = 0;
   bool outputs_ready() const { return outputs_ready_; }
 
   // There are three types of inputs.

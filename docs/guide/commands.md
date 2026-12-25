@@ -190,8 +190,8 @@ cmakeplus fetch [-c <config>]
 
 For `[cache] backend = "cmakeplus"` with a `remote`. Looks up every cacheable step whose outputs
 are missing or older than its sources and downloads the remote's results into the local cache,
-many at a time, without building. The next build then finds them locally. `build` does the same
-before it starts, so `fetch` is for running ahead of time, for example from a git hook:
+many at a time, without building. The next build then finds them locally. `build` downloads
+what it needs by itself, so `fetch` is for running ahead of time, for example from a git hook:
 
 ```sh
 # .git/hooks/post-merge and .git/hooks/post-checkout

@@ -560,13 +560,6 @@ void reportCache(const exec::CacheLogCounts& c) {
                    r.blobsRemoved);
 }
 
-void reportPrefetch(const exec::PrefetchStats& st) {
-    if (st.fetched)
-        diag::info("cache: fetched {} step{} ({:.1f} MiB) from the remote", st.fetched, st.fetched == 1 ? "" : "s",
-                   static_cast<double>(st.bytes) / (1024.0 * 1024.0));
-    else diag::debug("cache: prefetch: {} candidates, {} local, none fetched", st.candidates, st.local);
-}
-
 namespace {
 
 #ifdef _WIN32
@@ -592,6 +585,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         return kUsage;
     }
     exec::Tools tools{*ninja, ""};
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
     exec::RunOptions ro;
     ro.jobs = o.jobs;
     ro.keepGoing = o.keepGoing;
@@ -607,7 +601,14 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         diag::debug("time: {} {} us", what, std::chrono::duration_cast<std::chrono::microseconds>(now - t).count());
         t = now;
     };
-    const auto pre = exec::invalidateChangedInputs(*p.graph);
+    // Once a changed input shows that there is work, Ninja starts loading its
+    // files next to the rest of the checks (not with our own cache:
+    // restoreFromCache() writes those files first).
+    std::optional<platform::GatedChild> early;
+    const auto startEarly = [&] {
+        if (!early && !p.graph->meta().ownCache) early = exec::startNinjaEarly(*p.graph, tools, ro);
+    };
+    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly);
     if (!pre) s.report(pre.error());
     phase("pre-pass");
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
@@ -620,19 +621,21 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         writeFlameGraph(*p.graph, o.flamegraph);
         return kOk;
     }
-    exec::forgetUpToDate(*p.graph);
+    const std::string lastNote = exec::forgetUpToDate(*p.graph);
     exec::syncLauncherServer(*p.graph);
-    // Doc 19 P5: fetch the remote's hits in parallel before Ninja starts.
-    if (p.graph->meta().ownCache && !p.graph->meta().cacheRemote.empty() && !ro.explain) {
-        reportPrefetch(exec::prefetchRemote(*p.graph, tools));
-        phase("prefetch");
-    }
     if (retry.round == 0) {
         retry.startStamp = exec::buildStartStamp(*p.graph);
         retry.logSize = logBefore.exists ? logBefore.size : 0;
     }
     const std::int64_t startStamp = retry.startStamp;
-    auto rc = exec::runNinja(*p.graph, tools, ro);
+    // Doc 19 P5: take what is cached before Ninja starts.
+    if (p.graph->meta().ownCache && !ro.explain) {
+        const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
+        diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
+                    static_cast<double>(st.bytes) / (1024.0 * 1024.0));
+        phase("restore");
+    }
+    auto rc = exec::runNinja(*p.graph, tools, ro, early ? &*early : nullptr);
     phase("ninja");
     exec::CacheLogCounts cacheLog;
     if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
@@ -700,11 +703,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         if (auto rec = exec::recordInputSignatures(*p.graph, startStamp); !rec) s.report(rec.error());
     }
     if (ranSteps) {
-        if (auto rec = exec::recordInputSignatures(*p.graph, startStamp, ranActions ? &*ranActions : nullptr); !rec)
-            s.report(rec.error());
+        const auto rec = exec::recordInputSignatures(*p.graph, startStamp, ranActions ? &*ranActions : nullptr);
+        if (!rec) s.report(rec.error());
         phase("signatures");
         // E2101 (Doc 5 §5.4): a compile read a build-folder file it does not wait for.
-        const auto bad = exec::undeclaredGeneratedInputs(*p.graph);
+        const auto bad = exec::undeclaredGeneratedInputs(*p.graph, rec && *rec ? &*ranActions : nullptr);
         phase("E2101 check");
         const std::string& root = p.graph->meta().root;
         for (const auto& u : bad) {
@@ -726,7 +729,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         }
         if (!bad.empty()) return kBuildFailed;
     }
-    if (auto w = exec::recordUpToDate(*p.graph, ro.outputs); !w) diag::debug("{}", w.error().message);
+    if (auto w = exec::recordUpToDate(*p.graph, ro.outputs, lastNote, ranActions ? &*ranActions : nullptr); !w) diag::debug("{}", w.error().message);
+    phase("up-to-date note");
     return kOk;
 }
 
@@ -750,7 +754,10 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
         s.report(ninja.error());
         return kUsage;
     }
-    const auto st = exec::prefetchRemote(*p->graph, exec::Tools{*ninja, ""});
+    exec::Tools tools{*ninja, ""};
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
+    const auto st = exec::restoreFromCache(*p->graph, tools, {.outputs = {}, .startStamp = 0,
+                                                                  .commandsChanged = true, .jobs = 0, .fetchOnly = true});
     diag::info("cache: {} out-of-date step{}: {} already cached here, {} fetched ({:.1f} MiB){}", st.candidates,
                st.candidates == 1 ? "" : "s", st.local, st.fetched, static_cast<double>(st.bytes) / (1024.0 * 1024.0),
                st.remoteFailed ? "; the remote failed (see --log=debug)" : "");

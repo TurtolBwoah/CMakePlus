@@ -33,6 +33,7 @@
 
 #if defined(__SVR4) && defined(__sun)
 #include <sys/termios.h>
+#include <unistd.h>
 #endif
 
 #include "build_log.h"
@@ -702,6 +703,17 @@ size_t RealCommandRunner::CanRunMore() const {
 
 bool RealCommandRunner::StartCommand(Edge* edge) {
   string command = edge->EvaluateCommand();
+  // CMake+ patch: `wrapper` is the start of the command that only matters when
+  // an output already exists (keep its mtime, delete it first). In a build
+  // from scratch the tool starts directly: one process less per step.
+  const string wrapper = edge->GetBinding("wrapper");
+  if (!wrapper.empty() && command.compare(0, wrapper.size() + 1, wrapper + " ") == 0) {
+    bool fresh = true;
+    for (size_t i = 0; i < edge->outputs_.size(); ++i)
+      fresh = fresh && edge->outputs_[i]->status_known() && !edge->outputs_[i]->exists();
+    if (fresh)
+      command.erase(0, wrapper.size() + 1);
+  }
   vector<Preserved> keep;
 #ifndef _WIN32
   if (edge->GetBindingBool("preserve")) {
@@ -714,6 +726,17 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       p.mtime = disk.Stat(p.path, &err);
       if (p.mtime > 0 && ReadWholeFile(p.path, &p.content))
         keep.push_back(p);
+    }
+  }
+  // CMake+ patch: `remove_first = 1` deletes the outputs before the command
+  // runs (ar adds to an existing archive), without a shell and an rm.
+  if (edge->GetBindingBool("remove_first")) {
+    for (size_t i = 0; i < edge->outputs_.size() - edge->implicit_outs_; ++i) {
+      const string& path = edge->outputs_[i]->path();
+      if (unlink(path.c_str()) != 0 && errno != ENOENT) {
+        Error("cannot remove %s: %s", path.c_str(), strerror(errno));
+        return false;
+      }
     }
   }
 #endif

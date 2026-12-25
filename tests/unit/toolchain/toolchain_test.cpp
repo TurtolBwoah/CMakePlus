@@ -208,6 +208,19 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(rel.find("/W4 -Wextra") != std::string::npos);
     CHECK(rel.find("/Wall") == std::string::npos);
 
+    // A shared std PCH: without optimization its inline functions are compiled once, and a user's own
+    // defines give no warning. cl knows neither flag.
+    for (const bool create : {true, false}) {
+        CompileOptions p = debugOpts();
+        p.pch = PchOptions{create ? PchOptions::Mode::Create : PchOptions::Mode::Use, "h.hxx", "h.pch", create};
+        const std::string c = join(tc->compile(p, {"a.cpp", "a.obj", ""}).argv);
+        CHECK(c.contains("/clang:-fpch-codegen") == create);
+        CHECK(c.contains("-Wno-clang-cl-pch") == !create);
+        CHECK_FALSE(join(msvc()->compile(p, {"a.cpp", "a.obj", ""}).argv).contains("clang"));
+        p.optimize = Optimize::Speed;
+        CHECK_FALSE(join(tc->compile(p, {"a.cpp", "a.obj", ""}).argv).contains("-fpch-codegen"));
+    }
+
     // lld-link: no incremental linking and no .ilk in Debug.
     LinkOptions lo;
     lo.kind = BinaryKind::Executable;
@@ -373,6 +386,24 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(clangCl(true)->supportsLto());
     CHECK(has(compiled(*clangCl(true)), " -flto=thin"));
     CHECK(has(clangCl(true)->link(l, r, "x.rsp").rspContent, "/lldltocache:lto-cache"));
+}
+
+TEST_CASE("Clang 21 and later: no source checksums in debug info, so comment edits need no compile") {
+    CompileOptions o;
+    auto flagged = [&](Family family, const char* version) {
+        GccInstall gi;
+        gi.family = family;
+        gi.version = version;
+        const auto argv = makeGcc(gi)->compile(o, {"/p/a.cpp", "/p/a.o", "a.d"}).argv;
+        return std::ranges::find(argv, "-gsrc-hash=none") != argv.end();
+    };
+    o.debugInfo = DebugInfo::Embedded;
+    CHECK(flagged(Family::Clang, "21.1.0"));
+    CHECK(flagged(Family::Clang, "23.1.7"));
+    CHECK_FALSE(flagged(Family::Clang, "18.1.3"));
+    CHECK_FALSE(flagged(Family::Gcc, "23.1.0"));
+    o.debugInfo = DebugInfo::None;
+    CHECK_FALSE(flagged(Family::Clang, "23.1.7"));
 }
 
 TEST_CASE("full links carry no timestamp, so the cache can keep them") {

@@ -68,6 +68,8 @@ std::string matchingPattern(const Session& s, std::string_view target, const std
 std::string cachePolicyText(const graph::Graph& g, const graph::Action& a) {
     using graph::ActionCache;
     using graph::ActionKind;
+    if (a.cache == ActionCache::Direct && a.kind == ActionKind::Pch && g.meta().cachePortable)
+        return "cached for this folder (the file names its headers by absolute path)";
     if (a.cache == ActionCache::Direct) return "cached (sources plus the headers it read)";
     if (a.cache == ActionCache::Declared) return "cached (all declared inputs)";
     auto has = [&](std::string_view x) {
@@ -75,10 +77,7 @@ std::string cachePolicyText(const graph::Graph& g, const graph::Action& a) {
     };
     switch (a.kind) {
         case ActionKind::Pch:
-            return g.meta().cachePortable ? "not cached: precompiled headers and modules are tied to their paths "
-                                            "([cache] portable)"
-                                          : "not cached: MSVC precompiled headers and modules depend on the compiler's "
-                                            "memory layout";
+            return "not cached: MSVC precompiled headers and modules depend on the compiler's memory layout";
         case ActionKind::Compile:
             return has("/zi") || has("-zi") ? "not cached: /Zi writes a shared PDB (use debug_info = \"embedded\")"
                                             : "not cached";
@@ -86,7 +85,6 @@ std::string cachePolicyText(const graph::Graph& g, const graph::Action& a) {
             for (auto o : a.implicitOutputs)
                 if (g.artifact(o).path.ends_with(".ilk")) return "not cached: incremental link (.ilk history)";
             return has("/debug:fastlink") ? "not cached: /DEBUG:FASTLINK points into the objects' PDBs" : "not cached";
-        case ActionKind::Archive: return "not cached: a thin archive only lists its objects (re-created in milliseconds)";
         default: return std::format("not cached: {} steps are not cacheable", graph::toString(a.kind));
     }
 }

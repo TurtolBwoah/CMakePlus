@@ -66,6 +66,38 @@ What this shows so far:
   scenarios (9), configure with vcpkg (10), the large projects of Doc 13 §13.6,
   peak memory and I/O.
 
+## Builds from the cache (December 2026)
+
+Clean build folder, everything cached. Linux container with 4 cores, GCC 13, Debug, median of
+3 builds in seconds. CMake+ uses its own cache with the sampling check off
+(`CMAKEPLUS_CACHE_VERIFY=0`); ccache 4.9.1 and sccache 0.16.0 run under `ninja` on the CMake
+tree, without the time CMake needs to configure.
+
+| Project | CMake+ before | CMake+ now | ccache | sccache |
+|---|---|---|---|---|
+| 201 TUs, light code | 0.36-0.41 | 0.08 | 0.56 | 0.69 |
+| 1,001 empty TUs | 1.09-1.13 | 0.12 | 1.00 | 1.27 |
+
+The same 201 TUs with an empty local cache, from bazel-remote 2.6.1 behind a proxy that adds a
+delay:
+
+| Round trip | CMake+ before | CMake+ now |
+|---|---|---|
+| 2 ms | 1.15 | 0.30 |
+| 20 ms | 3.91 | 0.56 |
+
+GitHub's `windows-2022` runner, Debug, everything cached locally:
+
+| Project | Compiler | CMake+ before | CMake+ now |
+|---|---|---|---|
+| 201 TUs, light code | MSVC | 0.73 | 0.24 |
+| 201 TUs, light code | clang-cl | 1.18 | 0.18 |
+| 601 empty TUs | MSVC | 1.18 | 0.28 |
+| 601 empty TUs | clang-cl | 1.23 | 0.27 |
+
+By default CMake+ compiles 1% of local and 5% of remote hits again to check them. That is on top
+of these times.
+
 ## Meson comparison (0.0.1, same container)
 
 Meson 1.12.1 + the same ninja, GCC 13, Debug. Medians in seconds; the raw
@@ -187,3 +219,58 @@ clash, which happens in the first build only.
 
 Linking re2's 21 programs with LTO, one or two at a time: 10.2 s and 7.5 s with CMake+ Clang (ThinLTO),
 35 s and 23 s with GCC 13.
+
+## Full builds on Windows
+
+GitHub `windows-2022` runner (4 cores), old and new Release cmakeplus taking turns, 2 runs each.
+The change: targets share one precompiled header of the standard library with MSVC and clang-cl
+too, and a step whose outputs do not exist yet starts the compiler without a helper process.
+
+CMake+'s own code (`cmakeplus.toml`), seconds before and after:
+
+| Compiler | Debug | Release |
+|---|---|---|
+| MSVC | 61.2 -> 41.2 | 188.1 -> 168.5 |
+| clang-cl (LLVM of the runner) | 64.7 -> 45.3 | 123.8 -> 105.1 |
+| CMake+ Clang | 65.2 -> 45.3 | 114.5 -> 96.2 |
+
+501 near-empty sources, debug, seconds, next to CMake with Ninja:
+
+| Compiler | CMake | Before | After |
+|---|---|---|---|
+| MSVC | 6.0 | 6.2 | 5.3 |
+| clang-cl | 3.9 | 3.6 | 2.8 |
+| CMake+ Clang | 3.4 | 3.3 | 2.6 |
+
+On top of that, clang-cl compiles the inline functions of that header once in debug builds
+(`-fpch-codegen`; CMake+ Clang, medians of 3 to 5 runs): the self-build went from 52.0 s to 48.4 s,
+abseil, yaml-cpp and fmt did not change (within 2%). In release it is off: it saved the self-build
+4%, but made abseil 13% (18.2 s -> 20.5 s) and yaml-cpp 17% (6.9 s -> 8.1 s) slower.
+
+Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
+jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
+it was (217 s against 218 s). Links and archives are a small part of a full build.
+
+## Small edits and no-change builds, 2026-12-25
+
+1,001 near-empty translation units (`--size 20,50,10 --empty`), Debug, medians of 5 runs in
+milliseconds, 4-core Linux container. CMake+ and Meson take turns within a run; "before" and
+"after" are separate runs, so Meson is given for the "after" run. Raw data in
+`results/0.0.1-rebuild/`.
+
+| Scenario | CMake+ Clang 23: before | after | Meson | GCC 13: before | after | Meson |
+|---|---|---|---|---|---|---|
+| 2 no-op | 8 | 8 | 9 | 8 | 7 | 9 |
+| 3a comment in a leaf source | 94 | 12 | 68 | 19 | 12 | 64 |
+| 3b code in a leaf source | 86 | 58 | 66 | 112 | 81 | 62 |
+| 3c code in the first library | 88 | 62 | 66 | 107 | 79 | 62 |
+| 4a comment in a header every TU includes | 2,176 | 13 | 2,220 | 17 | 12 | 3,273 |
+| 4b code in a header one TU includes | 54 | 36 | 68 | 9 | 8 | 9 |
+
+CMake+'s own source (CMake+ Clang, Debug), medians of 5 alternating runs (4 "before" runs for
+the code edit; the first one rebuilt everything): a new function in `src/fp/path.cpp`, which
+relinks 13 programs, went from 1,224 ms to 788 ms; a comment in `diag/error.hpp`, which nearly
+every file includes, from 25.5 s to 10 ms.
+
+- **Not better than Meson:** a code edit with GCC on near-empty files. GCC runs `objcopy`
+  twice per compile for split DWARF, which only pays off with real code.

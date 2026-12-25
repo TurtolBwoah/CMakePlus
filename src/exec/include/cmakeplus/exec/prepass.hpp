@@ -13,6 +13,7 @@
 #include <cmakeplus/graph/graph.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -27,6 +28,20 @@ using diag::Result;
 // absolute). Returns an empty map for a missing or unreadable log.
 [[nodiscard]] std::map<std::string, std::vector<std::string>> readNinjaDeps(const std::string& file);
 [[nodiscard]] std::map<std::string, std::vector<std::string>> parseNinjaDeps(std::string_view bytes);
+
+// The same log as it is stored: node paths, and per output node the nodes it
+// read. `complete` is false when the file ends in a damaged or cut record.
+struct NinjaDepsLog {
+    std::vector<std::string> nodes;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> deps;
+    bool complete = false;
+};
+[[nodiscard]] NinjaDepsLog parseNinjaDepsLog(std::string_view bytes);
+
+// An mtime in Ninja's own units: Unix-epoch ns on POSIX; on Windows its
+// FILETIME count (100 ns) shifted by 400 years (disk_interface.cc
+// TimeStampFromFileTime).
+[[nodiscard]] std::int64_t ninjaTimestamp(std::int64_t mtimeNs);
 
 struct PrepassStats {
     std::size_t inputs = 0;       // signatures compared
@@ -44,22 +59,28 @@ struct UndeclaredInput {
     std::string input;     // the file in the build folder (absolute)
     bool declared = false; // some step produces it, but not one this compile waits for
 };
-// Checks the dependency log of the last build.
-[[nodiscard]] std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g);
+// Checks the dependency log of the last build; `only`, when given: what these
+// actions read.
+[[nodiscard]] std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g,
+                                                                     const std::vector<graph::ActionId>* only = nullptr);
 
-// Before running Ninja.
-[[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g);
+// Before running Ninja. `onChange` is called when a changed input means
+// that something has to run, before anything is deleted or written.
+[[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange = {});
 
 // Skipping Ninja on a proven no-op (Doc 19 P4a). After a successful build of
 // `outputs` (empty: everything), recordUpToDate notes the graph, Ninja's files
 // and the signature of every output. provenUpToDate then holds while the
 // pre-pass found no changed input (`pre`), the graph and Ninja's files are the
 // same, `outputs` were part of that build, and no output changed or vanished.
-// forgetUpToDate drops the note before Ninja runs.
+// forgetUpToDate drops the note before Ninja runs and returns it: with it and
+// the actions that ran, recordUpToDate only looks at the outputs of those.
 [[nodiscard]] bool provenUpToDate(const graph::Graph& g, const PrepassStats& pre,
                                   const std::vector<std::string>& outputs);
-void forgetUpToDate(const graph::Graph& g);
-[[nodiscard]] Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs);
+std::string forgetUpToDate(const graph::Graph& g);
+[[nodiscard]] Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs,
+                                          std::string_view previous = {},
+                                          const std::vector<graph::ActionId>* ranActions = nullptr);
 // Just before running Ninja: a file-system timestamp for "now" (the mtime of
 // a marker file, so it has the file system's clock and granularity).
 [[nodiscard]] std::int64_t buildStartStamp(const graph::Graph& g);
@@ -68,8 +89,10 @@ void forgetUpToDate(const graph::Graph& g);
 // (Doc 6 §6.5.3): it is recorded as racy, so the next build reruns its
 // consumers whatever the timestamps say. 0 disables the check.
 // `ranActions`, when given, are the actions this build ran: inputs that only
-// other actions read keep their recorded line without a stat.
-[[nodiscard]] Result<void> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp = 0,
+// other actions read keep their recorded line without a stat. Returns whether
+// the graph and every dependency list are the ones recorded before, so checks
+// of them need to look at `ranActions` only.
+[[nodiscard]] Result<bool> recordInputSignatures(const graph::Graph& g, std::int64_t startStamp = 0,
                                                  const std::vector<graph::ActionId>* ranActions = nullptr);
 
 }  // namespace cmakeplus::exec

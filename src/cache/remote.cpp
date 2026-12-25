@@ -4,6 +4,9 @@
 
 #include <format>
 
+#define ZSTD_STATIC_LINKING_ONLY  // ZSTD_decompressBound (vendored, statically linked)
+#include <zstd.h>
+
 namespace cmakeplus::cache {
 
 namespace {
@@ -115,12 +118,25 @@ std::optional<RemoteFile> parseOutputFile(std::string_view m) {
             haveDigest = true;
         } else if (field == 4 && wire == 0) {
             f.executable = p.varint() != 0;
+        } else if (field == 5 && wire == 2) {
+            f.contents = std::string(p.bytes());
         } else {
             p.skip(wire);
         }
     }
     if (!p.ok || !haveDigest || f.path.empty()) return std::nullopt;
     return f;
+}
+
+// `size` is what the digest promises: a server cannot make us allocate more
+// than the frames can hold.
+std::optional<std::string> decompress(std::string_view frames, std::uint64_t size) {
+    const unsigned long long bound = ZSTD_decompressBound(frames.data(), frames.size());
+    if (bound == ZSTD_CONTENTSIZE_ERROR || size > bound) return std::nullopt;
+    std::string out(static_cast<std::size_t>(size), '\0');
+    const std::size_t n = ZSTD_decompress(out.data(), out.size(), frames.data(), frames.size());
+    if (ZSTD_isError(n) || n != out.size()) return std::nullopt;
+    return out;
 }
 
 }  // namespace
@@ -135,6 +151,7 @@ std::string encodeProto(const RemoteResult& r) {
             tag(m, 4, 0);
             varint(m, 1);
         }
+        if (f.contents) bytesField(m, 5, *f.contents);
         bytesField(out, 2, m);
     }
     if (r.exitCode != 0) {
@@ -180,6 +197,7 @@ fp::Hash256 manifestKey(const fp::Hash256& k1) {
 struct Remote::Response {
     int status = 0;
     std::string body;
+    std::string encoding;
 };
 
 Remote::Remote(std::string base, std::string token, bool writable)
@@ -195,8 +213,10 @@ std::optional<Remote::Response> Remote::call(std::string_view method, const std:
     req.body = std::move(body);
     req.timeout = std::chrono::milliseconds(15000);
     if (!token_.empty()) req.headers.emplace_back("Authorization", "Bearer " + token_);
+    // bazel-remote stores blobs compressed and can send them that way.
+    if (method == "GET" && path.starts_with("/cas/")) req.headers.emplace_back("Accept-Encoding", "zstd");
     if (method == "PUT") req.headers.emplace_back("Content-Type", "application/octet-stream");
-    auto r = platform::httpRequest(req);
+    auto r = http_.request(req);
     if (!r) {
         failed_ = true;
         error_ = r.error().message;
@@ -207,7 +227,7 @@ std::optional<Remote::Response> Remote::call(std::string_view method, const std:
         error_ = std::format("{} {} answered HTTP {}", method, req.url, r->status);
         return std::nullopt;
     }
-    return Response{r->status, std::move(r->body)};
+    return Response{r->status, std::move(r->body), std::move(r->contentEncoding)};
 }
 
 std::optional<RemoteResult> Remote::getAction(const fp::Hash256& key) {
@@ -219,6 +239,11 @@ std::optional<RemoteResult> Remote::getAction(const fp::Hash256& key) {
 std::optional<std::string> Remote::getBlob(const RemoteDigest& d) {
     auto r = call("GET", "/cas/" + d.sha256.hex(), {});
     if (!r || r->status != 200) return std::nullopt;
+    if (r->encoding == "zstd") {
+        auto plain = decompress(r->body, d.size);
+        if (!plain) return std::nullopt;
+        r->body = std::move(*plain);
+    }
     if (r->body.size() != d.size || fp::sha256(r->body) != d.sha256) return std::nullopt;
     return std::move(r->body);
 }
@@ -230,6 +255,21 @@ std::optional<RemoteDigest> Remote::putBlob(std::string_view content) {
     auto r = call("PUT", path, std::string(content));
     if (!r || (r->status != 200 && r->status != 201 && r->status != 204)) return std::nullopt;
     return d;
+}
+
+std::optional<RemoteFile> Remote::putFile(std::string path, std::string_view content, bool executable) {
+    constexpr std::size_t kMaxInMessage = 32 * 1024;
+    if (!content.empty() && content.size() <= kMaxInMessage)
+        return RemoteFile{std::move(path), {fp::sha256(content), content.size()}, executable, std::string(content)};
+    auto d = putBlob(content);
+    if (!d) return std::nullopt;
+    return RemoteFile{std::move(path), *d, executable, std::nullopt};
+}
+
+std::optional<std::string> Remote::contentOf(const RemoteFile& f) {
+    if (!f.contents) return getBlob(f.digest);
+    if (f.contents->size() != f.digest.size || fp::sha256(*f.contents) != f.digest.sha256) return std::nullopt;
+    return f.contents;
 }
 
 bool Remote::putAction(const fp::Hash256& key, const RemoteResult& r) {
