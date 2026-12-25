@@ -196,8 +196,8 @@ abseil, yaml-cpp and fmt did not change (within 2%). In release it is off: it sa
 4%, but made abseil 13% (18.2 s -> 20.5 s) and yaml-cpp 17% (6.9 s -> 8.1 s) slower.
 
 Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
-<<<<<<< HEAD
-jobs instead of 4. Links and archives are a small part of a full build.
+jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
+it was (217 s against 218 s). Links and archives are a small part of a full build.
 
 ### Release builds
 
@@ -218,7 +218,3 @@ clash, which happens in the first build only.
 
 Linking re2's 21 programs with LTO, one or two at a time: 10.2 s and 7.5 s with CMake+ Clang (ThinLTO),
 35 s and 23 s with GCC 13.
-=======
-jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
-it was (217 s against 218 s). Links and archives are a small part of a full build.
->>>>>>> origin/claude/project-thread-6z1u6o
