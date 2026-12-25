@@ -34,3 +34,8 @@ clean copy: re-apply these after updating.
    exists already (`__preserve-mtime`, `__remove-first` on Windows). When none
    does, as in a build from scratch, Ninja starts the rest directly. The log
    still records the whole command, so this never causes a rebuild.
+12. `src/build.cc`, `src/build.h` (`Builder::DeferUnityFailure`): with
+    `CMAKEPLUS_UNITY_RETRY` in the environment, a failed edge with `unity = 1`
+    (a unity chunk, or a link of some) whose output was never built writes its errors to `<output>.unity-failed`
+    instead of the terminal and does not stop the build. `cmakeplus` then
+    compiles the sources named there on their own.

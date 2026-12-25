@@ -58,8 +58,8 @@ any, it is `debug`.
 | `link_mode` | string | `"static"` (default) or `"component"`: static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
 
-`unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer, default 16:
-the average number of files per chunk). Write it inline: `unity = { enabled = true }`.
+`unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer: the average
+number of files per chunk; default 16, or 4 to 8 in projects with fewer than 128 source files). Write it inline: `unity = { enabled = true }`.
 
 The built-in values:
 
@@ -95,7 +95,8 @@ lto = "thin"
 `"thin"` is Clang's ThinLTO: it uses every core and, when linking with lld, keeps results in
 `out/<config>/lto-cache`, so after an edit only the affected files are optimized again. `"full"`
 optimizes the program as one unit, which is slower. GCC and MSVC (`/GL` and `/LTCG`) have one
-mode and use it for both values.
+mode and use it for both values. On Linux two programs link at once when the machine has at least
+3.5 GiB of memory per core.
 
 The linker must understand the compiler's LTO format. CMake+ tests that on Linux and picks one
 that does. Clang needs the lld (or LLVM linker plugin) of its own LLVM version, and clang-cl needs

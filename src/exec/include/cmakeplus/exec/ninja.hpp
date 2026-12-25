@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,8 +47,21 @@ struct RunOptions {
     bool keepGoing = false;
     bool verbose = false;
     bool explain = false;       // -d explain: ninja prints why each step runs
+    bool unityRetry = false;    // failed unity chunks are for takeUnityFailures, not an error yet
     std::vector<std::string> outputs;  // explicit outputs to build; empty: default (all)
 };
+
+// After a runNinja with unityRetry: what to compile on its own because its unity
+// chunk did not compile (the sources the errors name, or all of the chunk with
+// `wholeChunks`), or because a link failed on the chunk.
+struct UnityFailures {
+    std::set<std::string> sources;  // absolute paths
+    bool fromLinks = false;
+    std::string otherErrors;  // of links that name no chunk: not shown yet
+};
+[[nodiscard]] UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks);
+// The part of it that reads a compiler's output: indices into `members`.
+[[nodiscard]] std::set<std::size_t> unityCulprits(std::string_view errors, const std::vector<std::string>& members);
 
 // The environment ninja runs with: the captured toolchain environment (or
 // the inherited one), plus the [cache] launcher's variables. nullopt: inherit.

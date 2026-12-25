@@ -26,6 +26,9 @@ The draft has:
 - vcpkg packages, when the build used vcpkg's toolchain file, as `packages = [...]` and
   `[dependencies]`. Packages that came from elsewhere, such as the system, are listed as
   commented-out `[dependencies]` lines with the vcpkg port they probably match;
+- the optimization level of each optimized configuration, and `debug_info = "none"` where CMake built
+  without `-g`. CMake+'s own release default includes debug information, which takes about 25% more
+  compile time;
 - `[[target.X.when]] cfg = 'config = "..."'` blocks for `$<CONFIG:...>` values, when the
   build folder is multi-config.
 

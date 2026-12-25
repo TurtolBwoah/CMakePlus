@@ -916,6 +916,8 @@ def test_check_unity(cmakeplus, work):
             format = 1
             [project]
             name = "cu"
+            [configs.debug]
+            unity = { enabled = false, batch = 16 }
             [target.core]
             type = "static"
             sources = ["src/*.cpp"]
@@ -936,6 +938,67 @@ def test_check_unity(cmakeplus, work):
     check("the code is unity-safe" in out, f"check --unity on fixed code:\n{out}")
     run(cmakeplus, root, "check", expect=2)
     print("ok: check --unity")
+
+
+def test_unity_clash(cmakeplus, work):
+    """Sources that do not work in a unity chunk compile on their own, without an error."""
+    root = os.path.join(work, "unity-clash")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "uc"
+            [configs.debug]
+            unity = { enabled = true, batch = 100 }
+            [target.core]
+            type = "static"
+            sources = ["src/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["app/*.cpp"]
+            deps = ["core"]
+        """,
+        "app/main.cpp": "int a(); int b();\nint main() { return a() + b() == 3 ? 0 : 1; }\n",
+        "src/a.cpp": "static int helper() { return 1; }\nint a() { return helper(); }\n",
+        "src/b.cpp": "static int helper() { return 2; }\nint b() { return helper(); }\n",
+        "src/c.cpp": "int c() { return 3; }\n",
+        "src/d.cpp": "int d() { return 4; }\n",
+    })
+    unsafe = os.path.join(root, "out", "debug", "unity-unsafe.txt")
+
+    def unsafe_names():
+        with open(unsafe, encoding="utf-8") as f:
+            return sorted(os.path.basename(x) for x in f.read().split())
+
+    out = run(cmakeplus, root, "build")
+    check("redefinition" not in out and "already has a body" not in out, f"the clash's errors were shown:\n{out}")
+    check('on their own' in out and '"src/b.cpp"' in out, f"no note about b.cpp:\n{out}")
+    check(unsafe_names() == ["b.cpp"], f"unsafe: {unsafe_names()}")
+    subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
+    check("no work to do" in run(cmakeplus, root, "build"), "a build after a clash is not up to date")
+
+    # Nothing calls missing(), so only a chunk drags it into the program.
+    run(cmakeplus, root, "clean")
+    write(root, {"src/d.cpp": "int missing();\nint d() { return missing(); }\n"})
+    run(cmakeplus, root, "build")
+    check(unsafe_names() == ["a.cpp", "b.cpp", "c.cpp", "d.cpp"], f"unsafe after a failed link: {unsafe_names()}")
+    subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
+
+    # A real error is reported, and the source goes back to its chunk once fixed.
+    run(cmakeplus, root, "clean")
+    write(root, {"src/c.cpp": "int c() { return nonsense; }\n", "src/d.cpp": "int d() { return 4; }\n"})
+    out = run(cmakeplus, root, "build", expect=1)
+    check(out.count("nonsense") >= 1, f"the error is missing:\n{out}")
+    check("c.cpp" not in unsafe_names(), f"unsafe after a real error: {unsafe_names()}")
+    write(root, {"src/c.cpp": "int c() { return 3; }\n"})
+    run(cmakeplus, root, "build")
+    subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
+    # The same for a link.
+    write(root, {"app/main.cpp": "int nowhere();\nint main() { return nowhere(); }\n"})
+    check("nowhere" in run(cmakeplus, root, "build", expect=1), "the link error is missing")
+    run(cmakeplus, root, "clean")
+    check("nowhere" in run(cmakeplus, root, "build", expect=1), "the first link's error is missing")
+    print("ok: unity clash")
 
 
 def test_std_pch(cmakeplus, work):

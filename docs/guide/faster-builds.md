@@ -167,15 +167,26 @@ chunk. Turn it on per configuration, typically for release or CI builds:
 
 ```toml
 [configs.release]
-unity = { enabled = true, batch = 16 }
+unity = { enabled = true }
 ```
 
+It pays off in projects with large headers of their own. RocksDB's release build went from 100 s to
+42 s on 4 cores; for abseil, leveldb and yaml-cpp, where `std_pch` already saves most of the parsing, it changed little.
+
+- Chunks have about 16 files, or 4 to 8 in projects with fewer than 128 source files, so that every core
+  has work. `batch = 16` sets the number yourself.
+- Targets that compile the same sources with the same settings share the chunks.
 - Chunks are stable: adding a file changes about one chunk, not all of them.
 - A file you edit leaves its chunk and compiles on its own until it is committed, so editing
   stays fast.
-- Files that are not unity-safe (static functions with the same name in two files, a missing
-  include hidden by another file) can be left out with `unity_exclude = ["src/legacy/*.cpp"]`.
-  `cmakeplus check --unity` finds them.
+- Files that clash with others (static functions with the same name in two files, or a chunk that
+  needs a symbol the program lacks) are found during the build: CMake+ takes them out of their chunk,
+  finishes the build and names them. It remembers them in `out/<config>/unity-unsafe.txt` until
+  `cmakeplus clean`. List them in `unity_exclude = ["src/legacy/*.cpp"]`, and a new checkout
+  does not have to find them again.
+- What still compiles but means something else is not noticed, such as a macro or a
+  `using namespace` that reaches the next file. Run your tests on the unity build.
+  `cmakeplus check --unity` also finds missing includes that another file hides.
 - `compile_commands.json` still lists every file, so editors are unaffected.
 
 ## Caching

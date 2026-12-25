@@ -193,3 +193,23 @@ CMake+'s own code (`cmakeplus.toml`), seconds before and after:
 
 Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
 jobs instead of 4. Links and archives are a small part of a full build.
+
+### Release builds
+
+The same projects and rules, CMake's Release flags (`-O3`, no debug info), clean builds; wall and
+CPU time. "Default" is CMake+'s own release configuration (`-O2 -g`), which imports used before
+`import cmake` kept CMake's settings. "Unity" adds `unity = { enabled = true }`.
+
+| Project | CMake | CMake+, default | CMake+, as imported | CMake+, unity |
+|---|---|---|---|---|
+| abseil | 10.0 s, 39.2 s | 5.9 s, 21.0 s | 5.0 s, 18.1 s | 4.5 s, 16.1 s |
+| re2 (with tests) | 7.1 s, 26.0 s | 5.0 s, 17.5 s | 4.0 s, 14.2 s | 5.6 s, 14.6 s |
+| leveldb | 2.3 s, 8.3 s | 1.9 s, 5.9 s | 1.6 s, 4.8 s | 1.7 s, 4.0 s |
+| yaml-cpp | 2.6 s, 9.7 s | 2.3 s, 7.4 s | 1.9 s, 6.2 s | 1.9 s, 4.8 s |
+| rocksdb | 231 s, 922 s | 116 s, 456 s | 100 s, 390 s | 42 s, 153 s |
+
+A unity build pays off where a project's own headers are large. re2's includes finding the sources that
+clash, which happens in the first build only.
+
+Linking re2's 21 programs with LTO, one or two at a time: 10.2 s and 7.5 s with CMake+ Clang (ThinLTO),
+35 s and 23 s with GCC 13.

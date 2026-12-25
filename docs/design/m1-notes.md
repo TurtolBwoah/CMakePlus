@@ -229,7 +229,9 @@ mode = "auto"                           # default; or "read-only", "read-write"
 
 ### Unity builds (Doc 8 §8.7, Doc 6 §6.6)
 
-- `unity = { enabled = true, batch = 16 }` in `[configs.X]` (inherited). Off unless a config enables it.
+- `unity = { enabled = true }` in `[configs.X]` (inherited). Off unless a config enables it. Without `batch`, the project's source count sets it (4, 8 or 16). The machine's cores do not, so object files are the same everywhere.
+- Targets with the same sources and settings share chunks, as they share single sources (rocksdb's static and shared library).
+- Clashes: vendored Ninja patch 11 lets a chunk that never compiled, or a first link of chunks, fail without stopping the build and leaves the errors in `<output>.unity-failed`. `buildOutputs` then puts the sources that the errors name into `out/<cfg>/unity-unsafe.txt`, plans again and builds the rest, up to every failed chunk's members from the third round on. Isolated sources leave after the split into chunks, so other chunks do not change. A failure after a first success is a real error and is shown. With another Ninja (`CMAKEPLUS_NINJA`) a clash is an error, as before.
 - C++ sources of each target, sorted by path, are cut into chunks: a chunk ends after a path whose hash is 0 mod `batch`, or at `2 × batch` files. Adding a file changes about one chunk (unit-tested: at most two). A chunk of one file compiles the file itself.
 - Chunk files are `out/<cfg>/obj/<t>/unity/unity_<hash of first member>.cxx`, written write-if-changed before Ninja runs (no generator step), and include members by absolute path. Members are implicit inputs of the chunk's compile.
 - `unity_exclude` globs and C sources always compile on their own. `compile_commands.json` lists each member with the chunk's flags.
@@ -299,6 +301,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - vcpkg: a library on a link line that a port installed (from `vcpkg_installed/vcpkg/info/*.list`) becomes `packages = ["port"]`, and the port goes to `[dependencies]`. With a project `vcpkg.json`, the draft keeps it in charge (`[vcpkg] manifest = "user"`). Packages found outside vcpkg (`Find*.cmake` / `*Config.cmake` in cmakeFiles-v1) are mapped through a small port-hints table, with a TODO.
 - Tests come from the generated `CTestTestfile.cmake` files (they name the program even before it is built, unlike `ctest --show-only`). One test per program becomes `type = "test"` with `test.args`, `test.labels`, `test.timeout` and `test.working_dir`; tests that run scripts are a TODO.
 - Values without a backtrace are CMake's own, or come from `add_definitions`, `CMAKE_<LANG>_FLAGS` set in a `CMakeLists.txt`, or DEFINE_SYMBOL (`<target>_EXPORTS`). The import keeps them, except `CMAKE_INTDIR`, a `<target>_EXPORTS` that no file mentions, flags that the cache has in `CMAKE_<LANG>_FLAGS[_<CONFIG>]`, and flags for settings CMake+ makes itself (debug information, runtime, LTO).
+- An optimized CMake configuration keeps its `-O3` (`optimize = "max"`) and its lack of `-g` (`debug_info = "none"`). `[configs.debug]` is then declared first, so that it stays the default.
 - `cxx_std` is the newest standard a target was really compiled with. Without a `-std` flag that is the compiler's default (`CMAKE_CXX_STANDARD_COMPUTED_DEFAULT`), not CMake+'s C++20, whose standard headers made re2 compile 30% slower.
 - `c_std` is left out when CMake used `-std=gnu..` for C: `c_std` means strict C, which hides `strdup` or `M_PI`.
 - Tried on 38 C and C++ libraries from Ubuntu's source packages (GCC, Linux): see the pull request "import cmake: draft manifests that build for real projects".

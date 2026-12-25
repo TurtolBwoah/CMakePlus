@@ -949,13 +949,14 @@ bool Builder::Build(string* err) {
       }
 
       --pending_commands;
+      const int unity_deferred = unity_deferred_;
       if (!FinishCommand(&result, err)) {
         Cleanup();
         status_->BuildFinished();
         return false;
       }
 
-      if (!result.success()) {
+      if (!result.success() && unity_deferred_ == unity_deferred) {
         if (failures_allowed)
           failures_allowed--;
       }
@@ -973,6 +974,8 @@ bool Builder::Build(string* err) {
         *err = "subcommand failed";
     } else if (failures_allowed < config_.failures_allowed)
       *err = "cannot make progress due to previous errors";
+    else if (unity_deferred_)
+      *err = "some sources do not compile together in a unity chunk";
     else
       *err = "stuck [this is a bug]";
 
@@ -1030,6 +1033,28 @@ bool Builder::StartEdge(Edge* edge, string* err) {
   return true;
 }
 
+/// CMake+ patch: cmakeplus sets CMAKEPLUS_UNITY_RETRY and compiles the sources
+/// that do not work in a unity chunk on their own afterwards, so a chunk
+/// (`unity = 1`) that never compiled, or a link with chunks that never worked,
+/// leaves its errors in <output>.unity-failed and does not stop the build.
+/// After a first success, a failure is a real error.
+bool Builder::DeferUnityFailure(Edge* edge, const CommandRunner::Result& result) {
+  if (result.status != ExitFailure || !getenv("CMAKEPLUS_UNITY_RETRY") ||
+      !edge->GetBindingBool("unity"))
+    return false;
+  const string& output = edge->outputs_[0]->path();
+  if (scan_.build_log()) {
+    const BuildLog::LogEntry* entry = scan_.build_log()->LookupByOutput(output);
+    if (entry && (edge->GetBinding("deps").empty() ||
+                  edge->inputs_[0]->mtime() <= entry->mtime))
+      return false;
+  }
+  if (!disk_interface_->WriteFile(output + ".unity-failed", result.output))
+    return false;
+  ++unity_deferred_;
+  return true;
+}
+
 bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
   METRIC_RECORD("FinishCommand");
 
@@ -1060,6 +1085,11 @@ bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
   start_time_millis = it->second;
   end_time_millis = GetTimeMillis() - start_time_millis_;
   running_edges_.erase(it);
+
+  if (DeferUnityFailure(edge, *result)) {
+    status_->BuildEdgeFinished(edge, start_time_millis, end_time_millis, true, "");
+    return plan_.EdgeFinished(edge, Plan::kEdgeFailed, err);
+  }
 
   status_->BuildEdgeFinished(edge, start_time_millis, end_time_millis,
                              result->success(), result->output);
