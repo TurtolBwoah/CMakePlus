@@ -831,7 +831,7 @@
             "static",
             "component"
           ],
-          "description": "component: static libraries are built as shared libraries (Linux), and consumers relink only when a library's exported symbols change"
+          "description": "component: static libraries are built as shared libraries (DLLs on Windows), and consumers relink only when a library's exported symbols change"
         },
         "lto": {
           "type": "string",

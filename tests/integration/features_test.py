@@ -1135,6 +1135,132 @@ def test_lto(cmakeplus, work):
         print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
 
 
+def test_component(cmakeplus, work):
+    """[configs] link_mode = "component": static libraries become DLLs or
+    shared objects without changes to the code, and an edit inside one relinks
+    that one alone."""
+    root = os.path.join(work, "component")
+    manifest = """
+        format = 1
+        [project]
+        name = "component"
+        [configs.debug]
+        link_mode = "component"
+        [target.flags]
+        type = "static"
+        public.defines = ["FLAGS=1"]
+        [target.quiet]
+        type = "static"
+        sources = ["quiet.cpp"]
+        [target.core]
+        type = "static"
+        sources = ["core.cpp", "data.c"]
+        public_deps = ["flags"]
+        deps = ["quiet"]
+        [target.mid]
+        type = "static"
+        sources = ["mid.cpp"]
+        deps = ["core"]
+        [target.gen]
+        type = "executable"
+        host_tool = true
+        sources = ["gen.cpp"]
+        deps = ["mid"]
+        [target.app]
+        type = "executable"
+        sources = ["main.cpp"]
+        deps = ["mid", "core"]
+        [[target.app.generate]]
+        name = "value"
+        tool = "gen"
+        args = ["${out:value.h}"]
+        outputs = ["value.h"]
+    """
+    write(root, {
+        "cmakeplus.toml": manifest,
+        "quiet.cpp": "static int unused() { return 1; }\nstatic int (*volatile keep)() = unused;\n",
+        "core.h": """
+            #pragma once
+            #include <string>
+            struct Shape {
+                virtual ~Shape();
+                virtual std::string name() const;
+                int sides() const { return 4; }
+            };
+            template <class T> T twice(T x) { return x + x; }
+            extern template int twice<int>(int);
+            extern "C" int DATA(void);
+            int core_value();
+        """,
+        "core.cpp": """
+            #include "core.h"
+            Shape::~Shape() = default;
+            std::string Shape::name() const { return "shape"; }
+            template int twice<int>(int);
+            int core_value() { return 1; }
+        """,
+        "data.c": "int tentative;\nint DATA(void) { return 5 + tentative; }\n",
+        "mid.cpp": '#include "core.h"\nint mid_value() { return core_value() * 10; }\n',
+        "gen.cpp": """
+            #include <cstdio>
+            int mid_value();
+            int main(int, char** argv) {
+                std::FILE* f = std::fopen(argv[1], "wb");
+                std::fprintf(f, "#define GENERATED %d\\n", mid_value());
+                std::fclose(f);
+            }
+        """,
+        "main.cpp": """
+            #include "core.h"
+            #include "value.h"
+            #include <cstdio>
+            int mid_value();
+            struct Square : Shape {
+                std::string name() const override { return "square+" + Shape::name(); }
+            };
+            int main() {
+                Square s;
+                const Shape& r = s;
+                std::printf("%s %d %d %d %d %d\\n", r.name().c_str(), s.sides(), twice(3), DATA(), mid_value(), GENERATED);
+            }
+        """,
+    })
+
+    def links(out):
+        return {os.path.basename(s.split()[1]).removeprefix("lib").split(".")[0]
+                for s in steps_of(out) if s.startswith("LINK ")}
+
+    out = run(cmakeplus, root, "build")
+    check(links(out) >= {"core", "mid", "quiet", "app", "gen"}, f"component: libraries were not linked as shared ones:\n{out}")
+    check(program(root, "debug", "app") == "square+shape 4 6 5 10 10", f"component: app printed {program(root, 'debug', 'app')!r}")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"component: a second build did something:\n{out}")
+
+    # Only core is linked again, but what a program generates may change with
+    # the libraries it loads.
+    text = open(os.path.join(root, "core.cpp"), encoding="utf-8").read()
+    write(root, {"core.cpp": text.replace("return 1;", "return 2;")})
+    out = run(cmakeplus, root, "build")
+    check("core" in links(out) and not links(out) & {"mid", "gen", "quiet"}, f"component: an edit relinked users:\n{out}")
+    check(program(root, "debug", "app") == "square+shape 4 6 5 20 20", f"component: after an edit: {program(root, 'debug', 'app')!r}\n{out}")
+    write(root, {"core.cpp": text.replace("return 1;", "return 2;") + "int core_more() { return 3; }\n"})
+    out = run(cmakeplus, root, "build")
+    check({"core", "mid", "app"} <= links(out), f"component: a new function did not relink users:\n{out}")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"component: a no-op build after edits did something:\n{out}")
+
+    if WINDOWS:
+        write(root, {"core.cpp": text + "int shared_variable = 7;\n",
+                     "mid.cpp": "extern int shared_variable;\nint mid_value() { return shared_variable; }\n"})
+        out = run(cmakeplus, root, "build", expect=1)
+        check("E4103" in out and "'mid' uses the variable" in out and "library 'core'" in out, f"component: no E4103:\n{out}")
+        for setting, why in (('lto = "thin"', "lto"), ('runtime = "static-debug"', "a static runtime")):
+            write(root, {"cmakeplus.toml": manifest.replace("[configs.debug]", "[configs.debug]\n        " + setting)})
+            out = run(cmakeplus, root, "build")
+            check(f"does not work with {why} " in out and "core" not in links(out), f"component with {setting}:\n{out}")
+    print("ok: component")
+
+
 def test_own_cache_portable(cmakeplus, work):
     """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
     one cache; the second builds entirely from it and gets the same program;
@@ -1596,6 +1722,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
     ap.add_argument("--work", required=True)
+    ap.add_argument("--only", help="run one group, e.g. component")
     a = ap.parse_args()
     shutil.rmtree(a.work, ignore_errors=True)
     os.makedirs(a.work)
@@ -1605,7 +1732,9 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_lto, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_lto, test_component, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+        if a.only and test.__name__ != "test_" + a.only:
+            continue
         try:
             test(a.cmakeplus, a.work)
         except Failure as e:

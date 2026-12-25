@@ -4,6 +4,7 @@
 #include <cmakeplus/cache/cache.hpp>
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/component.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 #include <cmakeplus/export/export.hpp>
@@ -608,7 +609,17 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         s.report(rc.error());
         return kInternal;
     }
-    if (*rc != 0) return kBuildFailed;
+    if (*rc != 0) {
+        for (const auto& v : exec::variablesUsedAcrossLibraries(*p.graph)) {
+            diag::Error e = diag::makeError("E4103", std::format("'{}' uses the variable {} of library '{}', which is a DLL in this "
+                                                                 "configuration", v.user, v.symbol, v.owner));
+            e.notes.push_back("link_mode = \"component\" shares functions between DLLs, not variables");
+            e.help.push_back("put the variable behind a function that returns a reference to it; for a constant, define it in "
+                             "the header with `inline`");
+            s.report(e);
+        }
+        return kBuildFailed;
+    }
     // Nothing ran (the log did not grow): the recorded signatures still hold,
     // unless an input changed without anything to redo (a touch): then they
     // are refreshed so later no-op builds take the fast path again.

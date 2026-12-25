@@ -2,6 +2,7 @@
 #include "cli.hpp"
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/component.hpp>
 #include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/fp/tokens.hpp>
@@ -223,6 +224,17 @@ int run(std::vector<std::string> argv) {
         while (a.more()) f.push_back(a.next());
         if (f.size() != 2) return usageError("usage: __elf-interface <library> <interface file>");
         if (auto r = exec::writeElfInterface(f[0], f[1]); !r) {
+            s.report(r.error());
+            return kBuildFailed;
+        }
+        return kOk;
+    }
+    if (a.more() && a.peek() == "__export-symbols") {
+        a.next();
+        std::vector<std::string> f;
+        while (a.more()) f.push_back(a.next());
+        if (f.size() != 2) return usageError("usage: __export-symbols <object list> <def file>");
+        if (auto r = exec::writeExportDefinitions(f[0], f[1]); !r) {
             s.report(r.error());
             return kBuildFailed;
         }

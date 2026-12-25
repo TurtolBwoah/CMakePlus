@@ -55,7 +55,7 @@ any, it is `debug`.
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
-| `link_mode` | string | `"static"` (default) or `"component"`: on Linux, static libraries are built as shared libraries, and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
+| `link_mode` | string | `"static"` (default) or `"component"`: static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer, default 16:

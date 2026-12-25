@@ -149,6 +149,16 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 const ArtifactId exe = primary[ga.toolTarget->v];
                 a.argv.push_back(b.artifactPath(exe));
                 a.implicitInputs.push_back(exe);
+                // The program is not relinked when only the code of a DLL
+                // changes, but its output may differ.
+                std::set<std::uint32_t> dlls;
+                auto collect = [&](auto&& self, std::uint32_t of) -> void {
+                    for (auto dep : pm.targets[of].linkDeps)
+                        if (pm.targets[dep.v].kind == model::TargetKind::SharedLibrary && dlls.insert(dep.v).second)
+                            self(self, dep.v);
+                };
+                collect(collect, ga.toolTarget->v);
+                for (auto dll : dlls) a.implicitInputs.push_back(primary[dll]);
             } else {
                 a.argv.push_back(ga.tool);
                 a.implicitInputs.push_back(b.artifact(ga.tool, ArtifactKind::Source));
@@ -398,6 +408,27 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             objects.push_back(objId);
             objPaths.push_back(obj);
         }
+        // Component builds on Windows (Doc 19 P8): the DLL exports every
+        // function of its own objects (not the std module's or the PCH's).
+        ArtifactId defFile;
+        if (t.exportAll) {
+            const std::string list = std::format("{}/obj/{}/exports.objects", bd, t.name);
+            const std::string def = std::format("{}/obj/{}/exports.def", bd, t.name);
+            std::string content;
+            for (const auto& o : objPaths) content += fp::relativeTo(o, meta.root, kCaseInsensitive) + "\n";
+            b.addFile(list, std::move(content));
+            Action a;
+            a.kind = ActionKind::Copy;
+            a.target = t.id.v;
+            a.description = std::format("EXPORTS {}", t.name);
+            a.argv = {"__export-symbols", list, def};
+            a.inputs = objects;
+            a.implicitInputs.push_back(b.artifact(list, ArtifactKind::Source));
+            a.restat = true;
+            defFile = b.artifact(def, ArtifactKind::Aux);
+            a.outputs.push_back(defFile);
+            b.addAction(std::move(a));
+        }
         // The std module's object holds its initializer, which importers call.
         if (stdUse) {
             objects.push_back(stdObject);
@@ -458,6 +489,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         req.ltoCache = bd + "/lto-cache";
         if (shared && nm.hasImportLibs)
             req.importLib = std::format("{}/lib/{}{}", bd, t.outputName, nm.importSuffix);
+        if (defFile.valid()) req.defFile = b.artifactPath(defFile);
         if (shared && !nm.hasImportLibs) req.soname = std::format("{}{}{}", nm.sharedPrefix, t.outputName, nm.sharedSuffix);
         if ((tc.family() == toolchain::Family::Msvc || tc.family() == toolchain::Family::ClangCl) &&
             t.link.debugInfo != toolchain::DebugInfo::None)
@@ -494,6 +526,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         a.pool = "link";
         a.inputs = objects;
         a.inputs.insert(a.inputs.end(), libInputs.begin(), libInputs.end());
+        if (defFile.valid()) a.implicitInputs.push_back(defFile);
         for (auto dep : t.linkDeps)
             a.implicitInputs.insert(a.implicitInputs.end(), archiveMembers[dep.v].begin(), archiveMembers[dep.v].end());
         // Prebuilt libraries named by absolute path (package link items, Doc 9
