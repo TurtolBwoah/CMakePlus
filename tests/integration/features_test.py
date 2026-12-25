@@ -1353,8 +1353,13 @@ def test_time_trace(cmakeplus, work):
 def test_templates(cmakeplus, work):
     """templates [--apply] (Doc 19 P9): repeated instantiations move into one
     source file; an edit that breaks a file leaves the project untouched."""
-    if os.name == "nt" or not shutil.which("clang++"):
-        print("templates: skipped (needs clang++ on Linux/macOS)")
+    env = dict(os.environ)
+    if WINDOWS:
+        env.setdefault("CMAKEPLUS_TOOLCHAIN", "clang-cl")
+    else:
+        env.pop("CMAKEPLUS_TOOLCHAIN", None)
+    if not shutil.which("clang-cl" if WINDOWS else "clang++") and not os.environ.get("CMAKEPLUS_CLANG_DIR"):
+        print("templates: skipped (needs Clang)")
         return
     root = os.path.join(work, "templates")
     # Enough generated work per instantiation that sharing it always shows.
@@ -1390,8 +1395,6 @@ def test_templates(cmakeplus, work):
         files[f"app/f{i}.cpp"] = (f"#include <geo.h>\nint f{i}() {{ geo::Table<geo::V> t; geo::V v; {calls} "
                                   "return geo::count(std::vector<geo::V>(2)); }\n")
     write(root, files)
-    env = dict(os.environ)
-    env.pop("CMAKEPLUS_TOOLCHAIN", None)
     out = run(cmakeplus, root, "templates", env=env, expect=2)
     check("--time-trace" in out, out)
     run(cmakeplus, root, "build", "--time-trace", env=env)
@@ -1404,9 +1407,9 @@ def test_templates(cmakeplus, work):
     # A member specialized after the declaration no longer compiles.
     before = snapshot()
     good = files["app/f1.cpp"]
-    write(root, {"app/f1.cpp": good.replace("int f1()", "template <> geo::V geo::Table<geo::V>::m0(geo::V v) { return v; }\nint f1()")})
+    write(root, {"app/f1.cpp": good.replace("int f1()", "template <> inline geo::V geo::Table<geo::V>::m0(geo::V v) { return v; }\nint f1()")})
     out = run(cmakeplus, root, "templates", "geo", "--apply", env=env, expect=1)
-    check("nothing was changed" in out and "m0" in out, out)
+    check("nothing was changed" in out and "m0" in out and "including file" not in out, out)
     check(snapshot() == before and not os.path.exists(os.path.join(root, "geo/src/geo_templates.cpp")), "files changed by a failed --apply")
 
     write(root, {"app/f1.cpp": good})
