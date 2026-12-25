@@ -5,29 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  make:
-    runs-on: windows-2022
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - run: python .github\tmp-pch\exp.py make
-      - uses: actions/upload-artifact@v4
-        with: {name: pchx, path: 'D:\pchx'}
-  other:
-    needs: make
-    runs-on: windows-2022
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: pchx, path: 'D:\pchx'}
-      - run: python .github\tmp-pch\exp.py use
   build:
     runs-on: windows-2022
     timeout-minutes: 40
     strategy:
       matrix:
-        include: [{name: new, ref: ""}, {name: base, ref: 5281d86f816a237b25942c054eb5def44ecf8ca1}]
+        include: [{name: new, ref: ""}]
     steps:
       - uses: actions/checkout@v4
         with: {ref: "${{ matrix.ref }}"}
@@ -47,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         tc: [msvc, clang-cl]
-        part: [features, oracle, measure]
+        part: [features, oracle]
     env:
       PYTHONUNBUFFERED: "1"
       PYTHONIOENCODING: utf-8
@@ -62,6 +45,6 @@ jobs:
           for t in own_cache_pch std_pch own_cache; do python tests/integration/features_test.py --cmakeplus "$PWD/bin-new/cmakeplus.exe" --work D:/f-$t --only $t || bad=1; done
           exit ${bad:-0}
       - if: matrix.part == 'oracle'
-        run: python tests\oracle\oracle.py --cmakeplus bin-new\cmakeplus.exe --corpus tests\oracle\unity --work D:\o --cache --seed 7 --steps 16
+        run: python tests\oracle\oracle.py --cmakeplus bin-new\cmakeplus.exe --corpus tests\oracle\unity --work D:\o --cache
       - if: matrix.part == 'measure'
         run: python .github\tmp-pch\measure.py ${{ matrix.tc }} base=bin-base\cmakeplus.exe new=bin-new\cmakeplus.exe

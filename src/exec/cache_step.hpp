@@ -114,9 +114,10 @@ enum class Verified : std::uint8_t { Same, Different, CommandFailed };
 // "g++ -> .o": the tool and the kind of output.
 [[nodiscard]] std::string ruleClass(const CachedRun& run, const std::vector<std::string>& argv);
 
-// Objects made with an MSVC precompiled header only link with the object of
-// that very build of it (cl puts a signature in both), so what uses one is
-// keyed by its bytes, not by what it was built from.
+// Objects made with an MSVC precompiled header refer to its object's debug
+// types by a signature that, without /Brepro, is new in every build of it.
+// With another build link.exe drops their debug info (LNK4206), so what uses
+// one is keyed by its bytes, not by what it was built from.
 [[nodiscard]] inline bool pchKeyedByContent(const CachedRun& run) { return run.pch && run.deps == CachedRun::Deps::Msvc; }
 
 // `<pch>.key` next to a precompiled header: what it hashes to (the key of the

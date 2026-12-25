@@ -1516,8 +1516,10 @@ def test_own_cache_pch(cmakeplus, work):
         if os.path.getsize(b) > size / 2:
             os.remove(b)
     go("clean")
-    go("build")
+    out = go("build")
     check(program(root, "debug", "app") == "1", "own cache with a PCH: program with a rebuilt PCH")
+    # link.exe drops the debug info of objects made with another build of the PCH (LNK4206).
+    check("LNK4" not in out, f"objects do not fit the rebuilt PCH:\n{out}")
     print("ok: own cache with a PCH")
 
 
