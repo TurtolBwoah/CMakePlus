@@ -164,6 +164,9 @@ TEST_CASE("emitNinja: GCC depfiles") {
     // Another Ninja: the mtime-preserving wrapper.
     const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
     CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    // Our Ninja leaves the wrapper out when no output exists yet.
+    CHECK(contains(other, "  wrapper = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK(contains(other, ".o --\n"));
     CHECK_FALSE(contains(other, "preserve = 1"));
 }
 

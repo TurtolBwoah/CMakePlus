@@ -498,6 +498,33 @@ TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is
     }
 }
 
+TEST_CASE("plan: MSVC std_pch targets with the same settings share one precompiled header") {
+    auto tc = fakeMsvc();
+    auto pm = pchUnityModel(*tc, false);
+    auto& core = pm.targets.at(0);
+    auto& tool = pm.targets.at(1);
+    core.pch = model::Target::Pch{"", core.id, {"string", "vector"}};
+    tool.pch = model::Target::Pch{"", tool.id, {"map"}};
+    tool.compile.defines.push_back("TOOL=1");  // no standard header reads it
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    REQUIRE(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 1);
+    const Action& pch = *std::ranges::find_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; });
+    CHECK(pch.description.ends_with(" +1)"));
+    CHECK_FALSE(has(pch.argv, "/DTOOL=1"));
+    for (const char* link : {"LINK out/debug/bin/core.exe", "LINK out/debug/bin/tool.exe"}) {
+        const Action* l = findAction(*g, link);
+        REQUIRE(l);
+        CHECK(std::ranges::count(l->inputs, pch.outputs[0]) == 1);
+    }
+
+    // A macro the Windows C runtime reads, or another compile setting: not shared.
+    tool.compile.defines.push_back("WINAPI_FAMILY=2");
+    g = plan(pm, *tc);
+    REQUIRE(g);
+    CHECK(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 2);
+}
+
 TEST_CASE("plan: unity chunks C++ sources, keeps excluded and C files separate") {
     auto tc = fakeGcc();
     const auto pm = pchUnityModel(*tc, true);

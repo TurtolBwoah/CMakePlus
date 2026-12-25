@@ -967,12 +967,9 @@ def test_std_pch(cmakeplus, work):
     check("PCH std (core)" in out, f"no std PCH step:\n{out}")
     check(out.count("] PCH") == 1, f"app has no std_pch, core has one PCH:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-    if os.name == "nt":  # MSVC: one PCH per target
-        wrapper = os.path.join(root, "out", "debug", "obj", "core", "pch", "cmakeplus_pch.hxx")
-    else:  # GCC/Clang: shared std PCHs in out/<cfg>/pch/std-<key>/
-        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
-        check(len(found) == 1, f"shared std PCH wrappers: {found}")
-        wrapper = found[0]
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+    check(len(found) == 1, f"shared std PCH wrappers: {found}")
+    wrapper = found[0]
     with open(wrapper, encoding="utf-8") as f:
         text = f.read()
     check("#include <string>\n#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
@@ -994,28 +991,28 @@ def test_std_pch(cmakeplus, work):
     check("core (std_pch on):" in out and "src/c.cpp:1: #define _USE_MATH_DEFINES  (before <map>)" in out, out)
 
     # Another library with std_pch, other include folders and other defines
-    # shares core's PCH (GCC/Clang): one PCH step for both, the union of headers.
+    # shares core's PCH: one PCH step for both, the union of headers.
     # A third whose include folder has a file named like a standard header
     # keeps its own.
-    if os.name != "nt":
-        write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\nint l() { return int(std::deque<int>{1}.size()); }\n",
-                     "lib2/inc/l2.h": "#pragma once\n",
-                     "lib3/s.cpp": "#include <vector>\nint s() { return int(std::vector<int>{}.size()); }\n",
-                     "lib3/inc/vector": "#include_next <vector>\n"})
-        with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
-            f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
-                    'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
-                    '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
-        out = run(cmakeplus, root, "build")
-        check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
-        check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
-        check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-        found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
-        check(len(found) == 1, f"shared std PCH wrappers: {found}")
-        with open(found[0], encoding="utf-8") as f:
-            text = f.read()
-        check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
-        check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "cmakeplus_pch.hxx")), "lib3 PCH")
+    write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\nint l() { return int(std::deque<int>{1}.size()); }\n",
+                 "lib2/inc/l2.h": "#pragma once\n",
+                 "lib3/s.cpp": "#include <vector>\nint s() { return int(std::vector<int>{}.size()); }\n",
+                 # cl has no #include_next; this path only exists next to MSVC's own headers
+                 "lib3/inc/vector": "#include <../include/vector>\n" if os.name == "nt" else "#include_next <vector>\n"})
+    with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
+                'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
+                '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
+    out = run(cmakeplus, root, "build")
+    check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
+    check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
+    check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+    check(len(found) == 1, f"shared std PCH wrappers: {found}")
+    with open(found[0], encoding="utf-8") as f:
+        text = f.read()
+    check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
+    check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "cmakeplus_pch.hxx")), "lib3 PCH")
 
     # std_pch with pch is E0425.
     with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
