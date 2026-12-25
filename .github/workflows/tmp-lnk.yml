@@ -1,0 +1,25 @@
+name: tmp-lnk
+on:
+  push:
+    branches: [claude/project-thread-6z1u6o]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ["a5faf395ed4341fb35199653ae4949484bd4852e", "9598c75"]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - shell: bash
+        run: |
+          cp .github/tmp/lnk.py /d/lnk.py
+          git checkout -q ${{ matrix.ref }}
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
+          cmake --build build --config Release --parallel --target cmakeplus ninja
+      - run: python D:\lnk.py build/bin/Release/cmakeplus.exe 100
+        env: {PYTHONUNBUFFERED: "1", PYTHONIOENCODING: utf-8}
