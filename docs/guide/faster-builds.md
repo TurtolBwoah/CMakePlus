@@ -76,6 +76,7 @@ first and changes nothing when the saving is under 1%.
 
 Things to know:
 
+- With clang-cl, the default on Windows, only class templates are found, not function templates.
 - Changing one of the edited headers still rebuilds everything that includes it, as before.
 - In optimized builds the compiler can no longer inline the shared functions that are not
   inline into other files. If a small function is on a hot path, mark it `inline`.

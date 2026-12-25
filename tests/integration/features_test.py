@@ -1358,7 +1358,7 @@ def test_templates(cmakeplus, work):
     # A member specialized after the declaration no longer compiles.
     before = snapshot()
     good = files["app/f1.cpp"]
-    write(root, {"app/f1.cpp": good.replace("int f1()", "template <> geo::V geo::Table<geo::V>::m0(geo::V v) { return v; }\nint f1()")})
+    write(root, {"app/f1.cpp": good.replace("int f1()", "template <> inline geo::V geo::Table<geo::V>::m0(geo::V v) { return v; }\nint f1()")})
     out = run(cmakeplus, root, "templates", "geo", "--apply", env=env, expect=1)
     check("nothing was changed" in out and "m0" in out, out)
     check(snapshot() == before and not os.path.exists(os.path.join(root, "geo/src/geo_templates.cpp")), "files changed by a failed --apply")
