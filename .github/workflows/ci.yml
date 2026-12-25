@@ -58,7 +58,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        compiler: [gcc, clang]
+        # cmakeplus-clang: built with GCC, tested with the compiler that
+        # `cmakeplus toolchain install` downloads, the default for users.
+        compiler: [gcc, clang, cmakeplus-clang]
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
@@ -74,8 +76,21 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKEPLUS_WERROR=ON
       - name: Build
         run: cmake --build build
+      - name: Install CMake+ Clang
+        if: matrix.compiler == 'cmakeplus-clang'
+        env:  # until the release clang-23.1.7-3 is published
+          CMAKEPLUS_CLANG_URL: https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-23.1.7-2/cmakeplus-clang-23.1.7-2-linux-x64.tar.xz
+          CMAKEPLUS_CLANG_SHA256: 401fe6cb15d41a09775b21555fef2a25f4f009fba4803c367f83bc7a3e58031e
+        run: |
+          build/bin/cmakeplus toolchain install
+          build/bin/cmakeplus -C examples/skeleton doctor | tee doctor.txt
+          grep -q "Clang 23" doctor.txt
       - name: Test
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow
+      # The self-host job covers GCC.
+      - name: Self-host
+        if: matrix.compiler == 'cmakeplus-clang'
+        run: ctest --test-dir build --output-on-failure --timeout 1800 -L slow
 
   # Doc 11 §11.2 stage B2: the B0 binary builds CMake+ from cmakeplus.toml,
   # that binary builds it again, and the two must be bitwise identical.
