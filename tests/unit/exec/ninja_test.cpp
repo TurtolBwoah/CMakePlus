@@ -119,6 +119,21 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         CHECK(contains(text, "Note: including file:"));
     }
     {
+        // An MSVC precompiled header is stored with its object; MSVC modules are not stored.
+        graph::GraphMeta meta;
+        meta.ownCache = true;
+        for (const bool module : {false, true}) {
+            graph::GraphBuilder b(meta, true);
+            graph::Action a;
+            a.kind = graph::ActionKind::Pch;
+            a.argv = {"cl.exe", module ? "/interface" : "/Ycstd.hxx", "/c", "x.cxx"};
+            b.addAction(a);
+            const auto g = std::move(b).freeze();
+            REQUIRE(g);
+            CHECK(g->actions()[0].cache == (module ? graph::ActionCache::None : graph::ActionCache::Direct));
+        }
+    }
+    {
         // Without [cache] backend = "cmakeplus" nothing changes.
         const auto g = skeleton(false);
         for (const auto& a : g.actions()) CHECK(a.cache == graph::ActionCache::None);

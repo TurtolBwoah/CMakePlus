@@ -95,6 +95,17 @@ GitHub's `windows-2022` runner, Debug, everything cached locally:
 | 601 empty TUs | MSVC | 1.18 | 0.28 |
 | 601 empty TUs | clang-cl | 1.23 | 0.27 |
 
+Precompiled headers from the cache: CMake+'s own code (`std_pch`), same runner, clean build
+folder, filled cache, median of 3. Before, the header was built again and everything that uses it
+compiled again. "Now" still compiles the five files that mention `__DATE__` or `__TIME__` in their text.
+
+| Build | Compiler | Before | Now |
+|---|---|---|---|
+| Debug | MSVC | 64.6 | 8.8 |
+| Debug | clang-cl | 45.4 | 7.8 |
+| Release | MSVC | 209.0 | 19.8 |
+| Release | clang-cl | 101.8 | 9.0 |
+
 By default CMake+ compiles 1% of local and 5% of remote hits again to check them. That is on top
 of these times.
 

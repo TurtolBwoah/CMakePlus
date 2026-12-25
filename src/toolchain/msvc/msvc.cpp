@@ -194,6 +194,9 @@ public:
             // clang-cl warns about each define that a shared std PCH was built
             // without; the planner only shares it when none of them matter.
             if (clang_ && !create) a.push_back("-Wno-clang-cl-pch");
+            // As with Clang: a header rewritten with the same content must not
+            // make a restored PCH unusable.
+            if (clang_ && create) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
             // Optimizing every inline function of the headers costs a small project
             // more than its own compiles save (yaml-cpp release: 6.9 s -> 8.1 s).
             if (clang_ && create && o.pch->codegen && o.optimize == Optimize::None) a.push_back("/clang:-fpch-codegen");

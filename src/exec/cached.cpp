@@ -351,7 +351,7 @@ Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, b
                                  : platform::atomicWriteUnflushed(p, hit.contents[i], o.executable);
         if (!w) return w;
     }
-    if (run.pch) writePchKeys(run, hit.key);
+    if (run.pch) writePchKeys(run, hit.key, hit.result);
     return {};
 }
 
@@ -410,11 +410,13 @@ Result<Verified> verifyHit(cache::Store& store, const Hit& hit, const CachedRun&
     return Verified::Same;
 }
 
-void writePchKeys(const CachedRun& run, const fp::Hash256& key) {
-    for (const auto& out : run.outputs) {
-        if (!isPch(out)) continue;
-        const auto st = platform::statFile(platform::fromUtf8(out));
-        if (st.exists) (void)platform::atomicWriteUnflushed(platform::fromUtf8(out + ".key"), pchKeyText(key, st));
+void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::ActionResult& result) {
+    for (const auto& out : result.outputs) {
+        if (!isPch(out.path)) continue;
+        const auto st = platform::statFile(platform::fromUtf8(out.path));
+        if (st.exists)
+            (void)platform::atomicWriteUnflushed(platform::fromUtf8(out.path + ".key"),
+                                                 pchKeyText(pchKeyedByContent(run) ? out.digest : key, st));
     }
 }
 
@@ -541,7 +543,7 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
         if (!d) return noStore(d.error().message);
         result.stdoutDigest = *d;
     }
-    if (run.pch) writePchKeys(run, key);
+    if (run.pch) writePchKeys(run, key, result);
     if (auto w = store.putAction(storeKey(key, run, map), result); !w) return noStore(w.error().message);
     // Other folders cannot use a precompiled header's file, but knowing its
     // key they can look up the steps that use it (knownPchKey).
