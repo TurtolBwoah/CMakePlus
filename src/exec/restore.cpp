@@ -199,7 +199,8 @@ private:
     std::int64_t mtimeOf(const std::string& path) {
         const auto st = platform::statFile(platform::fromUtf8(path));
         if (!st.exists) return 0;
-        const std::int64_t t = ninjaTimestamp(st.mtimeNs);
+        // As Ninja: a file dated 1970 (reproducible archives do that) exists.
+        const std::int64_t t = st.mtimeNs == 0 ? 1 : ninjaTimestamp(st.mtimeNs);
         const auto it = overrides_.find(path);
         return it != overrides_.end() && it->second.first == t ? it->second.second : t;
     }
