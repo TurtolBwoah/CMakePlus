@@ -11,25 +11,5 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           mkdir e & cd e
-          echo int core_add(int a){return a+1;} int v=3;> a.cpp
-          echo int c_fn(int a){return a+1;}> b.c
-          cl /nologo /c /Od /RTC1 /Z7 /MDd a.cpp b.c
-          cl /nologo /c /Od /MDd /Foplain.obj a.cpp
-          dumpbin /symbols a.obj
-          (echo EXPORTS& echo   "?core_add@@YAHH@Z"& echo   "c_fn")> q.def
-          (echo EXPORTS& echo   ?core_add@@YAHH@Z& echo   c_fn)> u.def
-          (echo EXPORTS& echo   ?core_add@@YAHH@Z)> u1.def
-          echo ==== quoted
-          link /nologo /DLL /OUT:1.dll /DEF:q.def a.obj b.obj
-          echo ==== unquoted
-          link /nologo /DLL /OUT:2.dll /DEF:u.def a.obj b.obj
-          echo ==== unquoted debug incremental
-          link /nologo /DLL /DEBUG:FULL /INCREMENTAL /OPT:NOREF /OPT:NOICF /OUT:3.dll /DEF:u.def a.obj b.obj
-          echo ==== quoted debug incremental
-          link /nologo /DLL /DEBUG:FULL /INCREMENTAL /OPT:NOREF /OPT:NOICF /OUT:4.dll /DEF:q.def a.obj b.obj
-          echo ==== unquoted plain
-          link /nologo /DLL /OUT:5.dll /DEF:u1.def plain.obj
-          echo ==== order
-          link /nologo a.obj b.obj /DLL /OUT:6.dll /DEF:q.def
-          dumpbin /exports 1.dll 2.dll
+          python ../e.py
           exit 0
