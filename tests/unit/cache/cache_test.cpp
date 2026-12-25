@@ -187,14 +187,17 @@ TEST_CASE("cache: include search order and resolution constraints") {
           std::vector<std::string>{"inc", "ext"});
 
     const std::vector<std::string> dirs{"q", "inc", "more"};
-    auto d = cache::describeDep("more/core/x.h", dirs);
+    auto d = cache::describeDep("more/core/x.h", dirs).front();
     CHECK(d.searchIndex == 2);
     CHECK(d.relName == "core/x.h");
-    d = cache::describeDep("/usr/include/stdio.h", dirs);
+    d = cache::describeDep("/usr/include/stdio.h", dirs).front();
     CHECK(d.searchIndex == -1);
     CHECK(d.relName.empty());
     // "inc" must not match "include".
-    CHECK(cache::describeDep("include/y.h", {"inc"}).searchIndex == -1);
+    CHECK(cache::describeDep("include/y.h", {"inc"}).front().searchIndex == -1);
+    // Nested folders: it may have been included by either name.
+    CHECK(cache::describeDep("a/inc/x.h", {"a", "b", "a/inc"}) ==
+          std::vector<cache::DepEntry>{{"a/inc/x.h", 0, "inc/x.h"}, {"a/inc/x.h", 2, "x.h"}});
 }
 
 TEST_CASE("cache: SHA-256 test vectors") {

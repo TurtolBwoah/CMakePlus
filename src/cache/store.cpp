@@ -535,13 +535,13 @@ std::vector<std::string> includeSearchDirs(const std::vector<std::string>& argv)
     return out;
 }
 
-DepEntry describeDep(std::string path, const std::vector<std::string>& searchDirs) {
-    DepEntry d;
-    d.path = std::move(path);
+std::vector<DepEntry> describeDep(const std::string& path, const std::vector<std::string>& searchDirs) {
+    std::vector<DepEntry> out;
+    const std::string normal = fp::normalizePath(path);
 #ifdef _WIN32
-    const std::string p = fp::asciiLower(fp::normalizePath(d.path));
+    const std::string p = fp::asciiLower(normal);
 #else
-    const std::string p = fp::normalizePath(d.path);
+    const std::string& p = normal;
 #endif
     for (std::size_t i = 0; i < searchDirs.size(); ++i) {
 #ifdef _WIN32
@@ -551,13 +551,11 @@ DepEntry describeDep(std::string path, const std::vector<std::string>& searchDir
 #endif
         if (dir.empty()) continue;
         if (!dir.ends_with('/')) dir += '/';
-        if (p.starts_with(dir) && p.size() > dir.size()) {
-            d.searchIndex = static_cast<int>(i);
-            d.relName = fp::normalizePath(d.path).substr(dir.size());
-            break;
-        }
+        if (p.starts_with(dir) && p.size() > dir.size())
+            out.push_back({path, static_cast<int>(i), normal.substr(dir.size())});
     }
-    return d;
+    if (out.empty()) out.push_back({path, -1, ""});
+    return out;
 }
 
 }  // namespace cmakeplus::cache

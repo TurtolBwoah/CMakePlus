@@ -281,6 +281,22 @@ Three parts, in order of payoff per effort:
 - **Others:** Ninja, MSBuild and Meson stat everything; Bazel/Buck2 need a watcher daemon.
   The journal gives daemon-like speed without a daemon (ADR-008 still holds).
 - **Code:** `src/platform/win32`, `src/platform/posix`, `src/exec/prepass.cpp`.
+- **Outcome (2026-12-25): done without the journal.** Measured with `spikes/noop/stat_bench.cpp` on
+  GitHub's Windows Server 2022 and 2025 runners (NTFS, 4 cores):
+
+  | 10,000 files | 1 thread | 4 threads |
+  |---|---|---|
+  | open, query, close (before) | 125-177 ms | 48-74 ms |
+  | `NtQueryInformationByName` (now) | 43-52 ms | 17-22 ms |
+  | list the folders | 9-61 ms | 8-32 ms |
+
+  The by-name query gives the same answer as an open handle for every file. The folder listing is no faster on the system drive and
+  NTFS updates it late (hard links, open files), so it could miss a change. The journal does work without
+  admin rights and reads 31,000 records in about 1 ms, but it saves only ~20 ms per 10,000 files
+  over the by-name query, for these risks and limits: it wraps (100,000 new files were enough), it is
+  not on every volume (the runners' `D:` has none), and a skipped check must also account for renamed
+  parent folders, junctions and files on other volumes. Revisit it if a real tree has 100k+ inputs
+  (276-342 ms by name there).
 
 ### P11. Speculative builds: build before the user asks (new)
 

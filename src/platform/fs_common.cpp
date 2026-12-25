@@ -2,26 +2,20 @@
 
 #include "detail/sys.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <format>
 #include <fstream>
 #include <system_error>
+#include <thread>
+#include <vector>
 
 namespace cmakeplus::platform {
 
-// File times as nanoseconds since the Unix epoch. MSVC's file clock counts
-// 100 ns ticks from 1601 (int64 ns from 1601 overflows) and has no to_sys.
-static std::int64_t toUnixNs(fs::file_time_type t) {
-#ifdef _MSC_VER
-    return (t.time_since_epoch().count() - 116444736000000000LL) * 100;
-#else
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-               fs::file_time_type::clock::to_sys(t).time_since_epoch())
-        .count();
-#endif
-}
+// Nanoseconds since the Unix epoch as a file time. MSVC's file clock counts
+// 100 ns ticks from 1601 (int64 ns from 1601 overflows) and has no from_sys.
 static fs::file_time_type fromUnixNs(std::int64_t ns) {
 #ifdef _MSC_VER
     return fs::file_time_type(fs::file_time_type::duration(ns / 100 + 116444736000000000LL));
@@ -94,21 +88,14 @@ Result<bool> writeIfChanged(const fs::path& p, std::string_view bytes) {
     return true;
 }
 
-FileStat statFile(const fs::path& p) noexcept {
-    FileStat st;
-    std::error_code ec;
-    const fs::path lp = longPathSafe(p);
-    const auto status = fs::status(lp, ec);
-    if (ec || !fs::exists(status)) return st;
-    st.exists = true;
-    st.isDirectory = fs::is_directory(status);
-    if (!st.isDirectory) {
-        st.size = fs::file_size(lp, ec);
-        if (ec) st.size = 0;
-    }
-    const auto t = fs::last_write_time(lp, ec);
-    if (!ec) st.mtimeNs = toUnixNs(t);
-    return st;
+void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work) {
+    constexpr std::size_t kPerThread = 256, kMaxThreads = 16;
+    const std::size_t threads =
+        std::clamp<std::size_t>(n / kPerThread, 1, std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, kMaxThreads));
+    std::vector<std::thread> pool;
+    for (std::size_t t = 1; t < threads; ++t) pool.emplace_back(work, n * t / threads, n * (t + 1) / threads);
+    work(0, n / threads);
+    for (auto& t : pool) t.join();
 }
 
 Result<void> setMtime(const fs::path& p, std::int64_t mtimeNs) {

@@ -612,10 +612,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     if (*rc != 0) return kBuildFailed;
     // Nothing ran (the log did not grow): the recorded signatures still hold,
     // unless an input changed without anything to redo (a touch): then they
-    // are refreshed so later no-op builds take the fast path again.
+    // are refreshed so later no-op builds take the fast path again. The same
+    // when there were none (deleted, damaged or written by an older version).
     const auto logAfter = platform::statFile(ninjaLog);
     const bool ranSteps = !logBefore.exists || !logAfter.exists || logAfter.size != logBefore.size;
-    if (!ranSteps && pre && pre->changed > 0 && pre->invalidated == 0) {
+    if (!ranSteps && pre && (!pre->haveSignatures || (pre->changed > 0 && pre->invalidated == 0))) {
         if (auto rec = exec::recordInputSignatures(*p.graph, startStamp); !rec) s.report(rec.error());
     }
     if (ranSteps) {

@@ -6,6 +6,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <winternl.h>
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -259,27 +260,97 @@ fs::path longPathSafe(const fs::path& p) {
     return fs::path(L"\\\\?\\" + s);
 }
 
-FileSig fileSignature(const fs::path& p) noexcept {
-    FileSig s;
+namespace {
+
+struct RawStat {
+    LARGE_INTEGER mtime{}, change{}, size{}, fileId{};
+    DWORD attributes = 0;
+};
+
+// FILE_STAT_INFORMATION and its class number (ntifs.h; not in the SDK's user-mode headers).
+struct FileStatInformation {
+    LARGE_INTEGER fileId, creationTime, lastAccessTime, lastWriteTime, changeTime, allocationSize, endOfFile;
+    ULONG fileAttributes, reparseTag, numberOfLinks;
+    ACCESS_MASK effectiveAccess;
+};
+constexpr int kFileStatInformation = 68;
+using QueryByNameFn = NTSTATUS(NTAPI*)(POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PVOID, ULONG, int);
+
+// One system call that answers from the file system without opening the file
+// (Windows 10 1709+): about a third of the time of open + query + close
+// (Doc 19 P10, spikes/noop).
+enum class ByName { Found, Missing, Unknown };  // Unknown: ask through a handle
+ByName statByName(const std::wstring& path, RawStat& out) noexcept {
+    static const auto query = reinterpret_cast<QueryByNameFn>(
+        reinterpret_cast<void*>(::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationByName")));
+    // Only plain X:\... paths: NT names get none of Win32's normalisation
+    // ("." and "..", doubled separators, trailing dots and spaces, devices).
+    if (!query || path.size() < 4 || path.size() > 32000 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/')) return ByName::Unknown;
+    std::wstring nt = L"\\??\\" + path;
+    std::ranges::replace(nt, L'/', L'\\');
+    for (std::size_t i = 7; i <= nt.size(); ++i) {
+        if (i < nt.size() && nt[i] != L'\\') continue;
+        const wchar_t last = nt[i - 1];
+        if (last == L'\\' || last == L'.' || last == L' ') return ByName::Unknown;
+    }
+    UNICODE_STRING name{static_cast<USHORT>(nt.size() * 2), static_cast<USHORT>(nt.size() * 2), nt.data()};
+    OBJECT_ATTRIBUTES attrs;
+    InitializeObjectAttributes(&attrs, &name, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
+    IO_STATUS_BLOCK io{};
+    FileStatInformation info{};
+    const NTSTATUS status = query(&attrs, &io, &info, sizeof info, kFileStatInformation);
+    constexpr auto kNameNotFound = static_cast<NTSTATUS>(0xC0000034), kPathNotFound = static_cast<NTSTATUS>(0xC000003A);
+    if (status == kNameNotFound || status == kPathNotFound) return ByName::Missing;
+    if (status < 0) return ByName::Unknown;
+    // A symbolic link's own data, perhaps: the open below follows it.
+    if (info.fileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) return ByName::Unknown;
+    out = {info.lastWriteTime, info.changeTime, info.endOfFile, info.fileId, info.fileAttributes};
+    return ByName::Found;
+}
+
+bool rawStat(const fs::path& p, RawStat& out) noexcept {
+    const fs::path path = longPathSafe(p);
+    if (const auto r = statByName(path.native(), out); r != ByName::Unknown) return r == ByName::Found;
     // No access rights needed for attributes; BACKUP_SEMANTICS allows directories.
-    HANDLE h = ::CreateFileW(longPathSafe(p).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return s;
-    UniqueHandle guard(h);
+    UniqueHandle h(::CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!h) return false;
     FILE_BASIC_INFO basic{};
     BY_HANDLE_FILE_INFORMATION info{};
-    if (!::GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic) ||
-        !::GetFileInformationByHandle(h, &info))
-        return s;
-    s.exists = true;
-    s.size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
-    // FILETIME counts 100 ns from 1601: shift to the Unix epoch first, or * 100 overflows.
-    constexpr std::int64_t kUnixEpoch = 116444736000000000LL;
-    s.mtimeNs = (basic.LastWriteTime.QuadPart - kUnixEpoch) * 100;
-    s.changeNs = (basic.ChangeTime.QuadPart - kUnixEpoch) * 100;
-    s.fileId = ((static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow) ^
-               (static_cast<std::uint64_t>(info.dwVolumeSerialNumber) << 40);
-    return s;
+    if (!::GetFileInformationByHandleEx(h.get(), FileBasicInfo, &basic, sizeof basic) ||
+        !::GetFileInformationByHandle(h.get(), &info))
+        return false;
+    out.mtime = basic.LastWriteTime;
+    out.change = basic.ChangeTime;
+    out.size.HighPart = static_cast<LONG>(info.nFileSizeHigh);
+    out.size.LowPart = info.nFileSizeLow;
+    out.fileId.HighPart = static_cast<LONG>(info.nFileIndexHigh);
+    out.fileId.LowPart = info.nFileIndexLow;
+    out.attributes = basic.FileAttributes;
+    return true;
+}
+
+// FILETIME counts 100 ns from 1601: shift to the Unix epoch first, or * 100 overflows.
+std::int64_t unixNs(LARGE_INTEGER t) noexcept { return (t.QuadPart - 116444736000000000LL) * 100; }
+
+}  // namespace
+
+FileSig fileSignature(const fs::path& p) noexcept {
+    RawStat r;
+    if (!rawStat(p, r)) return {};
+    // The id leaves out the volume, which statByName does not report: the
+    // same path, id, size and 100 ns times on another volume is no real case.
+    // Directories have no size of their own, and the two queries disagree on it.
+    const bool dir = (r.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    return {true, dir ? 0 : static_cast<std::uint64_t>(r.size.QuadPart), unixNs(r.mtime), unixNs(r.change),
+            static_cast<std::uint64_t>(r.fileId.QuadPart)};
+}
+
+FileStat statFile(const fs::path& p) noexcept {
+    RawStat r;
+    if (!rawStat(p, r)) return {};
+    const bool dir = (r.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    return {true, dir, dir ? 0 : static_cast<std::uint64_t>(r.size.QuadPart), unixNs(r.mtime)};
 }
 
 Result<fs::path> executableDir() {
