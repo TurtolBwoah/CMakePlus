@@ -16,6 +16,8 @@ LLVM/Clang 23.1.7 with **no source changes**, built so that it compiles faster:
 - **mimalloc** linked in as the allocator. Clang allocates a lot, and mimalloc alone
   saves 10-13% compile time.
 - **X86 target only**, which gives a smaller binary.
+- **lld included** (since build 3), from the same LLVM version, with mimalloc. Link-time
+  optimization needs it (an older lld rejects Clang 23's LTO objects), and few systems have it.
 
 The code it produces is the same as upstream Clang 23.1.7's (checked below), so switching
 compilers changes build time and nothing else.
@@ -93,12 +95,14 @@ BENCH_SRC=/path/to/fmt tools/clang-fork/bench.sh /tmp/bench-fmt 2 ...
 
 `build.sh` runs resumable stages (`s1` plain, `s2` instrumented, training, `s2cs`
 context-sensitive instrumented, second training, mimalloc, `s3` CS-PGO + ThinLTO +
-splitting + mimalloc, packaging) and writes `cmakeplus-clang-23.1.7-2-linux-x64.tar.xz`
-and its `.sha256`. The `-2` is our build number of LLVM 23.1.7 (`BUILD` in `build.sh`);
+splitting + mimalloc, packaging) and writes `cmakeplus-clang-23.1.7-3-linux-x64.tar.xz`
+and its `.sha256`. The `-3` is our build number of LLVM 23.1.7 (`BUILD` in `build.sh`);
 bump it whenever the recipe changes, so installs of the old build are not reused. The archive holds `clang`
-(also as `clang++` and `clang-cpp`), `llvm-ar`/`llvm-ranlib`, Clang's resource headers, and
-the LLVM and mimalloc licenses. It uses the system's libstdc++ and linker, like the official
-release.
+(also as `clang++` and `clang-cpp`), `lld`/`ld.lld`, `llvm-ar`/`llvm-ranlib`, Clang's resource headers, and
+the LLVM and mimalloc licenses. It uses the system's libstdc++, like the official release.
+
+Build 3 has build 2's clang, byte for byte: `REUSE=cmakeplus-clang-23.1.7-2-linux-x64.tar.xz
+tools/clang-fork/build.sh <work-dir>` takes it from the archive and builds only lld.
 
 Publishing a new version: upload the archive to a GitHub release named
 `clang-<version>-<build>` (e.g. `clang-23.1.7-2`),
@@ -114,11 +118,12 @@ function splitting (an ELF-only feature). The `clang-fork-windows` GitHub workfl
 chained jobs (`s1`, `pgo`, `cs`, `final`; each must fit in the 6-hour job limit), then times the
 result against the official LLVM release and Visual Studio's clang-cl with `bench-windows.py`, and
 checks that the objects match the official release. It uploads
-`cmakeplus-clang-23.1.7-2-windows-x64.zip` (only `clang-cl.exe` and the resource headers; it uses
-the MSVC linker and librarian) as a workflow artifact, which goes into the same GitHub release as the
+`cmakeplus-clang-23.1.7-3-windows-x64.zip` (`clang-cl.exe`, the resource headers, and since build 3
+`lld-link.exe` and `llvm-lib.exe`) as a workflow artifact, which goes into the same GitHub release as the
 Linux archive. Its checksum goes in the Windows `kSha256` in `src/cli/clang.cpp`. Dispatching
 the workflow with `resume_run=<run id>` starts at the `cs` stage with that run's artifacts, and
-`measure_run=<run id>` only measures that run's zip again.
+`measure_run=<run id>` only measures that run's zip again. `reuse_release=23.1.7-2` keeps the
+clang-cl of that release and builds only lld and the zip.
 
 Windows results (GitHub `windows-2022` runner, 4 vCPUs, two measuring runs; clean Release build
 of CMake+ with CMake, and four heavy CMake+ files compiled alone, best of 9):
@@ -129,7 +134,7 @@ of CMake+ with CMake, and four heavy CMake+ files compiled alone, best of 9):
 | single compiles (s) | 22.0 / 28.4 | 18.0 / 22.3 (-18% / -22%) | 20.9 / 26.6 |
 
 With `/Brepro`, the objects' code and data match the official release; only the compiler
-identification record in `.debug$S` differs. The zip is 39 MB and `clang-cl.exe` needs no
+identification record in `.debug$S` differs. The zip is 59 MB (39 MB before lld-link and llvm-lib) and `clang-cl.exe` needs no
 runtime DLLs (static CRT, which rpmalloc requires).
 
 ## Tried and left out

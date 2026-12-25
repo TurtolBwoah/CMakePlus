@@ -52,6 +52,12 @@ struct CacheRecord {
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
                                                                    const std::filesystem::path* binDir = nullptr);
 
+// The first -fuse-ld value of `candidates` ("" = the compiler default) that
+// links a program compiled with `flags` which then runs; nullopt if none does.
+[[nodiscard]] std::optional<std::string> probeLinker(const std::string& cxx, const std::vector<std::string>& candidates,
+                                                     const std::vector<std::string>& flags,
+                                                     const std::filesystem::path& dir);
+
 // Parses a captured `set` listing ("KEY=VALUE" lines) into a sorted environment.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> parseSetOutput(std::string_view text);
 // Extracts the /showIncludes prefix from a probe compile's output.

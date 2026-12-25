@@ -18,7 +18,7 @@ if sys.platform != "linux":
 import pty  # noqa: E402
 import tarfile
 
-VERSION = "23.1.7-2"
+VERSION = "23.1.7-3"
 
 
 class Failure(Exception):

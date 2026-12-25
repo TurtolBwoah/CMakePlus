@@ -12,9 +12,9 @@ on:
       measure_run:
         description: "Run id whose packaged zip to measure again (skips every build stage)"
         default: ""
-  push:
-    paths: ["tools/clang-fork/build-windows.sh", "tools/clang-fork/bench-windows.py",
-            ".github/workflows/clang-fork-windows.yml"]
+      reuse_release:
+        description: "Published clang release (e.g. 23.1.7-2) whose clang-cl to keep: builds only lld and the zip"
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -26,7 +26,7 @@ env:
 
 jobs:
   s1:
-    if: ${{ !inputs.resume_run && !inputs.measure_run }}
+    if: ${{ !inputs.resume_run && !inputs.measure_run && !inputs.reuse_release }}
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -47,7 +47,7 @@ jobs:
 
   pgo:
     needs: s1
-    if: ${{ !inputs.resume_run && !inputs.measure_run }}
+    if: ${{ !inputs.resume_run && !inputs.measure_run && !inputs.reuse_release }}
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -63,7 +63,7 @@ jobs:
 
   cs:
     needs: [s1, pgo]
-    if: ${{ !cancelled() && !failure() && !inputs.measure_run }}
+    if: ${{ !cancelled() && !failure() && !inputs.measure_run && !inputs.reuse_release }}
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -83,7 +83,7 @@ jobs:
 
   final:
     needs: [s1, cs]
-    if: ${{ !cancelled() && !failure() && !inputs.measure_run }}
+    if: ${{ !cancelled() && !failure() && !inputs.measure_run && !inputs.reuse_release }}
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -104,8 +104,32 @@ jobs:
             D:/cf/cmakeplus-clang-*-windows-x64.zip.sha256
           compression-level: 0
 
+  lld:
+    if: ${{ inputs.reuse_release != '' }}
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - *devenv
+      - name: Build lld and package
+        shell: bash
+        env:
+          BASE: ${{ inputs.reuse_release }}
+        run: |
+          mkdir -p "$W"
+          curl -fsSL -o "$W/base.zip" "https://github.com/${{ github.repository }}/releases/download/clang-$BASE/cmakeplus-clang-$BASE-windows-x64.zip"
+          (cd "$W" && 7z x -y -obasezip base.zip >/dev/null && mv "basezip/cmakeplus-clang-$BASE-windows-x64" base)
+          tools/clang-fork/build-windows.sh "$W" lld
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cmakeplus-clang-windows-x64
+          path: |
+            D:/cf/cmakeplus-clang-*-windows-x64.zip
+            D:/cf/cmakeplus-clang-*-windows-x64.zip.sha256
+          compression-level: 0
+
   measure:
-    needs: final
+    needs: [final, lld]
     if: ${{ !cancelled() && !failure() }}
     runs-on: windows-2022
     timeout-minutes: 120
@@ -124,5 +148,17 @@ jobs:
           mkdir -p "$W/official"
           tar --force-local -xJf "$W/official.tar.xz" -C "$W/official" --strip-components=1 --wildcards '*/bin/clang-cl.exe' '*/lib/clang/*'
           python tools/clang-fork/bench-windows.py "$W/bench" 9 official="$W/official/bin" \
-            cmakeplus="$W/pkg/cmakeplus-clang-23.1.7-2-windows-x64/bin" \
+            cmakeplus="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64/bin)" \
             vs="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"
+      # The cmakeplus.exe that the measurement built, using the packaged compiler,
+      # lld-link and llvm-lib as `cmakeplus toolchain install` would set them up.
+      - name: Test CMake+ with it
+        shell: bash
+        run: |
+          export CMAKEPLUS_CLANG_DIR="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64)" CMAKEPLUS_TOOLCHAIN=cmakeplus-clang FLAMEGRAPHER_AUTO_INSTALL=1
+          exe="$W/bench/build/bin/cmakeplus.exe"
+          rc=0
+          python tests/integration/skeleton_test.py --cmakeplus "$exe" --example examples/skeleton --work "$W/skeleton" || rc=1
+          python tests/integration/features_test.py --cmakeplus "$exe" --work "$W/features" || rc=1
+          python tests/oracle/oracle.py --cmakeplus "$exe" --lto --corpus tests/oracle/small --work "$W/oracle-lto" || rc=1
+          exit $rc
