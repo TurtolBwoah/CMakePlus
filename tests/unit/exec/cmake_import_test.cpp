@@ -183,4 +183,5 @@ TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tes
     CHECK(toml.find("output_name = \"old") == std::string::npos);
     CHECK(toml.find("type = \"test\"") == std::string::npos);  // CMake+ judges by exit code only
     CHECK(toml.find("left out: old_fails") != std::string::npos);
+    CHECK(toml.find("set test.working_dir") != std::string::npos);
 }

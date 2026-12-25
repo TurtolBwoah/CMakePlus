@@ -652,6 +652,10 @@ CmakeImport Importer::run() {
                              p.name));
     }
 
+    if (std::ranges::any_of(opts_.tests, [](const ImportedTest& x) { return x.workingDir.empty(); }))
+        todo("", "CTest ran the tests in their build folders, CMake+ runs them in this folder; set test.working_dir for "
+                 "tests that do not find their files");
+
     // Project-wide language standards.
     std::string cxx, c;
     for (const auto& [n, d] : first_) {
@@ -931,7 +935,8 @@ CmakeImport Importer::run() {
                 if (!extra.empty()) extras.emplace_back(configName(cn), std::move(extra));
             }
         if (!common.contains("sources") && type != "static" && type != "shared")
-            o += "sources = []  # TODO: CMake reported no sources\n";
+            o += d.generated.empty() ? "sources = []  # TODO: CMake reported no sources\n"
+                                     : "sources = []  # TODO: CMake has not generated them yet: build with CMake once, then import again\n";
         for (const auto& key : kOrder)
             if (common.contains(key)) o += std::format("{} = {}\n", key, tomlList(common[key]));
         for (const auto& l : testLines) o += l + "\n";
