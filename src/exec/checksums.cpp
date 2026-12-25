@@ -1,0 +1,223 @@
+#include <cmakeplus/exec/checksums.hpp>
+
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/fp/hash.hpp>
+#include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <fstream>
+#include <set>
+
+namespace cmakeplus::exec {
+
+namespace {
+
+constexpr std::size_t kSize = 32;  // SHA-256
+constexpr std::size_t kFilesPerThread = 8;
+
+// Little-endian integer of `n` bytes at `off`; 0 outside the file.
+std::uint32_t rd(std::string_view d, std::size_t off, std::size_t n) {
+    if (off > d.size() || n > d.size() - off) return 0;
+    std::uint32_t v = 0;
+    for (std::size_t i = n; i-- > 0;) v = (v << 8) | static_cast<unsigned char>(d[off + i]);
+    return v;
+}
+
+std::string comparable(std::string_view path) { return fp::asciiLower(fp::normalizePath(path)); }
+
+// The pieces of `what` that cross from one block of a PDB stream to the next
+// where the two are not neighbours in the file.
+void findAcrossBlocks(std::string_view d, std::string_view what, std::vector<Piece>& out) {
+    constexpr std::string_view kMagic("Microsoft C/C++ MSF 7.00\r\n\x1a\x44\x53\0\0\0", 32);
+    if (!d.starts_with(kMagic)) return;
+    const std::size_t block = rd(d, 32, 4), dirSize = rd(d, 44, 4), mapAt = rd(d, 52, 4) * block;
+    if (block < 512 || block > 65536 || dirSize > d.size()) return;
+    std::string dir;
+    for (std::size_t i = 0; i * block < dirSize; ++i) {
+        const std::size_t at = std::size_t{rd(d, mapAt + 4 * i, 4)} * block;
+        if (at + block > d.size()) return;
+        dir += d.substr(at, std::min(block, dirSize - i * block));
+    }
+    const std::size_t streams = rd(dir, 0, 4);
+    std::size_t next = 4 + 4 * streams;
+    if (next > dir.size()) return;
+    for (std::size_t s = 0; s < streams; ++s) {
+        const std::uint32_t size = rd(dir, 4 + 4 * s, 4);
+        const std::size_t blocks = size == 0xFFFFFFFFu ? 0 : (std::size_t{size} + block - 1) / block;
+        if (blocks > (dir.size() - next) / 4) return;
+        for (std::size_t i = 0; i + 1 < blocks; ++i) {
+            const std::size_t a = std::size_t{rd(dir, next + 4 * i, 4)} * block, b = std::size_t{rd(dir, next + 4 * i + 4, 4)} * block;
+            if (b == a + block || std::max(a, b) + block > d.size()) continue;
+            std::string seam(d.substr(a + block - (kSize - 1), kSize - 1));
+            seam += d.substr(b, kSize - 1);
+            const auto hit = seam.find(what);
+            if (hit == std::string::npos) continue;
+            const std::size_t first = kSize - 1 - hit;
+            out.push_back({a + block - first, 0, first});
+            out.push_back({b, first, kSize - first});
+        }
+        next += 4 * blocks;
+    }
+}
+
+struct Change {
+    std::string from, to;  // checksums
+};
+
+// Rewrites the checksums in one file; false when it cannot be written.
+bool rewrite(const std::filesystem::path& file, const std::vector<Change>& changes) {
+    if (changes.empty()) return true;
+    std::vector<std::pair<Piece, const Change*>> todo;
+    {
+        const auto bytes = platform::readFile(file);
+        if (!bytes) return false;
+        for (const auto& c : changes)
+            for (const auto& p : findChecksum(*bytes, c.from)) todo.emplace_back(p, &c);
+    }
+    if (todo.empty()) return true;
+    const auto mtime = platform::statFile(file).mtimeNs;
+    {
+        std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+        if (!f) return false;
+        for (const auto& [p, c] : todo) {
+            f.seekp(static_cast<std::streamoff>(p.at));
+            f.write(c->to.data() + p.from, static_cast<std::streamsize>(p.size));
+        }
+        if (!f.flush()) return false;
+    }
+    return platform::setMtime(file, mtime).has_value();
+}
+
+}  // namespace
+
+bool sourceChecksums(std::string_view d, std::string_view file, std::vector<std::string>& out) {
+    const bool big = rd(d, 0, 2) == 0 && rd(d, 2, 2) == 0xFFFF && d.size() >= 56;
+    if (!big && rd(d, 0, 2) != 0x8664 && rd(d, 0, 2) != 0xAA64 && rd(d, 0, 2) != 0x14C) return false;
+    const std::size_t sections = big ? rd(d, 44, 4) : rd(d, 2, 2);
+    const std::size_t table = big ? 56 : 20 + rd(d, 16, 2);
+    if (table > d.size() || sections > (d.size() - table) / 40) return false;
+    std::string_view strings;
+    std::vector<std::string_view> lists;
+    for (std::size_t i = 0; i < sections; ++i) {
+        const std::size_t at = table + 40 * i;
+        if (d.substr(at, 8) != ".debug$S") continue;
+        const std::size_t size = rd(d, at + 16, 4), from = rd(d, at + 20, 4);
+        if (from > d.size() || size > d.size() - from) return false;
+        const std::string_view s = d.substr(from, size);
+        if (rd(s, 0, 4) != 4) return false;  // CV_SIGNATURE_C13
+        for (std::size_t p = 4; p + 8 <= s.size();) {
+            const std::uint32_t kind = rd(s, p, 4);
+            const std::size_t length = rd(s, p + 4, 4);
+            if (length > s.size() - p - 8) return false;
+            if (kind == 0xF3) strings = s.substr(p + 8, length);
+            if (kind == 0xF4) lists.push_back(s.substr(p + 8, length));
+            p += 8 + ((length + 3) & ~std::size_t{3});
+        }
+    }
+    const std::string wanted = comparable(file);
+    for (const auto list : lists)
+        for (std::size_t p = 0; p + 6 <= list.size();) {
+            const std::size_t name = rd(list, p, 4), size = rd(list, p + 4, 1), kind = rd(list, p + 5, 1);
+            if (name >= strings.size() || size > list.size() - p - 6) return false;
+            if (comparable(strings.substr(name, strings.find('\0', name) - name)) == wanted) {
+                if (kind != 3 || size != kSize) return false;
+                out.emplace_back(list.substr(p + 6, size));
+            }
+            p += (6 + size + 3) & ~std::size_t{3};
+        }
+    return true;
+}
+
+std::vector<Piece> findChecksum(std::string_view bytes, std::string_view what) {
+    std::vector<Piece> out;
+    if (what.size() != kSize) return out;
+    for (auto at = bytes.find(what); at != std::string_view::npos; at = bytes.find(what, at + kSize)) out.push_back({at, 0, kSize});
+    findAcrossBlocks(bytes, what, out);
+    return out;
+}
+
+bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edits) {
+    std::vector<Change> changes;
+    std::set<std::uint32_t> objects;  // artifact ids
+    std::vector<std::vector<std::size_t>> editsOf(g.artifacts().size());
+    for (std::size_t e = 0; e < edits.size(); ++e)
+        for (auto a : edits[e].readers)
+            for (auto o : g.action(a).outputs)
+                if (objects.insert(o.v).second || editsOf[o.v].back() != e) editsOf[o.v].push_back(e);
+    std::vector<std::string> now(edits.size());
+    for (std::size_t e = 0; e < edits.size(); ++e) {
+        const auto content = platform::readFile(platform::fromUtf8(edits[e].file));
+        if (!content) return false;
+        const auto hash = fp::sha256(*content);
+        now[e].assign(reinterpret_cast<const char*>(hash.bytes.data()), kSize);
+    }
+
+    // The old checksums, from the objects.
+    struct File {
+        std::filesystem::path path;
+        std::vector<Change> changes;
+    };
+    std::vector<File> objectFiles;
+    for (auto o : objects) objectFiles.push_back({platform::fromUtf8(g.artifact(graph::ArtifactId{o}).path), {}});
+    const std::vector<std::uint32_t> ids(objects.begin(), objects.end());
+    std::atomic<bool> ok{true};
+    platform::forEachRange(ids.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to && ok; ++i) {
+            auto& f = objectFiles[i];
+            const auto bytes = platform::readFile(f.path);
+            if (!bytes) {
+                ok = false;
+                return;
+            }
+            for (auto e : editsOf[ids[i]]) {
+                std::vector<std::string> old;
+                if (!sourceChecksums(*bytes, edits[e].file, old)) ok = false;
+                for (auto& c : old)
+                    if (c != now[e]) f.changes.push_back({std::move(c), now[e]});
+            }
+        }
+    }, kFilesPerThread);
+    if (!ok) return false;
+    for (const auto& f : objectFiles)
+        for (const auto& c : f.changes)
+            if (std::ranges::none_of(changes, [&](const Change& x) { return x.from == c.from && x.to == c.to; })) changes.push_back(c);
+    if (changes.empty()) return true;
+    // Two files with the same old content and different new ones: their
+    // checksums cannot be told apart in a library or a PDB.
+    for (std::size_t i = 0; i < changes.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            if (changes[i].from == changes[j].from) return false;
+
+    // First what is made from the objects, so that an interrupted run finds
+    // the old checksums in them again.
+    std::vector<std::filesystem::path> made;
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Archive && a.kind != graph::ActionKind::Link) continue;
+        const auto uses = [&](const std::vector<graph::ArtifactId>& in) {
+            return std::ranges::any_of(in, [&](graph::ArtifactId x) { return objects.contains(x.v); });
+        };
+        if (!uses(a.inputs) && !uses(a.implicitInputs)) continue;
+        for (const auto* list : {&a.outputs, &a.implicitOutputs})
+            for (auto o : *list)
+                if (const auto& art = g.artifact(o); art.kind == graph::ArtifactKind::StaticLib || art.kind == graph::ArtifactKind::Pdb)
+                    made.push_back(platform::fromUtf8(art.path));
+    }
+    platform::forEachRange(made.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to && ok; ++i) {
+            if (!platform::statFile(made[i]).exists) continue;  // not built yet
+            if (!rewrite(made[i], changes)) ok = false;
+        }
+    }, 1);
+    if (!ok) return false;
+    platform::forEachRange(objectFiles.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to && ok; ++i)
+            if (!rewrite(objectFiles[i].path, objectFiles[i].changes)) ok = false;
+    }, kFilesPerThread);
+    diag::debug("checksums: {} objects, {} libraries and PDBs", objectFiles.size(), made.size());
+    return ok;
+}
+
+}  // namespace cmakeplus::exec

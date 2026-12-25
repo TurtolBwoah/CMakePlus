@@ -145,7 +145,15 @@ public:
             case Optimize::Speed: a.insert(a.end(), {"/O2", "/Ob2", "/Gy", "/Gw"}); break;
             case Optimize::Max: a.insert(a.end(), {"/O2", clang_ ? "/Ob2" : "/Ob3", "/Gy", "/Gw"}); break;
         }
-        if (o.debugInfo != DebugInfo::None) a.push_back("/Z7");  // D5: no shared PDB, cacheable
+        if (o.debugInfo != DebugInfo::None) {
+            a.push_back("/Z7");  // D5: no shared PDB, cacheable
+            // No checksums of the sources: see toolchain/gcc. Older ones write
+            // the kind that cl does, which exec/checksums can update.
+            if (const int v = clang_ ? majorVersion(clang_->version) : 0; v >= 15)
+                a.insert(a.end(), {"-Xclang", v >= 21 ? "-gsrc-hash=none" : "-gsrc-hash=sha256"});
+            // Hashes of the types, so that lld-link need not compute them in every link.
+            if (clang_ && clang_->lldLink) a.push_back("-gcodeview-ghash");
+        }
         switch (o.runtime) {
             case Runtime::Dynamic: a.push_back("/MD"); break;
             case Runtime::DynamicDebug: a.push_back("/MDd"); break;

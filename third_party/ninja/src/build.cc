@@ -33,6 +33,7 @@
 
 #if defined(__SVR4) && defined(__sun)
 #include <sys/termios.h>
+#include <unistd.h>
 #endif
 
 #include "build_log.h"
@@ -643,7 +644,10 @@ struct RealCommandRunner : public CommandRunner {
   /// process. Old contents and mtimes, per running edge.
   struct Preserved {
     std::string path, content;
-    TimeStamp mtime;
+    TimeStamp mtime = 0;
+#ifdef _WIN32
+    FILETIME time;
+#endif
   };
   map<const Subprocess*, vector<Preserved> > preserved_;
 };
@@ -663,6 +667,38 @@ bool ReadWholeFile(const std::string& path, std::string* out) {
   fclose(f);
   return ok;
 }
+
+#ifdef _WIN32
+/// Whether a file written from now on gets another time in whole seconds than
+/// `written`: link.exe finds changed objects by that. File times come from a
+/// clock that can be 16 ms behind.
+bool InPastSecond(const FILETIME& written) {
+  FILETIME now;
+  GetSystemTimeAsFileTime(&now);
+  const uint64_t kSecond = 10000000, kMargin = 200000;
+  const uint64_t then = (uint64_t)written.dwHighDateTime << 32 | written.dwLowDateTime;
+  const uint64_t t = (uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime;
+  return t >= (then / kSecond + 1) * kSecond + kMargin;
+}
+
+/// Equal but for the time in the header of a COFF object (without /Brepro,
+/// cl writes the time of the compile there). As outputsEquivalent in cmakeplus.
+bool SameObject(const std::string& a, const std::string& b) {
+  if (a.size() != b.size())
+    return false;
+  size_t at = 0;
+  if (a.size() >= 20) {
+    const unsigned first = (unsigned char)a[0] | (unsigned char)a[1] << 8;
+    if (first == 0 && a[2] == '\xff' && a[3] == '\xff')
+      at = 8;  // /bigobj
+    else if (first == 0x8664 || first == 0x014c || first == 0xAA64)
+      at = 4;
+  }
+  return a.compare(0, at, b, 0, at) == 0 &&
+         (at == 0 || a.compare(at + 4, string::npos, b, at + 4, string::npos) == 0) &&
+         (at != 0 || a == b);
+}
+#endif
 
 }  // namespace
 
@@ -714,7 +750,31 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       command.erase(0, wrapper.size() + 1);
   }
   vector<Preserved> keep;
-#ifndef _WIN32
+#ifdef _WIN32
+  // CMake+ patch: when there are outputs, Ninja does what the wrapper is for.
+  const bool wrapped = !wrapper.empty() && command.compare(0, wrapper.size() + 1, wrapper + " ") == 0;
+  if (wrapped && edge->GetBindingBool("remove_first")) {
+    for (size_t i = 0; i < edge->outputs_.size(); ++i)
+      DeleteFileA(edge->outputs_[i]->path().c_str());
+    command.erase(0, wrapper.size() + 1);
+  } else if (wrapped && edge->GetBindingBool("preserve")) {
+    bool ok = true;
+    for (size_t i = 0; ok && i < edge->outputs_.size() - edge->implicit_outs_; ++i) {
+      Preserved p;
+      p.path = edge->outputs_[i]->path();
+      WIN32_FILE_ATTRIBUTE_DATA attrs;
+      if (!GetFileAttributesExA(p.path.c_str(), GetFileExInfoStandard, &attrs))
+        continue;
+      p.time = attrs.ftLastWriteTime;
+      ok = InPastSecond(p.time) && ReadWholeFile(p.path, &p.content);
+      keep.push_back(p);
+    }
+    if (ok)
+      command.erase(0, wrapper.size() + 1);
+    else
+      keep.clear();  // the wrapper waits for a new second
+  }
+#else
   if (edge->GetBindingBool("preserve")) {
     RealDiskInterface disk;
     string err;
@@ -725,6 +785,17 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       p.mtime = disk.Stat(p.path, &err);
       if (p.mtime > 0 && ReadWholeFile(p.path, &p.content))
         keep.push_back(p);
+    }
+  }
+  // CMake+ patch: `remove_first = 1` deletes the outputs before the command
+  // runs (ar adds to an existing archive), without a shell and an rm.
+  if (edge->GetBindingBool("remove_first")) {
+    for (size_t i = 0; i < edge->outputs_.size() - edge->implicit_outs_; ++i) {
+      const string& path = edge->outputs_[i]->path();
+      if (unlink(path.c_str()) != 0 && errno != ENOENT) {
+        Error("cannot remove %s: %s", path.c_str(), strerror(errno));
+        return false;
+      }
     }
   }
 #endif
@@ -769,6 +840,21 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
         times[1].tv_nsec = old.mtime % 1000000000LL;
         utimensat(AT_FDCWD, old.path.c_str(), times, 0);
       }
+    }
+#endif
+#ifdef _WIN32
+    for (size_t i = 0; result->success() && i < p->second.size(); ++i) {
+      const Preserved& old = p->second[i];
+      string now;
+      if (!ReadWholeFile(old.path, &now) || !SameObject(old.content, now))
+        continue;
+      HANDLE f = CreateFileA(old.path.c_str(), FILE_WRITE_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, 0, NULL);
+      if (f == INVALID_HANDLE_VALUE)
+        continue;
+      SetFileTime(f, NULL, NULL, &old.time);
+      CloseHandle(f);
     }
 #endif
     preserved_.erase(p);

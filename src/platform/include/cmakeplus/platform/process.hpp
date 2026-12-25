@@ -5,6 +5,7 @@
 #include <cmakeplus/diag/error.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -48,6 +49,31 @@ struct ProcessResult {
 // forwarded: the first press lets the child shut down gracefully, the second
 // press terminates the whole process tree (Doc 5 §5.9).
 [[nodiscard]] Result<int> runInteractive(const ProcessSpec& spec);
+
+// An interactive child started before it may do its work: it finds the number
+// of a pipe (on Windows an inherited handle) in the environment variable
+// `gateVar` and waits there.
+class GatedChild {
+public:
+    [[nodiscard]] static Result<GatedChild> start(ProcessSpec spec, const std::string& gateVar);
+    GatedChild(GatedChild&& o) noexcept
+        : child_(std::exchange(o.child_, -1)), gate_(std::exchange(o.gate_, -1)), job_(std::exchange(o.job_, -1)) {}
+    GatedChild& operator=(GatedChild&& o) noexcept {
+        std::swap(child_, o.child_);
+        std::swap(gate_, o.gate_);
+        std::swap(job_, o.job_);
+        return *this;
+    }
+    // Not finished: closes the gate without the go-ahead and waits for the child to leave.
+    ~GatedChild();
+    // Lets the child go on and waits like runInteractive.
+    [[nodiscard]] int finish();
+
+private:
+    // A process id and a descriptor; on Windows handles, with the child's job.
+    GatedChild(std::intptr_t child, std::intptr_t gate, std::intptr_t job = -1) : child_(child), gate_(gate), job_(job) {}
+    std::intptr_t child_ = -1, gate_ = -1, job_ = -1;
+};
 
 // Environment access (UTF-8).
 [[nodiscard]] std::optional<std::string> getEnv(std::string_view name);

@@ -40,17 +40,24 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
     return out;
 }
 
-// The vendored Ninja (next to cmakeplus) keeps unchanged outputs' mtimes by
+// The vendored Ninja, with the patches of third_party/ninja/PATCHES.md, sits
+// next to cmakeplus.
+bool patchedNinja(const Tools& tools) {
+    return !tools.self.empty() &&
+           fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
+}
+
+// The vendored Ninja keeps unchanged outputs' mtimes by
 // itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
-// per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
-// whose timestamps the wrapper ignores.
+// per compile (Doc 19 P4b). On Windows the command keeps the wrapper, which
+// Ninja leaves out when it can (its patches 11 and 12).
 bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     if constexpr (kWindows) return false;
     if (tools.self.empty() || a.kind == ActionKind::Generate || a.cache != graph::ActionCache::None ||
         a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
         return false;
     if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
-    return fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
+    return patchedNinja(tools);
 }
 
 }  // namespace
@@ -163,7 +170,7 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
     if (a.kind == ActionKind::Deploy || (a.kind == ActionKind::Copy && !argv.empty() && argv.front() == tools.self))
         return platform::joinCommandLine(argv);
     std::string cmd;
-    if (a.removeOutputFirst && !kWindows) {
+    if (a.removeOutputFirst && !kWindows && !patchedNinja(tools)) {  // else `remove_first = 1`
         cmd = "rm -f";
         for (auto id : a.outputs) cmd += " " + platform::quoteArgPosix(rel(g, g.artifact(id).path));
         cmd += " && ";
@@ -204,17 +211,32 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "ninja_required_version = 1.10\n";
     o += std::format("builddir = {}\n\n", ninjaEscapePath(rel(g, m.buildDir)));
 
-    const unsigned cores = platform::hardwareConcurrency();
-    unsigned links = std::max(1u, cores / 4);
-    // An LTO link uses every core for part of its time only, so two of them pay
-    // off on small machines too, if the memory allows for both.
-    const bool lto = std::ranges::any_of(g.actions(), [](const graph::Action& a) {
-        return a.kind == ActionKind::Link && a.rspContent.find("-flto") != std::string::npos;
-    });
-    if (lto && !kWindows && cores > 1 && platform::memoryMiB() >= std::uint64_t{3584} * cores) links = std::max(2u, links);
-    o += std::format("pool link\n  depth = {}\n\n", links);
-
+    // Links can need a lot of memory, so not every core gets one. With the
+    // vendored Ninja the pool holds half of the memory and each link counts
+    // with what it may need: a library's edit relinks many small programs at
+    // once. Otherwise a quarter of the cores link.
     const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
+    const std::uint64_t cores = std::max(1u, platform::hardwareConcurrency());
+    const std::uint64_t memory = patchedNinja(tools) ? std::min<std::uint64_t>(platform::memoryMiB() / 2, 1 << 30) : 0;
+    const bool byMemory = memory >= cores;
+    const auto ltoFlag = [&](auto&& matches) {
+        return std::ranges::any_of(g.actions(), [&](const graph::Action& a) {
+            return a.kind == ActionKind::Compile && std::ranges::any_of(a.argv, matches);
+        });
+    };
+    const bool lto = ltoFlag([](const std::string& x) { return x == "/GL" || x.starts_with("-flto"); });
+    std::uint64_t links = std::max<std::uint64_t>(1, cores / 4);
+    if (lto) {
+        // An LTO link uses every core for part of its time only, so two of them pay
+        // off on small machines too; Clang's full LTO uses little more than one core.
+        // Both only if the memory allows for them.
+        constexpr std::uint64_t kLinkMiB = 3584;
+        const bool oneCore = ltoFlag([](const std::string& x) { return x == "-flto"; });
+        if (oneCore) links = std::max(links, std::min(cores, platform::memoryMiB() / kLinkMiB));
+        else if (cores > 1 && platform::memoryMiB() >= kLinkMiB * cores) links = std::max<std::uint64_t>(2, links);
+    }
+    o += std::format("pool link\n  depth = {}\n\n", byMemory ? memory : links);
+
     // compile_restat: early cutoff (Doc 18 L4). An object whose content did not
     // change keeps its mtime, so its archive and links do not run.
     for (const bool restat : {false, true}) {
@@ -265,12 +287,25 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         }
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
+        if (byMemory && a.pool == "link") {
+            const bool incremental = std::ranges::any_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".ilk"); });
+            // The more links of link.exe run at once, the more often it gives up on an
+            // incremental link ("precompiled types found; performing full link").
+            const std::uint64_t atOnce = lto ? links : incremental ? std::min<std::uint64_t>(2, cores) : cores;
+            o += std::format("  link_memory = {}\n", memory / atOnce);
+        }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
+        if (a.removeOutputFirst && !kWindows && patchedNinja(tools)) o += "  remove_first = 1\n";
         std::size_t wrapperArgs = 0;
         auto argv = commandArgv(g, a, tools, &wrapperArgs);
         if (wrapperArgs > 0) {  // our Ninja skips it when no output exists (PATCHES.md)
             argv.resize(wrapperArgs);
             o += "  wrapper = " + ninjaEscapeValue(platform::joinCommandLine(argv)) + "\n";
+            // And with outputs, where one of these says all that the wrapper does.
+            if (kWindows && patchedNinja(tools)) {
+                if (!a.removeOutputFirst && a.preserveIfEquivalent == a.outputs) o += "  preserve = 1\n";
+                if (a.removeOutputFirst && a.preserveIfEquivalent.empty()) o += "  remove_first = 1\n";
+            }
         }
         if (a.unity || (unity && a.kind == ActionKind::Link)) o += "  unity = 1\n";
         o += "\n";
@@ -532,7 +567,7 @@ platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
 
 }  // namespace
 
-Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
+static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
     auto spec = ninjaSpec(g, tools);
     if (opts.jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(opts.jobs)});
     if (opts.keepGoing) spec.args.insert(spec.args.end(), {"-k", "0"});
@@ -545,7 +580,19 @@ Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions
         std::ranges::sort(*spec.env);
     }
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
-    return platform::runInteractive(spec);
+    return spec;
+}
+
+std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
+    if (!patchedNinja(tools)) return std::nullopt;
+    auto child = platform::GatedChild::start(buildSpec(g, tools, opts), "CMAKEPLUS_NINJA_GATE");
+    if (!child) return std::nullopt;  // runNinja starts it again and reports why
+    return std::move(*child);
+}
+
+Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts, platform::GatedChild* early) {
+    if (early) return early->finish();
+    return platform::runInteractive(buildSpec(g, tools, opts));
 }
 
 std::set<std::size_t> unityCulprits(std::string_view errors, const std::vector<std::string>& members) {

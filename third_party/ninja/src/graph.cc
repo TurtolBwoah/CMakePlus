@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
 #include "build_log.h"
 #include "debug_flags.h"
@@ -58,6 +59,32 @@ void LoadMtimeOverrides(const std::string& file) {
       g_mtime_overrides[path] = std::make_pair(real, reported);
   }
   fclose(f);
+}
+
+int Edge::ComputeWeight() const {
+  const string least = GetBinding("link_memory");
+  if (!least.empty() && pool() && pool()->depth() > 0) {
+    // A link needs up to about three times what it writes. Before the first
+    // link of a file, its inputs stand in for that.
+#ifdef _WIN32
+    struct _stat64 st;
+    const auto size = [&](const Node* n) -> int64_t { return _stat64(n->path().c_str(), &st) == 0 ? st.st_size : 0; };
+#else
+    struct stat st;
+    const auto size = [&](const Node* n) -> int64_t { return stat(n->path().c_str(), &st) == 0 ? st.st_size : 0; };
+#endif
+    int64_t bytes = 0;
+    if (size(outputs_[0]) > 0) {
+      for (size_t i = 0; i < outputs_.size(); ++i)  // on Windows the .pdb too
+        bytes += size(outputs_[i]);
+    } else {
+      for (size_t i = 0; i < inputs_.size() - order_only_deps_; ++i)
+        bytes += size(inputs_[i]);
+    }
+    const int64_t mib = max<int64_t>(3 * bytes >> 20, atoi(least.c_str()));
+    return static_cast<int>(max<int64_t>(1, min<int64_t>(mib, pool()->depth())));
+  }
+  return 1;
 }
 
 bool Node::Stat(DiskInterface* disk_interface, string* err) {

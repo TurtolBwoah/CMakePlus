@@ -2,7 +2,15 @@
 
 #include <cmakeplus/platform/process.hpp>
 
+#include <charconv>
+
 namespace cmakeplus::toolchain {
+
+int majorVersion(std::string_view version) {
+    int v = 0;
+    std::from_chars(version.data(), version.data() + version.size(), v);
+    return v;
+}
 
 std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view triple) {
     std::string arch = "x64";

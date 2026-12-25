@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <thread>
 
 #ifdef _WIN32
 #include "getopt.h"
@@ -29,6 +30,7 @@
 #include "getopt.h"
 #include <unistd.h>
 #else
+#include <fcntl.h>
 #include <getopt.h>
 #include <unistd.h>
 #endif
@@ -156,6 +158,9 @@ struct NinjaMain : public BuildLogUser {
   /// For each edge, lookup in build log how long it took last time,
   /// and record that in the edge itself. It will be used for ETA predicton.
   void ParsePreviousElapsedTimes();
+
+  /// Stat every node, in parallel.
+  void StatAllNodes();
 
   /// Build the targets listed on the command line.
   /// @return an exit code.
@@ -1247,6 +1252,36 @@ bool WarningEnable(const string& name, Options* options) {
   }
 }
 
+/// CMake+ patch: waits for the go-ahead of the cmakeplus that started this
+/// Ninja while it still checked the inputs (CMAKEPLUS_NINJA_GATE names a
+/// pipe). False when it does not come: there is nothing to build after all.
+bool WaitAtGate() {
+  static bool waited = false, open = true;
+  if (waited)
+    return open;
+  waited = true;
+  const char* gate = getenv("CMAKEPLUS_NINJA_GATE");
+  if (!gate || !*gate)
+    return true;
+  char go;
+#ifdef _WIN32
+  HANDLE pipe = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(strtoull(gate, NULL, 10)));
+  _putenv("CMAKEPLUS_NINJA_GATE=");
+  DWORD n = 0;
+  open = ReadFile(pipe, &go, 1, &n, NULL) && n == 1;
+  CloseHandle(pipe);
+#else
+  const int fd = atoi(gate);
+  unsetenv("CMAKEPLUS_NINJA_GATE");
+  ssize_t n;
+  while ((n = read(fd, &go, 1)) < 0 && errno == EINTR) {
+  }
+  close(fd);
+  open = n == 1;
+#endif
+  return open;
+}
+
 bool NinjaMain::OpenBuildLog(bool recompact_only) {
   string log_path = ".ninja_log";
   if (!build_dir_.empty())
@@ -1274,6 +1309,9 @@ bool NinjaMain::OpenBuildLog(bool recompact_only) {
     return success;
   }
 
+  // Windows cannot replace a log that cmakeplus is still reading.
+  if (build_log_.needs_recompaction() && !WaitAtGate())
+    exit(0);
   if (!config_.dry_run) {
     if (!build_log_.OpenForWrite(log_path, *this, &err)) {
       Error("opening build log: %s", err.c_str());
@@ -1313,6 +1351,8 @@ bool NinjaMain::OpenDepsLog(bool recompact_only) {
     return success;
   }
 
+  if (deps_log_.needs_recompaction() && !WaitAtGate())
+    exit(0);
   if (!config_.dry_run) {
     if (!deps_log_.OpenForWrite(path, &err)) {
       Error("opening deps log: %s", err.c_str());
@@ -1335,7 +1375,6 @@ void NinjaMain::DumpMetrics() {
 
 bool NinjaMain::EnsureBuildDirExists() {
   build_dir_ = state_.bindings_.LookupVariable("builddir");
-  LoadMtimeOverrides((build_dir_.empty() ? std::string() : build_dir_ + "/") + ".ninja_mtimes");
   if (!build_dir_.empty() && !config_.dry_run) {
     if (!disk_interface_.MakeDirs(build_dir_ + "/.") && errno != EEXIST) {
       Error("creating build directory %s: %s",
@@ -1344,6 +1383,35 @@ bool NinjaMain::EnsureBuildDirExists() {
     }
   }
   return true;
+}
+
+/// CMake+ patch: stats every known file on several threads; the kernel
+/// answers in parallel. Files that cannot be examined stay unknown, so the
+/// usual path looks again and reports the error.
+void NinjaMain::StatAllNodes() {
+#ifndef _WIN32
+  const size_t kPerThread = 256, kMaxThreads = 8;
+  const size_t threads = min(min<size_t>(thread::hardware_concurrency(), kMaxThreads),
+                             state_.paths_.size() / kPerThread);
+  if (threads < 2 || g_metrics)
+    return;
+  vector<Node*> nodes;
+  nodes.reserve(state_.paths_.size());
+  for (State::Paths::const_iterator i = state_.paths_.begin(); i != state_.paths_.end(); ++i)
+    if (!i->second->path().empty())
+      nodes.push_back(i->second);
+  auto work = [&](size_t t) {
+    string err;
+    for (size_t i = nodes.size() * t / threads; i < nodes.size() * (t + 1) / threads; ++i)
+      nodes[i]->StatIfNecessary(&disk_interface_, &err);
+  };
+  vector<thread> pool;
+  for (size_t t = 1; t < threads; ++t)
+    pool.emplace_back(work, t);
+  work(0);
+  for (size_t t = 0; t < pool.size(); ++t)
+    pool[t].join();
+#endif
 }
 
 int NinjaMain::RunBuild(int argc, char** argv, Status* status) {
@@ -1591,6 +1659,11 @@ NORETURN void real_main(int argc, char** argv) {
     if (options.tool && options.tool->when == Tool::RUN_AFTER_LOGS)
       exit((ninja.*options.tool->func)(&options, argc, argv));
 
+    // CMake+ patches: see WaitAtGate; the overrides are written before it opens.
+    if (!WaitAtGate())
+      exit(0);
+    LoadMtimeOverrides((ninja.build_dir_.empty() ? string() : ninja.build_dir_ + "/") + ".ninja_mtimes");
+
     // Attempt to rebuild the manifest before building anything else
     if (ninja.RebuildManifest(options.input_file, &err, status)) {
       // In dry_run mode the regeneration will succeed without changing the
@@ -1605,6 +1678,8 @@ NORETURN void real_main(int argc, char** argv) {
     }
 
     ninja.ParsePreviousElapsedTimes();
+    if (argc == 0)
+      ninja.StatAllNodes();
 
     int result = ninja.RunBuild(argc, argv, status);
     if (g_metrics)

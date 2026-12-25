@@ -218,3 +218,58 @@ clash, which happens in the first build only.
 
 Linking re2's 21 programs with LTO, one or two at a time: 10.2 s and 7.5 s with CMake+ Clang (ThinLTO),
 35 s and 23 s with GCC 13.
+
+## Small edits and no-change builds, 2026-12-25
+
+1,001 near-empty translation units (`--size 20,50,10 --empty`), Debug, medians of 5 runs in
+milliseconds, 4-core Linux container. CMake+ and Meson take turns within a run; "before" and
+"after" are separate runs, so Meson is given for the "after" run. Raw data in
+`results/0.0.1-rebuild/`.
+
+| Scenario | CMake+ Clang 23: before | after | Meson | GCC 13: before | after | Meson |
+|---|---|---|---|---|---|---|
+| 2 no-op | 8 | 8 | 9 | 8 | 7 | 9 |
+| 3a comment in a leaf source | 94 | 12 | 68 | 19 | 12 | 64 |
+| 3b code in a leaf source | 86 | 58 | 66 | 112 | 81 | 62 |
+| 3c code in the first library | 88 | 62 | 66 | 107 | 79 | 62 |
+| 4a comment in a header every TU includes | 2,176 | 13 | 2,220 | 17 | 12 | 3,273 |
+| 4b code in a header one TU includes | 54 | 36 | 68 | 9 | 8 | 9 |
+
+CMake+'s own source (CMake+ Clang, Debug), medians of 5 alternating runs (4 "before" runs for
+the code edit; the first one rebuilt everything): a new function in `src/fp/path.cpp`, which
+relinks 13 programs, went from 1,224 ms to 788 ms; a comment in `diag/error.hpp`, which nearly
+every file includes, from 25.5 s to 10 ms.
+
+- **Not better than Meson:** a code edit with GCC on near-empty files. GCC runs `objcopy`
+  twice per compile for split DWARF, which only pays off with real code.
+
+## Small edits on Windows, 2026-12-25
+
+GitHub `windows-2022` runner (4 cores), Debug, medians in milliseconds of 5 runs that take turns
+(3 for the wide header in CMake+'s own source). "Before" is main, "after" includes the Linux work
+above. clang-cl is the one the runner ships.
+
+CMake+'s own source:
+
+| Scenario | CMake+ Clang 23: before | after | MSVC: before | after | clang-cl: before | after |
+|---|---|---|---|---|---|---|
+| No change | 18 | 17 | 14 | 13 | 12 | 12 |
+| Comment in `src/fp/path.cpp` | 3,885 | 22 | 2,096 | 164 | 3,007 | 113 |
+| Code in `src/fp/path.cpp` (relinks 11 programs) | 3,875 | 1,836 | 2,124 | 1,358 | 3,062 | 1,458 |
+| Code in `src/cli/main.cpp` (relinks 1) | 2,048 | 1,962 | 2,010 | 1,802 | 1,816 | 1,808 |
+| Comment in `diag/error.hpp`, which nearly every file includes | 56,443 | 22 | 67,849 | 573 | 48,221 | 349 |
+
+1,001 near-empty translation units (`--size 20,50,10 --empty`), before / after / Meson:
+
+| Scenario | CMake+ Clang 23 | MSVC | clang-cl |
+|---|---|---|---|
+| 2 no-op | 21 / 21 / 20 | 21 / 20 / 20 | 21 / 22 / 21 |
+| 3a comment in a leaf source | 151 / 25 / 101 | 144 / 50 / 110 | 159 / 53 / 108 |
+| 3b code in a leaf source | 151 / 116 / 102 | 145 / 112 / 111 | 158 / 124 / 109 |
+| 3c code in the first library | 148 / 115 / 101 | 145 / 114 / 109 | 157 / 123 / 109 |
+| 4a comment in a header every TU includes | 8,008 / 26 / 6,485 | 12,954 / 118 / 11,113 | 8,751 / 38 / 7,274 |
+| 4b code in a header one TU includes | 98 / 66 / 101 | 151 / 116 / 112 | 110 / 71 / 110 |
+
+- **Not better than Meson:** a code edit in a near-empty source, by up to 15 ms.
+- MSVC and clang-cl before 21 take longer than CMake+ Clang after a comment edit, because CMake+
+  writes the new source checksum into every object, library and PDB that holds the old one.
