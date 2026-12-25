@@ -77,7 +77,7 @@ std::string cachePolicyText(const graph::Graph& g, const graph::Action& a) {
     };
     switch (a.kind) {
         case ActionKind::Pch:
-            return "not cached: MSVC precompiled headers and modules depend on the compiler's memory layout";
+            return "not cached: MSVC module interface";
         case ActionKind::Compile:
             return has("/zi") || has("-zi") ? "not cached: /Zi writes a shared PDB (use debug_info = \"embedded\")"
                                             : "not cached";

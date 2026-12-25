@@ -155,8 +155,8 @@ ArtifactId GraphBuilder::artifact(std::string_view path, ArtifactKind kind) {
 namespace {
 
 // Doc 7 §7.1: what CMake+'s own cache may store. Never trade correctness for
-// hit rate: shared-PDB compiles (/Zi, /ZI), MSVC PCHs (tied to the compiler's
-// memory layout) and incremental links (history-dependent .ilk) are not cached.
+// hit rate: shared-PDB compiles (/Zi, /ZI), MSVC module interfaces and
+// incremental links (history-dependent .ilk) are not cached.
 ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts) {
     auto hasArg = [&](std::string_view x) { return std::ranges::find(a.argv, x) != a.argv.end(); };
     switch (a.kind) {
@@ -169,12 +169,9 @@ ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts)
         case ActionKind::Archive: return ActionCache::Declared;
         // GCC/Clang precompiled headers and std module BMIs embed absolute
         // paths (Doc 6 §6.6): the cache keeps them per folder and off the remote.
+        // An MSVC PCH and its object are one entry: they only work as a pair.
         case ActionKind::Pch:
-            if (hasArg("/interface") || std::ranges::any_of(a.argv, [](const std::string& x) {
-                    return x.starts_with("/Yc") || x.starts_with("-Yc");
-                }))
-                return ActionCache::None;
-            return ActionCache::Direct;
+            return hasArg("/interface") ? ActionCache::None : ActionCache::Direct;
         // A generator the user declared deterministic (Doc 10 §10.6): keyed by its
         // tool, arguments and declared inputs.
         case ActionKind::Generate: return a.cacheable ? ActionCache::Declared : ActionCache::None;
