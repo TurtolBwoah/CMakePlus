@@ -1,0 +1,25 @@
+name: cache-measure
+on:
+  push:
+    branches: [claude/project-thread-ewn8t3]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: base
+      - name: Build both
+        shell: bash
+        run: |
+          for d in . base; do
+            cmake -S $d -B $d/build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=OFF
+            cmake --build $d/build --config Release --parallel --target cmakeplus ninja
+          done
+      - name: Measure
+        run: python .github/cache_measure.py main=base/build/bin/Release/cmakeplus.exe branch=build/bin/Release/cmakeplus.exe
