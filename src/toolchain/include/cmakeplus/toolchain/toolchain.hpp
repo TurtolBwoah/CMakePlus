@@ -64,7 +64,7 @@ struct PchOptions {
     std::string header;
     std::string file;
     // Compile the header's inline functions once, into the PCH's object, where
-    // there is one (clang-cl). Only for standard headers: a project's inline
+    // there is one (clang-cl, without optimization). Only for standard headers: a project's inline
     // function may call code that a user of the PCH does not link.
     bool codegen = false;
 };
