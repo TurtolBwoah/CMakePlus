@@ -54,6 +54,29 @@ diag::Result<void> replaceFile(const std::filesystem::path& from, const std::fil
     return {};
 }
 
+diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::filesystem::path& to,
+                                  std::string_view bytes, bool executable) {
+    auto failed = [&](std::string_view what, int err) {
+        ::unlink(tmp.c_str());
+        return diag::fail("", std::format("cannot {} '{}': {}", what, toUtf8(to), std::strerror(err)));
+    };
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, executable ? 0777 : 0666);
+    if (fd < 0) return failed("write", errno);
+    while (!bytes.empty()) {
+        const ssize_t n = ::write(fd, bytes.data(), bytes.size());
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            const int err = n < 0 ? errno : ENOSPC;
+            ::close(fd);
+            return failed("write", err);
+        }
+        bytes.remove_prefix(static_cast<std::size_t>(n));
+    }
+    if (::close(fd) != 0) return failed("write", errno);
+    if (::rename(tmp.c_str(), to.c_str()) != 0) return failed("replace", errno);
+    return {};
+}
+
 }  // namespace detail
 
 fs::path longPathSafe(const fs::path& p) { return p; }

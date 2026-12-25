@@ -66,6 +66,49 @@ What this shows so far:
   scenarios (9), configure with vcpkg (10), the large projects of Doc 13 §13.6,
   peak memory and I/O.
 
+## Builds from the cache (December 2026)
+
+Clean build folder, everything cached. Linux container with 4 cores, GCC 13, Debug, median of
+3 builds in seconds. CMake+ uses its own cache with the sampling check off
+(`CMAKEPLUS_CACHE_VERIFY=0`); ccache 4.9.1 and sccache 0.16.0 run under `ninja` on the CMake
+tree, without the time CMake needs to configure.
+
+| Project | CMake+ before | CMake+ now | ccache | sccache |
+|---|---|---|---|---|
+| 201 TUs, light code | 0.36-0.41 | 0.08 | 0.56 | 0.69 |
+| 1,001 empty TUs | 1.09-1.13 | 0.12 | 1.00 | 1.27 |
+
+The same 201 TUs with an empty local cache, from bazel-remote 2.6.1 behind a proxy that adds a
+delay:
+
+| Round trip | CMake+ before | CMake+ now |
+|---|---|---|
+| 2 ms | 1.15 | 0.30 |
+| 20 ms | 3.91 | 0.56 |
+
+GitHub's `windows-2022` runner, Debug, everything cached locally:
+
+| Project | Compiler | CMake+ before | CMake+ now |
+|---|---|---|---|
+| 201 TUs, light code | MSVC | 0.73 | 0.24 |
+| 201 TUs, light code | clang-cl | 1.18 | 0.18 |
+| 601 empty TUs | MSVC | 1.18 | 0.28 |
+| 601 empty TUs | clang-cl | 1.23 | 0.27 |
+
+Precompiled headers from the cache: CMake+'s own code (`std_pch`), same runner, clean build
+folder, filled cache, median of 3. Before, the header was built again and everything that uses it
+compiled again. "Now" still compiles the five files that mention `__DATE__` or `__TIME__` in their text.
+
+| Build | Compiler | Before | Now |
+|---|---|---|---|
+| Debug | MSVC | 64.6 | 8.8 |
+| Debug | clang-cl | 45.4 | 7.8 |
+| Release | MSVC | 209.0 | 19.8 |
+| Release | clang-cl | 101.8 | 9.0 |
+
+By default CMake+ compiles 1% of local and 5% of remote hits again to check them. That is on top
+of these times.
+
 ## Meson comparison (0.0.1, same container)
 
 Meson 1.12.1 + the same ninja, GCC 13, Debug. Medians in seconds; the raw
@@ -168,6 +211,26 @@ use it with the same settings (re2's `util/test.cc`, rocksdb's static and shared
 these changes CMake+ was about as fast as CMake on abseil and re2, and re2 was imported as C++20,
 which took it longer than CMake.
 
+### Release builds
+
+The same projects and rules, CMake's Release flags (`-O3`, no debug info), clean builds; wall and
+CPU time. "Default" is CMake+'s own release configuration (`-O2 -g`), which imports used before
+`import cmake` kept CMake's settings. "Unity" adds `unity = { enabled = true }`.
+
+| Project | CMake | CMake+, default | CMake+, as imported | CMake+, unity |
+|---|---|---|---|---|
+| abseil | 10.0 s, 39.2 s | 5.9 s, 21.0 s | 5.0 s, 18.1 s | 4.5 s, 16.1 s |
+| re2 (with tests) | 7.1 s, 26.0 s | 5.0 s, 17.5 s | 4.0 s, 14.2 s | 5.6 s, 14.6 s |
+| leveldb | 2.3 s, 8.3 s | 1.9 s, 5.9 s | 1.6 s, 4.8 s | 1.7 s, 4.0 s |
+| yaml-cpp | 2.6 s, 9.7 s | 2.3 s, 7.4 s | 1.9 s, 6.2 s | 1.9 s, 4.8 s |
+| rocksdb | 231 s, 922 s | 116 s, 456 s | 100 s, 390 s | 42 s, 153 s |
+
+A unity build pays off where a project's own headers are large. re2's includes finding the sources that
+clash, which happens in the first build only.
+
+Linking re2's 21 programs with LTO, one or two at a time: 10.2 s and 7.5 s with CMake+ Clang (ThinLTO),
+35 s and 23 s with GCC 13.
+
 ## Full builds on Windows
 
 GitHub `windows-2022` runner (4 cores), old and new Release cmakeplus taking turns, 2 runs each.
@@ -198,26 +261,6 @@ abseil, yaml-cpp and fmt did not change (within 2%). In release it is off: it sa
 Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
 jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
 it was (217 s against 218 s). Links and archives are a small part of a full build.
-
-### Release builds
-
-The same projects and rules, CMake's Release flags (`-O3`, no debug info), clean builds; wall and
-CPU time. "Default" is CMake+'s own release configuration (`-O2 -g`), which imports used before
-`import cmake` kept CMake's settings. "Unity" adds `unity = { enabled = true }`.
-
-| Project | CMake | CMake+, default | CMake+, as imported | CMake+, unity |
-|---|---|---|---|---|
-| abseil | 10.0 s, 39.2 s | 5.9 s, 21.0 s | 5.0 s, 18.1 s | 4.5 s, 16.1 s |
-| re2 (with tests) | 7.1 s, 26.0 s | 5.0 s, 17.5 s | 4.0 s, 14.2 s | 5.6 s, 14.6 s |
-| leveldb | 2.3 s, 8.3 s | 1.9 s, 5.9 s | 1.6 s, 4.8 s | 1.7 s, 4.0 s |
-| yaml-cpp | 2.6 s, 9.7 s | 2.3 s, 7.4 s | 1.9 s, 6.2 s | 1.9 s, 4.8 s |
-| rocksdb | 231 s, 922 s | 116 s, 456 s | 100 s, 390 s | 42 s, 153 s |
-
-A unity build pays off where a project's own headers are large. re2's includes finding the sources that
-clash, which happens in the first build only.
-
-Linking re2's 21 programs with LTO, one or two at a time: 10.2 s and 7.5 s with CMake+ Clang (ThinLTO),
-35 s and 23 s with GCC 13.
 
 ## Small edits and no-change builds, 2026-12-25
 

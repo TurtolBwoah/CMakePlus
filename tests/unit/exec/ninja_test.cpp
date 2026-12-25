@@ -88,19 +88,18 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
         CHECK(contains(text, "--log out/debug/cache.log"));
         CHECK_FALSE(contains(text, "__preserve-mtime"));
-        // Links: declared inputs in a spec file. Thin archives are not cached.
+        // Archives and links: declared inputs in a spec file.
         std::size_t specs = 0;
         for (const auto& a : g.actions()) {
             if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
-            if (a.kind == graph::ActionKind::Archive) CHECK(a.cache == graph::ActionCache::None);
-            if (a.kind == graph::ActionKind::Link) {
+            if (a.kind == graph::ActionKind::Archive || a.kind == graph::ActionKind::Link) {
                 CHECK(a.cache == graph::ActionCache::Declared);
                 const std::string spec = exec::cacheSpecPath(g, a);
                 CHECK(contains(text, "--spec " + spec.substr(g.meta().root.size() + 1)));
                 ++specs;
             }
         }
-        CHECK(specs == 2);
+        CHECK(specs == 3);
         // graph.bin keeps the policy.
         fp::Hash256 key;
         auto back = graph::Graph::deserialize(g.serialize(key), key);
@@ -118,6 +117,21 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         const std::string text = exec::emitNinja(g, tools);
         CHECK(contains(text, "--deps msvc --deps-prefix "));
         CHECK(contains(text, "Note: including file:"));
+    }
+    {
+        // An MSVC precompiled header is stored with its object; MSVC modules are not stored.
+        graph::GraphMeta meta;
+        meta.ownCache = true;
+        for (const bool module : {false, true}) {
+            graph::GraphBuilder b(meta, true);
+            graph::Action a;
+            a.kind = graph::ActionKind::Pch;
+            a.argv = {"cl.exe", module ? "/interface" : "/Ycstd.hxx", "/c", "x.cxx"};
+            b.addAction(a);
+            const auto g = std::move(b).freeze();
+            REQUIRE(g);
+            CHECK(g->actions()[0].cache == (module ? graph::ActionCache::None : graph::ActionCache::Direct));
+        }
     }
     {
         // Without [cache] backend = "cmakeplus" nothing changes.

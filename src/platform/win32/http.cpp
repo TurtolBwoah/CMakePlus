@@ -42,17 +42,39 @@ diag::Unexpected lastError(std::string_view what) {
 
 }  // namespace
 
-diag::Result<HttpResponse> httpRequest(const HttpRequest& req) {
+// WinHTTP keeps the connection open while the session and connection handles live.
+struct HttpClient::Impl {
+    std::unique_ptr<Handle> session, connection;
+    std::string server;
+};
+
+HttpClient::HttpClient() : impl_(std::make_unique<Impl>()) {}
+HttpClient::~HttpClient() {
+    if (impl_) impl_->connection.reset();
+}
+HttpClient::HttpClient(HttpClient&&) noexcept = default;
+HttpClient& HttpClient::operator=(HttpClient&&) noexcept = default;
+
+diag::Result<HttpResponse> HttpClient::request(const HttpRequest& req) {
     const auto u = parseUrl(req.url);
     if (!u) return diag::fail("", std::format("not an http(s) URL: {}", req.url));
-    Handle session(::WinHttpOpen(L"cmakeplus", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                 WINHTTP_NO_PROXY_BYPASS, 0));
-    if (!session.h) return lastError("WinHttpOpen");
+    if (!impl_->session) {
+        auto session = std::make_unique<Handle>(::WinHttpOpen(L"cmakeplus", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+        if (!session->h) return lastError("WinHttpOpen");
+        impl_->session = std::move(session);
+    }
     const int ms = static_cast<int>(req.timeout.count());
-    ::WinHttpSetTimeouts(session.h, ms, ms, ms, ms);
-    Handle connection(::WinHttpConnect(session.h, wide(u->host).c_str(), static_cast<INTERNET_PORT>(u->port), 0));
-    if (!connection.h) return lastError("WinHttpConnect");
-    Handle request(::WinHttpOpenRequest(connection.h, wide(req.method).c_str(), wide(u->path).c_str(), nullptr,
+    ::WinHttpSetTimeouts(impl_->session->h, ms, ms, ms, ms);
+    const std::string server = std::format("{}:{}", u->host, u->port);
+    if (!impl_->connection || impl_->server != server) {
+        auto connection = std::make_unique<Handle>(
+            ::WinHttpConnect(impl_->session->h, wide(u->host).c_str(), static_cast<INTERNET_PORT>(u->port), 0));
+        if (!connection->h) return lastError("WinHttpConnect");
+        impl_->connection = std::move(connection);
+        impl_->server = server;
+    }
+    Handle request(::WinHttpOpenRequest(impl_->connection->h, wide(req.method).c_str(), wide(u->path).c_str(), nullptr,
                                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                         u->scheme == "https" ? WINHTTP_FLAG_SECURE : 0));
     if (!request.h) return lastError("WinHttpOpenRequest");
@@ -70,6 +92,11 @@ diag::Result<HttpResponse> httpRequest(const HttpRequest& req) {
                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX))
         return lastError("WinHttpQueryHeaders");
     r.status = static_cast<int>(status);
+    wchar_t encoding[64] = {};
+    DWORD encodingSize = sizeof encoding;
+    if (::WinHttpQueryHeaders(request.h, WINHTTP_QUERY_CONTENT_ENCODING, WINHTTP_HEADER_NAME_BY_INDEX, encoding,
+                              &encodingSize, WINHTTP_NO_HEADER_INDEX))
+        for (const wchar_t* c = encoding; *c; ++c) r.contentEncoding += static_cast<char>(*c < 128 ? ::towlower(*c) : '?');
     if (req.method == "HEAD") return r;
     while (true) {
         DWORD avail = 0;

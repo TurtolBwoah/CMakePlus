@@ -196,6 +196,9 @@ Three parts, in order of payoff per effort:
   claim becomes reachable for large projects, where per-request latency dominates today.
 - **Others:** sccache/ccache are per-invocation by design. Bazel/Buck2 batch remote lookups, but
   need their own build language.
+- **Status:** done. Hits are restored in-process and written to Ninja's logs instead of into the
+  graph (see "Restoring before Ninja starts" in `docs/design/m1-notes.md`). All-hit build of
+  1,001 empty files: 1.09 s before, 0.12 s after.
 - **Risk:** keys computed in-process must equal the wrapper's keys; guardrail: a debug mode that
   computes both and asserts equality, plus the existing verifier.
 - **Code:** `src/cache/remote.cpp`, `src/cache/store.cpp`, `src/exec/cached.cpp`,

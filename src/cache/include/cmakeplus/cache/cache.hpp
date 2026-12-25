@@ -25,7 +25,9 @@ namespace cmakeplus::cache {
 // Bumped whenever key composition or the entry formats change (Doc 7 §7.4):
 // old entries then simply never match and age out.
 // 2: blobs carry a codec byte (raw or zstd).
-inline constexpr std::string_view kSchema = "cmakeplus-cache-3";
+// 4: small outputs are kept in the action result; a precompiled header is
+//    keyed by what it was built from.
+inline constexpr std::string_view kSchema = "cmakeplus-cache-4";
 
 // Blob file encoding (Doc 7 §7.4): one codec byte, then the content (0x00,
 // raw) or a zstd frame of it (0x01, level 1, used above 4 KiB when smaller).
@@ -38,8 +40,13 @@ struct OutputEntry {
     fp::Hash256 digest;
     std::uint64_t size = 0;
     bool executable = false;
+    // A small output is kept here instead of in a blob of its own: one file
+    // to open per hit instead of several.
+    std::optional<std::string> content{};
     friend bool operator==(const OutputEntry&, const OutputEntry&) = default;
 };
+// An output is kept in the result when its encoded form is at most this long.
+inline constexpr std::size_t kMaxInline = 8192;
 
 struct ActionResult {
     std::vector<OutputEntry> outputs;
@@ -84,6 +91,10 @@ public:
     // Blobs. get verifies the digest; a mismatch deletes the blob and is a miss.
     [[nodiscard]] diag::Result<fp::Hash256> putBlob(std::string_view content);
     [[nodiscard]] std::optional<std::string> getBlob(const fp::Hash256& digest);
+    // An output of an action result: small ones are kept in the result itself,
+    // others become blobs. contentOf verifies the digest of both.
+    [[nodiscard]] diag::Result<OutputEntry> putOutput(std::string path, std::string_view content, bool executable);
+    [[nodiscard]] std::optional<std::string> contentOf(const OutputEntry& o);
     [[nodiscard]] bool hasBlob(const fp::Hash256& digest) const;
 
     [[nodiscard]] diag::Result<void> putAction(const fp::Hash256& key, const ActionResult& r);
