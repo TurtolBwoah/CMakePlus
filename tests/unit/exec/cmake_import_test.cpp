@@ -159,6 +159,36 @@ TEST_CASE("import cmake: extra configurations keep CMake's first one the default
     CHECK(msr != std::string::npos);
 }
 
+TEST_CASE("import cmake: no standard flag, unread _EXPORTS defines, libraries at the top of the build folder") {
+    fa::Codemodel cm;
+    cm.sourceDir = fs::path(CMAKEPLUS_TEST_TMP) / "import-exports";
+    cm.buildDir = cm.sourceDir / "build";
+    fs::remove_all(cm.sourceDir);
+    fs::create_directories(cm.sourceDir);
+    std::ofstream(cm.sourceDir / "used.cpp") << "#ifdef used_EXPORTS\n#endif\n";
+    std::ofstream(cm.sourceDir / "app.cpp") << "int main() {}\n";
+    auto used = target("used", "SHARED_LIBRARY", {"used.cpp"});
+    used.artifacts = {"libused.so"};
+    used.compileGroups[0].standard = "11";  // a minimum (cxx_std_11): no flag
+    used.compileGroups[0].defines = {{"used_EXPORTS", {}, false}};
+    auto un = target("un-used", "SHARED_LIBRARY", {"used.cpp"});
+    un.artifacts = {"libun-used.so"};
+    un.compileGroups[0].standard.clear();
+    un.compileGroups[0].defines = {{"un_used_EXPORTS", {}, false}};
+    auto app = target("app", "EXECUTABLE", {"app.cpp"});
+    app.compileGroups[0].standard.clear();
+    app.link = {{"libused.so.1.2", "libraries", {}}};
+    cm.configurations.push_back({"Debug", {used, un, app}});
+    exporter::CmakeImportOptions opts;
+    opts.compilerCxxStandard = "17";
+    const auto toml = exporter::importCmake(cm, opts).toml;
+    INFO(toml);
+    CHECK(toml.find("cxx_std = \"c++17\"") != std::string::npos);
+    CHECK(toml.find("\"used_EXPORTS\"") != std::string::npos);
+    CHECK(toml.find("un_used_EXPORTS") == std::string::npos);
+    CHECK(toml.find("libused.so.1.2") == std::string::npos);
+}
+
 TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tests judged by output") {
     fa::Codemodel cm;
     cm.sourceDir = fs::path(CMAKEPLUS_TEST_TMP) / "import-c";
@@ -176,7 +206,8 @@ TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tes
     opts.tests.push_back({"old", "old_fails", {}, {}, 0, {"WILL_FAIL"}, {}});
     const auto toml = exporter::importCmake(cm, opts).toml;
     INFO(toml);
-    CHECK(toml.find("cxx_std = \"c++17\"") != std::string::npos);  // 98 is older than 17
+    CHECK(toml.find("cxx_std = \"c++11\"") != std::string::npos);  // 98 is older than 11
+    CHECK(toml.find("[defaults]\nstd_pch = true") != std::string::npos);
     CHECK(toml.find("c_std =") == std::string::npos);
     CHECK(toml.find("c_std is left out") != std::string::npos);
     CHECK(toml.find("output_name = \"suite.cbc\"") != std::string::npos);

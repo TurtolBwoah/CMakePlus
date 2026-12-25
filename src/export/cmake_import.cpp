@@ -104,6 +104,37 @@ bool hasHeaders(const fs::path& dir) {
     return false;
 }
 
+// The names ending in "_EXPORTS" that files under `dirs` mention. A bare
+// "_EXPORTS" stands for names pasted together by a macro.
+std::set<std::string> exportsNames(const std::vector<fs::path>& dirs) {
+    constexpr std::string_view kSuffix = "_EXPORTS";
+    const auto isWord = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    std::set<std::string> out;
+    for (const auto& dir : dirs) {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+             it.increment(ec)) {
+            const std::string name = platform::toUtf8(it->path().filename());
+            if (it->is_directory(ec)) {
+                if (name == "CMakeFiles" || name.starts_with(".")) it.disable_recursion_pending();
+                continue;
+            }
+            // C and C++ files, headers without an extension, and .inc, .inl, .ipp, .tpp, .def, .in...
+            const std::string ext = lower(platform::toUtf8(it->path().extension()));
+            if (ext.size() > 1 && std::string_view("chitmd").find(ext[1]) == std::string_view::npos) continue;
+            if (ext == ".toml" || ext == ".txt" || ext == ".md" || ext == ".cmake") continue;
+            const auto text = platform::readFile(it->path());
+            if (!text) continue;
+            for (auto at = text->find(kSuffix); at != std::string::npos; at = text->find(kSuffix, at + kSuffix.size())) {
+                auto from = at;
+                while (from > 0 && isWord((*text)[from - 1])) --from;
+                if (const auto to = at + kSuffix.size(); to >= text->size() || !isWord((*text)[to])) out.insert(text->substr(from, to - from));
+            }
+        }
+    }
+    return out;
+}
+
 // The ports that installed each file of a vcpkg installed tree, from
 // <installed>/vcpkg/info/<port>_<version>_<triplet>.list.
 class VcpkgOwners {
@@ -247,6 +278,7 @@ private:
     TargetData analyze(const fa::Target& t, const std::string& config, const std::map<std::string, std::string>& artifacts,
                        const std::map<std::string, std::string>& idToName) const;
     std::map<std::string, Lists> resolveConfig(const fa::Configuration& c);
+    bool isUnusedExportsDefine(const fa::Target& t, const std::string& define) const;
     void todo(std::string target, std::string text) { todos_[std::move(target)].push_back(std::move(text)); }
 
     const fa::Codemodel& cm_;
@@ -256,7 +288,24 @@ private:
     std::map<std::string, std::vector<std::string>> todos_;  // "" = project-wide
     std::map<std::string, TargetData> first_;                // per target, from the first configuration
     std::set<std::string> ports_;
+    mutable std::optional<std::set<std::string>> exportsNames_;
 };
+
+// CMake defines <target>_EXPORTS for every shared library. Most code for Linux
+// never reads it, and without it a static library of the same sources
+// compiles them with the same command, which CMake+ then runs only once.
+bool Importer::isUnusedExportsDefine(const fa::Target& t, const std::string& define) const {
+    std::string name = t.name;
+    std::ranges::replace_if(name, [](char c) { return !std::isalnum(static_cast<unsigned char>(c)) && c != '_'; }, '_');
+    if (define != name + "_EXPORTS" && define != "_" + name + "_EXPORTS") return false;
+    for (const auto& s : t.sources) {
+        bool outside = false;
+        relSource(s.path, nullptr, &outside);
+        if (outside) return false;  // not searched
+    }
+    if (!exportsNames_) exportsNames_ = exportsNames({cm_.sourceDir, cm_.buildDir});
+    return !exportsNames_->contains(define) && !exportsNames_->contains("_EXPORTS");
+}
 
 std::string Importer::relSource(const std::string& p, bool* inBuild, bool* outside) const {
     fs::path path = platform::fromUtf8(p);
@@ -326,10 +375,12 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
 
         std::string standard = g.standard;
         bool strict = false;  // -std=c17, not -std=gnu17
+        bool standardFlag = false;
         for (const auto& f : g.fragments) {
             if (f.origin.command.empty() && f.value.find("cmake_pch") != std::string::npos) continue;
             for (const auto& tok : pkg::splitFragment(f.value)) {
                 if (tok.starts_with("-std=") || tok.starts_with("/std:") || tok.starts_with("-std:")) {
+                    standardFlag = true;
                     strict = tok.find("gnu") == std::string::npos;
                     if (standard.empty()) {
                         const auto digits = tok.find_first_of("0123456789");
@@ -353,6 +404,11 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
             }
         }
         if (g.language == "C" && !strict) d.gnuC = true;
+        // Without a flag the compiler's default applied, also when the project
+        // only asked for an older standard as a minimum (cxx_std_11).
+        if (const auto& dflt = opts_.compilerCxxStandard; g.language == "CXX" && !standardFlag && !dflt.empty() &&
+                                                          (standard.empty() || standardYear(dflt) > standardYear(standard)))
+            standard = dflt;
         if (!standard.empty()) {
             if (g.language == "CXX" && (d.cxxStd.empty() || standardYear(standard) > standardYear(d.cxxStd)))
                 d.cxxStd = standard;
@@ -374,7 +430,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
         }
         for (const auto& x : g.defines) {
             // The rest without an origin is add_definitions() or DEFINE_SYMBOL (<target>_EXPORTS).
-            if (x.origin.command.empty() && x.value.starts_with("CMAKE_INTDIR")) continue;
+            if (x.origin.command.empty() && (x.value.starts_with("CMAKE_INTDIR") || isUnusedExportsDefine(t, x.value))) continue;
             addUnique((isInherited(x.origin) ? d.inherited : d.own)["defines"], x.value);
         }
     }
@@ -400,7 +456,10 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
             if (tok.starts_with("-Wl,-rpath") || tok.starts_with("-Wl,--enable-new-dtags")) continue;
             if (stdLibs.contains(low)) continue;
             fs::path p = platform::fromUtf8(tok);
-            const bool looksLikePath = tok.find('/') != std::string::npos || tok.find('\\') != std::string::npos;
+            // Ninja links run in the build folder: "libcore.a" can be a project library at its top.
+            const std::string atTop = (cm_.buildDir / p).lexically_normal().generic_string();
+            const bool looksLikePath = tok.find('/') != std::string::npos || tok.find('\\') != std::string::npos ||
+                                       (!tok.starts_with("-") && (artifacts.contains(atTop) || artifacts.contains(withoutSoVersion(atTop))));
             if (looksLikePath && p.is_relative()) p = cm_.buildDir / p;
             if (looksLikePath) {
                 const std::string key = p.lexically_normal().generic_string();
@@ -668,8 +727,8 @@ CmakeImport Importer::run() {
     std::string cxxStd, cStd;
     if (!cxx.empty()) {
         const int y = standardYear(cxx);
-        cxxStd = y <= 2017 ? "c++17" : y <= 2020 ? "c++20" : y <= 2023 ? "c++23" : "c++26";
-        if (y < 2017) todo("", std::format("the project used C++{}; CMake+ starts at C++17", cxx));
+        cxxStd = y <= 2011 ? "c++11" : y <= 2014 ? "c++14" : y <= 2017 ? "c++17" : y <= 2020 ? "c++20" : y <= 2023 ? "c++23" : "c++26";
+        if (y < 2011) todo("", std::format("the project used C++{}; CMake+ starts at C++11", cxx));
     }
     if (!c.empty()) {
         const int y = standardYear(c);
@@ -682,7 +741,7 @@ CmakeImport Importer::run() {
         } else if (y < 2011) todo("", std::format("the project used C{}; CMake+ starts at C11", c));
     }
     for (const auto& [n, d] : first_) {
-        if (!d.cxxStd.empty() && d.cxxStd != cxx && standardYear(cxx) > 2017)
+        if (!d.cxxStd.empty() && d.cxxStd != cxx && standardYear(cxx) > 2011)
             todo(n, std::format("CMake built this target as C++{}; CMake+ uses one standard per project", d.cxxStd));
     }
 
@@ -699,6 +758,9 @@ CmakeImport Importer::run() {
     if (!cxxStd.empty()) o += std::format("cxx_std = {}\n", tomlString(cxxStd));
     if (!cStd.empty()) o += std::format("c_std = {}\n", tomlString(cStd));
     o += "\n";
+
+    // Off for a target: std_pch = false in its table.
+    o += "[defaults]\nstd_pch = true  # precompiles the standard headers; set it to false in a target that does not build with it\n\n";
 
     std::set<std::string> allPorts = ports_;
     for (const auto& [p, _] : assumedPorts) allPorts.insert(p);
