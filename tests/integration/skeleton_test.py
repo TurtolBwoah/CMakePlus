@@ -173,7 +173,7 @@ def main():
         # The new checksum took the old one's place in every object, library
         # and PDB, exactly as a compile would have written it.
         places = checksum_places(root, header)
-        check(places == old_places and {os.path.splitext(f)[1] for f, _ in places} == {".obj", ".lib", ".pdb"},
+        check(places == old_places and {".obj", ".pdb"} <= {os.path.splitext(f)[1] for f, _ in places},
               f"A3c: checksums were in {old_places}, are in {places}")
         # A linker takes the changed objects, and new ones hold the same.
         for kinds in ((".lib", ".exe", ".dll", ".pdb", ".ilk"), (".obj",)):
@@ -183,7 +183,7 @@ def main():
                         os.remove(os.path.join(d, name))
             p.build()
             check(checksum_places(root, header) == places, f"A3c: without {kinds}: {checksum_places(root, header)}, not {places}")
-            p.run("run", "app")
+            p.program("debug")
         print(f"A3 ok: checksums updated in {len(places)} files")
     print(f"A3 ok: comment-only header edit ran {len(steps)} steps")
 

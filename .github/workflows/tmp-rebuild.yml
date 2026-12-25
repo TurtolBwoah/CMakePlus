@@ -28,7 +28,6 @@ jobs:
             build/bin/Release/cmakeplus.exe
             build/bin/Release/ninja.exe
   test:
-    if: "!contains(github.event.head_commit.message, '[exp]')"
     runs-on: windows-2022
     timeout-minutes: 60
     env: {FLAMEGRAPHER_AUTO_INSTALL: "1"}
@@ -58,6 +57,7 @@ jobs:
           PYTHONIOENCODING: utf-8
           EXP: "1"
   exp:
+    strategy: {matrix: {script: [msvclinks]}}
     if: contains(github.event.head_commit.message, '[exp]')
     runs-on: windows-2022
     timeout-minutes: 40
@@ -69,5 +69,5 @@ jobs:
           path: bin-new
           run-id: 51788378417
           github-token: ${{ github.token }}
-      - run: python .github\tmp-rebuild\ghash.py
+      - run: python .github\tmp-rebuild\${{ matrix.script }}.py
         env: {PYTHONUNBUFFERED: "1", PYTHONIOENCODING: utf-8}
