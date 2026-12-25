@@ -375,6 +375,24 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(has(clangCl(true)->link(l, r, "x.rsp").rspContent, "/lldltocache:lto-cache"));
 }
 
+TEST_CASE("Clang 21 and later: no source checksums in debug info, so comment edits need no compile") {
+    CompileOptions o;
+    auto flagged = [&](Family family, const char* version) {
+        GccInstall gi;
+        gi.family = family;
+        gi.version = version;
+        const auto argv = makeGcc(gi)->compile(o, {"/p/a.cpp", "/p/a.o", "a.d"}).argv;
+        return std::ranges::find(argv, "-gsrc-hash=none") != argv.end();
+    };
+    o.debugInfo = DebugInfo::Embedded;
+    CHECK(flagged(Family::Clang, "21.1.0"));
+    CHECK(flagged(Family::Clang, "23.1.7"));
+    CHECK_FALSE(flagged(Family::Clang, "18.1.3"));
+    CHECK_FALSE(flagged(Family::Gcc, "23.1.0"));
+    o.debugInfo = DebugInfo::None;
+    CHECK_FALSE(flagged(Family::Clang, "23.1.7"));
+}
+
 TEST_CASE("full links carry no timestamp, so the cache can keep them") {
     LinkOptions l;  // Debug, not deterministic
     LinkRequest r;

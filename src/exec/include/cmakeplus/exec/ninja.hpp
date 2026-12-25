@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,8 +61,16 @@ struct RunOptions {
 void syncLauncherServer(const graph::Graph& g);
 
 // Runs `ninja -f out/<cfg>/build.ninja` from the project root with the
-// toolchain environment. Returns ninja's exit code.
-[[nodiscard]] Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts);
+// toolchain environment. Returns ninja's exit code. `early`: the Ninja that
+// startNinjaEarly started with the same options.
+[[nodiscard]] Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts,
+                                   platform::GatedChild* early = nullptr);
+
+// Starts that Ninja while the inputs are still being checked: it loads
+// build.ninja and its logs, and looks at no other file before runNinja lets it
+// go on. Dropping the child stops it. nullopt where that is not possible.
+[[nodiscard]] std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools,
+                                                                  const RunOptions& opts);
 
 // Runs a ninja tool (`-t <tool> args...`), e.g. cleandead or clean.
 [[nodiscard]] Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,

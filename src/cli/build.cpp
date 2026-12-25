@@ -577,7 +577,17 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         diag::debug("time: {} {} us", what, std::chrono::duration_cast<std::chrono::microseconds>(now - t).count());
         t = now;
     };
-    const auto pre = exec::invalidateChangedInputs(*p.graph);
+    // Once a changed input shows that there is work, Ninja starts loading its
+    // files next to the rest of the checks (not with a remote cache, whose
+    // prefetch runs another Ninja on the same files first).
+    std::optional<platform::GatedChild> early;
+    const auto startEarly = [&] {
+        if (early || !p.graph->meta().cacheRemote.empty()) return;
+        exec::Tools own = tools;
+        if (auto self = platform::executablePath()) own.self = platform::toUtf8(*self);
+        early = exec::startNinjaEarly(*p.graph, own, ro);
+    };
+    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly);
     if (!pre) s.report(pre.error());
     phase("pre-pass");
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
@@ -590,7 +600,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         writeFlameGraph(*p.graph, o.flamegraph);
         return kOk;
     }
-    exec::forgetUpToDate(*p.graph);
+    const std::string lastNote = exec::forgetUpToDate(*p.graph);
     exec::syncLauncherServer(*p.graph);
     // Doc 19 P5: fetch the remote's hits in parallel before Ninja starts.
     if (p.graph->meta().ownCache && !p.graph->meta().cacheRemote.empty() && !ro.explain) {
@@ -598,7 +608,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         phase("prefetch");
     }
     const std::int64_t startStamp = exec::buildStartStamp(*p.graph);
-    auto rc = exec::runNinja(*p.graph, tools, ro);
+    auto rc = exec::runNinja(*p.graph, tools, ro, early ? &*early : nullptr);
     phase("ninja");
     exec::CacheLogCounts cacheLog;
     if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
@@ -631,11 +641,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         if (auto rec = exec::recordInputSignatures(*p.graph, startStamp); !rec) s.report(rec.error());
     }
     if (ranSteps) {
-        if (auto rec = exec::recordInputSignatures(*p.graph, startStamp, ranActions ? &*ranActions : nullptr); !rec)
-            s.report(rec.error());
+        const auto rec = exec::recordInputSignatures(*p.graph, startStamp, ranActions ? &*ranActions : nullptr);
+        if (!rec) s.report(rec.error());
         phase("signatures");
         // E2101 (Doc 5 §5.4): a compile read a build-folder file it does not wait for.
-        const auto bad = exec::undeclaredGeneratedInputs(*p.graph);
+        const auto bad = exec::undeclaredGeneratedInputs(*p.graph, rec && *rec ? &*ranActions : nullptr);
         phase("E2101 check");
         const std::string& root = p.graph->meta().root;
 #ifdef _WIN32
@@ -662,7 +672,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         }
         if (!bad.empty()) return kBuildFailed;
     }
-    if (auto w = exec::recordUpToDate(*p.graph, ro.outputs); !w) diag::debug("{}", w.error().message);
+    if (auto w = exec::recordUpToDate(*p.graph, ro.outputs, lastNote, ranActions ? &*ranActions : nullptr); !w) diag::debug("{}", w.error().message);
+    phase("up-to-date note");
     return kOk;
 }
 

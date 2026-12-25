@@ -13,9 +13,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
-graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false, bool ownCache = false) {
+graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false, bool ownCache = false,
+                      bool clang = false) {
     const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) /
-                          (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : "") + (ownCache ? "-own" : ""));
+                          (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : "") + (ownCache ? "-own" : "") + (clang ? "-clang" : ""));
     fs::remove_all(root);
     for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "a/main.cpp", "a/with space.cpp", "tools/sccache"}) {
         fs::create_directories((root / f).parent_path());
@@ -55,6 +56,10 @@ deps = ["render"]
         gi.cc = "/usr/bin/gcc";
         gi.cxx = "/usr/bin/g++";
         gi.ar = "/usr/bin/ar";
+        if (clang) {
+            gi.family = toolchain::Family::Clang;
+            gi.version = "23.1.7";
+        }
         tc = toolchain::makeGcc(gi);
     }
     auto pm = model::buildModel(*m, *tc, "debug", d);
@@ -160,11 +165,17 @@ TEST_CASE("emitNinja: GCC depfiles") {
 #else
     CHECK(contains(n, "  preserve = 1\n"));
     CHECK_FALSE(contains(n, "__preserve-mtime"));
+    // It also deletes archives before `ar` itself, and limits links by memory.
+    CHECK(contains(n, "  remove_first = 1\n"));
+    CHECK_FALSE(contains(n, "rm -f"));
+    CHECK(contains(n, "  pool = link\n  link_memory = "));
 #endif
     // Another Ninja: the mtime-preserving wrapper.
     const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
     CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
     CHECK_FALSE(contains(other, "preserve = 1"));
+    CHECK_FALSE(contains(other, "remove_first"));
+    CHECK_FALSE(contains(other, "link_memory"));
 }
 
 TEST_CASE("compile_commands.json lists every compile with arguments") {
@@ -177,6 +188,15 @@ TEST_CASE("compile_commands.json lists every compile with arguments") {
     for (std::size_t p = 0; (p = j.find("\"file\"", p)) != std::string::npos; ++p) ++entries;
     CHECK(entries == 4);
     CHECK(exporter::jsonEscape("a\"b\\c\n\x01") == "a\\\"b\\\\c\\n\\u0001");
+}
+
+TEST_CASE("compile_commands.json leaves out what older Clang tools reject") {
+    const auto g = skeleton(false, nullptr, false, false, /*clang=*/true);
+    CHECK(contains(exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"}), "-Xclang -gsrc-hash=none"));
+    const std::string j = exporter::compileCommandsJson(g);
+    CHECK(contains(j, "\"-g\""));
+    CHECK_FALSE(contains(j, "-Xclang"));
+    CHECK_FALSE(contains(j, "-gsrc-hash"));
 }
 
 TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {

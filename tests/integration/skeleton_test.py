@@ -94,6 +94,35 @@ def main():
     check(not steps and "no work to do" in out, f"A2: expected no work, got {steps}\n{out}")
     print("A2 ok: second build is a no-op")
 
+    # What a build after an edit records from the files it read alone equals a
+    # recording of everything (exec/prepass.cpp, recordRanInputs).
+    records = [os.path.join(root, "out", "debug", f) for f in ("inputs.sig", "shadows.sig", "tokens.sig", "uptodate.sig")]
+
+    def read_records():
+        texts = []
+        for f in records:
+            with open(f, encoding="utf-8") as fh:
+                texts.append(fh.read())
+        return texts
+    p.touch_edit(os.path.join("mathlib", "src", "vec.cpp"), "\nint mathlib_private_helper() { return 2; }\n")
+    out, steps = p.build()
+    check(any("mathlib/src/vec.cpp" in s for s in steps), f"records: vec.cpp not rebuilt: {steps}")
+    after_edit = read_records()
+    for f in records:
+        os.remove(f)
+    out, steps = p.build()
+    check(not steps, f"records: expected no steps, got {steps}\n{out}")
+    for f, edited, full in zip(records, after_edit, read_records()):
+        check(edited == full, f"records: {os.path.basename(f)} differs after an edit:\n{edited}\n--- everything:\n{full}")
+    # A save by rename changes the folder; the next build notes that once.
+    source = os.path.join(root, "mathlib", "src", "vec.cpp")
+    shutil.copyfile(source, source + ".tmp")
+    os.remove(source + ".tmp")
+    for f in range(2):
+        out, steps = p.build()
+        check(not steps, f"records: a changed folder rebuilt {steps}")
+    print("records ok: an edit records what a full recording does")
+
     # A3a: a header edit rebuilds exactly the TUs that include it.
     p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "\n#define MATHLIB_UNUSED_EDIT 1\n")
     out, steps = p.build()
@@ -110,16 +139,17 @@ def main():
     print("A3 ok: header edit rebuilt exactly the including TUs")
 
     # A3c: pre-compile cutoff (Doc 19 P3): a comment edit that moves no token
-    # compiles nothing with GCC (Clang and MSVC checksum sources in debug
-    # info, so there it compiles, and early cutoff stops at the objects).
+    # compiles nothing with GCC and Clang 21+ (older Clang and MSVC checksum
+    # sources in debug info, so there it compiles, and early cutoff stops at
+    # the objects).
     p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "// a comment\n")
     out, steps = p.build()
     if WINDOWS:  # as in A3a: MSVC objects change with the header's checksum
         print(f"A3c: steps after the comment edit: {steps}")
     else:
         check(all(s.startswith("CXX ") for s in steps), f"A3c: comment edit archived or linked: {steps}")
-    if "with GCC" in out:
-        check(not steps, f"A3c: comment edit compiled with GCC: {steps}")
+    if "with GCC" in out or "23.1.7" in out:  # CMake+ Clang
+        check(not steps, f"A3c: comment edit compiled: {steps}")
     print(f"A3 ok: comment-only header edit ran {len(steps)} steps")
 
     # A3b: an implementation-only change inside the DLL.

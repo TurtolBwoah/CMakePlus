@@ -148,3 +148,27 @@ turns; GitHub `windows-2022` runner (4 cores), MSVC, Release cmakeplus, near-emp
 | 2,001 sources, 6,082 recorded files and folders | 107.7 | 35.7 |
 
 The same script on Linux (GCC, this container): 4.7 -> 4.5 and 19.5 -> 15.0.
+
+## Small edits and no-change builds, 2026-12-25
+
+1,001 near-empty translation units (`--size 20,50,10 --empty`), Debug, medians of 5 runs in
+milliseconds, 4-core Linux container. CMake+ and Meson take turns within a run; "before" and
+"after" are separate runs, so Meson is given for the "after" run. Raw data in
+`results/0.0.1-rebuild/`.
+
+| Scenario | CMake+ Clang 23: before | after | Meson | GCC 13: before | after | Meson |
+|---|---|---|---|---|---|---|
+| 2 no-op | 8 | 8 | 9 | 8 | 7 | 9 |
+| 3a comment in a leaf source | 94 | 12 | 68 | 19 | 12 | 64 |
+| 3b code in a leaf source | 86 | 58 | 66 | 112 | 81 | 62 |
+| 3c code in the first library | 88 | 62 | 66 | 107 | 79 | 62 |
+| 4a comment in a header every TU includes | 2,176 | 13 | 2,220 | 17 | 12 | 3,273 |
+| 4b code in a header one TU includes | 54 | 36 | 68 | 9 | 8 | 9 |
+
+CMake+'s own source (CMake+ Clang, Debug), medians of 5 alternating runs (4 "before" runs for
+the code edit; the first one rebuilt everything): a new function in `src/fp/path.cpp`, which
+relinks 13 programs, went from 1,224 ms to 788 ms; a comment in `diag/error.hpp`, which nearly
+every file includes, from 25.5 s to 10 ms.
+
+- **Not better than Meson:** a code edit with GCC on near-empty files. GCC runs `objcopy`
+  twice per compile for split DWARF, which only pays off with real code.

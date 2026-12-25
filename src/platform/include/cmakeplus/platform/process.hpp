@@ -5,6 +5,7 @@
 #include <cmakeplus/diag/error.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -49,6 +50,28 @@ struct ProcessResult {
 // press terminates the whole process tree (Doc 5 §5.9).
 [[nodiscard]] Result<int> runInteractive(const ProcessSpec& spec);
 
+// An interactive child started before it may do its work: it finds the number
+// of a pipe in the environment variable `gateVar` and waits there. POSIX only
+// (start() fails elsewhere).
+class GatedChild {
+public:
+    [[nodiscard]] static Result<GatedChild> start(ProcessSpec spec, const std::string& gateVar);
+    GatedChild(GatedChild&& o) noexcept : pid_(std::exchange(o.pid_, -1)), gate_(std::exchange(o.gate_, -1)) {}
+    GatedChild& operator=(GatedChild&& o) noexcept {
+        std::swap(pid_, o.pid_);
+        std::swap(gate_, o.gate_);
+        return *this;
+    }
+    // Not finished: closes the gate without the go-ahead and waits for the child to leave.
+    ~GatedChild();
+    // Lets the child go on and waits like runInteractive.
+    [[nodiscard]] int finish();
+
+private:
+    GatedChild(int pid, int gate) : pid_(pid), gate_(gate) {}
+    int pid_ = -1, gate_ = -1;
+};
+
 // Environment access (UTF-8).
 [[nodiscard]] std::optional<std::string> getEnv(std::string_view name);
 [[nodiscard]] Environment currentEnvironment();
@@ -66,6 +89,10 @@ struct ProcessResult {
 [[nodiscard]] std::string joinCommandLine(const std::vector<std::string>& argv);
 
 [[nodiscard]] unsigned hardwareConcurrency() noexcept;
+
+// Memory this process may use, in MiB: the machine's, or its container's limit
+// where that is lower (Linux cgroup v2). 0: unknown.
+[[nodiscard]] std::uint64_t memoryMiB() noexcept;
 
 // Lowers this process's CPU priority (background work that should give way).
 void lowerPriority() noexcept;

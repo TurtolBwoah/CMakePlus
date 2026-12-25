@@ -177,10 +177,13 @@ milliseconds instead of a full rebuild. An edit that moves code (a new line abov
 re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
 
 This applies to the project's own C and C++ files read only by ordinary compiles (not by
-precompiled headers or module interfaces), with GCC, and with Clang and MSVC when debug info
-is off (they store a checksum of each source file in debug info, so a comment does change
-their objects). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0` to
-always recompile.
+precompiled headers or module interfaces), with GCC and Clang 21 or later (CMake+ Clang is 23).
+With older Clang and with MSVC it works when debug info is off: they store a checksum of each
+source file in debug info, so a comment does change their objects. CMake+ tells newer Clang to
+leave those checksums out, so a debugger cannot warn that a source file changed after the
+build; `compile_options = ["-Xclang", "-gsrc-hash=md5"]` brings them back, and comment edits
+then compile again. Files that use `__TIMESTAMP__` turn the cutoff off. Set
+`CMAKEPLUS_TOKEN_CUTOFF=0` to always recompile.
 
 `cmakeplus explain` describes what Ninja alone would do, so after a comment edit it can show
 steps that `cmakeplus build` then skips.
@@ -198,6 +201,10 @@ then GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split
 (`debug_info = "split"`): most debug information stays in a `.dwo` file next to each object, so
 the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s with GNU ld to
 0.1 s with mold and split DWARF.
+
+Links run side by side as long as memory allows: each counts with about three times the size
+of the program it writes, and together they may use half of the machine's memory (or of the
+container's limit). LTO links, and links on Windows, use at most a quarter of the cores.
 
 ## Component builds
 

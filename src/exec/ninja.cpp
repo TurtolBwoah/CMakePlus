@@ -40,7 +40,14 @@ std::string pathList(const graph::Graph& g, const std::vector<graph::ArtifactId>
     return out;
 }
 
-// The vendored Ninja (next to cmakeplus) keeps unchanged outputs' mtimes by
+// The vendored Ninja, with the patches of third_party/ninja/PATCHES.md, sits
+// next to cmakeplus.
+bool patchedNinja(const Tools& tools) {
+    return !tools.self.empty() &&
+           fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
+}
+
+// The vendored Ninja keeps unchanged outputs' mtimes by
 // itself (`preserve = 1`, third_party/ninja/PATCHES.md): no wrapper process
 // per compile (Doc 19 P4b). Byte equality only, so not for MSVC outputs,
 // whose timestamps the wrapper ignores.
@@ -50,7 +57,7 @@ bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& 
         a.preserveIfEquivalent.empty() || a.preserveIfEquivalent != a.outputs)
         return false;
     if (g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl) return false;
-    return fs::path(platform::fromUtf8(tools.ninja)).parent_path() == fs::path(platform::fromUtf8(tools.self)).parent_path();
+    return patchedNinja(tools);
 }
 
 }  // namespace
@@ -159,7 +166,7 @@ std::string commandFor(const graph::Graph& g, const graph::Action& a, const Tool
     if (a.kind == ActionKind::Deploy || (a.kind == ActionKind::Copy && !argv.empty() && argv.front() == tools.self))
         return platform::joinCommandLine(argv);
     std::string cmd;
-    if (a.removeOutputFirst && !kWindows) {
+    if (a.removeOutputFirst && !kWindows && !patchedNinja(tools)) {  // else `remove_first = 1`
         cmd = "rm -f";
         for (auto id : a.outputs) cmd += " " + platform::quoteArgPosix(rel(g, g.artifact(id).path));
         cmd += " && ";
@@ -200,10 +207,16 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "ninja_required_version = 1.10\n";
     o += std::format("builddir = {}\n\n", ninjaEscapePath(rel(g, m.buildDir)));
 
-    const unsigned cores = platform::hardwareConcurrency();
-    o += std::format("pool link\n  depth = {}\n\n", std::max(1u, cores / 4));
-
+    // Links can need a lot of memory, so not every core gets one. With the
+    // vendored Ninja the pool holds half of the memory and each link counts
+    // with what it may need: a library's edit relinks many small programs at
+    // once. Otherwise a quarter of the cores link.
     const bool msvcDeps = m.family == toolchain::Family::Msvc || m.family == toolchain::Family::ClangCl;
+    const std::uint64_t cores = std::max(1u, platform::hardwareConcurrency());
+    const std::uint64_t memory = !kWindows && !msvcDeps && patchedNinja(tools) ? std::min<std::uint64_t>(platform::memoryMiB() / 2, 1 << 30) : 0;
+    const bool byMemory = memory >= cores;
+    o += std::format("pool link\n  depth = {}\n\n", byMemory ? memory : std::max<std::uint64_t>(1, cores / 4));
+
     // compile_restat: early cutoff (Doc 18 L4). An object whose content did not
     // change keeps its mtime, so its archive and links do not run.
     for (const bool restat : {false, true}) {
@@ -253,7 +266,13 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         }
         if (!a.depfile.empty()) o += "  depfile = " + ninjaEscapeValue(rel(g, a.depfile)) + "\n";
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
+        if (byMemory && a.pool == "link") {
+            // LTO links generate the code on many threads: at most a quarter of the cores.
+            const std::uint64_t atOnce = a.rspContent.find("-flto") == std::string::npos ? cores : std::max<std::uint64_t>(1, cores / 4);
+            o += std::format("  link_memory = {}\n", memory / atOnce);
+        }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
+        if (a.removeOutputFirst && !kWindows && patchedNinja(tools)) o += "  remove_first = 1\n";
         o += "\n";
     }
 
@@ -513,7 +532,7 @@ platform::ProcessSpec ninjaSpec(const graph::Graph& g, const Tools& tools) {
 
 }  // namespace
 
-Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
+static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
     auto spec = ninjaSpec(g, tools);
     if (opts.jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(opts.jobs)});
     if (opts.keepGoing) spec.args.insert(spec.args.end(), {"-k", "0"});
@@ -521,7 +540,19 @@ Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions
     if (opts.explain) spec.args.insert(spec.args.end(), {"-d", "explain"});
     for (const auto& out : opts.outputs) spec.args.push_back(rel(g, out));
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
-    return platform::runInteractive(spec);
+    return spec;
+}
+
+std::optional<platform::GatedChild> startNinjaEarly(const graph::Graph& g, const Tools& tools, const RunOptions& opts) {
+    if (kWindows || !patchedNinja(tools)) return std::nullopt;
+    auto child = platform::GatedChild::start(buildSpec(g, tools, opts), "CMAKEPLUS_NINJA_GATE");
+    if (!child) return std::nullopt;  // runNinja starts it again and reports why
+    return std::move(*child);
+}
+
+Result<int> runNinja(const graph::Graph& g, const Tools& tools, const RunOptions& opts, platform::GatedChild* early) {
+    if (early) return early->finish();
+    return platform::runInteractive(buildSpec(g, tools, opts));
 }
 
 Result<int> runNinjaTool(const graph::Graph& g, const Tools& tools, std::string_view tool,

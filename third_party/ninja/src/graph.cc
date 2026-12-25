@@ -20,6 +20,9 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <stdio.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "build_log.h"
 #include "debug_flags.h"
@@ -58,6 +61,28 @@ void LoadMtimeOverrides(const std::string& file) {
       g_mtime_overrides[path] = std::make_pair(real, reported);
   }
   fclose(f);
+}
+
+int Edge::ComputeWeight() const {
+#ifndef _WIN32
+  const string least = GetBinding("link_memory");
+  if (!least.empty() && pool() && pool()->depth() > 0) {
+    // A link needs up to about three times what it writes. Before the first
+    // link of a file, its inputs stand in for that.
+    int64_t bytes = 0;
+    struct stat st;
+    if (stat(outputs_[0]->path().c_str(), &st) == 0) {
+      bytes = st.st_size;
+    } else {
+      for (size_t i = 0; i < inputs_.size() - order_only_deps_; ++i)
+        if (stat(inputs_[i]->path().c_str(), &st) == 0)
+          bytes += st.st_size;
+    }
+    const int64_t mib = max<int64_t>(3 * bytes >> 20, atoi(least.c_str()));
+    return static_cast<int>(max<int64_t>(1, min<int64_t>(mib, pool()->depth())));
+  }
+#endif
+  return 1;
 }
 
 bool Node::Stat(DiskInterface* disk_interface, string* err) {

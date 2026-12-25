@@ -39,6 +39,11 @@ std::string compileCommandsJson(const graph::Graph& g) {
         o += std::format("    \"file\": \"{}\",\n", jsonEscape(file));
         o += "    \"arguments\": [";
         for (std::size_t i = 0; i < a.argv.size(); ++i) {
+            // Tools built on an older Clang (clangd, clang-tidy) reject this value.
+            if (a.argv[i] == "-Xclang" && i + 1 < a.argv.size() && a.argv[i + 1] == "-gsrc-hash=none") {
+                ++i;
+                continue;
+            }
             if (i) o += ", ";
             o += "\"" + jsonEscape(a.argv[i] == replaces ? file : a.argv[i]) + "\"";
         }

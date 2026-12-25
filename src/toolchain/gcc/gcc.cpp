@@ -8,6 +8,7 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <optional>
 #include <tuple>
@@ -99,7 +100,14 @@ public:
                 a.push_back(std::format("-frandom-seed={}", seed));
             }
         }
-        if (o.debugInfo != DebugInfo::None) a.push_back("-g");
+        if (o.debugInfo != DebugInfo::None) {
+            a.push_back("-g");
+            // No checksums of the sources in debug info, so that an edit to a
+            // comment leaves the object as it is and need not compile at all
+            // (Doc 19 P3); GCC writes none either. A compile option can turn
+            // them on again. Clang accepts "none" since version 21.
+            if (install_.family == Family::Clang && majorVersion() >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
+        }
         // Split DWARF: the .dwo goes next to the object (same stem). Not for
         // precompiled headers, which have no object.
         const bool split = o.debugInfo == DebugInfo::Split && !(o.pch && o.pch->mode == PchOptions::Mode::Create);
@@ -239,6 +247,11 @@ public:
     }
 
 private:
+    int majorVersion() const {
+        int v = 0;
+        std::from_chars(install_.version.data(), install_.version.data() + install_.version.size(), v);
+        return v;
+    }
     static std::string optimizeFlag(Optimize o) {
         switch (o) {
             case Optimize::None: return "-O0";

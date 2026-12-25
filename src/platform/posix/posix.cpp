@@ -143,12 +143,27 @@ std::optional<fs::path> findOnPath(std::string_view name) {
 
 namespace {
 
+// Both ends close-on-exec, atomically where possible: a write end leaked
+// into a child spawned concurrently by another thread would hold the
+// pipe open and delay EOF until that child exits.
+bool closeOnExecPipe(int (&fds)[2]) {
+#if defined(__linux__)
+    return ::pipe2(fds, O_CLOEXEC) == 0;
+#else
+    if (::pipe(fds) != 0) return false;
+    ::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    return true;
+#endif
+}
+
 struct Spawned {
     pid_t pid = -1;
     int outFd = -1;
 };
 
-Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup) {
+// `keepFd`: a close-on-exec descriptor that this child inherits anyway.
+Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup, int keepFd = -1) {
     std::string exe = spec.exe.string();
     if (spec.exe.is_relative() && !spec.exe.has_parent_path()) {
         auto found = findOnPath(exe);
@@ -188,21 +203,14 @@ Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup)
 
     int pipeFds[2] = {-1, -1};
     if (capture) {
-        // Both ends close-on-exec, atomically where possible: a write end leaked
-        // into a child spawned concurrently by another thread would hold the
-        // pipe open and delay EOF until that child exits. dup2 clears the flag
-        // on the child's stdout/stderr.
-#if defined(__linux__)
-        if (::pipe2(pipeFds, O_CLOEXEC) != 0) return diag::fail("", "pipe2() failed");
-#else
-        if (::pipe(pipeFds) != 0) return diag::fail("", "pipe() failed");
-        ::fcntl(pipeFds[0], F_SETFD, FD_CLOEXEC);
-        ::fcntl(pipeFds[1], F_SETFD, FD_CLOEXEC);
-#endif
+        // dup2 clears close-on-exec on the child's stdout/stderr.
+        if (!closeOnExecPipe(pipeFds)) return diag::fail("", "pipe() failed");
         posix_spawn_file_actions_adddup2(&actions, pipeFds[1], 1);
         posix_spawn_file_actions_adddup2(&actions, pipeFds[1], 2);
         posix_spawn_file_actions_addclose(&actions, pipeFds[1]);
     }
+    // On the same number dup2 only clears close-on-exec, in the child alone.
+    if (keepFd >= 0) posix_spawn_file_actions_adddup2(&actions, keepFd, keepFd);
     if (!spec.cwd.empty()) {
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
         posix_spawn_file_actions_addchdir_np(&actions, spec.cwd.c_str());
@@ -310,7 +318,11 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     return result;
 }
 
-Result<int> runInteractive(const ProcessSpec& spec) {
+namespace {
+
+// Runs `start` (which returns the child's pid, or an error) and waits for it.
+template <class Start>
+Result<int> waitInteractive(Start&& start) {
     // The child stays in our process group so the terminal delivers Ctrl+C to it
     // directly (graceful shutdown). We count presses; on the second one we kill it.
     struct sigaction sa{}, old{};
@@ -319,19 +331,19 @@ Result<int> runInteractive(const ProcessSpec& spec) {
     ::sigaction(SIGINT, &sa, &old);
     g_interrupts = 0;
 
-    auto sp = spawnChild(spec, false, /*ownGroup=*/false);
-    if (!sp) {
+    const Result<pid_t> pid = start();
+    if (!pid) {
         ::sigaction(SIGINT, &old, nullptr);
-        return std::unexpected(sp.error());
+        return std::unexpected(pid.error());
     }
     int status = 0;
     bool killed = false;
     while (true) {
-        const pid_t r = ::waitpid(sp->pid, &status, 0);
-        if (r == sp->pid) break;
+        const pid_t r = ::waitpid(*pid, &status, 0);
+        if (r == *pid) break;
         if (r < 0 && errno == EINTR) {
             if (g_interrupts.load() >= 2 && !killed) {
-                ::kill(sp->pid, SIGKILL);
+                ::kill(*pid, SIGKILL);
                 killed = true;
             }
             continue;
@@ -342,6 +354,47 @@ Result<int> runInteractive(const ProcessSpec& spec) {
     return decodeStatus(status);
 }
 
+}  // namespace
+
+Result<int> runInteractive(const ProcessSpec& spec) {
+    return waitInteractive([&] {
+        return spawnChild(spec, false, /*ownGroup=*/false).transform([](const Spawned& s) { return s.pid; });
+    });
+}
+
+Result<GatedChild> GatedChild::start(ProcessSpec spec, const std::string& gateVar) {
+    int fds[2];
+    if (!closeOnExecPipe(fds)) return diag::fail("", "pipe() failed");
+    if (!spec.env) spec.env = currentEnvironment();
+    spec.env->emplace_back(gateVar, std::to_string(fds[0]));
+    const auto child = spawnChild(spec, false, /*ownGroup=*/false, fds[0]);
+    ::close(fds[0]);
+    if (!child) {
+        ::close(fds[1]);
+        return std::unexpected(child.error());
+    }
+    return GatedChild(child->pid, fds[1]);
+}
+
+GatedChild::~GatedChild() {
+    if (pid_ < 0) return;
+    ::close(gate_);
+    while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {
+    }
+}
+
+int GatedChild::finish() {
+    return *waitInteractive([&]() -> Result<pid_t> {
+        // A child that already gave up reports why through its exit code.
+        const auto old = ::signal(SIGPIPE, SIG_IGN);
+        while (::write(gate_, "1", 1) < 0 && errno == EINTR) {
+        }
+        ::signal(SIGPIPE, old);
+        ::close(gate_);
+        return std::exchange(pid_, -1);
+    });
+}
+
 bool stdinIsTerminal() noexcept {
     return ::isatty(0) != 0;
 }
@@ -350,6 +403,18 @@ bool installConsoleSink() {
     // stdio is already UTF-8 on POSIX terminals; keep the default sink.
     const char* term = std::getenv("TERM");
     return ::isatty(2) && term && std::string_view(term) != "dumb" && !std::getenv("NO_COLOR");
+}
+
+std::uint64_t memoryMiB() noexcept {
+    const long pages = ::sysconf(_SC_PHYS_PAGES), pageSize = ::sysconf(_SC_PAGESIZE);
+    if (pages <= 0 || pageSize <= 0) return 0;
+    std::uint64_t bytes = static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(pageSize);
+    if (std::FILE* f = std::fopen("/sys/fs/cgroup/memory.max", "r")) {
+        unsigned long long limit = 0;
+        if (std::fscanf(f, "%llu", &limit) == 1 && limit > 0) bytes = std::min<std::uint64_t>(bytes, limit);  // else "max"
+        std::fclose(f);
+    }
+    return bytes >> 20;
 }
 
 void lowerPriority() noexcept { (void)setpriority(PRIO_PROCESS, 0, 10); }

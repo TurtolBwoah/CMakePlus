@@ -477,6 +477,18 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     return result;
 }
 
+std::uint64_t memoryMiB() noexcept {
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof m;
+    return ::GlobalMemoryStatusEx(&m) ? m.ullTotalPhys >> 20 : 0;
+}
+
+Result<GatedChild> GatedChild::start(ProcessSpec, const std::string&) {
+    return diag::fail("", "not supported on Windows");
+}
+GatedChild::~GatedChild() = default;
+int GatedChild::finish() { return -1; }
+
 Result<int> runInteractive(const ProcessSpec& spec) {
     g_interrupts = 0;
     ::SetConsoleCtrlHandler(ctrlHandler, TRUE);
