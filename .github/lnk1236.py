@@ -1,75 +1,52 @@
-# Temporary: find the cause of LNK1236 in test_std_pch.
-import collections, glob, os, shutil, struct, subprocess, sys, time
+# Temporary: which time stamp does an incremental link.exe go by, and can
+# objects restored from the own cache within one second fool it?
+import glob, os, re, shutil, subprocess, sys, time
 
 exe = os.path.abspath(sys.argv[1])
-rounds = int(sys.argv[2])
-env = dict(os.environ, CMAKEPLUS_TOOLCHAIN="msvc")
-W = os.path.abspath("lnkwork")
+vc = glob.glob(r"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat")[0]
+env = dict(l.split("=", 1) for l in subprocess.run(f'"{vc}" >nul && set', shell=True, capture_output=True, text=True).stdout.splitlines() if "=" in l)
+W = os.path.abspath("lnkwork"); shutil.rmtree(W, ignore_errors=True); os.makedirs(W)
+def sh(c, ok=True):
+    p = subprocess.run(c, cwd=W, env=env, shell=True, capture_output=True, text=True)
+    if ok and p.returncode: print("FAILED", c, p.stdout, p.stderr)
+    return p.stdout
+open(W + "/m.cpp", "w").write("int f(); int main() { return f(); }\n")
+sh("cl /nologo /c /Z7 /Od m.cpp")
+for v in (1, 2):
+    open(W + "/f.cpp", "w").write(f"int f() {{ return {v}; }}\n")
+    sh(f"cl /nologo /c /Z7 /Od f.cpp /Fof{v}.obj"); time.sleep(1.2)
+def stamp(path, coff=None, mtime=None):
+    b = bytearray(open(path, "rb").read())
+    if coff is not None: b[4:8] = coff.to_bytes(4, "little")
+    open(path, "wb").write(b)
+    if mtime is not None: os.utime(path, (mtime, mtime))
+now = int(time.time()) - 100
+for lib in (True, False):
+    for name, c2, m2 in (("same coff, same second", now, now + .4), ("same coff, new mtime", now, now + 5), ("new coff, same second", now + 5, now + .4), ("new coff, new mtime", now + 5, now + 5), ("new coff, same exact mtime", now + 5, now)):
+        for f in glob.glob(W + "/app.*") + glob.glob(W + "/x.*"): os.remove(f)
+        for v, c, m in ((1, now, now), (2, c2, m2)):
+            shutil.copy(W + f"/f{v}.obj", W + "/x.obj"); stamp(W + "/x.obj", c, m)
+            if lib: sh("del x.lib 2>nul & lib /nologo /OUT:x.lib x.obj")
+            sh(f"link /nologo /DEBUG:FULL /INCREMENTAL /OPT:NOREF /OPT:NOICF /OUT:app.exe m.obj {'x.lib' if lib else 'x.obj'}")
+        print("lib" if lib else "obj", "|", name, "| exit", subprocess.run([W + "/app.exe"]).returncode, "(2 is right)", flush=True)
 
-def write(root, files):
-    for k, v in files.items():
-        p = os.path.join(root, k)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", newline="\n") as f: f.write(v)
-
-def build(root):
-    p = subprocess.run([exe, "build"], cwd=root, env=env, capture_output=True, text=True)
-    return p.returncode, p.stdout + p.stderr
-
-def members(lib):
-    d = open(lib, "rb").read(); at = 8; out = []
-    while at + 60 <= len(d):
-        h = d[at:at+60]; size = int(h[48:58]); b = d[at+60:at+60+size]
-        if b[:4] == b"\0\0\xff\xff": coff = struct.unpack_from("<I", b, 8)[0]
-        else: coff = struct.unpack_from("<I", b, 4)[0] if len(b) > 8 else 0
-        out.append((h[:16].decode().strip(), h[16:28].decode().strip(), size, coff)); at += 60 + size + (size & 1)
-    return out
-
-BASE = 'format = 1\n[project]\nname = "stdpch"\n[target.core]\ntype = "static"\nsources = ["src/*.cpp"]\nstd_pch = true\n[target.app]\ntype = "executable"\nsources = ["app/*.cpp"]\ndeps = ["core"]\n'
-LIB2 = '\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nstd_pch = true\n'
-
-def scenario(i, second_lib, wait):
-    root = os.path.join(W, f"r{i}"); shutil.rmtree(root, ignore_errors=True)
-    write(root, {"cmakeplus.toml": BASE,
-        "src/a.cpp": "#include <vector>\nint a() { std::vector<int> v{1, 2}; return v[1]; }\n",
-        "src/b.cpp": "#include <string>\n#include <vector>\nint b() { return int(std::string(\"abc\").size()); }\n",
-        "app/main.cpp": "int a(); int b();\nint main() { return a() + b() == 5 ? 0 : 1; }\n"})
-    log = []
-    for step in range(3):
-        if step == 1: write(root, {"src/c.cpp": "#include <map>\nint c() { return int(std::map<int, int>{}.size()); }\n"})
-        if step == 2:
-            if second_lib:
-                write(root, {"lib2/l.cpp": "#include <deque>\n#include <vector>\nint l() { return int(std::deque<int>{1}.size()); }\n",
-                             "cmakeplus.toml": BASE + LIB2})
-            else:
-                write(root, {"src/d.cpp": "#include <deque>\nint d() { return int(std::deque<int>{1}.size()); }\n"})
-        if wait: time.sleep(1.1)
-        rc, out = build(root)
-        log.append(members(os.path.join(root, "out/debug/lib/core.lib")))
-        if rc: return root, step, out, log
-    return root, None, "", log
-
-stats = collections.Counter()
-for second_lib in (True, False):
-    for wait in (False, True):
-        for i in range(rounds):
-            root, bad, out, log = scenario(i, second_lib, wait)
-            pch = [[(m[1], m[2], m[3]) for m in l if "pch" in m[0] or m[0].startswith("/")and m[2] > 100000] for l in log]
-            same = any(a and b and a[-1][2] == b[-1][2] for a, b in zip(pch, pch[1:]))
-            stats[(second_lib, wait, "same stamp" if same else "other stamp", bad is not None)] += 1
-            if i == 0: print("sample", log, flush=True)
-            if bad is not None:
-                print("FAIL", second_lib, wait, "step", bad, "same", same, pch, flush=True)
-                print(out[-700:])
-                if stats["shown"] < 4:
-                    stats["shown"] += 1
-                    rsp = [r for r in glob.glob(root + "/out/debug/rsp/*.rsp") if "/SUBSYSTEM" in open(r).read()][0]
-                    vc = glob.glob(r"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe")[-1]
-                    print("rsp", open(rsp).read()[:800])
-                    print("again:", build(root)[1][-300:])
-                    for f in glob.glob(root + "/out/debug/bin/*.ilk"):
-                        print("remove", f); os.remove(f)
-                    print("no ilk:", build(root)[1][-300:])
-                print(flush=True)
-    print(second_lib, dict(stats), flush=True)
-for k, v in stats.items(): print(k, v)
+# cmakeplus: go back and forth between two cached versions as fast as possible.
+cenv = dict(os.environ, CMAKEPLUS_TOOLCHAIN="msvc", CMAKEPLUS_CACHE_DIR=W + "/store", CMAKEPLUS_CACHE_VERIFY="0")
+for kind in ("lib", "obj"):
+    root = W + "/p" + kind; os.makedirs(root + "/src"); os.makedirs(root + "/app")
+    core = '[target.core]\ntype = "static"\nsources = ["src/*.cpp"]\n' if kind == "lib" else ""
+    open(root + "/cmakeplus.toml", "w").write('format = 1\n[project]\nname = "p"\n[cache]\nbackend = "cmakeplus"\n' + core +
+        f'[target.app]\ntype = "executable"\nsources = ["app/*.cpp"{"" if core else ", " + chr(34) + "src/*.cpp" + chr(34)}]\n' + ('deps = ["core"]\n' if core else ""))
+    open(root + "/app/m.cpp", "w").write("#include <cstdio>\nint f(); int main() { std::printf(\"%d\", f()); }\n")
+    bad = 0; times = []
+    for i in range(60):
+        v = i % 2 if i > 3 else i % 2
+        open(root + "/src/f.cpp", "w").write(f"int f() {{ return {v}; }}\n")
+        if i < 4: time.sleep(1.2)
+        t = time.time()
+        p = subprocess.run([exe, "build"], cwd=root, env=cenv, capture_output=True, text=True)
+        times.append(time.time() - t)
+        if p.returncode: print(p.stdout[-600:], p.stderr[-300:]); bad += 1; continue
+        got = subprocess.run([root + "/out/debug/bin/app.exe"], capture_output=True, text=True).stdout
+        if got != str(v): bad += 1; print("STALE", kind, i, "got", got, "want", v)
+    print("cmakeplus", kind, "wrong:", bad, "of 60; median build", sorted(times)[30], p.stdout[-200:], flush=True)
