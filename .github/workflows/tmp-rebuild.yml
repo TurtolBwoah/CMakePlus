@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        include: [{name: main, ref: main}, {name: pr17, ref: claude/project-thread-1mxwxf}, {name: new, ref: ""}]
+        include: [{name: main, ref: main}, {name: new, ref: ""}]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,11 +52,10 @@ jobs:
         with:
           pattern: bin-*
       - run: pip install meson
-      - run: python .github\tmp-rebuild\measure.py ${{ matrix.part }} ${{ matrix.tc }} . D:\w main,pr17,new
+      - run: python .github\tmp-rebuild\measure.py ${{ matrix.part }} ${{ matrix.tc }} . D:\w main,new
         env:
           PYTHONUNBUFFERED: "1"
           PYTHONIOENCODING: utf-8
-          EXP: "1"
   exp:
     strategy: {matrix: {script: [msvclinks]}}
     if: contains(github.event.head_commit.message, '[exp]')

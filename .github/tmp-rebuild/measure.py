@@ -43,7 +43,7 @@ def compare(title, tools, edits):
     for t in tools: print(f"full {t.name}: {t.build()[0]:.1f}s", flush=True)
     for label, rel, kind in edits:
         times = {t.name: [] for t in tools}; shown = {}
-        for rep in range(REPS):
+        for rep in range(3 if part == 'self' and 'wide' in label else REPS):
             for t in tools:
                 t.build(); 
                 if kind: edit(t.root, rel, kind)

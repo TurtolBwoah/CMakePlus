@@ -188,8 +188,8 @@ change the objects:
   source file changed after the build. `compile_options = ["-Xclang", "-gsrc-hash=md5"]` brings
   them back, and comment edits then compile again. On Linux, older Clang always compiles again
   when debug info is on.
-- With MSVC and older clang-cl, CMake+ writes the new checksum over the old one in the objects, libraries and PDBs.
-  When it cannot (a debugger has the PDB open, `determinism = "strict"`, the CMake+ cache is on,
+- With MSVC and older clang-cl, CMake+ writes the new checksum over the old one in the objects,
+  libraries and PDBs. When it cannot (a debugger has the PDB open, `determinism = "strict"`, the CMake+ cache is on,
   or the compile options include `/Zi`, `/GL` or `/ZH`), it compiles as usual.
 
 `cmakeplus explain` describes what Ninja alone would do, so after a comment edit it can show
@@ -211,7 +211,8 @@ the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s wi
 
 Links run side by side as long as memory allows: each counts with about three times the size
 of the program it writes, and together they may use half of the machine's memory (or of the
-container's limit). LTO links use at most a quarter of the cores.
+container's limit). LTO links use at most a quarter of the cores. At most two incremental links
+of MSVC run at once: with more, `link.exe` often links in full instead.
 
 ## Component builds
 

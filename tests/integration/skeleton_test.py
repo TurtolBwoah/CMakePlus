@@ -182,7 +182,9 @@ def main():
                     if name.endswith(kinds):
                         os.remove(os.path.join(d, name))
             p.build()
-            check(checksum_places(root, header) == places, f"A3c: without {kinds}: {checksum_places(root, header)}, not {places}")
+            # (An incremental link leaves the modules it replaced in the PDB, so no counts.)
+            after = checksum_places(root, header)
+            check([f for f, _ in after] == [f for f, _ in places], f"A3c: without {kinds}: {after}, not {places}")
             p.program("debug")
         print(f"A3 ok: checksums updated in {len(places)} files")
     print(f"A3 ok: comment-only header edit ran {len(steps)} steps")

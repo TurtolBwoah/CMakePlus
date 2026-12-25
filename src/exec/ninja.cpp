@@ -277,8 +277,11 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         if (!a.pool.empty()) o += "  pool = " + a.pool + "\n";
         if (byMemory && a.pool == "link") {
             const bool lto = msvcDeps ? msvcLto : a.rspContent.find("-flto") != std::string::npos;
+            const bool incremental = std::ranges::any_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".ilk"); });
             // LTO links generate the code on many threads: at most a quarter of the cores.
-            const std::uint64_t atOnce = lto ? std::max<std::uint64_t>(1, cores / 4) : cores;
+            // The more links of link.exe run at once, the more often it gives up on an
+            // incremental link ("precompiled types found; performing full link").
+            const std::uint64_t atOnce = lto ? std::max<std::uint64_t>(1, cores / 4) : incremental ? std::min<std::uint64_t>(2, cores) : cores;
             o += std::format("  link_memory = {}\n", memory / atOnce);
         }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
