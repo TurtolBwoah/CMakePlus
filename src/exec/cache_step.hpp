@@ -110,6 +110,12 @@ enum class Verified : std::uint8_t { Same, Different, CommandFailed };
                                                      const CachedRun& run, const std::vector<std::string>& searchDirs,
                                                      const RootMap& map, FileFacts& files);
 
+// An incremental link.exe takes a library member for unchanged when its object's
+// time stamp (one second fine) is. True if the hit would replace a different
+// object with the same stamp, compiled in that second in another checkout: a
+// miss then, since a new compile gets a new stamp.
+[[nodiscard]] bool linkerWouldMiss(const Hit& hit, const CachedRun& run);
+
 // "g++ -> .o": the tool and the kind of output.
 [[nodiscard]] std::string ruleClass(const CachedRun& run, const std::vector<std::string>& argv);
 

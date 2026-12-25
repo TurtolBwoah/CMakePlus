@@ -385,6 +385,7 @@ private:
             if (!code || ran.exitCode != 0) return State::Blocked;
             return record(a, run, outs, ran.output, std::nullopt, *code);
         }
+        if (!o_.fetchOnly && linkerWouldMiss(*hit, run)) return State::Blocked;  // the wrapper compiles it
         (hit->remote ? fetched_ : local_) += 1;
         bytes_ += hit->downloaded;
 

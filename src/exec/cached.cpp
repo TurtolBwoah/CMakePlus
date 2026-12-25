@@ -337,6 +337,17 @@ std::optional<Hit> lookupRemote(cache::Remote& remote, cache::Store& store, cons
     return std::nullopt;
 }
 
+bool linkerWouldMiss(const Hit& hit, const CachedRun& run) {
+    if (run.deps != CachedRun::Deps::Msvc) return false;
+    for (std::size_t i = 0; i < hit.result.outputs.size(); ++i) {
+        const auto& path = hit.result.outputs[i].path;
+        if (!std::ranges::contains(run.preserve, path)) continue;
+        const auto old = platform::readFile(platform::fromUtf8(path));
+        if (old && sameCoffTimestamp(*old, hit.contents[i]) && !outputsEquivalent(*old, hit.contents[i])) return true;
+    }
+    return false;
+}
+
 Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile) {
     for (std::size_t i = 0; i < hit.result.outputs.size(); ++i) {
         const auto& o = hit.result.outputs[i];
@@ -620,6 +631,7 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
         }
     }
 
+    if (hit && linkerWouldMiss(*hit, run)) hit.reset();
     if (hit) {
         if (shouldVerify(run, hit->remote)) {
             platform::ProcessResult ran;
