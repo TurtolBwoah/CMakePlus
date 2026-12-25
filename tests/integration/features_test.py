@@ -1304,8 +1304,13 @@ def test_time_trace(cmakeplus, work):
 def test_templates(cmakeplus, work):
     """templates [--apply] (Doc 19 P9): repeated instantiations move into one
     source file; an edit that breaks a file leaves the project untouched."""
-    if os.name == "nt" or not shutil.which("clang++"):
-        print("templates: skipped (needs clang++ on Linux/macOS)")
+    env = dict(os.environ)
+    if WINDOWS:
+        env.setdefault("CMAKEPLUS_TOOLCHAIN", "clang-cl")
+    else:
+        env.pop("CMAKEPLUS_TOOLCHAIN", None)
+    if not shutil.which("clang-cl" if WINDOWS else "clang++") and not os.environ.get("CMAKEPLUS_CLANG_DIR"):
+        print("templates: skipped (needs Clang)")
         return
     root = os.path.join(work, "templates")
     # Enough generated work per instantiation that sharing it always shows.
@@ -1341,8 +1346,6 @@ def test_templates(cmakeplus, work):
         files[f"app/f{i}.cpp"] = (f"#include <geo.h>\nint f{i}() {{ geo::Table<geo::V> t; geo::V v; {calls} "
                                   "return geo::count(std::vector<geo::V>(2)); }\n")
     write(root, files)
-    env = dict(os.environ)
-    env.pop("CMAKEPLUS_TOOLCHAIN", None)
     out = run(cmakeplus, root, "templates", env=env, expect=2)
     check("--time-trace" in out, out)
     run(cmakeplus, root, "build", "--time-trace", env=env)
