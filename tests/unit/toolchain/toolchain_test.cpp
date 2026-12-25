@@ -197,7 +197,7 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(inv.depsStyle == DepsStyle::MsvcShowIncludes);
     CHECK(join(inv.argv) ==
           "C:\\LLVM\\clang-cl.exe /nologo /showIncludes /FC /diagnostics:caret /TP /std:c++20 /EHsc /permissive- "
-          "/Zc:__cplusplus /utf-8 /W3 /Od /Z7 -Xclang -gsrc-hash=sha256 /MDd /DA /DB=2 /IC:/p/inc "
+          "/Zc:__cplusplus /utf-8 /W3 /Od /Z7 -Xclang -gsrc-hash=sha256 -gcodeview-ghash /MDd /DA /DB=2 /IC:/p/inc "
           "/external:IC:/vcpkg/include /external:W0 /c C:/p/a.cpp /FoC:/p/out/a.obj");
     CompileOptions o = debugOpts();
     o.optimize = Optimize::Max;

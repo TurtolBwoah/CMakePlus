@@ -149,6 +149,8 @@ public:
             // the kind that cl does, which exec/checksums can update.
             if (const int v = clang_ ? majorVersion(clang_->version) : 0; v >= 15)
                 a.insert(a.end(), {"-Xclang", v >= 21 ? "-gsrc-hash=none" : "-gsrc-hash=sha256"});
+            // Hashes of the types, so that lld-link need not compute them in every link.
+            if (clang_ && clang_->lldLink) a.push_back("-gcodeview-ghash");
         }
         switch (o.runtime) {
             case Runtime::Dynamic: a.push_back("/MD"); break;

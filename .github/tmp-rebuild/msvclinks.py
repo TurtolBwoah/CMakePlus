@@ -44,25 +44,16 @@ def round_(title, cs, j, own=False, comment=False, k=5, show=False):
         tot.append(time.perf_counter() - a)
     print(f"EXP {title}, {j} at a time: median {sorted(tot)[k//2]*1000:.0f} ms, last each " + " ".join(f"{x[0]*1000:.0f}" for x in r), [x[1] for x in r if x[1]], flush=True)
     if show: print(r[-1][2][-3000:])
-round_("warm up", verbose, 1, k=2, show=True)
-for j in (1, 2, 3, 4): round_("shared server", links, j)
-round_("verbose", verbose, 4, k=2, show=True)
-for j in (2, 4): round_("own server", links, j, own=True)
-full = [rsp(c, "/INCREMENTAL:NO\r\n", "-f") for c in links]
-for j in (1, 4): round_("full, shared server", full, j, k=3)
-for j in (1, 4): round_("full, own server", full, j, own=True, k=3)
-print(subprocess.run("tasklist | findstr mspdbsrv", shell=True, capture_output=True, text=True).stdout)
-# Does a comment edit before (patched checksums) make link.exe start over?
-def plusbuild(extra=()): 
-    a = time.perf_counter(); p = subprocess.run([plus, "build", "-c", "debug", *extra], cwd=root, env=env, capture_output=True, text=True, encoding="utf-8"); return (time.perf_counter() - a) * 1000
-def steps():
-    rows = {}
-    for l in open(os.path.join(root, "out/debug/.ninja_log"), encoding="utf-8"):
-        a = l.rstrip("\n").split("\t")
-        if len(a) == 5: rows[a[3]] = int(a[1]) - int(a[0])
-    return " ".join(str(v) for k, v in rows.items() if k.endswith(".ilk"))
-plusbuild(); plusbuild()
-for name, extra in (("jobs 4", ()), ("jobs 1", ("-j", "1")), ("jobs 2", ("-j", "2")), ("jobs 3", ("-j", "3")), ("jobs 4 again", ())):
-    for comment in (0, 0, 0, 1, 0, 0):
-        with open(pathcpp, "a", newline="\n") as f: f.write("\n// c\n" if comment else f"\nint benchmark_y{time.time_ns()}() {{ return 1; }}\n")
-        time.sleep(1.2); print(f"EXP cmakeplus {name} {'comment' if comment else 'code'}: {plusbuild(extra):.0f} ms, links {steps()}", flush=True)
+
+round_("warm up", verbose, 1, k=2)
+def why(j, cs=verbose):
+    with open(pathcpp, "a", newline="\n") as f: f.write(f"\nint benchmark_x{time.time_ns()}() {{ return 1; }}\n")
+    time.sleep(1.1); run(cp); run(lb)
+    a = time.perf_counter()
+    with ThreadPoolExecutor(j) as ex: r = list(ex.map(lambda c: one(c, False), cs))
+    print(f"EXP {j} at a time: {(time.perf_counter()-a)*1000:.0f} ms")
+    for x in r: print(f"    {x[0]*1000:.0f} ms:", " / ".join(l for l in x[2].splitlines() if l.strip())[:400])
+for j in (1, 2, 3, 4, 8, 4): why(j)
+q = [rsp(c, "/DEBUG:FASTLINK\r\n", "-q") for c in links]; round_("fastlink", q, 1); round_("fastlink", q, 4)
+round_("no debug warm", [rsp(c, "/DEBUG:NONE\r\n", "-n") for c in links], 4)
+print(subprocess.run("powershell -c \"Get-MpComputerStatus | select RealTimeProtectionEnabled; Get-CimInstance Win32_Processor | select NumberOfCores,NumberOfLogicalProcessors; Get-CimInstance Win32_OperatingSystem | select FreePhysicalMemory\"", shell=True, capture_output=True, text=True).stdout)
