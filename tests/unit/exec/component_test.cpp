@@ -44,8 +44,8 @@ TEST_CASE("COFF objects: damaged files are errors") {
         }
     }
     CHECK(exec::readCoffSymbols("").error().code == "E4102");
-    CHECK(exec::readCoffSymbols("BC\xC0\xDE" + std::string(100, 'x')).error().code == "E4102");
-    CHECK(exec::readCoffSymbols(std::string("\0\0\xFF\xFF\1\0", 6) + std::string(100, '\0')).error().code == "E4102");  // cl /GL
+    CHECK(exec::readCoffSymbols(std::string("BC\xC0\xDE").append(100, 'x')).error().code == "E4102");
+    CHECK(exec::readCoffSymbols(std::string("\0\0\xFF\xFF\1\0", 6).append(100, '\0')).error().code == "E4102");  // cl /GL
 }
 
 TEST_CASE("__export-symbols writes the .def file only when it changes") {
