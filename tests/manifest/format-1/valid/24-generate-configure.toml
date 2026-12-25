@@ -1,0 +1,47 @@
+format = 1
+
+[project]
+name = "configured"
+
+[dependencies]
+x11 = { pkg_config = ["x11", "xext"], link = false, platform = "linux" }
+freetype = { pkg_config = ["freetype2"] }
+
+[tools.glslc]
+find = ["glslc"]
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]
+packages = ["freetype"]
+
+[[target.app.generate]]
+name = "shaders"
+for_each = ["shaders/*.vert", "shaders/*.frag"]
+tool = "glslc"
+args = ["${item}", "-o", "${out:${name}.spv}"]
+outputs = ["${name}.spv"]
+runtime_dir = "shaders"
+
+[[target.app.configure]]
+template = "src/config.h.in"
+output = "config.h"
+defines = ["USE_X", 'NAME="app"']
+check_headers = ["sys/types.h"]
+check_functions = ["setenv"]
+check_libraries = ["m"]
+public_headers = false
+
+[[target.app.when]]
+cfg = "linux"
+packages = ["x11"]
+
+[[target.app.when.generate]]
+name = "linux-only"
+tool = "glslc"
+args = ["${in:shaders/x.comp}", "-o", "${out:x.spv}"]
+outputs = ["x.spv"]
+
+[[target.app.when.configure]]
+template = "src/linux.h.in"
+output = "linux.h"

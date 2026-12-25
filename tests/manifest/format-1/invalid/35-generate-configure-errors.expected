@@ -1,0 +1,65 @@
+error[E0705]: [dependencies.mixed] sets both 'pkg_config' and 'version'
+ --> 35-generate-configure-errors.toml:7:33
+  |
+7 | mixed = { pkg_config = ["x11"], version = "1.0" }
+  |                                 ^^^^^^^
+  = help: a pkg_config dependency comes from the system, not from vcpkg; only 'link' and 'platform' go with it
+error[E0705]: [dependencies.nolink] sets 'link' without 'pkg_config'
+ --> 35-generate-configure-errors.toml:8:34
+  |
+8 | nolink = { version = "*", link = false }
+  |                                  ^^^^^
+error[E0601]: generate step 'no-loop': output '${stem}.h' may only use ${name} and ${stem}, with for_each
+  --> 35-generate-configure-errors.toml:21:12
+   |
+21 | outputs = ["${stem}.h"]
+   |            ^^^^^^^^^^^
+error[E0601]: generate step 'no-loop': unknown placeholder '${item}'
+  --> 35-generate-configure-errors.toml:20:9
+   |
+20 | args = ["${item}"]
+   |         ^^^^^^^^^
+   = help: placeholders: ${in:path}, ${out:path}, ${gen_dir}, ${config}
+error[E0601]: generate step 'copies' uses ${out:other.bin}, which is not in its outputs
+  --> 35-generate-configure-errors.toml:27:9
+   |
+27 | args = ["${out:other.bin}"]
+   |         ^^^^^^^^^^^^^^^^^^
+   = help: add "other.bin" to outputs
+error[E0108]: a configure step of [target.lib] is missing the required key 'output'
+  --> 35-generate-configure-errors.toml:31:1
+   |
+31 | [[target.lib.configure]]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+error[E0104]: 'not a name' in check_functions is not a function name
+  --> 35-generate-configure-errors.toml:33:20
+   |
+33 | check_functions = ["not a name"]
+   |                    ^^^^^^^^^^^^
+error[E0104]: '<stdio.h>' in check_headers is not a header name
+  --> 35-generate-configure-errors.toml:34:18
+   |
+34 | check_headers = ["<stdio.h>"]
+   |                  ^^^^^^^^^^^
+   = help: write it without <> or quotes: "sys/types.h"
+error[E0702]: [dependencies].mixed has a version constraint, but [vcpkg] has no baseline
+ --> 35-generate-configure-errors.toml:7:43
+  |
+7 | mixed = { pkg_config = ["x11"], version = "1.0" }
+  |                                           ^^^^^
+  = help: set [vcpkg] baseline = "<vcpkg registry commit>", or write "*" to use the version of the vcpkg checkout
+error[E0608]: generate step 'copies' sets runtime_dir, but [target.lib] is not a program
+  --> 35-generate-configure-errors.toml:29:15
+   |
+29 | runtime_dir = "data"
+   |               ^^^^^^
+   = help: move the step to the executable that reads the files
+error[E0602]: tool 'missing' is not a host_tool target and not in [tools]
+  --> 35-generate-configure-errors.toml:41:8
+   |
+41 | tool = "missing"
+   |        ^^^^^^^^^
+   = help: declare it:
+
+    [tools.missing]
+    find = ["missing"]

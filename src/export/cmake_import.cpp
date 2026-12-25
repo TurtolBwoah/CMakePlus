@@ -228,8 +228,8 @@ struct TargetData {
     bool windowsSubsystem = false;
     bool groupsDiffer = false;
     bool pch = false;
+    bool gnuC = false;  // C sources compiled as GNU C or without a -std flag
     std::string cxxStd, cStd, outputName;
-    bool gnuC = false;  // C with GNU extensions (-std=gnu11)
 };
 
 // The manifest lists of one target in one configuration.
@@ -325,11 +325,12 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
                 for (const auto& x : pkg::splitFragment(it->second)) defaults.insert(dashed(x));
 
         std::string standard = g.standard;
+        bool strict = false;  // -std=c17, not -std=gnu17
         for (const auto& f : g.fragments) {
             if (f.origin.command.empty() && f.value.find("cmake_pch") != std::string::npos) continue;
             for (const auto& tok : pkg::splitFragment(f.value)) {
                 if (tok.starts_with("-std=") || tok.starts_with("/std:") || tok.starts_with("-std:")) {
-                    if (g.language == "C" && tok.starts_with("-std=gnu")) d.gnuC = true;
+                    strict = tok.find("gnu") == std::string::npos;
                     if (standard.empty()) {
                         const auto digits = tok.find_first_of("0123456789");
                         if (digits != std::string::npos) standard = tok.substr(digits);
@@ -351,6 +352,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
                 addUnique((isInherited(f.origin) ? d.inherited : d.own)["compile_options"], tok);
             }
         }
+        if (g.language == "C" && !strict) d.gnuC = true;
         if (!standard.empty()) {
             if (g.language == "CXX" && (d.cxxStd.empty() || standardYear(standard) > standardYear(d.cxxStd)))
                 d.cxxStd = standard;
@@ -614,8 +616,8 @@ CmakeImport Importer::run() {
             // Install and packaging templates, which no source file reads.
             file.ends_with(".pc.in") || file.ends_with(".cmake.in") || file.ends_with(".cmakein") || file == "vcpkg.json" || file == "vcpkg-configuration.json")
             continue;
-        todo("", std::format("'{}' is read by the configure step (configure_file?); generate its output "
-                             "with a [[target.<name>.generate]] step or commit it",
+        todo("", std::format("'{}' is read by the configure step (configure_file?); write its output "
+                             "with a [[target.<name>.configure]] step or commit it",
                              f.path));
     }
 
@@ -648,7 +650,7 @@ CmakeImport Importer::run() {
             continue;
         }
         todo("", std::format("find_package({}) has no known vcpkg port; find it in the vcpkg registry, or "
-                             "describe it with a 'manual' dependency",
+                             "use the system's with {{ pkg_config = [\"<module>\"] }}",
                              p.name));
     }
 

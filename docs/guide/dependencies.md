@@ -122,6 +122,27 @@ sources = ["src/*.cpp"]
 packages = ["sdk"]
 ```
 
+## Libraries installed on the system
+
+On Linux and macOS, a library from the system's package manager is described by its pkg-config
+module, so no vcpkg is needed:
+
+```toml
+[dependencies]
+freetype = { pkg_config = ["freetype2"] }
+# Headers only: SDL opens these libraries itself when it runs.
+x11 = { pkg_config = ["x11", "xext", "xcursor"], link = false }
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]
+packages = ["freetype", "x11"]
+```
+
+CMake+ asks the `pkg-config` program for the flags (`PKG_CONFIG` names another one, and
+`PKG_CONFIG_PATH` adds folders with `.pc` files), so it must be installed.
+Cross builds (vcpkg triplets for another platform) should use vcpkg packages instead.
+
 ## Binary caching
 
 vcpkg caches built packages on its own (in the user's vcpkg cache folder by default). To share

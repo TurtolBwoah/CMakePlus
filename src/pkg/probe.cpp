@@ -554,6 +554,7 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
     for (const auto& ref : req.refs) {
         const auto pr = manifest::parsePackageRef(ref);
         const manifest::Dependency* dep = depOf(pr.port);
+        if (dep && !dep->pkgConfig.empty()) continue;  // resolvePkgConfig
         if (dep && dep->manual) {
             ResolvedRef r;
             r.ref = ref;

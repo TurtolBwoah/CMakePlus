@@ -73,6 +73,11 @@ Four things to know:
 | `$<CXX_COMPILER_ID:MSVC>` | `[[target.X.when]] cfg = 'toolchain = "msvc"'` |
 | `add_subdirectory(libs/core)` | `[workspace] members = ["libs/core"]`, one manifest per folder |
 | `add_custom_command(OUTPUT gen.h ...)` | `[[target.X.generate]]` with `outputs = ["gen.h"]` |
+| `foreach(f ...)` around `add_custom_command` | `[[target.X.generate]]` with `for_each = ["shaders/*.vert"]` |
+| `add_custom_command(TARGET X POST_BUILD ... copy)` of generated files | `runtime_dir = "shaders"` in the generate step |
+| `configure_file(config.h.in config.h)` | `[[target.X.configure]]` with `template` and `output` |
+| `check_include_file`, `check_function_exists` | `check_headers` and `check_functions` of the configure step |
+| `pkg_check_modules(X11 x11)` | `[dependencies] x11 = { pkg_config = ["x11"] }` |
 | `target_precompile_headers` | `pch = "src/pch.h"` |
 | `CMAKE_UNITY_BUILD` | `[configs.X] unity = { enabled = true }` |
 | `CMAKE_CXX_COMPILER_LAUNCHER=sccache` | `[cache] backend = "sccache"` |
@@ -105,3 +110,6 @@ Four things to know:
 - macOS and cross-compiling.
 
 If your build depends on one of these, keep CMake for that part for now.
+
+`examples/gargantuan` in the CMake+ repository is a complete migration: a game engine with
+SDL, Luau and other libraries built from source.

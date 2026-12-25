@@ -4,8 +4,10 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/model/model.hpp>
+#include <cmakeplus/pkg/pkgconfig.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
+#include <algorithm>
 #include <format>
 
 namespace cmakeplus::cli {
@@ -42,11 +44,23 @@ std::optional<manifest::Linkage> crtLinkage(Session& s) {
     return crt;
 }
 
+manifest::CfgContext cfgContext(const toolchain::Toolchain& tc) {
+    const auto tool = tc.packageBuildInfo();
+    manifest::CfgContext ctx;
+    ctx.os = tool.system == "osx" ? "macos" : tool.system;
+    ctx.arch = tool.arch == "arm64" ? "aarch64" : "x86_64";
+    return ctx;
+}
+
 }  // namespace
 
-std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc, bool force) {
+static std::optional<pkg::PackageSet> resolveVcpkg(Session& s, const toolchain::Toolchain& tc, bool force) {
     const auto& m = *s.manifest;
-    if (m.dependencies.empty()) return pkg::PackageSet{};
+    const auto ctx = cfgContext(tc);
+    if (std::ranges::none_of(m.dependencies, [&](const auto& d) {
+            return d.pkgConfig.empty() && (!d.platform || manifest::evalCfg(*d.platform, ctx));
+        }))
+        return pkg::PackageSet{};
     const auto crt = crtLinkage(s);
     if (!crt) return std::nullopt;
 
@@ -94,6 +108,26 @@ std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::
         return std::nullopt;
     }
     return std::move(*set);
+}
+
+std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc, bool force) {
+    auto set = resolveVcpkg(s, tc, force);
+    if (!set) return std::nullopt;
+    auto system = pkg::resolvePkgConfig(*s.manifest, pkg::referencedPackages(*s.manifest), cfgContext(tc));
+    if (!system) {
+        s.report(system.error());
+        return std::nullopt;
+    }
+    if (system->empty()) return set;
+    pkg::PackageSet own;
+    own.refs = std::move(*system);
+    fp::Hasher h;
+    h.field("vcpkg", set->key);
+    h.field("pkg-config", pkg::serialize(own));
+    set->key = h.finish();
+    set->refs.insert(set->refs.end(), own.refs.begin(), own.refs.end());
+    std::ranges::sort(set->refs, {}, &pkg::ResolvedRef::ref);
+    return set;
 }
 
 int cmdDeps(Session& s, const std::string& action) {

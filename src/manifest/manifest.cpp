@@ -256,6 +256,7 @@ private:
     void parseWorkspace(const toml::key& key, const toml::node& node, Manifest& m);
     void parseTools(const toml::key& key, const toml::node& node, Manifest& m);
     void parseGenerates(const toml::node& node, const std::string& where, Target& target);
+    void parseConfigures(const toml::node& node, const std::string& where, Target& target);
     void parseDependencies(const toml::key& key, const toml::node& node, Manifest& m);
     void parseDependency(const toml::key& key, const toml::node& node, Dependency& d);
     void parseManual(const toml::key& key, const toml::node& node, const std::string& where, Dependency& d);
@@ -294,6 +295,12 @@ std::string normalizeRel(std::string_view p) {
     }
     for (const auto& s : parts) n += (n.empty() ? "" : "/") + s;
     return n;
+}
+
+bool isCIdentifier(std::string_view s) {
+    return !s.empty() && !(s.front() >= '0' && s.front() <= '9') && std::ranges::all_of(s, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    });
 }
 
 bool validName(std::string_view s, bool allowUpper) {
@@ -481,7 +488,7 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
         return;
     }
     static const std::vector<std::string> kKeys{"version", "features", "default_features", "targets",
-                                                "release_in_debug", "platform", "manual"};
+                                                "release_in_debug", "platform", "manual", "pkg_config", "link"};
     for (auto [kp, np] : ordered(*t)) {
         const std::string_view k = kp->str();
         if (k == "version") {
@@ -511,9 +518,23 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
             }
         } else if (k == "manual") {
             parseManual(*kp, *np, where, d);
+        } else if (k == "pkg_config") {
+            getStringList(*kp, *np, where, d.pkgConfig);
+            if (np->is_array() && np->as_array()->empty())
+                error("E0104", std::format("{}.pkg_config names no module", where), nodeLoc(*np), "pkg_config = [\"freetype2\"]");
+        } else if (k == "link") {
+            d.link = getBool(*kp, *np, where);
         } else {
             unknownKey(*kp, where, kKeys, {});
         }
+    }
+    if (!d.pkgConfig.empty()) {
+        for (auto [kp, np] : ordered(*t))
+            if (const std::string_view k = kp->str(); k != "pkg_config" && k != "link" && k != "platform")
+                error("E0705", std::format("{} sets both 'pkg_config' and '{}'", where, k), keyLoc(*kp),
+                      "a pkg_config dependency comes from the system, not from vcpkg; only 'link' and 'platform' go with it");
+    } else if (d.link) {
+        error("E0705", std::format("{} sets 'link' without 'pkg_config'", where), d.link->loc);
     }
 }
 
@@ -697,7 +718,7 @@ void Parser::parseGenerates(const toml::node& node, const std::string& where, Ta
         return;
     }
     static const std::vector<std::string> kKeys{"name", "tool", "args", "outputs", "public_headers", "restat",
-                                                "cacheable"};
+                                                "cacheable", "for_each", "runtime_dir"};
     const std::string gwhere = std::format("{}.generate", where);
     for (const auto& item : *arr) {
         const auto* t = item.as_table();
@@ -723,6 +744,12 @@ void Parser::parseGenerates(const toml::node& node, const std::string& where, Ta
                 g.restat = getBool(*kp, *np, gwhere);
             } else if (k == "cacheable") {
                 g.cacheable = getBool(*kp, *np, gwhere);
+            } else if (k == "for_each") {
+                getStringList(*kp, *np, gwhere, g.forEach);
+            } else if (k == "runtime_dir") {
+                g.runtimeDir = getString(*kp, *np, gwhere);
+                if (g.runtimeDir && normalizeRel(g.runtimeDir->value).empty())
+                    error("E0601", std::format("runtime_dir '{}' must be relative to the program's folder and stay inside it", g.runtimeDir->value), g.runtimeDir->loc);
             } else if (k == "pool") {
                 error("E0004", std::format("'pool' in {} is part of the format but not implemented yet in this "
                                            "version of cmakeplus", gwhere),
@@ -741,29 +768,89 @@ void Parser::parseGenerates(const toml::node& node, const std::string& where, Ta
         for (const auto& o : target.generates)
             if (haveName && o.name.value == g.name.value)
                 error("E0604", std::format("[target.{}] has two generate steps named '{}'", target.name.value, g.name.value), g.name.loc);
+        // for_each steps are checked as the step of a made-up file.
+        const GenerateStep c = g.forEach.empty() ? g : instantiate(g, "item.x");
+        const std::string_view kPlaceholders = g.forEach.empty()
+            ? "placeholders: ${in:path}, ${out:path}, ${gen_dir}, ${config}"
+            : "placeholders: ${item}, ${name}, ${stem}, ${in:path}, ${out:path}, ${gen_dir}, ${config}";
         // Outputs stay inside the generated directory.
-        for (const auto& o : g.outputs) {
+        for (const auto& o : c.outputs) {
+            if (o.value.find("${") != std::string::npos)
+                error("E0601", std::format("generate step '{}': output '{}' may only use ${{name}} and ${{stem}}, with for_each", g.name.value, o.value), o.loc);
             const std::string norm = normalizeRel(o.value);
             if (norm.empty())
                 error("E0601", std::format("generate step '{}' writes '{}'; outputs must be relative to the generated directory", g.name.value, o.value), o.loc);
         }
         // Placeholders: known kinds, and ${out:x} must be a declared output.
-        for (const auto& a : g.args) {
+        for (const auto& a : c.args) {
             auto ph = findPlaceholders(a.value);
             if (!ph) {
                 error("E0601", std::format("generate step '{}': {}", g.name.value, ph.error()), a.loc,
-                      "placeholders: ${in:path}, ${out:path}, ${gen_dir}, ${config}");
+                      std::string(kPlaceholders));
                 continue;
             }
             for (const auto& p : *ph) {
                 if (p.kind == Placeholder::Kind::Out &&
-                    std::ranges::none_of(g.outputs, [&](const auto& o) { return normalizeRel(o.value) == normalizeRel(p.value) && !normalizeRel(p.value).empty(); }))
+                    std::ranges::none_of(c.outputs, [&](const auto& o) { return normalizeRel(o.value) == normalizeRel(p.value) && !normalizeRel(p.value).empty(); }))
                     error("E0601", std::format("generate step '{}' uses ${{out:{}}}, which is not in its outputs", g.name.value, p.value), a.loc,
                           std::format("add \"{}\" to outputs", p.value));
                 if (p.kind == Placeholder::Kind::In && (normalizeRel(p.value).empty()))
                     error("E0601", std::format("generate step '{}': input '{}' must be relative to the manifest directory and stay inside it", g.name.value, p.value), a.loc);
             }
         }
+        target.generates.push_back(std::move(g));
+    }
+}
+
+void Parser::parseConfigures(const toml::node& node, const std::string& where, Target& target) {
+    const auto* arr = node.as_array();
+    if (!arr) {
+        error("E0102", std::format("{}.configure must be an array of tables; write [[target.{}.configure]]", where,
+                                   target.name.value),
+              nodeLoc(node));
+        return;
+    }
+    static const std::vector<std::string> kKeys{"template", "output", "defines", "check_headers", "check_functions",
+                                                "check_libraries", "public_headers"};
+    const std::string cwhere = std::format("{}.configure", where);
+    for (const auto& item : *arr) {
+        const auto* t = item.as_table();
+        if (!t) {
+            error("E0102", std::format("{} must contain tables", cwhere), nodeLoc(item));
+            continue;
+        }
+        GenerateStep g;
+        ConfigureSpec c;
+        std::optional<Located<std::string>> templ, output;
+        for (auto [kp, np] : ordered(*t)) {
+            const std::string_view k = kp->str();
+            if (k == "template") templ = getString(*kp, *np, cwhere);
+            else if (k == "output") output = getString(*kp, *np, cwhere);
+            else if (k == "defines") getStringList(*kp, *np, cwhere, c.defines);
+            else if (k == "check_headers") getStringList(*kp, *np, cwhere, c.checkHeaders);
+            else if (k == "check_functions") getStringList(*kp, *np, cwhere, c.checkFunctions);
+            else if (k == "check_libraries") getStringList(*kp, *np, cwhere, c.checkLibraries);
+            else if (k == "public_headers") g.publicHeaders = getBool(*kp, *np, cwhere);
+            else unknownKey(*kp, cwhere, kKeys, {});
+        }
+        for (const auto& [v, key] : {std::pair{&templ, "template"}, std::pair{&output, "output"}}) {
+            if (!*v)
+                error("E0108", std::format("a configure step of [target.{}] is missing the required key '{}'", target.name.value, key), nodeLoc(item));
+            else if (normalizeRel((*v)->value).empty())
+                error("E0601", std::format("configure {} '{}' must be a relative path that stays inside its folder", key, (*v)->value), (*v)->loc);
+        }
+        checkDefines(c.defines, cwhere);
+        for (const auto& f : c.checkFunctions)
+            if (!isCIdentifier(f.value))
+                error("E0104", std::format("'{}' in check_functions is not a function name", f.value), f.loc);
+        for (const auto& h : c.checkHeaders)
+            if (h.value.empty() || h.value.find_first_of("<>\"\n") != std::string::npos)
+                error("E0104", std::format("'{}' in check_headers is not a header name", h.value), h.loc, "write it without <> or quotes: \"sys/types.h\"");
+        if (!templ || !output) continue;
+        c.templ = *templ;
+        g.name = *output;
+        g.outputs.push_back(*output);
+        g.configure = std::move(c);
         target.generates.push_back(std::move(g));
     }
 }
@@ -1005,12 +1092,12 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
     static const std::vector<std::string> kKeys{
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface", "when", "test", "generate", "host_tool",
+        "public", "private", "interface", "when", "test", "generate", "configure", "host_tool",
         "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "import_std", "unity_exclude"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface", "packages", "public_packages", "std_pch"};
+        "public", "private", "interface", "packages", "public_packages", "std_pch", "generate", "configure"};
     bool haveType = false;
     for (auto [kp, np] : ordered(t)) {
         const toml::key& k = *kp;
@@ -1052,8 +1139,10 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             parseUsageTable(k, n, where, target.interfaceUsage, when);
         } else if (s == "when" && !when) {
             parseWhens(k, n, where, target);
-        } else if (s == "generate" && !when) {
+        } else if (s == "generate") {
             parseGenerates(n, where, target);
+        } else if (s == "configure") {
+            parseConfigures(n, where, target);
         } else if (s == "host_tool" && !when) {
             target.hostTool = getBool(k, n, where);
         } else if (s == "pch" && !when) {
@@ -1066,7 +1155,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             target.importStd = getBool(k, n, where);
         } else if (s == "unity_exclude" && !when) {
             getStringList(k, n, where, target.unityExclude);
-        } else if ((s == "generate" || s == "host_tool" || s == "pch" || s == "pch_reuse_from" ||
+        } else if ((s == "host_tool" || s == "pch" || s == "pch_reuse_from" ||
                     s == "import_std" || s == "unity_exclude") && when) {
             error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
                                        "version of cmakeplus", s, where),
@@ -1303,7 +1392,15 @@ void Parser::validateTargets(const Manifest& m) {
                       r.loc, std::format("set pch = \"...\" in [target.{}]", r.value));
             }
         }
-        for (const auto& g : t.generates) {
+        std::vector<const GenerateStep*> steps;
+        for (const auto& g : t.generates) steps.push_back(&g);
+        for (const auto& w : t.whens)
+            for (const auto& g : w.overlay.generates) steps.push_back(&g);
+        for (const auto* step : steps) {
+            const GenerateStep& g = *step;
+            if (g.runtimeDir && t.type.value != TargetType::Executable && t.type.value != TargetType::Test)
+                error("E0608", std::format("generate step '{}' sets runtime_dir, but [target.{}] is not a program", g.name.value, t.name.value),
+                      g.runtimeDir->loc, "move the step to the executable that reads the files");
             if (g.tool.value.empty()) continue;
             if (std::ranges::any_of(m.tools, [&](const ToolDecl& d) { return d.name.value == g.tool.value; }))
                 continue;
@@ -1389,6 +1486,21 @@ std::expected<std::vector<Placeholder>, std::string> findPlaceholders(std::strin
     return out;
 }
 
+GenerateStep instantiate(const GenerateStep& step, const std::string& file) {
+    const std::string name = file.substr(file.rfind('/') + 1);
+    const std::string stem = name.substr(0, name.rfind('.') == 0 ? std::string::npos : name.rfind('.'));
+    GenerateStep g = step;
+    g.forEach.clear();
+    g.name.value += ":" + name;
+    for (auto* list : {&g.args, &g.outputs})
+        for (auto& v : *list)
+            for (const auto& [key, value] : {std::pair<std::string_view, std::string>{"${item}", "${in:" + file + "}"},
+                                             {"${name}", name}, {"${stem}", stem}})
+                for (std::size_t at = 0; (at = v.value.find(key, at)) != std::string::npos; at += value.size())
+                    v.value.replace(at, key.size(), value);
+    return g;
+}
+
 std::string_view toString(TargetType v) noexcept { return nameOf(kTargetTypes, v); }
 std::string_view toString(Optimize v) noexcept { return nameOf(kOptimize, v); }
 std::string_view toString(DebugInfo v) noexcept { return nameOf(kDebugInfo, v); }
@@ -1456,6 +1568,7 @@ diag::Result<Target> applyWhens(const Target& t, const CfgContext& ctx) {
         mergeList(out.publicDeps, o.publicDeps, isReplaced(w, "public_deps"));
         mergeList(out.packages, o.packages, isReplaced(w, "packages"));
         mergeList(out.publicPackages, o.publicPackages, isReplaced(w, "public_packages"));
+        out.generates.insert(out.generates.end(), o.generates.begin(), o.generates.end());
         // Top-level usage keys and [private] both land in privateUsage, so
         // "=defines" and "=private.defines" both replace it.
         mergeUsage(out.privateUsage, o.privateUsage, w, "", "private.");
