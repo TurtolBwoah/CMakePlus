@@ -1653,7 +1653,7 @@ def main():
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
-    for test in (test_when, test_tests, test_workspace, test_generate, test_cache, test_cache_remote, test_own_cache, test_own_cache_remote, test_explain, test_report, test_ide_vs, test_pch_unity, test_check_unity, test_pch_apply, test_std_pch, test_import_std, test_shared_msvc, test_lto, test_own_cache_portable, test_own_cache_pch, test_time_trace, test_cacheable_generate, test_cache_quarantine, test_undeclared_generated_input, test_watch, test_noop_fast_path):
+    for test in [f for name, f in globals().items() if name.startswith("test_")]:
         try:
             test(a.cmakeplus, a.work)
         except Failure as e:
