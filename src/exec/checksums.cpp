@@ -144,13 +144,27 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     std::vector<Change> changes;
     std::set<std::uint32_t> objects;  // artifact ids
     std::vector<std::vector<std::size_t>> editsOf(g.artifacts().size());
-    std::map<std::string, std::vector<std::size_t>> pchs;  // precompiled headers -> edits
+    const auto add = [&](const graph::Action& a, std::size_t e) {
+        for (auto o : a.outputs)
+            if (objects.insert(o.v).second || editsOf[o.v].back() != e) editsOf[o.v].push_back(e);
+    };
+    std::map<std::uint32_t, std::vector<std::size_t>> pchs;  // precompiled headers (.pch) -> edits
     for (std::size_t e = 0; e < edits.size(); ++e)
-        for (auto a : edits[e].readers)
-            for (const auto* list : {&g.action(a).outputs, &g.action(a).implicitOutputs})
-                for (auto o : *list)
-                    if (const auto& path = g.artifact(o).path; path.ends_with(".pch")) pchs[path].push_back(e);
-                    else if (list == &g.action(a).outputs && (objects.insert(o.v).second || editsOf[o.v].back() != e)) editsOf[o.v].push_back(e);
+        for (auto r : edits[e].readers) {
+            const auto& a = g.action(r);
+            add(a, e);
+            if (a.kind != graph::ActionKind::Pch) continue;
+            // Its users hold the checksum too, but cl reports only the .pch for them.
+            for (auto o : a.implicitOutputs)
+                if (g.artifact(o).path.ends_with(".pch")) pchs[o.v].push_back(e);
+        }
+    if (!pchs.empty())
+        for (const auto& a : g.actions())
+            for (const auto* list : {&a.inputs, &a.implicitInputs})
+                for (auto in : *list)
+                    if (const auto it = pchs.find(in.v); it != pchs.end() && a.kind == graph::ActionKind::Compile)
+                        for (const auto e : it->second)
+                            if (std::ranges::find(editsOf[a.outputs.front().v], e) == editsOf[a.outputs.front().v].end()) add(a, e);
     std::vector<std::string> now(edits.size());
     for (std::size_t e = 0; e < edits.size(); ++e) {
         const auto content = platform::readFile(platform::fromUtf8(edits[e].file));
@@ -197,8 +211,8 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     // cl does not look at the headers again when it uses a precompiled header:
     // their checksums come from there. (Clang does, so there it is made anew.)
     if (g.meta().family == toolchain::Family::Msvc)
-        for (const auto& [path, of] : pchs) {
-            const auto file = platform::fromUtf8(path);
+        for (const auto& [id, of] : pchs) {
+            const auto file = platform::fromUtf8(g.artifact(graph::ArtifactId{id}).path);
             const auto bytes = platform::readFile(file);
             if (!bytes) return false;
             for (const auto e : of)
