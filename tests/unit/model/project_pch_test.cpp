@@ -229,6 +229,25 @@ TEST_CASE("chooseProjectPchs keeps macros visible where they were", "[project_pc
     }
 }
 
+TEST_CASE("chooseProjectPchs: macros defined side by side", "[project_pch]") {
+    // One of them stands for all in the comparison, but not for one behind an include.
+    auto files = sources(12, "#include \"big.h\"\nint x;\n");
+    files["big.h"] = bigHeader("f") + "#ifdef THIRD\nint third;\n#endif\n#ifdef BEHIND\nint behind;\n#endif\n";
+    files["config.h"] = "#pragma once\n#define FIRST\n#define SECOND\n#define THIRD\n";
+    files["small.h"] = "#pragma once\n#ifdef FIRST\nint first;\n#endif\n";
+    files["split.h"] = "#pragma once\n#define BEFORE\n#include \"big.h\"\n#define BEHIND\n";
+    files["third.cpp"] = "#include \"config.h\"\n#include \"big.h\"\n";
+    files["first.cpp"] = "#include \"config.h\"\n#include \"small.h\"\n";
+    files["behind.cpp"] = "#include \"split.h\"\n";
+    files["ahead.cpp"] = "#define BEHIND\n#include \"big.h\"\n";
+    Project p("pch_alike", files);
+    p.choose();
+    CHECK(p.rootsFor("s0.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("behind.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("third.cpp").empty());
+    CHECK(p.rootsFor("ahead.cpp").empty());
+}
+
 TEST_CASE("chooseProjectPchs: a header of the PCH defines what another header reads", "[project_pch]") {
     auto files = sources(12, "#include \"big.h\"\n");
     files["big.h"] = bigHeader("f") + "#define FROM_BIG 1\n";

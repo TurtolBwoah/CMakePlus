@@ -107,6 +107,9 @@ D = deps("old"); use = collections.Counter(h for o, fs in D.items() for h in fs 
 rank = [h for h, _ in sorted(use.items(), key=lambda x: (-x[1], x[0]))]
 heads = [rank[int(len(rank) * f)] for f in (0, .05, .15, .3, .6)] if rank else []
 srcs = sorted({f for fs in D.values() for f in fs if re.search(r"\.(cc|cpp|cxx|c)$", f) and not f.startswith("out/")})
+if not srcs:  # MSVC's lists leave out the source itself
+    srcs = sorted({os.path.relpath(e["file"] if os.path.isabs(e["file"]) else os.path.join(e["directory"], e["file"]), W["old"]).replace("\\", "/") for e in json.load(open(os.path.join(W["old"], "out", cfg, "compile_commands.json"), encoding="utf-8"))})
+    srcs = [s for s in srcs if not s.startswith(("out/", "..", "cb/")) and s.endswith((".cc", ".cpp"))]
 log("objects", len(D), "headers", len(rank), "picked", [(h, use[h]) for h in heads])
 saved = {v: {} for v in V}
 def edit(v, rel, f):
