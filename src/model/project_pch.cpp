@@ -45,7 +45,7 @@ std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t) {
         if (name == n) return false;
     for (const auto n : {"_WIN32", "_MSC_VER"})
         if (name == n) return t.windows;
-    for (const auto n : {"WIN32", "_WIN64", "WIN64", "_WINDOWS"})
+    for (const auto n : {"WIN32", "_WIN64", "WIN64", "_WINDOWS", "OS_WIN"})
         if (name == n && !t.windows) return false;
     if (name == "_WIN64" && (t.arch == "x64" || t.arch == "arm64")) return true;
     for (const auto n : {"__ARM_NEON", "__ARM_NEON__", "__ARM_FEATURE_SVE", "__aarch64__", "__arm__", "_M_ARM", "_M_ARM64", "_M_ARM64EC"})
@@ -900,10 +900,11 @@ private:
         }
         for (FileId f = 0; f < paths_.size(); ++f)
             if (scans_[f] && !isSystem(f)) fingerprints_[paths_[f]] = scanFingerprint(*scans_[f]);
-        if (target_.windows) readConditions();
+        readConditions();
     }
     // Reads the files again with what is known now that all macros are:
     // <windows.h> often comes behind an #ifdef of an option of the project.
+    // Elsewhere only the macros that every target defines are.
     void readConditions() {
         const auto mayBeAnything = [&](FileId f) {
             return generated_.contains(paths_[f]) || (isSystem(f) && !neverRead(f) && !systemHeaders_.at(f).known) ||
@@ -911,7 +912,7 @@ private:
         };
         for (FileId f = 0; f < scans_.size(); ++f)
             if (scans_[f] && mayBeAnything(f)) return;
-        if (systemDirs_.empty()) return;
+        if (target_.windows && systemDirs_.empty()) return;
         std::set<std::uint64_t> macros, defined;
         for (const auto& [m, by] : systemDefiners_) macros.insert(m);
         // The C library's; the C++ library defines only reserved names.
@@ -919,7 +920,7 @@ private:
                              "stddef", "stdint", "stdio", "stdlib", "string", "time", "uchar", "wchar", "wctype"})
             for (const auto& path : findSystem(std::string(n) + ".h")) addMacros(path, libraryMacros_);
         macros.insert(libraryMacros_.begin(), libraryMacros_.end());
-        allKnown_ = true;
+        allKnown_ = target_.windows;
         for (const auto& s : scans_)
             if (s)
                 for (const auto& it : s->items)
@@ -930,14 +931,15 @@ private:
             for (const auto& src : sources) targets.insert(src.target);
         for (const auto t : targets) {
             std::set<std::uint64_t> own;
-            for (const auto& d : pm_.targets[t].compile.defines) own.insert(macroId(std::string_view(d).substr(0, d.find('='))));
+            for (const auto& d : pm_.targets[t].compile.defines)
+                if (allKnown_ || !d.starts_with('_')) own.insert(macroId(std::string_view(d).substr(0, d.find('='))));
             for (const auto m : own) ++uses[m];
         }
         for (const auto& [m, n] : uses)
             if (n == targets.size() && !macros.contains(m)) defined.insert(m);
         for (const auto& [m, n] : uses) macros.insert(m);
         ScanTarget target = target_;
-        target.macros = &macros;
+        if (allKnown_) target.macros = &macros;
         target.defined = &defined;
         target.baseline = std::ranges::none_of(targets, [&](std::size_t t) {
             return std::ranges::any_of(pm_.targets[t].compile.extraFlags, [](const std::string& f) {
@@ -946,7 +948,8 @@ private:
         });
         platform::forEachRange(scans_.size(), [&](std::size_t from, std::size_t to) {
             for (std::size_t f = from; f < to; ++f)
-                if (scans_[f] && !isSystem(static_cast<FileId>(f)))
+                if (scans_[f] && !isSystem(static_cast<FileId>(f)) &&
+                    (allKnown_ || std::ranges::any_of(defined, [&](std::uint64_t m) { return std::ranges::binary_search(scans_[f]->identifiers, m); })))
                     if (const auto text = platform::readFile(platform::fromUtf8(paths_[f]))) *scans_[f] = scanHeader(*text, target);
         }, 16);
     }

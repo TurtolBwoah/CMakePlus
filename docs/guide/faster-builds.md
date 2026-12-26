@@ -120,7 +120,9 @@ same compiler. `cmakeplus import cmake` writes it for you.
 A target can say `std_pch = false`, or be the only one with `std_pch = true`. The project-wide
 setting leaves out targets that have a `pch`, and sources that define a macro the standard
 headers read (such as `_USE_MATH_DEFINES` or `_GLIBCXX_DEBUG`), themselves or in a header of yours. It also does nothing for
-fewer than four source files.
+fewer than four source files. Macros that only silence warnings of Microsoft's headers, such as
+`_CRT_SECURE_NO_WARNINGS`, are fine: once one file of a target defines one, it holds for the
+standard headers in the whole target.
 
 With it, every source sees the standard headers of all of them. Rarely, that breaks code: a
 global function or variable of yours has the name of one in the standard library (`y1`, `count`
@@ -158,7 +160,7 @@ Unlike with `pch`, sources see nothing new:
   header rebuilds the files that include it, and no others.
 - A source is left out when it defines a macro that one of those headers reads, or includes them in
   another order where that matters, inside braces, or after a header that a build step writes. On Windows
-  the same goes for headers after `<windows.h>` and other system headers.
+  that includes the macros of `<windows.h>` and other system headers.
 - A header that does not compile on its own is found during the build: CMake+ goes on without
   precompiling it, and remembers that in `out/<config>/pch-unsafe.txt` until `cmakeplus clean`.
 
