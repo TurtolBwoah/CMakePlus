@@ -472,6 +472,35 @@ int64_t EdgeWeightHeuristic(Edge *edge) {
 
 }  // namespace
 
+/// CMake+ patch: the size of a source and of the sources it includes itself
+/// ("all.cc" files). Those are looked up from its folder and the ones above.
+static int64_t SourceSize(const std::string& path, int depth) {
+  std::ifstream file(path.c_str(), std::ios::binary);
+  if (!file)
+    return 0;
+  int64_t bytes = 0;
+  std::string line;
+  while (std::getline(file, line)) {
+    bytes += line.size() + 1;
+    const size_t open = line.find('"');
+    const size_t close = open == std::string::npos ? open : line.find('"', open + 1);
+    if (depth == 0 || close == std::string::npos ||
+        line.find("include") > open || line[line.find_first_not_of(" \t")] != '#')
+      continue;
+    const std::string name = line.substr(open + 1, close - open - 1);
+    const size_t dot = name.rfind('.');
+    if (dot == std::string::npos || name.compare(dot, 2, ".c") != 0)
+      continue;
+    std::string dir = path;
+    for (int64_t found = 0; !found && dir.find_last_of("/\\") != std::string::npos;) {
+      dir.resize(dir.find_last_of("/\\"));
+      found = SourceSize(dir + "/" + name, depth - 1);
+      bytes += found;
+    }
+  }
+  return bytes;
+}
+
 /// CMake+ patch: a guess for a build without any record: a compile takes longer
 /// the bigger its sources are, on top of the headers that they all read.
 static int64_t FirstBuildWeight(const Edge* edge) {
@@ -479,11 +508,8 @@ static int64_t FirstBuildWeight(const Edge* edge) {
   if (edge->GetBinding("deps").empty())
     return bytes;
   for (size_t i = 0; i < edge->inputs_.size() - edge->order_only_deps_; ++i) {
-    if (edge->inputs_[i]->in_edge())
-      continue;
-    std::ifstream file(edge->inputs_[i]->path().c_str(), std::ios::binary | std::ios::ate);
-    if (file)
-      bytes += file.tellg();
+    if (!edge->inputs_[i]->in_edge())
+      bytes += SourceSize(edge->inputs_[i]->path(), 2);
   }
   return bytes;
 }

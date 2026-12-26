@@ -119,7 +119,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0424", "PCH reuse with different compile flags",
      "A precompiled header can only be used by compiles with the same flags (defines, standard, warnings,\n"
      "-fPIC, ...). The message lists what differs. Align the settings, or give the target its own 'pch'.\n"
-     "On Linux an executable cannot reuse a library's PCH because -fPIC differs."},
+     "On Linux an optimized executable cannot reuse a library's PCH because -fPIC differs."},
     {"E0425", "std_pch with pch or pch_reuse_from",
      "std_pch = true makes a precompiled header of the standard headers a target includes; it cannot be\n"
      "combined with 'pch' or 'pch_reuse_from'. Put the standard headers into your own pch.h instead."},

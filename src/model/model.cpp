@@ -831,7 +831,9 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         c.rtti = !defs.rtti || defs.rtti->value;
         c.conformance = !defs.conformance || defs.conformance->value;
         c.utf8 = !defs.utf8 || defs.utf8->value;
-        c.positionIndependent = posix && t.kind != TargetKind::Executable;
+        // Programs too when not optimizing: then they share precompiled headers and
+        // objects with the libraries, and the code is hardly slower.
+        c.positionIndependent = posix && (t.kind != TargetKind::Executable || cfg->optimize == manifest::Optimize::None);
         // Precedence (lower first): config defines, then the target's own and propagated ones.
         c.defines = cfg->defines;
         c.defines.insert(c.defines.end(), eff.defines.begin(), eff.defines.end());

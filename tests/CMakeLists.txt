@@ -158,7 +158,12 @@ if(Python3_FOUND)
               --cmakeplus $<TARGET_FILE:cmakeplus>
               --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
               --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-${_alt})
-    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt}
+    add_test(NAME oracle.project_pch.${_alt}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+              --cmakeplus $<TARGET_FILE:cmakeplus> --project-pch
+              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
+              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-project-pch-${_alt})
+    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt} oracle.project_pch.${_alt}
       PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
   endif()
 endif()
