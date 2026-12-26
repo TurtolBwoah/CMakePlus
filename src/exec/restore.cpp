@@ -206,6 +206,15 @@ private:
         return it != overrides_.end() && it->second.first == t ? it->second.second : t;
     }
 
+    // Most compiles read the same headers. Too old an answer (a header that
+    // this phase writes later) is for Ninja to notice, see outOfDate.
+    std::int64_t depMtime(std::uint32_t node) {
+        auto& known = depMtimes_[node];
+        std::int64_t t = known.load(std::memory_order_relaxed);
+        if (t < 0) known.store(t = mtimeOf(depsLog_.nodes[node]), std::memory_order_relaxed);
+        return t;
+    }
+
     bool loadLogs() {
         const fs::path dir = platform::fromUtf8(g_.meta().buildDir);
         const auto log = platform::readFile(dir / ".ninja_log");
@@ -217,6 +226,8 @@ private:
             depsLog_ = parseNinjaDepsLog(*d);
             if (!depsLog_.complete) return false;  // Ninja repairs it: nothing may follow a damaged record
             haveDepsLog_ = true;
+            depMtimes_ = std::vector<std::atomic<std::int64_t>>(depsLog_.nodes.size());
+            for (auto& t : depMtimes_) t = -1;
             for (std::uint32_t i = 0; i < depsLog_.nodes.size(); ++i)
                 if (depsLog_.deps.contains(i)) depsOf_.emplace(depsLog_.nodes[i], i);
         }
@@ -326,7 +337,7 @@ private:
             const auto it = depsOf_.find(outs.front());
             if (it == depsOf_.end()) return true;
             for (auto n : depsLog_.deps.at(it->second))
-                if (const auto t = mtimeOf(depsLog_.nodes[n]); t == 0 || t > limit) return true;
+                if (const auto t = depMtime(n); t == 0 || t > limit) return true;
         }
         if (o_.commandsChanged) {
             const auto hash = ninjaCommandHash(ninjaCommand(g_, a, tools_));
@@ -542,6 +553,7 @@ private:
     std::unordered_map<std::string, LoggedCommand> log_;
     NinjaDepsLog depsLog_;
     bool haveDepsLog_ = false;
+    std::vector<std::atomic<std::int64_t>> depMtimes_;  // per node; -1: not asked yet
     std::unordered_map<std::string, std::uint32_t> depsOf_;  // output -> node
     std::unordered_map<std::string, std::pair<std::int64_t, std::int64_t>> overrides_;
 
