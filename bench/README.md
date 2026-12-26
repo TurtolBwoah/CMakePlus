@@ -215,7 +215,7 @@ which took it longer than CMake.
 
 `import cmake` now also writes `project_pch = true`: headers of the project itself are precompiled.
 Old and new CMake+ and CMake taking turns, clean builds, wall time; protobuf and flatbuffers are means of 2
-runs, the others single runs. (Same rules as above, but a faster machine that day: compare within a row.)
+runs, the others single runs. (The container was faster than for the tables above and below: compare within a row.)
 
 | Project | Debug: CMake | before | now | Release: CMake | before | now |
 |---|---|---|---|---|---|---|
@@ -226,7 +226,7 @@ runs, the others single runs. (Same rules as above, but a faster machine that da
 | abseil 20220623 (library) | 8.2 s | 3.5 s | 3.6 s | | | |
 | re2 2023-03-01 (with tests) | 5.4 s | 2.3 s | 2.2 s | | | |
 
-rocksdb gets nine precompiled headers for its 590 or so compiles, protobuf four. abseil and re2 get none:
+rocksdb gets nine precompiled headers for its 360 compiles, protobuf four. abseil and re2 get none:
 their own headers are small next to the standard library's. flatbuffers defines `_CRT_SECURE_NO_WARNINGS`,
 which kept it from `std_pch` before; part of its gain is that. With GCC 13, protobuf's debug build went from
 32.1 s to 27.2 s and flatbuffers' from 22.1 s to 19.4 s.

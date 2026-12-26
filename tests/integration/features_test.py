@@ -1198,7 +1198,10 @@ def test_project_pch(cmakeplus, work):
         time.sleep(0.05)
         with open(os.path.join(root, rel), "a", encoding="utf-8", newline="\n") as f:
             f.write(text)
-    if not WINDOWS:  # there, checksums in the precompiled header have to follow
+    # Not on Windows, where checksums in the precompiled header have to follow,
+    # nor with Clang before 21, which cannot leave them out.
+    clang = re.search(r"with Clang (\d+)", out)
+    if not WINDOWS and not (clang and int(clang[1]) < 21):
         append("src/big.h", "// a comment\n")
         check("no work to do" in run(cmakeplus, root, "build"), "a comment edit in big.h compiles something")
         append("src/s2.cpp", "int more() { return 1; }\n")
