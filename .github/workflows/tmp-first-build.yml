@@ -6,52 +6,48 @@ permissions:
   contents: read
 jobs:
   measure:
-    runs-on: windows-2022
-    timeout-minutes: 50
+    runs-on: ${{ matrix.os }}
+    strategy: { matrix: { os: [windows-2022, windows-2025] } }
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - name: Build old and new
-        shell: bash
-        run: |
-          git worktree add ../oldsrc origin/main
-          for s in ../oldsrc .; do
-            (cd $s && cmake -S . -B build -G "Visual Studio 17 2022" -A x64 >/dev/null && cmake --build build --config Release --parallel --target cmakeplus ninja > build.log || { grep -E "error|rror :" build.log | head; false; })
-          done
-      - name: Projects
-        shell: bash
-        run: |
-          git clone -q --depth 1 -b 20240722.0 https://github.com/abseil/abseil-cpp ../p/abseil
-          git clone -q --depth 1 -b v8.9.1 https://github.com/facebook/rocksdb ../p/rocksdb
       - name: Measure
         shell: python
         run: |
-          import os, subprocess, time, shutil, statistics as st
-          top = os.path.abspath('..')
-          tools = {'old': top + r'\oldsrc\build\bin\Release\cmakeplus.exe', 'new': os.path.abspath(r'build\bin\Release\cmakeplus.exe')}
-          def run(a, d, **env):
+          import os, subprocess, time, tempfile
+          vs = subprocess.run([os.environ['ProgramFiles(x86)'] + r'\Microsoft Visual Studio\Installer\vswhere.exe', '-latest', '-products', '*', '-property', 'installationPath'], capture_output=True, text=True).stdout.strip()
+          print(vs, flush=True)
+          w = tempfile.mkdtemp(); os.chdir(w)
+          keys = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "CommonProgramFiles", "CommonProgramFiles(x86)", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "USERNAME", "COMPUTERNAME"]
+          base = {k: os.environ[k] for k in keys if k in os.environ}
+          R = base['SystemRoot']
+          base['PATH'] = rf'{R}\System32;{R};{R}\System32\Wbem;{R}\System32\WindowsPowerShell\v1.0'
+          open('c.bat', 'w').write(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvarsall.bat" x64 >nul 2>&1\n@set\n')
+          open('p.cpp', 'w').write('int main(){return 0;}\n')
+          def capture(**extra):
               t = time.time()
-              r = subprocess.run(a, cwd=d, capture_output=True, text=True, errors='replace', env={**os.environ, **env})
-              t = time.time() - t
-              if r.returncode: print('rc', r.returncode, (r.stdout + r.stderr)[-1500:], flush=True)
-              return t, r.stdout + r.stderr
-          print('install', run([tools['new'], 'toolchain', 'install'], '.')[0], flush=True)
-          for p, opt in (('abseil', []), ('rocksdb', ['-DWITH_GFLAGS=OFF', '-DWITH_TESTS=ON', '-DPORTABLE=1'])):
-              d = top + '\\p\\' + p
-              print(p, 'cmake configure (VS)', round(run(['cmake', '-S', '.', '-B', 'cb', '-G', 'Visual Studio 17 2022', '-A', 'x64'] + opt, d)[0], 2), flush=True)
-              run([tools['new'], 'import', 'cmake', 'cb', '--force'], d)
-              res = {}
-              for i in range(3):
-                  for w, exe in tools.items():
-                      res.setdefault(w, []).append(round(run([exe, 'import', 'cmake', 'cb', '-o', d + '\\' + w + '.toml', '--force'], d)[0], 2))
-              same = open(d + r'\old.toml').read() == open(d + r'\new.toml').read()
-              print(p, 'import', res, 'same' if same else 'DIFFERENT', flush=True)
-              shutil.copy(d + r'\new.toml', d + r'\cmakeplus.toml')
-              for tc in ('msvc', 'cmakeplus-clang', 'clang-cl'):
-                  for w, exe in tools.items():
-                      cache = top + '\\cache-' + p + tc + w
-                      for label in ('first project', 'next project', 'next project', 're-plan', 're-plan', 're-plan'):
-                          for x in (['out'] + (['.cmakeplus'] if 'project' in label else [r'.cmakeplus\debug'])): shutil.rmtree(d + '\\' + x, ignore_errors=True)
-                          # LOCALAPPDATA also finds CMake+ Clang: name it.
-                          t, o = run([exe, '--log=debug', 'graph', '-c', 'debug'], d, LOCALAPPDATA=cache, CMAKEPLUS_TOOLCHAIN=tc, CMAKEPLUS_CLANG_DIR=os.path.join(os.environ['LOCALAPPDATA'], 'cmakeplus', 'clang', '23.1.7-3'))
-                          print(p, tc, w, label, round(t, 2), [l for l in o.splitlines() if 'planned' in l][:1], flush=True)
+              o = subprocess.run(['cmd', '/d', '/c', 'c.bat'], env={**base, **extra}, capture_output=True, text=True).stdout
+              return time.time() - t, dict(l.split('=', 1) for l in o.splitlines() if '=' in l)
+          def cl(env):
+              t = time.time()
+              exe = env['VCToolsInstallDir'] + r'bin\Hostx64\x64\cl.exe'
+              r = subprocess.run([exe, '/showIncludes', '/c', 'p.cpp'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              return time.time() - t
+          n = 0
+          def empty():
+              global n; n += 1; d = os.path.join(w, f'e{n}'); os.mkdir(d); return d
+          for i in range(2):
+              for name, extra in (('normal', {}), ('normal+skip', {'VSCMD_SKIP_SENDTELEMETRY': '1'}), ('empty', {'LOCALAPPDATA': empty()}), ('empty+skip', {'LOCALAPPDATA': empty(), 'VSCMD_SKIP_SENDTELEMETRY': '1'})):
+                  t, env = capture(**extra)
+                  print(i, name, 'vcvars', round(t, 2), 'cl', round(cl(env), 2), round(cl(env), 2), len(env), flush=True)
+          a, b = capture()[1], capture(VSCMD_SKIP_SENDTELEMETRY='1')[1]
+          print('env diff', {k: (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)}, flush=True)
+          # Where does the time go: the script's own commands with the time each one started.
+          for extra in ({}, {'VSCMD_SKIP_SENDTELEMETRY': '1'}):
+              p = subprocess.Popen(['cmd', '/d', '/c', f'{vs}\\VC\\Auxiliary\\Build\\vcvarsall.bat', 'x64'], env={**base, **extra, 'VSCMD_DEBUG': '3', 'LOCALAPPDATA': empty()}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+              last, prev, t0, gaps = time.time(), '', time.time(), []
+              for l in p.stdout:
+                  now = time.time()
+                  if l.strip():
+                      gaps.append((now - last, prev, l.strip()[:200])); last, prev = now, l.strip()[:200]
+              print('trace total', round(time.time() - t0, 2), 'tail', round(time.time() - last, 2))
+              for g in sorted(gaps, reverse=True)[:12]: print('  gap', round(g[0], 2), '|', g[1], '=>', g[2], flush=True)
