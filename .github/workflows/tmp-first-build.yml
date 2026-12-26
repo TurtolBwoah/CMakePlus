@@ -16,7 +16,7 @@ jobs:
         run: |
           git worktree add ../oldsrc origin/main
           for s in ../oldsrc .; do
-            (cd $s && cmake -S . -B build -G "Visual Studio 17 2022" -A x64 >/dev/null && cmake --build build --config Release --parallel --target cmakeplus ninja | tail -2)
+            (cd $s && cmake -S . -B build -G "Visual Studio 17 2022" -A x64 >/dev/null && cmake --build build --config Release --parallel --target cmakeplus ninja > build.log || { grep -E "error|rror :" build.log | head; false; })
           done
       - name: Projects
         shell: bash
