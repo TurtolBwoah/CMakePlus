@@ -108,7 +108,7 @@ class Oracle:
                 f.write(text + "\n[defaults]\nstd_pch = true\nproject_pch = true\n")
             with open(self.path("core/include/core/math.hpp"), "a", encoding="utf-8", newline="\n") as f:
                 f.write("#include <string>\n#include <vector>\n")
-                f.writelines(f"inline int core_filler_{i}(int a) {{ return a + {i}; }}\n" for i in range(2000))
+                f.writelines(f"inline int core_filler_{i}(int a) {{ return a + {i}; }}\n" for i in range(9000))
             # And one that half of its users include too: with Clang, its
             # precompiled header adds to the one of math.hpp.
             with open(self.path("core/include/core/more.hpp"), "w", encoding="utf-8", newline="\n") as f:

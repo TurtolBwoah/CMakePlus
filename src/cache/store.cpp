@@ -203,9 +203,13 @@ std::optional<std::string> decodeBlob(std::string_view file) {
     if (size == ZSTD_CONTENTSIZE_UNKNOWN || size == ZSTD_CONTENTSIZE_ERROR) return std::nullopt;
     const unsigned long long bound = ZSTD_decompressBound(body.data(), body.size());
     if (bound == ZSTD_CONTENTSIZE_ERROR || size > bound) return std::nullopt;
-    std::string out(static_cast<std::size_t>(size), '\0');
-    const std::size_t n = ZSTD_decompress(out.data(), out.size(), body.data(), body.size());
-    if (ZSTD_isError(n) || n != out.size()) return std::nullopt;
+    std::string out;
+    std::size_t n = 0;
+    out.resize_and_overwrite(static_cast<std::size_t>(size), [&](char* to, std::size_t room) {
+        n = ZSTD_decompress(to, room, body.data(), body.size());
+        return ZSTD_isError(n) ? 0 : n;
+    });
+    if (ZSTD_isError(n) || n != size) return std::nullopt;
     return out;
 }
 

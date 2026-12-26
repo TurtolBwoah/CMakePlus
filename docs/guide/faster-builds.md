@@ -317,8 +317,8 @@ change the objects:
 steps that `cmakeplus build` then skips.
 
 After a comment edit in a precompiled header, the next build that compiles something first
-precompiles that header again. The files that use it stay as they are. With MSVC and older clang-cl,
-debug builds do compile those files again.
+precompiles that header again. The files that use it stay as they are. With MSVC even that is not needed:
+CMake+ writes the new checksum into the precompiled header too.
 
 ## No-op builds
 

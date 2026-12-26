@@ -106,7 +106,7 @@ cmakeplus_module(pkg
   DEPS cmakeplus::manifest cmakeplus::toolchain)
 
 cmakeplus_module(model
-  SOURCES model.cpp modules.cpp glob.cpp std_headers.cpp project_pch.cpp
+  SOURCES model.cpp modules.cpp glob.cpp std_headers.cpp project_pch.cpp scan_cache.cpp
   DEPS cmakeplus::manifest cmakeplus::toolchain cmakeplus::pkg)
 
 cmakeplus_module(graph

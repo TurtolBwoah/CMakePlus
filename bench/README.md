@@ -560,6 +560,52 @@ before / after / Meson. clang-cl is the one the runner ships.
 - **A little slower than before:** a comment in a header every TU includes with clang-cl, because
   the Ninja that was started early is stopped again.
 
+## All speedups together, 2026-12-26
+
+The pull requests #24 to #30 and #32 were measured one by one. This compares `main` before them with all of
+them together and the fixes that came out of this comparison (the Linux runs were made before #32, which is about MSVC). Real projects, both versions taking turns on
+the same GitHub runner (4 cores, `ubuntu-24.04` and `windows-2022`), seconds, before / after. Full builds are
+medians of 2 or 3 runs, first builds (import, compiler detection, plan, build) are single runs. The
+machines differ, so compare within a cell.
+
+| Debug, Linux | First build, GCC | Full build, GCC | From the cache, GCC | First, CMake+ Clang | Full, CMake+ Clang | From the cache, CMake+ Clang |
+|---|---|---|---|---|---|---|
+| protobuf | 38.2 / 26.7 | 34.4 / 24.4 | 0.48 / 0.82 | 19.9 / 9.9 | 19.6 / 10.0 | 0.35 / 0.38 |
+| flatbuffers | 22.5 / 14.3 | 21.9 / 14.4 | 0.77 / 0.35 | 13.4 / 6.6 | 12.7 / 6.4 | 0.52 / 0.16 |
+| abseil | 19.2 / 13.5 | 16.5 / 12.7 | 0.51 / 0.46 | 10.6 / 6.5 | 7.9 / 6.1 | 0.43 / 0.36 |
+| re2 | 8.2 / 6.6 | 7.3 / 6.3 | 0.26 / 0.23 | 4.5 / 3.7 | 4.0 / 3.6 | 0.19 / 0.17 |
+
+| Debug, Windows | Full build, MSVC | From the cache, MSVC | Full, clang-cl | From the cache, clang-cl | Full, CMake+ Clang | From the cache, CMake+ Clang |
+|---|---|---|---|---|---|---|
+| rocksdb | 428 / 172 | 11.0 / 8.5 | 224 / 166 | 6.2 / 4.0 | 201 / 142 | 5.6 / 3.8 |
+| protobuf | 35.8 / 19.8 | 2.3 / 1.7 | 29.8 / 23.0 | 1.1 / 1.1 | 37.0 / 25.5 | 1.2 / 1.3 |
+| flatbuffers | 28.2 / 10.8 | 0.5 / 0.8 | 30.0 / 15.2 | 0.5 / 0.6 | 22.4 / 11.2 | 0.5 / 0.6 |
+| abseil | 10.2 / 10.0 | 1.0 / 0.9 | 12.6 / 12.8 | 0.8 / 1.2 | 14.1 / 14.4 | 1.0 / 1.2 |
+| re2 | 7.0 / 6.9 | 0.8 / 0.7 | 7.2 / 7.5 | 0.4 / 0.5 | 5.8 / 6.1 | 0.4 / 0.5 |
+
+| rocksdb, debug, Linux | First build | Full build | From the cache |
+|---|---|---|---|
+| GCC | 257 / 142 | 258 / 140 | 1.5 / 5.9 |
+| CMake+ Clang | 82.4 / 35.9 | 81.1 / 35.8 | 0.80 / 0.83 |
+
+| Release, full build | protobuf | abseil |
+|---|---|---|
+| Linux, GCC | 45.4 / 38.4 | 25.1 / 19.8 |
+| Linux, CMake+ Clang | 42.3 / 25.3 | 10.0 / 8.0 |
+| Windows, MSVC | 91.8 / 73.9 | 23.2 / 23.3 |
+| Windows, clang-cl | 54.9 / 42.2 | 11.9 / 12.1 |
+| Windows, CMake+ Clang | 44.5 / 33.2 | 11.5 / 11.7 |
+
+- First builds on Windows are faster everywhere (abseil with clang-cl 33.5 / 13.7, re2 18.4 / 8.4), mostly through compiler detection.
+- **Slower than before:** small projects on Windows pay 0.1 to 0.5 s for choosing the headers to precompile, which shows in
+  cached builds and as 1 to 5% of full builds that gain nothing from them (abseil and re2 with the Clangs). Cached builds with GCC
+  write its precompiled headers back, which are large: 2 GB for rocksdb.
+- MSVC's precompiled headers have 70 to 130 MB each. Windows writes such a file 40 times slower in one call than in pieces of 1 MB.
+- After a comment edit in a precompiled header the next compile makes that header again, once: 4.1 s instead of
+  0.9 s for rocksdb on Linux.
+- Every build was checked: two clean builds, a cached build against the one that filled the cache, and clean builds
+  against incremental ones after lines moved in headers gave the same objects. An `#error` in a header failed.
+
 ## C++20 modules, 2026-12-26
 
 A generated project of 40 units and a program, Debug, against CMake 4.5.1 with its Ninja generator.
@@ -589,4 +635,3 @@ Linux container, 4 cores:
   and 0.19 s (`import std`, Clang 23).
 - Without modules the same units take 18.9 s (CMake+, Clang 23): interfaces that include large
   standard headers of their own cost more than they save in a full build.
-

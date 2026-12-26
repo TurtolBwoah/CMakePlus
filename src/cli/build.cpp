@@ -431,7 +431,8 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
     if (std::ranges::any_of(pm->targets, &model::Target::projectPch)) {
         const auto t1 = std::chrono::steady_clock::now();
         auto state = readProjectPchs(s, config);
-        model::chooseProjectPchs(*pm, *p.toolchain, pchUnsafe, state);
+        const auto cacheDir = platform::userCacheDir();
+        model::chooseProjectPchs(*pm, *p.toolchain, pchUnsafe, state, cacheDir ? *cacheDir / "scans" : fs::path());
         std::error_code ec;
         fs::create_directories(projectPchFile(s, config).parent_path(), ec);
         if (auto w = platform::writeIfChanged(projectPchFile(s, config), state.serialize()); !w) s.report(w.error());

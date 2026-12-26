@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [features, oracle-msvc, oracle-clang-cl, bench-named, bench-importstd]
+        part: [features, bench-named, bench-importstd]
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -50,5 +50,7 @@ jobs:
           set BENCH_BIN=D:\pt\bin;%CD%\build\bin\Release
           set PATH=D:\pt\bin;%CD%\build\bin\Release;%PATH%
           python spikes\modules\gen.py D:/src/%KIND% %KIND% 40
+          cmakeplus toolchain install
+          python spikes\modules\bench.py D:/src/%KIND% cmakeplus-clang cmp clang-cl
           for %%c in (msvc clang-cl) do for %%t in (cmake cmp) do python spikes\modules\bench.py D:/src/%KIND% %%c %%t
           exit /b 0

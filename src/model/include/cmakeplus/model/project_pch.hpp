@@ -8,6 +8,7 @@
 #include <cmakeplus/model/model.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <set>
@@ -72,9 +73,10 @@ struct ProjectPchState {
 [[nodiscard]] std::string scanFingerprint(const HeaderScan& scan);
 
 // Fills in ProjectModel::projectPchs and SourceFile::projectPch. `unsafe`:
-// sources that did not compile with one.
+// sources that did not compile with one. `scanCache`: a folder that keeps what
+// was read in system headers (Windows); empty: none.
 void chooseProjectPchs(ProjectModel& pm, const toolchain::Toolchain& tc, const std::set<std::string>& unsafe,
-                       ProjectPchState& state);
+                       ProjectPchState& state, const std::filesystem::path& scanCache = {});
 
 [[nodiscard]] ScanTarget scanTargetOf(const toolchain::Toolchain& tc, std::optional<bool> debugRuntime = {});
 
