@@ -149,7 +149,8 @@ project_pch = true
 also precompiles headers of the project itself, with nothing to write or maintain. CMake+ reads the
 sources, finds the headers that many of them include, and precompiles up to a few sets of those when
 that clearly saves more than it costs. Targets with the same compile settings share them. Full debug
-builds took 54% less time with it than with `std_pch` alone for rocksdb, and 40% less for protobuf.
+builds took 54% less time with it than with `std_pch` alone for rocksdb, and 40% less for protobuf. On
+Windows it was 58% and 47% with MSVC, and 25% and 18% or more with Clang.
 With Clang on Linux and macOS, each one adds to the precompiled standard headers instead of repeating them, so
 small headers pay off too: about 10% less time for abseil, re2 and CMake+ itself. With other compilers CMake+
 precompiles none in such projects.

@@ -53,8 +53,8 @@ project. `import cmake` has to produce something fast that is also safe without 
 
 - The scan costs about 0.1 s for 400 files and 0.4 s for 900, on plans only, not on no-op builds or
   ordinary edits.
-- On Windows the scan also reads the system headers: about 1 s for 400 files with `<windows.h>`,
-  on plans only.
+- On Windows the scan also reads the system headers: about 1 s for 400 files and 1.3 to
+  1.9 s for 900 on a 4-core machine, and 2 to 3 s more when their contents are not in memory yet. On plans only.
 - On Linux and macOS a header that tests a macro of a system header which it does not include itself
   can be read differently. The guide says so.
 - Comment-only edits still compile nothing. Clang checks the size of a precompiled header's
