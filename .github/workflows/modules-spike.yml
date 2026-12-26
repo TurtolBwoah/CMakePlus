@@ -25,6 +25,8 @@ jobs:
           set PYTHONPATH=D:\pt
           set BENCH_RUN=D:/run
           set BENCH_BIN=D:\pt\bin;%CD%\build\bin\Release
+          set PATH=D:\pt\bin;%CD%\build\bin\Release;%PATH%
+          cmake --version
           for %%k in (textual importstd named) do python spikes\modules\gen.py D:/src/%%k %%k 40
           for %%k in (textual importstd named) do for %%c in (msvc clang-cl) do for %%t in (cmake cmp) do python spikes\modules\bench.py D:/src/%%k %%c %%t
           exit /b 0

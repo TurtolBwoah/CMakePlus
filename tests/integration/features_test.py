@@ -17,6 +17,7 @@
 """
 import argparse
 import glob
+import json
 import os
 import re
 import shutil
@@ -1401,23 +1402,41 @@ def test_project_pch(cmakeplus, work):
     print("ok: project_pch")
 
 
+def import_std_toolchains():
+    """(prefer, compile_options) of the compilers here that have a std module."""
+    if os.name == "nt":
+        yield "msvc", []
+        clang = shutil.which("clang-cl")
+        out = subprocess.run([clang, "--version"], capture_output=True, text=True).stdout if clang else ""
+        version = re.search(r"clang version (\d+)", out)
+        if version and int(version.group(1)) >= 19:
+            yield "clang-cl", []
+        return
+    for family, exe, flags, name in (("clang", "clang++", ["-stdlib=libc++"], "libc++.modules.json"),
+                                     ("clang", "clang++", [], "libstdc++.modules.json"),
+                                     ("gcc", os.environ.get("CXX", "g++"), [], "libstdc++.modules.json")):
+        exe = shutil.which(exe)
+        if not exe or (family == "gcc") == ("clang" in os.path.basename(exe)):
+            continue
+        p = subprocess.run([exe, *flags, "-print-file-name=" + name], capture_output=True, text=True)
+        if p.returncode == 0 and os.path.isabs(p.stdout.strip()) and os.path.exists(p.stdout.strip()):
+            yield family, flags
+
+
 def test_import_std(cmakeplus, work):
     """import_std = true (Doc 18 L7): the std module is built once per flag set
-    and `import std;` works. Linux: Clang with libc++ 17+; Windows: MSVC."""
-    if os.name == "nt":
-        toolchain, flags, link = '["msvc"]', "[]", "[]"
-    else:
-        clang = shutil.which("clang++")
-        if not clang:
-            print("import_std: skipped (no clang++)")
-            return
-        p = subprocess.run([clang, "-stdlib=libc++", "-print-file-name=libc++.modules.json"],
-                           capture_output=True, text=True)
-        if p.returncode != 0 or not os.path.isabs(p.stdout.strip()):
-            print("import_std: skipped (no libc++ std module)")
-            return
-        toolchain, flags, link = '["clang"]', '["-stdlib=libc++"]', '["-stdlib=libc++"]'
-    root = os.path.join(work, "import_std")
+    and `import std;` works, with every compiler here that has the module."""
+    found = list(import_std_toolchains())
+    if not found:
+        print("import_std: skipped (no std module: needs GCC 15, libc++ 17 or MSVC)")
+    for i, (toolchain, flags) in enumerate(found):
+        print(f"import_std: {toolchain} {flags}")
+        check_import_std(cmakeplus, os.path.join(work, f"import_std{i}"), toolchain, flags)
+
+
+def check_import_std(cmakeplus, root, toolchain, options):
+    toolchain, flags = json.dumps([toolchain]), json.dumps(options)
+    link = flags
     write(root, {
         "cmakeplus.toml": f"""
             format = 1
@@ -1452,7 +1471,9 @@ def test_import_std(cmakeplus, work):
         "src/main.cpp": "import std;\nstd::string greet(int);\nint biggest(const std::vector<int>&);\n"
                         "int main() { std::vector<int> v{1, 5, 3}; std::println(\"{} {}\", greet(int(v.size())), biggest(v)); }\n",
     })
-    env = {k: v for k, v in os.environ.items() if k != "CMAKEPLUS_TOOLCHAIN"}  # [toolchain] prefer decides
+    # [toolchain] prefer decides
+    drop = {"CMAKEPLUS_TOOLCHAIN"} if "gcc" in toolchain else {"CMAKEPLUS_TOOLCHAIN", "CXX", "CC"}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     out = run(cmakeplus, root, "build", env=env)
     std_steps = [l for l in out.splitlines() if "] STD module" in l]
     # util and util2 share one module; app has its own only if its flags differ (-fPIC on Linux).

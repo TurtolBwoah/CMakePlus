@@ -402,10 +402,11 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             if (it == stdModules.end()) {
                 const std::string object = dir + "/std" + nm.objectSuffix;
                 so.stdModule->bmi = bmi;
+                if (auto map = tc.stdModuleMap(bmi)) b.addFile(std::move(map->first), std::move(map->second));
                 toolchain::CompileRequest req{*source, object, object + ".d"};
                 auto inv = tc.compile(so, req);
                 Action a;
-                a.kind = ActionKind::Pch;  // a precompiled interface: path-bound, never cached
+                a.kind = ActionKind::Pch;  // a precompiled interface: path-bound
                 a.target = t.id.v;
                 a.description = std::format("STD module ({})", key.substr(0, 8));
                 a.argv = std::move(inv.argv);

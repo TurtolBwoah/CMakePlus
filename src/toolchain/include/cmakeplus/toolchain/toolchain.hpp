@@ -232,8 +232,13 @@ public:
     // True when this compiler and a linker here can do link-time optimization
     // together. GCC and Clang probe it once, on the first call.
     [[nodiscard]] virtual bool supportsLto() const = 0;
-    // File suffix of a module interface (BMI): ".pcm" (Clang) or ".ifc" (MSVC).
+    // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }
+    // Path and text of the file that tells GCC where the std module's BMI is.
+    // The other compilers take the path as an option.
+    [[nodiscard]] virtual std::optional<std::pair<std::string, std::string>> stdModuleMap(const std::string&) const {
+        return std::nullopt;
+    }
     [[nodiscard]] virtual RspInvocation link(const LinkOptions&, const LinkRequest&,
                                              const std::string& rspPath) const = 0;
     [[nodiscard]] virtual RspInvocation archive(const ArchiveRequest&, const std::string& rspPath) const = 0;

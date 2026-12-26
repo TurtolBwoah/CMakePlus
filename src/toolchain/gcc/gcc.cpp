@@ -137,9 +137,14 @@ public:
         }
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
         if (o.stdModule && o.language == Language::Cxx) {
-            if (o.stdModule->mode == StdModuleOptions::Mode::Build) {
+            if (install_.family == Family::Gcc) {
+                // GCC reads and writes the BMI where the map file says, and its
+                // depfile would hold make rules that Ninja cannot parse.
+                a.insert(a.end(), {"-fmodules", "-fmodule-mapper=" + stdModuleMap(o.stdModule->bmi)->first, "-Mno-modules"});
+            } else if (o.stdModule->mode == StdModuleOptions::Mode::Build) {
                 // One step writes the object (module initializer) and the BMI.
-                a.insert(a.end(), {"-Wno-reserved-module-identifier", "-fmodule-output=" + o.stdModule->bmi});
+                // libstdc++'s std.cc has no module suffix.
+                a.insert(a.end(), {"-Wno-reserved-module-identifier", "-fmodule-output=" + o.stdModule->bmi, "-x", "c++-module"});
             } else {
                 a.push_back("-fmodule-file=std=" + o.stdModule->bmi);
             }
@@ -168,31 +173,34 @@ public:
     }
 
     std::expected<std::string, std::string> stdModuleSource(const CompileOptions& o) const override {
-        if (install_.family != Family::Clang)
-            return std::unexpected("GCC builds of import std are not supported yet (GCC 15's bits/std.cc); use Clang with libc++");
-        if (std::ranges::find(o.extraFlags, "-stdlib=libc++") == o.extraFlags.end())
-            return std::unexpected("with Clang, import std needs libc++ (libstdc++ has no std module): add \"-stdlib=libc++\" "
-                                   "to compile_options and link_options");
-        if (!stdModuleJson_) {
-            stdModuleJson_ = std::string();
+        const bool gcc = install_.family == Family::Gcc;
+        const bool libcxx = !gcc && std::ranges::find(o.extraFlags, "-stdlib=libc++") != o.extraFlags.end();
+        const std::string name = libcxx ? "libc++.modules.json" : "libstdc++.modules.json";
+        // The options can choose another standard library (--gcc-install-dir, --sysroot).
+        const auto [known, isNew] = stdModuleJson_.try_emplace(o.extraFlags);
+        if (isNew) {
             platform::ProcessSpec spec;
             spec.exe = platform::fromUtf8(install_.cxx);
-            spec.args = {"-stdlib=libc++", "-print-file-name=libc++.modules.json"};
+            spec.args = o.extraFlags;
+            spec.args.push_back("-print-file-name=" + name);
             spec.captureOutput = true;
             if (auto r = platform::runProcess(spec); r && r->exitCode == 0) {
                 std::string p = r->output;
                 while (!p.empty() && (p.back() == '\n' || p.back() == '\r')) p.pop_back();
-                stdModuleJson_ = p;
+                known->second = p;
             }
         }
-        const std::string& json = *stdModuleJson_;
-        // Clang prints the bare name when it finds no such file.
+        const std::string& json = known->second;
+        // The compiler prints the bare name when it finds no such file.
         std::optional<std::string> text;
-        if (!json.empty() && json != "libc++.modules.json")
+        if (!json.empty() && json != name)
             if (auto t = platform::readFile(platform::fromUtf8(json))) text = std::move(*t);
-        if (!text)
-            return std::unexpected(std::format("{} has no libc++.modules.json (libc++ 17 or later ships the std module)",
-                                               install_.cxx));
+        if (!text) {
+            if (gcc) return std::unexpected(std::format("{} has no {} (GCC 15 or later ships the std module)", install_.cxx, name));
+            if (libcxx) return std::unexpected(std::format("{} has no {} (libc++ 17 or later ships the std module)", install_.cxx, name));
+            return std::unexpected(std::format("{} has no {} (libstdc++ 15 or later ships the std module); to use libc++ instead, add "
+                                               "\"-stdlib=libc++\" to compile_options and link_options", install_.cxx, name));
+        }
         // {"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm", ...}
         const auto at = text->find("\"std\"");
         const auto key = at == std::string::npos ? at : text->find("\"source-path\"", at);
@@ -203,6 +211,12 @@ public:
             (platform::fromUtf8(json).parent_path() / platform::fromUtf8(text->substr(q1 + 1, q2 - q1 - 1))).lexically_normal();
         if (!platform::statFile(src).exists) return std::unexpected(std::format("{} names {}, which does not exist", json, platform::toUtf8(src)));
         return platform::toUtf8(src);
+    }
+
+    std::string bmiSuffix() const override { return install_.family == Family::Gcc ? ".gcm" : ".pcm"; }
+    std::optional<std::pair<std::string, std::string>> stdModuleMap(const std::string& bmi) const override {
+        if (install_.family != Family::Gcc) return std::nullopt;
+        return std::pair{bmi + ".map", std::format("std {}\n", bmi)};
     }
 
     bool supportsLto() const override {
@@ -279,7 +293,7 @@ private:
     }
 
     GccInstall install_;
-    mutable std::optional<std::string> stdModuleJson_;  // libc++.modules.json, looked up once
+    mutable std::map<std::vector<std::string>, std::string> stdModuleJson_;  // the library's modules.json per compile_options
     ToolFingerprint fp_;
     Naming naming_;
     std::vector<std::pair<std::string, std::string>> env_;
