@@ -223,7 +223,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "a broken installation or a missing component."},
     {"E3005", "import std is not available",
      "The toolchain has no std module source: GCC needs version 15; Clang needs libstdc++ 15, or libc++ 17\n"
-     "(-stdlib=libc++ in compile_options and link_options); MSVC needs Visual Studio 2022 17.5; clang-cl 19."},
+     "(-stdlib=libc++ in compile_options and link_options); MSVC needs Visual Studio 2022 17.5; clang-cl 20."},
     {"E3006", "Portable cache keys not supported by this toolchain",
      "[cache] portable = true needs reliable path mapping in the compiler (-ffile-prefix-map on GCC and\n"
      "Clang). It is refused for toolchains without it rather than silently falling back."},

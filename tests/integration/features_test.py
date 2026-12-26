@@ -17,6 +17,7 @@
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -1402,15 +1403,20 @@ def test_project_pch(cmakeplus, work):
     print("ok: project_pch")
 
 
+def has_cmakeplus_clang():
+    base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else \
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.isdir(os.path.join(base or "", "cmakeplus", "clang"))
+
+
 def import_std_toolchains():
     """(prefer, compile_options) of the compilers here that have a std module."""
     if os.name == "nt":
         yield "msvc", []
-        clang = shutil.which("clang-cl")
-        out = subprocess.run([clang, "--version"], capture_output=True, text=True).stdout if clang else ""
-        version = re.search(r"clang version (\d+)", out)
-        if version and int(version.group(1)) >= 19:
+        if shutil.which("clang-cl"):
             yield "clang-cl", []
+        if has_cmakeplus_clang():
+            yield "cmakeplus-clang", []
         return
     for family, exe, flags, name in (("clang", "clang++", ["-stdlib=libc++"], "libc++.modules.json"),
                                      ("clang", "clang++", [], "libstdc++.modules.json"),
@@ -1431,7 +1437,12 @@ def test_import_std(cmakeplus, work):
         print("import_std: skipped (no std module: needs GCC 15, libc++ 17 or MSVC)")
     for i, (toolchain, flags) in enumerate(found):
         print(f"import_std: {toolchain} {flags}")
-        check_import_std(cmakeplus, os.path.join(work, f"import_std{i}"), toolchain, flags)
+        try:
+            check_import_std(cmakeplus, os.path.join(work, f"import_std{i}"), toolchain, flags)
+        except Failure as e:
+            if "is too old for it" not in str(e):
+                raise
+            print("import_std: skipped, the compiler is too old")
 
 
 def check_import_std(cmakeplus, root, toolchain, options):
@@ -1493,6 +1504,8 @@ def test_modules(cmakeplus, work):
     imports across targets, with edges that follow the sources."""
     names = ["msvc", "clang-cl"] if os.name == "nt" else ["clang", "gcc"]
     found = [n for n in names if n == "msvc" or shutil.which({"clang": "clang++"}.get(n, n))]
+    if has_cmakeplus_clang():
+        found.append("cmakeplus-clang")
     if "gcc" in found:
         out = subprocess.run([os.environ.get("CXX", "g++"), "--version"], capture_output=True, text=True).stdout
         version = re.search(r"\) (\d+)\.", out)
@@ -1558,6 +1571,18 @@ def check_modules(cmakeplus, root, toolchain):
     out = build()
     check(app() == "60 8 3", f"after an edit in a partition: {app()!r}")
     check("main.cpp" not in out and "math.cppm" not in out, f"units that don't import :table were compiled:\n{out}")
+
+    # A comment in an interface.
+    with open(os.path.join(root, "math", "math.cppm"), "a", newline="\n") as f:
+        f.write("// a comment\n")
+    out = build()
+    if os.name == "nt":  # importers hold the interface's checksum in their debug info
+        with open(os.path.join(root, "math", "math.cppm"), "rb") as f:
+            now = hashlib.sha256(f.read()).digest()
+        objects = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(root, "out", "debug", "obj", "app")) for n in names if n.endswith(".obj")]
+        check(any(now in open(o, "rb").read() for o in objects), f"the importer has an old checksum of math.cppm:\n{out}")
+    elif toolchain != "clang":  # Clang before 21 writes checksums that force a compile
+        check(not steps_of(out), f"a comment in an interface compiled something:\n{out}")
 
     # A new module and a new import, then both gone again.
     main = open(os.path.join(root, "src", "main.cpp")).read()

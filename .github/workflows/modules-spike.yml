@@ -12,20 +12,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [probe]
+        part: [features, oracle-msvc, oracle-clang-cl, bench-named, bench-importstd]
     steps:
       - uses: actions/checkout@v4
-      - name: Probe
-        if: matrix.part == 'probe'
-        shell: cmd
-        run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          curl -sL -o c.zip https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-23.1.7-3/cmakeplus-clang-23.1.7-3-windows-x64.zip
-          mkdir %LOCALAPPDATA%\cmakeplus\c23
-          tar -xf c.zip -C %LOCALAPPDATA%\cmakeplus\c23
-          python spikes\modules\ifc_probe.py
       - name: Build
-        if: matrix.part != 'probe'
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64
           cmake --build build --config Release --parallel --target cmakeplus
@@ -33,6 +23,7 @@ jobs:
         if: matrix.part == 'features'
         shell: bash
         run: |
+          $PWD/build/bin/Release/cmakeplus.exe toolchain install
           for t in modules import_std; do
             python tests/integration/features_test.py --cmakeplus $PWD/build/bin/Release/cmakeplus.exe --work D:/ft-$t --only $t || bad=1
           done

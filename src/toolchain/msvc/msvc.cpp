@@ -238,8 +238,8 @@ public:
     }
 
     std::expected<std::string, std::string> stdModuleSource(const CompileOptions& o) const override {
-        if (clang_ && majorVersion(clang_->version) < 19)
-            return std::unexpected(std::format("clang-cl {} is too old for it (19 or later works)", clang_->version));
+        if (clang_ && majorVersion(clang_->version) < 20)
+            return std::unexpected(std::format("clang-cl {} is too old for it (20 or later works; 19 cannot use the initializer_list of Microsoft's std module)", clang_->version));
         if (o.cxxStd < CxxStd::Cxx23) return std::unexpected("import std needs cxx_std = \"c++23\" or later");
         for (const auto& [k, v] : install_.env) {
             if (fp::asciiLower(k) != "vctoolsinstalldir") continue;  // Git Bash upper-cases names

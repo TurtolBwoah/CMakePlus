@@ -211,7 +211,7 @@ import_std = true
 CMake+ builds the standard library module once per set of compile settings and shares it
 between targets. It works with:
 
-- MSVC (Visual Studio 2022 17.5 or later) and clang-cl 19 or later;
+- MSVC (Visual Studio 2022 17.5 or later), and clang-cl 20 or later (Visual Studio 2022 ships 19);
 - GCC 15 or later, and Clang with the standard library of GCC 15 or later;
 - Clang with libc++ 17 or later (`"-stdlib=libc++"` in `compile_options` and `link_options`).
 

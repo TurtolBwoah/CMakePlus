@@ -59,7 +59,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0427 | Two sources of a target declare the same C++20 module |
 | E3006 | `[cache] portable = true` with a toolchain that has no path mapping yet (MSVC, clang-cl) |
 | W0302 | A `[cache]` remote with MSVC or clang-cl: keys stay absolute, so only checkouts at the same path share entries |
-| E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC or libstdc++ before 15, libc++ before 17, clang-cl before 19, no `std.ixx`) |
+| E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC or libstdc++ before 15, libc++ before 17, clang-cl before 20, no `std.ixx`) |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
 | E2101 | A compile read a generated file under `out/<cfg>/` that no step declares, or whose producer it is not ordered after (checked from the dependency log after the build) |
 | E3001–E3004 | Toolchain discovery failures |
@@ -400,7 +400,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - A target with `import_std = true` may `import std;` in its C++ sources. cmakeplus builds the standard library module itself and passes it to every C++ compile of the target. Needs `cxx_std = "c++23"` or later (E0426).
 - One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux it is always position-independent, so libraries and programs share it. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
 - GCC 15+ and Clang with libstdc++ 15+: `bits/std.cc`; Clang with `-stdlib=libc++` in `compile_options`: libc++'s `std.cppm`. Both are found through `-print-file-name=libstdc++.modules.json` (or `libc++.modules.json`), run with the target's `compile_options`, which can choose another library. One step writes object and BMI (`-fmodule-output=`); importers get `-fmodule-file=std=<bmi>`. GCC reads and writes BMIs where a map file says (`-fmodule-mapper=`).
-- MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. clang-cl 19+ builds the same `std.ixx` with Clang's options.
+- MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. clang-cl 20+ builds the same `std.ixx` with Clang's options.
 - The module step is a `Pch`-kind action: cached like a precompiled header with Clang, never with MSVC, not in `compile_commands.json`. Importers list the BMI as an input, so a rebuilt module recompiles them, and with the own cache its content is part of their key.
 - Deviation from Doc 18: per project build folder, not shared machine-wide. `std.compat` is not provided.
 - Tests: `features_test.py test_import_std` (shared module, program output, no-op, an edit does not rebuild the module; every compiler found that has the module), conformance `valid/21` and `invalid/34`.
