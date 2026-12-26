@@ -1758,6 +1758,7 @@ private:
             std::vector<FileId> headers;
             double weight = 0;
             std::size_t base = kNone;  // of `chosen`: the biggest one it holds all of
+            std::optional<double> gain{};  // until the next one is chosen
         };
         const auto findBase = [&](Option& o, std::size_t from) {
             for (std::size_t k = from; extends && k < chosen.size(); ++k)
@@ -1787,11 +1788,14 @@ private:
             double best = 0;
             std::size_t at = 0;
             for (std::size_t k = 0; k < options.size(); ++k) {
-                double gain = -kPchFactor * (options[k].weight - weightOf(options[k].base)) - startCost;
-                for (std::size_t s = 0; s < sources.size(); ++s)
-                    if (options[k].users[s / 64] >> (s % 64) & 1) gain += std::max(0.0, options[k].weight - saved[s]);
-                if (k == 0 || gain > best) {
-                    best = gain;
+                auto& gain = options[k].gain;
+                if (!gain) {
+                    gain = -kPchFactor * (options[k].weight - weightOf(options[k].base)) - startCost;
+                    for (std::size_t s = 0; s < sources.size(); ++s)
+                        if (options[k].users[s / 64] >> (s % 64) & 1) *gain += std::max(0.0, options[k].weight - saved[s]);
+                }
+                if (k == 0 || *gain > best) {
+                    best = *gain;
                     at = k;
                 }
             }
@@ -1852,7 +1856,10 @@ private:
                     mine.push_back(s);
                 }
             chosen.push_back({std::move(c), std::move(mine), users.front(), o.base, o.headers});
-            for (auto& other : options) findBase(other, chosen.size() - 1);
+            for (auto& other : options) {
+                findBase(other, chosen.size() - 1);
+                other.gain.reset();
+            }
         }
         // A later choice can leave an earlier one with too few sources. Last
         // ones first: what adds to another counts as a user of it.
