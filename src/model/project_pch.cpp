@@ -12,7 +12,9 @@
 #include <format>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -631,13 +633,18 @@ struct Walk {
     }
 };
 
+// Of a source file with some include folders: the same for all targets that have both.
+struct Visit {
+    Walk walk;
+    std::map<std::pair<FileId, std::uint64_t>, int> firstTime;  // of each file's macros in it
+    std::vector<FileId> sure;   // sorted: headers it always includes
+};
+
 struct Source {
     std::size_t target, index;  // in the model
     FileId file;
     std::size_t dirs;           // include folders, see Chooser::dirs_
-    Walk walk;
-    std::map<std::pair<FileId, std::uint64_t>, int> firstTime;  // of each file's macros in it
-    std::vector<FileId> sure;   // sorted: headers it always includes
+    const Visit* visit = nullptr;
 };
 
 struct Candidate {
@@ -749,6 +756,26 @@ private:
                     if (auto& by = systemDefiners_[macroId(i.name)]; by.empty() || by.back() != paths[k]) by.push_back(paths[k]);
             systemFiles_.emplace(paths[k], std::move(read[k]));
         }
+    }
+    // Reads those again that test macros which every target defines: with
+    // NOMINMAX, <windows.h> defines no min and max.
+    void readSystemFilesAgain(const std::set<std::uint64_t>& defined) {
+        std::vector<std::string> paths;
+        for (const auto& [path, f] : systemFiles_)
+            if (std::ranges::any_of(defined, [&](std::uint64_t m) { return std::ranges::binary_search(f.scan.identifiers, m); })) paths.push_back(path);
+        if (paths.empty()) return;
+        for (const auto& p : paths) {
+            for (const auto m : systemFiles_.at(p).macros)
+                if (const auto it = systemDefiners_.find(m); it != systemDefiners_.end() && std::erase(it->second, p) > 0 && it->second.empty()) systemDefiners_.erase(it);
+            systemFiles_.erase(p);
+        }
+        target_.defined = &defined;
+        readSystemFiles(std::move(paths));
+        std::vector<std::string> names;
+        for (const auto& [f, h] : systemHeaders_) names.push_back(paths_[f].substr(1, paths_[f].size() - 2));
+        systemHeaders_.clear();
+        for (const auto& n : names) systemHeader(n);
+        target_.defined = nullptr;
     }
     static void sortUnique(std::vector<std::uint64_t>& v) {
         std::ranges::sort(v);
@@ -916,7 +943,7 @@ private:
             for (std::size_t i = 0; i < target.sources.size(); ++i) {
                 const auto& src = target.sources[i];
                 if (src.language != tc::Language::Cxx || src.pchExcluded || unsafe_.contains(src.path) || !exists(src.path)) continue;
-                Source s{t, i, idOf(src.path), dir->second, {}, {}, {}};
+                Source s{t, i, idOf(src.path), dir->second};
                 if (packsBeforeIncludes(scan(s.file))) continue;
                 discover(s.file, s.dirs);
                 byKey_[key].push_back(std::move(s));
@@ -958,8 +985,17 @@ private:
                 if (allKnown_ || !d.starts_with('_')) own.insert(macroId(std::string_view(d).substr(0, d.find('='))));
             for (const auto m : own) ++uses[m];
         }
+        // A #define of one that is defined changes nothing that matters here.
+        std::set<std::uint64_t> undefined = libraryMacros_;
+        const auto undefines = [&](const HeaderScan& s) {
+            for (const auto& it : s.items)
+                if (it.kind == HeaderScan::Kind::Undef) undefined.insert(macroId(it.name));
+        };
+        for (const auto& s : scans_)
+            if (s) undefines(*s);
+        for (const auto& [path, f] : systemFiles_) undefines(f.scan);
         for (const auto& [m, n] : uses)
-            if (n == targets.size() && !macros.contains(m)) defined.insert(m);
+            if (n == targets.size() && !undefined.contains(m)) defined.insert(m);
         for (const auto& [m, n] : uses) macros.insert(m);
         ScanTarget target = target_;
         if (allKnown_) target.macros = &macros;
@@ -988,6 +1024,7 @@ private:
             }
         for (std::size_t f = 0; f < scans_.size(); ++f)
             if (again[f]) scans_[f] = std::move(again[f]);
+        readSystemFilesAgain(defined);
     }
     // Of a system file and those it includes.
     void addMacros(const std::string& path, std::set<std::uint64_t>& out) {
@@ -1009,14 +1046,18 @@ private:
     void walkSources() {
         for (auto& [key, sources] : byKey_)
             for (auto& s : sources) {
+                const auto [it, isNew] = visits_.try_emplace({s.file, s.dirs});
+                Visit& v = it->second;
+                s.visit = &v;
+                if (!isNew) continue;
                 int time = 0;
-                visit(s.file, s.dirs, false, s.walk, time);
-                indexEvents(s.walk);
-                for (const auto& e : s.walk.events) s.firstTime.try_emplace({e.file, e.macro}, e.time);
+                visit(s.file, s.dirs, false, v.walk, time);
+                indexEvents(v.walk);
+                for (const auto& e : v.walk.events) v.firstTime.try_emplace({e.file, e.macro}, e.time);
                 std::set<FileId> sure;
                 sureHeaders(s.file, s.dirs, sure);
                 sure.erase(s.file);
-                s.sure.assign(sure.begin(), sure.end());
+                v.sure.assign(sure.begin(), sure.end());
             }
     }
     // Of the identifiers in each file, those that are macros anywhere.
@@ -1168,7 +1209,7 @@ private:
             if (s)
                 if (auto n = in(*s); !n.empty()) return n;
         for (const auto& [path, f] : systemFiles_)
-            if (auto n = in(f.scan); !n.empty()) return n;
+            if (auto n = in(f.scan); !n.empty()) return std::format("{} ({})", n, path);
         return "a macro";
     }
     // Why some file sees another definition of the macro when the source `s`
@@ -1181,25 +1222,42 @@ private:
             const auto it = w.byMacro.find(macro);
             return it == w.byMacro.end() ? kNoEvents : it->second;
         };
-        const auto& before = eventsIn(s.walk);
+        const auto& before = eventsIn(s.visit->walk);
         const auto& first = eventsIn(p);
-        std::vector<Walk::MacroEvent> after = first;
-        for (auto& e : after) e.time = -1;
-        for (const auto& e : before)
-            if (!p.reads(e.owner)) after.push_back(e);
-        const bool sameOrder = std::ranges::equal(before, after, {}, &Walk::MacroEvent::file, &Walk::MacroEvent::file);
+        // Mostly the precompiled header brings the first ones, in the same order.
+        const std::size_t n = first.size();
+        bool prefix = n <= before.size();
+        for (std::size_t i = 0; i < before.size() && prefix; ++i)
+            prefix = p.reads(before[i].owner) == (i < n) && (i >= n || before[i].file == first[i].file);
+        std::vector<Walk::MacroEvent> after;  // in the source with the precompiled header, when needed
+        const auto fill = [&] {
+            if (!after.empty()) return;
+            after = first;
+            for (auto& e : after) e.time = -1;
+            for (const auto& e : before)
+                if (!p.reads(e.owner)) after.push_back(e);
+        };
+        bool sameOrder = prefix;
+        if (!prefix) {
+            fill();
+            sameOrder = std::ranges::equal(before, after, {}, &Walk::MacroEvent::file, &Walk::MacroEvent::file);
+        }
         const auto until = [](const std::vector<Walk::MacroEvent>& events, int time) {
             return std::ranges::partition_point(events, [&](const auto& e) { return e.time < time; }) - events.begin();
         };
         for (const auto f : readers->second) {
-            const auto* there = s.walk.find(f);
+            const auto* there = s.visit->walk.find(f);
             if (!there) continue;
             const auto* here = p.find(f);
-            const auto& now = here ? first : after;
-            const auto& at = here ? *here : *there;
-            if (sameOrder && until(before, there->enter) == until(now, at.enter) && until(before, there->leave) == until(now, at.leave)) continue;
-            const auto was = view(macro, before, s.walk, *there);
-            const auto is = here ? view(macro, first, p, *here) : view(macro, after, s.walk, *there);
+            if (sameOrder) {
+                const auto enter = until(before, there->enter), leave = until(before, there->leave);
+                if (here ? enter == until(first, here->enter) && leave == until(first, here->leave)
+                    : prefix ? enter >= static_cast<std::ptrdiff_t>(n)
+                             : enter == until(after, there->enter) && leave == until(after, there->leave)) continue;
+            }
+            if (!here) fill();
+            const auto was = view(macro, before, s.visit->walk, *there);
+            const auto is = here ? view(macro, first, p, *here) : view(macro, after, s.visit->walk, *there);
             // One change may come earlier now, at the start of the file: what
             // uses the macro stands after the include that defines it.
             if (was != is && (was.back() != is.back() || was.size() > 2 || is.size() > 2)) return std::format("{} sees another definition of {}", paths_[f], macroName(macro));
@@ -1213,35 +1271,52 @@ private:
     std::string unusable(Candidate& c, const Source& owner, const Source& s) {
         // First: only then its files are known with these include folders.
         for (const auto r : c.roots)
-            if (!std::ranges::binary_search(s.sure, r)) return paths_[r] + " is not included";
+            if (!std::ranges::binary_search(s.visit->sure, r)) return paths_[r] + " is not included";
         const Walk& p = walkOf(c, owner.dirs);
         if (s.dirs != owner.dirs && !std::ranges::equal(walkOf(c, s.dirs).files, p.files, {}, &Walk::Entry::file, &Walk::Entry::file))
             return "its include folders lead to other headers";
         if (s.target != owner.target && relevantDefines(c, p, s) != relevantDefines(c, p, owner)) return "its defines differ";
+        // The rest is the same for every target.
+        const auto key = std::tuple(c.roots, owner.dirs, s.visit);
+        {
+            const std::lock_guard lock(checkedMutex_);
+            if (const auto it = checked_.find(key); it != checked_.end()) return it->second;
+        }
+        auto [why, macro] = mismatch(c, p, s);
+        const std::lock_guard lock(checkedMutex_);
+        if (macro != kUnseen && std::ranges::find(newSuspects_, macro) == newSuspects_.end()) newSuspects_.push_back(macro);
+        return checked_.emplace(key, std::move(why)).first->second;
+    }
+    // Why a file of `s` or of `c` would be read otherwise, and the macro in question.
+    std::pair<std::string, std::uint64_t> mismatch(const Candidate& c, const Walk& p, const Source& s) {
+        // What failed before mostly does again.
+        for (const auto macro : suspects_)
+            if (p.byMacro.contains(macro) || (has(c.reads, macro) && s.visit->walk.byMacro.contains(macro)))
+                if (auto why = differs(macro, p, s); !why.empty()) return {std::move(why), macro};
         int last = 0;
         for (const auto& f : p.files) {
-            const auto* e = s.walk.find(f.file);
-            if (!e) return paths_[f.file] + " is not read";
-            if (e->nested && !f.nested && scan(f.file).codeBytes > 0) return paths_[f.file] + " is included inside braces";
+            const auto* e = s.visit->walk.find(f.file);
+            if (!e) return {paths_[f.file] + " is not read", kUnseen};
+            if (e->nested && !f.nested && scan(f.file).codeBytes > 0) return {paths_[f.file] + " is included inside braces", kUnseen};
             last = std::max(last, e->leave);
         }
-        for (const auto& e : s.walk.events)
-            if (e.macro == kUnseen && e.time < last && !p.reads(e.file)) return paths_[e.file] + " may define macros that it uses";
+        for (const auto& e : s.visit->walk.events)
+            if (e.macro == kUnseen && e.time < last && !p.reads(e.file)) return {paths_[e.file] + " may define macros that it uses", kUnseen};
         for (const auto& e : p.events) {
             if (e.macro != kUnseen) continue;
-            const int inSource = s.firstTime.at({e.file, kUnseen});
-            for (const auto& there : s.walk.files) {
+            const int inSource = s.visit->firstTime.at({e.file, kUnseen});
+            for (const auto& there : s.visit->walk.files) {
                 const auto* here = p.find(there.file);
                 if (there.file != e.file && (here ? e.time < here->leave : true) != (inSource < there.leave))
-                    return std::format("{} and {} come in another order", paths_[e.file], paths_[there.file]);
+                    return {std::format("{} and {} come in another order", paths_[e.file], paths_[there.file]), kUnseen};
             }
         }
         for (const auto& [macro, events] : p.byMacro)
-            if (auto why = differs(macro, p, s); !why.empty()) return why;
-        for (const auto& [macro, events] : s.walk.byMacro)
+            if (auto why = differs(macro, p, s); !why.empty()) return {std::move(why), macro};
+        for (const auto& [macro, events] : s.visit->walk.byMacro)
             if (events.front().time < last && has(c.reads, macro) && !p.byMacro.contains(macro))
-                if (auto why = differs(macro, p, s); !why.empty()) return why;
-        return {};
+                if (auto why = differs(macro, p, s); !why.empty()) return {std::move(why), macro};
+        return {std::string(), kUnseen};
     }
 
     // ---- one set of compile settings
@@ -1345,7 +1420,7 @@ private:
         const std::size_t words = (sources.size() + 63) / 64;
         std::map<FileId, Bits> usersOf;
         for (std::size_t s = 0; s < sources.size(); ++s)
-            for (const auto h : sources[s].sure) {
+            for (const auto h : sources[s].visit->sure) {
                 auto& b = usersOf[h];
                 b.resize(words);
                 b[s / 64] |= std::uint64_t{1} << (s % 64);
@@ -1402,6 +1477,14 @@ private:
             platform::forEachRange(users.size(), [&](std::size_t from, std::size_t to) {
                 for (std::size_t i = from; i < to; ++i) whys[i] = unusable(c, owner, sources[users[i]]);
             }, 8);
+            // Only now, so that the reasons in the log don't depend on the threads.
+            std::ranges::sort(newSuspects_);
+            for (const auto m : newSuspects_) {
+                std::erase(suspects_, m);
+                suspects_.insert(suspects_.begin(), m);
+            }
+            newSuspects_.clear();
+            suspects_.resize(std::min<std::size_t>(suspects_.size(), 16));
             for (std::size_t i = 0; i < users.size(); ++i)
                 if (const auto s = users[i]; whys[i].empty()) {
                     ok[s / 64] |= std::uint64_t{1} << (s % 64);
@@ -1450,12 +1533,12 @@ private:
     std::vector<FileId> rootsOf(const std::vector<FileId>& headers, const Source& first) {
         std::set<FileId> covered;
         std::vector<FileId> roots;
-        for (const auto& f : first.walk.files) {
+        for (const auto& f : first.visit->walk.files) {
             if (!std::ranges::binary_search(headers, f.file) || !scan(f.file).guarded || covered.contains(f.file)) continue;
-            std::set<FileId> sure;
-            sureHeaders(f.file, first.dirs, sure);
-            std::erase_if(roots, [&](FileId r) { return sure.contains(r); });
-            covered.merge(sure);
+            const auto [it, isNew] = sureHeaders_.try_emplace({f.file, first.dirs});
+            if (isNew) sureHeaders(f.file, first.dirs, it->second);
+            std::erase_if(roots, [&](FileId r) { return it->second.contains(r); });
+            covered.insert(it->second.begin(), it->second.end());
             roots.push_back(f.file);
         }
         return roots;
@@ -1489,6 +1572,11 @@ private:
     std::vector<std::vector<tc::IncludeDir>> dirs_;
     std::vector<std::map<std::pair<std::string, std::string>, std::optional<FileId>>> resolved_;  // by include folders
     std::map<std::string, std::vector<Source>> byKey_;
+    std::map<std::pair<FileId, std::size_t>, Visit> visits_;  // by file and include folders
+    std::map<std::pair<FileId, std::size_t>, std::set<FileId>> sureHeaders_;
+    std::map<std::tuple<std::vector<FileId>, std::size_t, const Visit*>, std::string> checked_;  // unusable()
+    std::vector<std::uint64_t> suspects_, newSuspects_;  // macros that kept a source out
+    std::mutex checkedMutex_;
 };
 
 }  // namespace

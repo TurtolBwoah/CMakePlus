@@ -327,3 +327,23 @@ TEST_CASE("chooseProjectPchs: an #include of a macro on Windows", "[project_pch]
     q.choose();
     CHECK(q.rootsFor("s0.cpp").empty());
 }
+
+TEST_CASE("chooseProjectPchs: macros that every target defines turn off those of <windows.h>", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n");
+    files["sdk/windows.h"] = "#pragma once\n#ifndef NOMINMAX\n#define min(a, b) 0\n#endif\n";
+    files["big.h"] = "#pragma once\n#include <windows.h>\n" + bigHeader("f");
+    files["min.h"] = "#pragma once\nint min(int, int);\n";
+    files["s0.cpp"] = "#include \"min.h\"\n#include \"big.h\"\n";
+    for (const bool all : {false, true}) {
+        Project p("pch_windows_nominmax", files, true);
+        if (all) p.pm.targets[0].compile.defines = {"NOMINMAX"};
+        p.choose();
+        CHECK(p.rootsFor("s0.cpp") == (all ? Names{"big.h"} : Names{}));
+        CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
+        if (!all) continue;
+        // Not when a file undefines it.
+        p.put("s1.cpp", "#undef NOMINMAX\n#include \"big.h\"\n");
+        p.choose();
+        CHECK(p.rootsFor("s0.cpp").empty());
+    }
+}
