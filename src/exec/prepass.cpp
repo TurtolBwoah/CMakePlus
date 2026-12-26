@@ -620,11 +620,13 @@ bool cutoffPath(const graph::Graph& g, std::string_view path) {
 // ... that only compiles and precompiled headers read.
 bool cutoffCandidate(const graph::Graph& g, const Input& in) {
     if (!cutoffPath(g, in.path)) return false;
-    // Not MSVC's module interfaces. GCC's hold line numbers, and Clang's the
-    // sources themselves, so that importers do not read a changed one.
+    // GCC's module interfaces hold line numbers, and Clang's the sources
+    // themselves, so that importers do not read a changed one.
+    // shortcut: on Windows interfaces and importers' objects also hold the source's checksum;
+    // teach updateChecksums both when comment edits in interfaces need to be faster there.
     const auto keepsLines = [&](const graph::Action& act) {
         return !graph::exportsModule(act) || g.meta().family == toolchain::Family::Gcc ||
-               std::ranges::contains(act.argv, "-fmodules-embed-all-files");
+               (g.meta().family == toolchain::Family::Clang && std::ranges::contains(act.argv, "-fmodules-embed-all-files"));
     };
     return !in.readers.empty() && std::ranges::all_of(in.readers, [&](graph::ActionId a) {
         const auto& act = g.action(a);

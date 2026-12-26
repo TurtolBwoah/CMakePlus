@@ -64,7 +64,7 @@ What works today:
   `unity = { enabled = true }` in a config compiles C++ sources in stable chunks
   (`unity_exclude` opts a file out). `compile_commands.json` still lists every source.
 - C++20 modules: list the `.cppm` or `.ixx` files as sources. There are no scanning steps, and
-  with GCC and Clang a comment in an interface recompiles nothing.
+  on Linux a comment in an interface recompiles nothing.
 - `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
   JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or

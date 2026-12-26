@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [probe]
+        part: [features, oracle-msvc, oracle-clang-cl, bench-named, bench-importstd]
     steps:
       - uses: actions/checkout@v4
       - name: Probe
