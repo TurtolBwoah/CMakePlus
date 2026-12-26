@@ -220,6 +220,20 @@ The steps on their own, before -> after:
 - The plan looks up each `#include` once for all targets with the same include folders.
 - The CMake run that reads the usage of vcpkg packages takes 0.3 s, once per change of the dependencies.
 
+On Windows (GitHub's windows-2022 runner, 2026-12-26; medians of 3, "next project" of 2):
+
+| Project | CMake configure (Visual Studio) | import, CMake's reply there | plan, compiler known | plan, compiler known to another project |
+|---|---|---|---|---|
+| rocksdb 8.9 | 10.7 s | 23.5 -> 1.3 s | 1.31 -> 0.94 s | 1.47 -> 0.98 s |
+| abseil 20240722 | 6.7 s | 11.9 -> 0.27 s | 0.17 -> 0.16 s | 0.33 -> 0.20 s |
+
+The last column is CMake+ Clang; clang-cl gives the same.
+
+The first detection on a machine, measured as the first build of a one-file project with an empty user
+cache, takes 0.72 s instead of 19.4 s with Visual Studio 2022 and 0.90 s instead of 15.5 s with the
+Visual Studio 18 of windows-2025. Nearly all of it was `vcvarsall.bat` starting PowerShell to set up Visual
+Studio's own vcpkg, which CMake+ does not use; the environment that CMake+ keeps is the same without it.
+
 ## Full builds of real projects
 
 Debug, CMake+ Clang 23.1.7-3 for both tools, 4 cores, this container. The manifests come from
