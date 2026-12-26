@@ -114,8 +114,8 @@ else:
       "protobuf": ("protocolbuffers/protobuf", "v21.12", ["-Dprotobuf_BUILD_TESTS=OFF"]), "fmt": ("fmtlib/fmt", "11.2.0", []), "flatbuffers": ("google/flatbuffers", "v2.0.8", []),
       "spdlog": ("gabime/spdlog", "v1.15.3", ["-DSPDLOG_BUILD_TESTS=ON", "-DSPDLOG_FETCH_TESTS=OFF", "-DSPDLOG_BUILD_EXAMPLE=ON", "-DSPDLOG_BUILD_SHARED=OFF", "-DSPDLOG_BUILD_TESTS=OFF"]),
       "abseil": ("abseil/abseil-cpp", "20250127.1", ["-DABSL_PROPAGATE_CXX_STD=ON", "-DCMAKE_CXX_STANDARD=17", "-DBUILD_TESTING=OFF"])}[part]
-    CC = "cl"
-    if TC != "msvc":
+    CC = "cl" if TC == "msvc" else "C:/Program Files/LLVM/bin/clang-cl.exe"
+    if TC == "cmakeplus-clang":
         sh([exe, "toolchain", "install"]); d = os.path.join(os.environ["LOCALAPPDATA"], "cmakeplus", "clang"); CC = os.path.join(d, os.listdir(d)[0], "bin", "clang-cl.exe").replace("\\", "/")
     name = part; root = os.path.join(work, name); subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", tag, "https://github.com/" + url, root], check=True)
     if name == "protobuf":
@@ -126,11 +126,29 @@ else:
     sh([exe, "import", "cmake", b, "--force", "-o", os.path.join(root, "cmakeplus.toml")], cwd=root)
 
 E["CMAKEPLUS_TOOLCHAIN"] = TC
-old = os.path.join(src, "bins", "old.exe")
-for rep in range(3):
-    for vn, x in (("old", old), ("new", exe))[::1 if rep % 2 else -1]:
-        clean(root); r = sh([x, "build", "-c", "release", "--keep-going"], cwd=root); timeline(f"{name} {TC} {vn} rep{rep}", r[0], os.path.join(root, "out/release/.ninja_log"))
-        if vn == "new" and rep == 0: print("PCH", len(cs := commands(root)), "compiles", sum("/Yu" in c for c in cs), "with PCH")
+old = os.path.join(src, "bins", "old.exe"); VS = (("old", old), ("new", exe))
+if part == "self":
+    b = os.path.join(work, "bench"); os.makedirs(b)
+    for n in range(5): open(os.path.join(b, f"s{n}.cpp"), "w").write(f"""#include <format>\n#include <string>\n#include <chrono>\n#include <cstdio>
+std::string f{n}(int i, double d, const char* s) {{ return std::format("{{}} {{:>8}} {{:.3f}} {{}}", i, i * {n}, d, s); }}
+void g{n}(std::string& o, int i) {{ std::format_to(std::back_inserter(o), "{{}}-{{:x}};", i, i); }}
+""" + ("" if n else """int main() { auto t = std::chrono::steady_clock::now(); std::size_t z = 0; std::string o;
+for (int i = 0; i < 6000000; ++i) { z += f0(i, i * 0.5, "abc").size(); o.clear(); g0(o, i); z += o.size(); }
+std::printf("%zu bytes %.3f s\\n", z, std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count()); }
+"""))
+    open(os.path.join(b, "cmakeplus.toml"), "w").write('format = 1\n[project]\nname = "b"\ncxx_std = "c++20"\n[defaults]\nstd_pch = true\n[target.b]\ntype = "executable"\nsources = ["*.cpp"]\n')
+    for vn, x in VS:
+        clean(b); sh([x, "build", "-c", "release"], cwd=b); t = os.path.join(work, vn + "-b.exe"); shutil.copy(os.path.join(b, "out/release/bin/b.exe"), t)
+    for i in range(5): print("RESULT BENCH", *[vn + " " + sh([os.path.join(work, vn + "-b.exe")])[3].strip() for vn, _ in VS])
+for cfg in ("release", "debug") if part == "self" else ("release",):
+  for rep in range(2 if part == "self" else 3):
+    for vn, x in VS[::1 if rep % 2 else -1]:
+        for d in ("out", ".cmakeplus"): shutil.rmtree(os.path.join(root, d, cfg), ignore_errors=True)
+        r = sh([x, "build", "-c", cfg, "--keep-going"], cwd=root); timeline(f"{name} {TC} {cfg} {vn} rep{rep}", r[0], os.path.join(root, "out", cfg, ".ninja_log"))
+        if rep == 0:
+            bins = os.path.join(root, "out", cfg, "bin"); print(f"RESULT {vn} exe bytes", sum(os.path.getsize(os.path.join(bins, f)) for f in (os.listdir(bins) if os.path.isdir(bins) else ()) if f.endswith(".exe")))
+        if vn == "new" and rep == 0 and part == "self": print("RESULT tests", sh([x, "test", "-c", cfg], cwd=root, ok=False)[3][-700:])
+if part == "self": sys.exit()
 if part == "fmt" and TC == "msvc":
     inc = [d for d in E["INCLUDE"].split(";") if "MSVC" in d or "ucrt" in d]; print(inc); hits = collections.Counter()
     for d in inc:
