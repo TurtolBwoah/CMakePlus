@@ -562,8 +562,8 @@ before / after / Meson. clang-cl is the one the runner ships.
 
 ## All speedups together, 2026-12-26
 
-Seven pull requests were measured one by one (#24 to #30). This compares `main` before them with all of
-them together and the fixes that came out of this comparison. Real projects, both versions taking turns on
+The pull requests #24 to #30 and #32 were measured one by one. This compares `main` before them with all of
+them together and the fixes that came out of this comparison (the Linux runs were made before #32, which is about MSVC). Real projects, both versions taking turns on
 the same GitHub runner (4 cores, `ubuntu-24.04` and `windows-2022`), seconds, before / after. Full builds are
 medians of 2 or 3 runs, first builds (import, compiler detection, plan, build) are single runs. The
 machines differ, so compare within a cell.
@@ -577,24 +577,30 @@ machines differ, so compare within a cell.
 
 | Debug, Windows | Full build, MSVC | From the cache, MSVC | Full, clang-cl | From the cache, clang-cl | Full, CMake+ Clang | From the cache, CMake+ Clang |
 |---|---|---|---|---|---|---|
-| protobuf | 37.0 / 20.2 | 2.4 / 4.5 | 41.5 / 31.2 | 1.1 / 1.6 | 37.7 / 26.7 | 1.2 / 1.7 |
-| flatbuffers | 35.3 / 12.3 | 0.5 / 1.0 | 24.4 / 13.4 | 0.4 / 0.6 | 13.5 / 6.8 | 0.3 / 0.4 |
-| abseil | 14.6 / 14.3 | 1.1 / 1.9 | 15.6 / 16.6 | 0.9 / 1.2 | 13.8 / 14.6 | 1.0 / 1.2 |
-| re2 | 7.3 / 7.0 | 0.6 / 0.7 | 7.1 / 7.4 | 0.4 / 0.5 | 4.8 / 4.8 | 0.3 / 0.4 |
+| rocksdb | 428 / 172 | 11.0 / 8.5 | 224 / 166 | 6.2 / 4.0 | 201 / 142 | 5.6 / 3.8 |
+| protobuf | 35.8 / 19.8 | 2.3 / 1.7 | 29.8 / 23.0 | 1.1 / 1.1 | 37.0 / 25.5 | 1.2 / 1.3 |
+| flatbuffers | 28.2 / 10.8 | 0.5 / 0.8 | 30.0 / 15.2 | 0.5 / 0.6 | 22.4 / 11.2 | 0.5 / 0.6 |
+| abseil | 10.2 / 10.0 | 1.0 / 0.9 | 12.6 / 12.8 | 0.8 / 1.2 | 14.1 / 14.4 | 1.0 / 1.2 |
+| re2 | 7.0 / 6.9 | 0.8 / 0.7 | 7.2 / 7.5 | 0.4 / 0.5 | 5.8 / 6.1 | 0.4 / 0.5 |
 
-rocksdb with CMake+ Clang on Linux: first build 82.4 / 35.9, full build 81.1 / 35.8, from the cache 0.80 / 0.83.
+| rocksdb, debug, Linux | First build | Full build | From the cache |
+|---|---|---|---|
+| GCC | 257 / 142 | 258 / 140 | 1.5 / 5.9 |
+| CMake+ Clang | 82.4 / 35.9 | 81.1 / 35.8 | 0.80 / 0.83 |
 
 | Release, full build | protobuf | abseil |
 |---|---|---|
 | Linux, GCC | 45.4 / 38.4 | 25.1 / 19.8 |
 | Linux, CMake+ Clang | 42.3 / 25.3 | 10.0 / 8.0 |
-| Windows, MSVC | not measured | 22.1 / 23.4 |
-| Windows, clang-cl | 47.3 / 38.2 | 18.0 / 18.4 |
-| Windows, CMake+ Clang | 35.7 / 26.8 | 14.6 / 16.0 |
+| Windows, MSVC | 91.8 / 73.9 | 23.2 / 23.3 |
+| Windows, clang-cl | 54.9 / 42.2 | 11.9 / 12.1 |
+| Windows, CMake+ Clang | 44.5 / 33.2 | 11.5 / 11.7 |
 
-- First builds on Windows are faster everywhere (abseil with clang-cl 30.9 / 18.6, re2 20.0 / 8.7), mostly through compiler detection.
-- **Slower than before:** cached builds on Windows, which write back large precompiled headers, and full
-  builds of abseil with the Clangs on Windows (3 to 10%), where the headers save less than they cost.
+- First builds on Windows are faster everywhere (abseil with clang-cl 33.5 / 13.7, re2 18.4 / 8.4), mostly through compiler detection.
+- **Slower than before:** small projects on Windows pay 0.1 to 0.5 s for choosing the headers to precompile, which shows in
+  cached builds and as 1 to 5% of full builds that gain nothing from them (abseil and re2 with the Clangs). Cached builds with GCC
+  write its precompiled headers back, which are large: 2 GB for rocksdb.
+- MSVC's precompiled headers have 70 to 130 MB each. Windows writes such a file 40 times slower in one call than in pieces of 1 MB.
 - After a comment edit in a precompiled header the next compile makes that header again, once: 4.1 s instead of
   0.9 s for rocksdb on Linux.
 - Every build was checked: two clean builds, a cached build against the one that filled the cache, and clean builds
