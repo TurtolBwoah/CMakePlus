@@ -22,7 +22,9 @@ public:
         fp_.hash = install_.fingerprint;
         fp_.version = install_.version;
         fp_.targetTriple = install_.targetTriple;
-        naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false};
+        naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false, install_.family == Family::Clang};
+        // Clang tools that read the header as text do not know the pragma.
+        if (!install_.pchPlugin.empty()) naming_.pchEnd = "#ifndef __clang__\n#pragma cmakeplus instantiate\n#endif\n";
     }
 
     Family family() const noexcept override { return install_.family; }
@@ -54,6 +56,7 @@ public:
                 {"lto linker", !install_.ltoLinker ? "none" : install_.ltoLinker->empty() ? "default (bfd)" : *install_.ltoLinker},
                 {"version", install_.version},
                 {"target", install_.targetTriple},
+                {"pch plugin", install_.pchPlugin.empty() ? "none" : install_.pchPlugin},
                 {"fingerprint", fp_.hash.hexPrefix(16)}};
     }
 
@@ -116,6 +119,9 @@ public:
             a.push_back("-gsplit-dwarf");
             inv.implicitOutputs.push_back(std::filesystem::path(r.object).replace_extension(".dwo").generic_string());
         }
+        // The assembler works while the compiler still writes, without a file in
+        // between. Clang assembles by itself.
+        if (install_.family == Family::Gcc) a.push_back("-pipe");
         if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
         if (o.positionIndependent) a.push_back("-fPIC");
         if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
@@ -148,6 +154,8 @@ public:
                 // one differs, although CMake+ rebuilds or restores PCHs by
                 // content: a checkout that rewrites a header would break the build.
                 if (install_.family == Family::Clang) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
+                if (!o.pch->base.empty()) a.insert(a.end(), {"-Winvalid-pch", "-include", o.pch->base});
+                if (!install_.pchPlugin.empty()) a.push_back("-fplugin=" + install_.pchPlugin);
                 // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
                 a.insert(a.end(), {"-MD", "-MF", r.depfile, "-x", "c++-header", "-c", r.source, "-o", r.object});
                 return inv;

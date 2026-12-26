@@ -223,7 +223,7 @@ mode = "auto"                           # default; or "read-only", "read-write"
 
 - `pch = "path"` on a target, relative to its manifest. cmakeplus writes a wrapper `out/<cfg>/obj/<t>/pch/cmakeplus_pch.hxx` that includes the header, builds it once per target in a `PCH` step, and force-includes it into every C++ compile of the target (C files are left alone), so sources need no `#include "pch.h"`.
 - GCC/Clang: the wrapper is compiled with `-x c++-header` to `cmakeplus_pch.hxx.gch`, and users pass `-include <wrapper> -Winvalid-pch` (both compilers look for `<wrapper>.gch` first; clangd ignores a GCC `.gch` with a warning). MSVC: a stub `cmakeplus_pch.cxx` is compiled with `/Yc<wrapper> /Fp<t>.pch /FI<wrapper>`; users get `/Yu<wrapper> /Fp<t>.pch /FI<wrapper>`, and the stub's object is linked into the target and every target that reuses the PCH (it carries the `/Z7` type information).
-- `pch_reuse_from = "core"` uses core's PCH when all compile settings match; otherwise E0424 lists what differs. On Linux an executable cannot reuse a library's PCH (`-fPIC` differs).
+- `pch_reuse_from = "core"` uses core's PCH when all compile settings match; otherwise E0424 lists what differs. On Linux an optimized executable cannot reuse a library's PCH (`-fPIC` differs; debug builds use it everywhere).
 - `pch`, `pch_reuse_from` and `unity_exclude` are not allowed in `[[when]]` blocks yet (E0004).
 - PCH caching (own cache), `report --pch` and `std_pch` came later; see below and "M6 progress". With `[cache] backend = "sccache"`, MSVC compiles that use a PCH are not cached by sccache.
 
@@ -397,7 +397,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 ### `import_std = true` (Doc 18 L7)
 
 - A target with `import_std = true` may `import std;` in its C++ sources. cmakeplus builds the standard library module itself and passes it to every C++ compile of the target. Needs `cxx_std = "c++23"` or later (E0426).
-- One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux, static libraries (`-fPIC`) and executables get separate modules. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
+- One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux, static libraries (`-fPIC`) and optimized executables get separate modules. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
 - Clang: libc++'s `std.cppm`, found through `clang++ -print-file-name=libc++.modules.json`. The target must use libc++ (`-stdlib=libc++` in `compile_options`; E3005 says so otherwise). One step writes object and BMI (`-fmodule-output=`); importers get `-fmodule-file=std=<bmi>`. Tested on Clang 18.
 - MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. **Not tried on Windows yet.** clang-cl and GCC (GCC 15's `bits/std.cc`) give E3005 for now.
 - The module step is a `Pch`-kind action: cached like a precompiled header with Clang, never with MSVC, not in `compile_commands.json`. Importers list the BMI as an input, so a rebuilt module recompiles them, and with the own cache its content is part of their key.

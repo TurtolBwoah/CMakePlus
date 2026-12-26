@@ -281,6 +281,11 @@ fp::Hash256 firstKey(const CachedRun& r, FileFacts& files) {
     fp::Hasher h;
     h.field("schema", cache::kSchema);
     h.field("identity", r.identity);
+    for (const auto& m : r.made) h.field("made", m);
+    // A link's many objects are read on several threads.
+    platform::forEachRange(r.inputs.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) (void)files.hash(r.inputs[i]);
+    }, 64);
     for (const auto& in : r.inputs) {
         h.field("in", in);
         if (auto c = files.hash(in)) h.field("content", *c);
@@ -376,6 +381,16 @@ Result<platform::ProcessResult> runCommand(const CachedRun& run, const std::vect
     spec.env = ctx.env;
     spec.stableAddresses = ctx.stableAddresses;
     auto r = platform::runProcess(spec);
+    if (r && r->exitCode == 0 && run.dwoLink)
+        for (const auto& out : run.outputs) {
+            if (!out.ends_with(".dwo")) continue;
+            const fs::path object = platform::fromUtf8(run.outputs.front()), dwo = platform::fromUtf8(out);
+            std::error_code ec;
+            fs::remove(dwo, ec);
+            fs::create_hard_link(object, dwo, ec);
+            if (ec) fs::copy_file(object, dwo, ec);  // no hard links there
+            if (ec) return diag::fail("", std::format("cannot write {}: {}", out, ec.message()));
+        }
     if (r && r->exitCode == 0) restoreMtimes(before);
     return r;
 }

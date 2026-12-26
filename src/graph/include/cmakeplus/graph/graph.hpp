@@ -76,12 +76,15 @@ struct Action {
     std::string pool;                   // "" or "link"
     bool restat = false;                // outputs may keep their mtime (early cutoff)
     bool unity = false;                 // compile of a unity chunk; implicitInputs start with its members
+    bool projectPch = false;            // Pch, Compile: makes or uses one of ProjectModel::projectPchs
     bool removeOutputFirst = false;     // delete outputs before running (ar)
     std::vector<ArtifactId> preserveIfEquivalent;  // import libs: keep mtime if content-equivalent
     ActionCache cache = ActionCache::None;         // set by GraphBuilder when GraphMeta::ownCache
     bool cacheable = false;             // Generate only: the step declared cacheable = true (not serialized)
     fp::Hash256 identity;               // Doc 5 §5.1
 };
+// `ar` making an archive that only names its members (Doc 19 P12).
+[[nodiscard]] bool isThinArchive(const Action& a);
 
 // Unity chunking (Doc 6 §6.6): splits sources sorted by path into chunks of
 // about `batch` files. A chunk ends after a path whose hash is 0 mod batch

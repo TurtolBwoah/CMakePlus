@@ -113,6 +113,7 @@ struct Defaults {
     std::optional<Located<bool>> conformance;
     std::optional<Located<bool>> utf8;
     std::optional<Located<bool>> stdPch;  // std_pch of targets that set no PCH themselves
+    std::optional<Located<bool>> projectPch;
 };
 
 struct When;
@@ -196,6 +197,8 @@ struct Target {
     // Precompiled standard headers (Doc 18 L6): the standard library headers
     // the target's sources include, force-included into every C++ compile.
     std::optional<Located<bool>> stdPch;
+    // On top of std_pch: headers of the project that many sources include.
+    std::optional<Located<bool>> projectPch;
     // `import std;` for this target's C++ sources (Doc 18 L7): cmakeplus builds
     // the standard library module once per toolchain and flags.
     std::optional<Located<bool>> importStd;

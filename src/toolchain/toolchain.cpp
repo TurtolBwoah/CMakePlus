@@ -41,7 +41,7 @@ std::vector<std::string> CompileOptions::differencesFrom(const CompileOptions& o
     cmp(conformance == o.conformance, "conformance mode");
     cmp(utf8 == o.utf8, "UTF-8 source charset");
     cmp(deterministic == o.deterministic, "deterministic output");
-    cmp(positionIndependent == o.positionIndependent, "position-independent code (-fPIC: static and shared libraries use it, executables do not)");
+    cmp(positionIndependent == o.positionIndependent, "position-independent code (-fPIC: libraries use it, optimized executables do not)");
     cmp(defines == o.defines, "defines");
     cmp(includes == o.includes, "include folders");
     cmp(extraFlags == o.extraFlags, "compile_options");

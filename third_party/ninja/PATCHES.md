@@ -24,7 +24,8 @@ clean copy: re-apply these after updating.
    instead of 1, so the longest chain (a big translation unit, then its
    link) starts first. Edges with no record yet weigh the mean of the
    recorded ones. Without any record (a first build), a compile weighs the
-   size of its sources plus 10 kB (`FirstBuildWeight`), so big ones start first.
+   size of its sources, and of the sources they include, plus 10 kB
+   (`FirstBuildWeight`), so big ones start first.
 6. `src/deps_log.cc` (`DepsLog::Load`): records are checked before use (size,
    output and dependency ids in range, no empty or repeated path). Upstream
    only `assert`s these, so a `.ninja_deps` with a damaged tail (crash, full
@@ -60,7 +61,8 @@ clean copy: re-apply these after updating.
     `CMAKEPLUS_UNITY_RETRY` in the environment, a failed edge with `unity = 1`
     (a unity chunk, or a link of some) whose output was never built writes its errors to `<output>.unity-failed`
     instead of the terminal and does not stop the build. `cmakeplus` then
-    compiles the sources named there on their own.
+    compiles the sources named there on their own. `unity = pch` (a `project_pch` precompiled header or a
+    source that uses one) does the same if the output was never built, whatever changed since.
 13. `src/build.cc` (`RealCommandRunner`), Windows only: with `preserve = 1` or
     `remove_first = 1` next to `wrapper` (patch 11), Ninja does the wrapper's
     work itself when outputs exist and starts the tool directly: it deletes
@@ -68,3 +70,23 @@ clean copy: re-apply these after updating.
     for the time in its COFF header. An object written in the current second
     still goes through the wrapper, which waits for the next one (link.exe
     compares whole seconds).
+14. `src/thin_archive.cc`, `src/build.cc` (`RealCommandRunner::StartCommand`),
+    Linux only: `thin_archive = 1` says that the command is `gcc-ar qcsDT` or
+    `llvm-ar qcsD --thin` on the explicit inputs. Up to 256 of them, Ninja
+    writes the same bytes itself, which takes less time than starting ar. The
+    command still runs for what the code does not know (LTO, symbol versions).
+    `cmakeplus` compiles the file too, for `restoreFromCache`.
+15. `src/coff_library.cc`, `src/build.cc`, Windows only: `coff_library = 1` is
+    the same for `lib.exe` and `llvm-lib`, up to 32 MB of objects. The library
+    has their content, order, index and dates (of `lib.exe`), but names its
+    members by the paths on the build line.
+16. `src/build.cc` (`RealCommandRunner::WaitForCommand`), POSIX only:
+    `dwo_link = 1` makes the implicit outputs (`.dwo`) hard links to the object,
+    which then holds its split debug information itself. GCC otherwise runs
+    `objcopy` twice per compile to take it out.
+17. `src/ninja.cc` (`ReadBuildLogEarly`): with the gate of patch 7, the build log
+    is read on another thread while the manifest is parsed.
+18. `src/deps_log.cc` (`DepsLog::Load`): counts the offset instead of calling
+    `ftell` per record, which is a system call. `src/manifest_parser.cc` moves
+    the parsed paths instead of copying them. `src/eval_env.cc`: `preserve` and
+    `dwo_link` are allowed in rules, so that not every edge has to repeat them.

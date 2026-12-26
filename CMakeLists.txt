@@ -22,6 +22,10 @@ option(CMAKEPLUS_BUILD_NINJA "Build the vendored Ninja next to cmakeplus" ON)
 option(CMAKEPLUS_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT WIN32)
+  # cmakeplus and ninja start faster without shared C++ libraries to load.
+  add_link_options(-static-libstdc++ -static-libgcc)
+endif()
 # ---------------------------------------------------------------- third party
 add_subdirectory(third_party)
 
@@ -94,7 +98,7 @@ cmakeplus_module(manifest
   PRIVATE_DEPS cmakeplus_third_party_tomlplusplus)
 
 cmakeplus_module(toolchain
-  SOURCES toolchain.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp
+  SOURCES toolchain.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg
@@ -102,7 +106,7 @@ cmakeplus_module(pkg
   DEPS cmakeplus::manifest cmakeplus::toolchain)
 
 cmakeplus_module(model
-  SOURCES model.cpp glob.cpp std_headers.cpp
+  SOURCES model.cpp glob.cpp std_headers.cpp project_pch.cpp
   DEPS cmakeplus::manifest cmakeplus::toolchain cmakeplus::pkg)
 
 cmakeplus_module(graph
@@ -116,6 +120,7 @@ cmakeplus_module(cache
 
 cmakeplus_module(exec
   SOURCES ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp restore.cpp configure.cpp
+          ../../third_party/ninja/src/thin_archive.cc
   DEPS cmakeplus::graph cmakeplus::cache)
 
 cmakeplus_module(export

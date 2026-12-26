@@ -117,6 +117,7 @@ Applies to every target of this manifest.
 | `conformance` | bool | `true` | Standard conformance mode (`/permissive-` and friends on MSVC) |
 | `utf8` | bool | `true` | Source and execution character set UTF-8 (`/utf-8`) |
 | `std_pch` | bool | `false` | [Precompile the standard headers](faster-builds.md#only-the-standard-library) for every target without a precompiled header of its own |
+| `project_pch` | bool | `false` | [Precompile the project's own headers](faster-builds.md#your-own-headers) that many sources include, on top of `std_pch` |
 
 ## `[toolchain]`
 
@@ -204,6 +205,7 @@ See [faster builds](faster-builds.md) for when to use them.
 | `pch` | string | Header to precompile and force-include into every C++ file of the target |
 | `pch_reuse_from` | string | Use another target's precompiled header (the compile settings must match, E0424) |
 | `std_pch` | bool | Precompile the standard library headers the sources include |
+| `project_pch` | bool | Also precompile the project's own headers that many sources include (needs `std_pch`) |
 | `import_std` | bool | Sources may `import std;` (needs `cxx_std = "c++23"`; MSVC, or Clang with libc++) |
 | `unity_exclude` | list | Globs of sources that compile on their own in unity builds |
 

@@ -4,6 +4,7 @@
 #include <cmakeplus/diag/codes.hpp>
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/diag/render.hpp>
+#include <cmakeplus/exec/prepass.hpp>
 #include <cmakeplus/graph/graph.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
 #include <cmakeplus/pkg/probe.hpp>
@@ -11,6 +12,7 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -64,6 +66,7 @@ struct Session {
     // compile. Sticky per config (.cmakeplus/<config>/time-trace); unset keeps
     // what the last build used.
     std::optional<bool> timeTrace;
+    bool packagesInstalled = false;  // by this run: files that steps read are new
 
     void report(const diag::Error& e) const;
     void report(const diag::Diagnostics& d) const;
@@ -83,10 +86,11 @@ struct Prepared {
     std::unique_ptr<toolchain::Toolchain> toolchain;
     std::optional<graph::Graph> graph;
     bool regenerated = false;
+    std::future<std::shared_ptr<const exec::InputScan>> inputs;  // started by cmdBuild
 };
 
 // Resolve + plan, or reuse graph.bin when nothing changed (the no-op fast path).
-[[nodiscard]] std::optional<Prepared> prepare(Session& s, const std::string& config);
+[[nodiscard]] std::optional<Prepared> prepare(Session& s, const std::string& config, bool replan = false);  // replan: even if no input of the plan changed
 
 // Targets that `build`/`test` act on when none are named: the targets of
 // the workspace member we were started in, else of [workspace]

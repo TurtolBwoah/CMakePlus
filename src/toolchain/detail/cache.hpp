@@ -58,6 +58,11 @@ void copyShared(const std::optional<std::filesystem::path>& shared, const std::f
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
                                                                    const std::filesystem::path* binDir = nullptr);
 
+// Builds GccInstall::pchPlugin in `dir`, using `tmp` for its files, and tries it
+// on a small precompiled header. Returns its file name; empty when that fails (a GCC without plugins, a noexec folder).
+[[nodiscard]] std::string buildPchPlugin(const std::string& cxx, const fp::Hash256& compiler,
+                                         const std::filesystem::path& dir, const std::filesystem::path& tmp);
+
 // The first -fuse-ld value of `candidates` ("" = the compiler default) that
 // links a program compiled with `flags` which then runs; nullopt if none does.
 [[nodiscard]] std::optional<std::string> probeLinker(const std::string& cxx, const std::vector<std::string>& candidates,

@@ -2,11 +2,14 @@
 // The standard library headers a source includes, for `std_pch = true`
 // (Doc 18 L6), and the lint behind `cmakeplus check --std-pch`.
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace cmakeplus::model {
+
+struct ScanTarget;  // project_pch.hpp
 
 // True for the headers of the C++ standard library (C++23), including the
 // <cxxx> wrappers of the C library. Not the <xxx.h> C headers.
@@ -27,7 +30,16 @@ struct IncludeLine {
 // True when `text` defines or undefines a macro that changes what the standard
 // headers declare (_GLIBCXX_DEBUG, _USE_MATH_DEFINES, private): it must stay
 // ahead of them, so `[defaults] std_pch` leaves out the sources that read it.
-[[nodiscard]] bool definesLibraryMacro(std::string_view text);
+// Lines that are not read on `target` do not count, and macros that only
+// Microsoft's library knows count only there.
+[[nodiscard]] bool definesLibraryMacro(std::string_view text, const ScanTarget& target);
+
+// The macros that `text` defines, anywhere (macroId, project_pch.hpp).
+[[nodiscard]] std::vector<std::uint64_t> definedMacros(std::string_view text);
+// Those among them that only turn off deprecation warnings of Microsoft's
+// library, such as _CRT_SECURE_NO_WARNINGS. A precompiled header does the same
+// for all its sources.
+[[nodiscard]] std::vector<std::string> quietMacros(std::string_view text);
 
 // A preprocessor line that comes before the last standard include of a file:
 // with the standard headers force-included it would run after them instead,

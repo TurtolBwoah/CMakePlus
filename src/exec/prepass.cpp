@@ -14,6 +14,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -286,6 +287,9 @@ Inputs collectInputs(const graph::Graph& g, const Deps& deps, const PathSet* onl
     auto slot = [&](Input*& s, std::string_view name, auto&& path) {
         if (s) return s;
         s = &none;
+        // A precompiled header that another one adds to is a step's output, which Ninja looks
+        // at; refreshStalePchs() may write it again.
+        if (name == "cmakeplus_pch.hxx.gch") return s;
         if (only && (!names.contains(name) || !only->contains(path()))) return s;
         Input& in = inputs[key(path())];
         if (in.path.empty()) in.path = path();
@@ -363,8 +367,8 @@ struct SigFile {
     std::string_view lines;       // F and D lines
     std::string_view shadowHash;
 };
-std::optional<SigFile> readSigFile(const graph::Graph& g) {
-    auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kSigFile);
+std::optional<SigFile> readSigFile(const std::string& buildDir) {
+    auto text = platform::readFile(platform::fromUtf8(buildDir) / kSigFile);
     constexpr std::size_t kHex = 64, kTail = kHex + 3;  // "S\t" hash "\n"
     if (!text || !std::string_view(*text).starts_with(kSigHeader) || text->size() < kSigHeader.size() + kTail) return std::nullopt;
     const std::size_t tail = text->size() - kTail;
@@ -554,7 +558,7 @@ public:
         const auto dir = platform::fromUtf8(g.meta().buildDir);
         if (auto w = platform::writeIfChanged(dir / ".ninja_mtimes", mtimes); !w) return std::unexpected(w.error());
         if (out == text_) return {};
-        return platform::atomicWrite(dir / kTokensFile, out);
+        return platform::atomicWriteUnflushed(dir / kTokensFile, out);
     }
 
 private:
@@ -613,18 +617,96 @@ bool cutoffPath(const graph::Graph& g, std::string_view path) {
     return kExt.contains(name.substr(dot));
 }
 
-// ... that only compiles read.
+// ... that only compiles and precompiled headers read.
 bool cutoffCandidate(const graph::Graph& g, const Input& in) {
     if (!cutoffPath(g, in.path)) return false;
-    // Not precompiled headers or module interfaces: Clang checks their inputs' size and mtime.
+    // Not module interfaces: Clang checks their inputs' size and mtime.
     return !in.readers.empty() && std::ranges::all_of(in.readers, [&](graph::ActionId a) {
         const auto& act = g.action(a);
+        if (act.kind == graph::ActionKind::Pch) return true;
         return act.kind == graph::ActionKind::Compile &&
                std::ranges::all_of(act.implicitOutputs, [&](graph::ArtifactId o) { return g.artifact(o).path.ends_with(".dwo"); });
     });
 }
 
+// Precompiled headers of which an input changed only in comments, by their
+// first output, one per line. They are as good as before, but Clang refuses
+// one when an input's size changed, and GCC then forgets the input's
+// `#pragma once`: they are made again before the next compile
+// (refreshStalePchs).
+constexpr std::string_view kStalePchFile = "stale-pch.txt";
+
+std::set<std::string> readStalePchs(const graph::Graph& g) {
+    std::set<std::string> stale;
+    if (const auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kStalePchFile))
+        forEachLine(*text, [&](std::string_view line) { stale.emplace(line); });
+    return stale;
+}
+
+Result<void> writeStalePchs(const graph::Graph& g, const std::set<std::string>& stale) {
+    const fs::path file = platform::fromUtf8(g.meta().buildDir) / kStalePchFile;
+    std::error_code ec;
+    if (stale.empty()) {
+        fs::remove(file, ec);
+        return {};
+    }
+    std::string text;
+    for (const auto& p : stale) text += p + "\n";
+    return platform::atomicWrite(file, text);
+}
+
 }  // namespace
+
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools) {
+    const auto stale = readStalePchs(g);
+    if (stale.empty()) return false;
+    // One that adds to another comes after it: in waves.
+    std::vector<std::vector<const graph::Action*>> waves;
+    std::map<graph::ArtifactId, std::size_t> waveOf;
+    for (auto id : g.topoOrder()) {
+        const auto& a = g.action(id);
+        if (a.kind != graph::ActionKind::Pch || a.outputs.empty() || !stale.contains(g.artifact(a.outputs.front()).path)) continue;
+        std::size_t wave = 0;
+        for (auto in : a.implicitInputs)
+            if (const auto it = waveOf.find(in); it != waveOf.end()) wave = std::max(wave, it->second + 1);
+        for (auto o : a.outputs) waveOf[o] = wave;
+        waves.resize(std::max(waves.size(), wave + 1));
+        waves[wave].push_back(&a);
+    }
+    diag::verbose("precompiling {} headers again: only comments in them changed", waveOf.size());
+    for (const auto& todo : waves) platform::forEachRange(todo.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) {
+            const auto& a = *todo[i];
+            std::vector<std::pair<fs::path, std::int64_t>> outputs;
+            bool ok = true;
+            for (const auto* list : {&a.outputs, &a.implicitOutputs})
+                for (auto o : *list) {
+                    const auto p = platform::fromUtf8(g.artifact(o).path);
+                    const auto sig = platform::fileSignature(p);
+                    ok &= sig.exists;
+                    outputs.emplace_back(p, sig.mtimeNs);
+                }
+            if (!ok) continue;  // Ninja makes it anyway
+            auto spec = stepEnvironment(g);
+            const auto argv = commandArgv(g, a, tools);
+            spec.exe = platform::fromUtf8(argv.front());
+            spec.args.assign(argv.begin() + 1, argv.end());
+            spec.cwd = platform::fromUtf8(g.meta().root);
+            spec.captureOutput = true;
+            const auto r = platform::runProcess(spec);
+            ok = r && r->exitCode == 0;
+            // The mtimes it had: Ninja must not run its users.
+            for (const auto& [p, mtime] : outputs) ok = ok && platform::setMtime(p, mtime);
+            std::error_code ec;
+            if (!a.depfile.empty()) fs::remove(platform::fromUtf8(a.depfile), ec);
+            // Left to Ninja, which also reports the error.
+            if (!ok)
+                for (const auto& [p, mtime] : outputs) fs::remove(p, ec);
+        }
+    }, 1);
+    (void)writeStalePchs(g, {});
+    return true;
+}
 
 std::int64_t ninjaTimestamp(std::int64_t mtimeNs) {
 #ifdef _WIN32
@@ -683,7 +765,7 @@ Result<void> rewriteSignatures(const graph::Graph& g, const SigFile& recorded,
         out += e == edits.end() ? line : std::string_view(e->second);
         out += '\n';
     });
-    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out);
+    return platform::atomicWriteUnflushed(platform::fromUtf8(g.meta().buildDir) / kSigFile, out);
 }
 
 // "F\t<path>\t<signature>" and "D\t..." lines.
@@ -709,28 +791,44 @@ std::optional<std::set<std::string>> listNames(const std::string& dir) {
 
 }  // namespace
 
-Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange) {
-    PrepassStats st;
-    const auto recorded = readSigFile(g);
-    if (!recorded) return st;  // first build: Ninja decides
-    st.haveSignatures = true;
-    std::vector<SigLine> lines;
-    std::string_view origin;
-    forEachLine(recorded->lines, [&](std::string_view line) {
+struct InputScan {
+    std::optional<SigFile> recorded;
+    std::string_view origin;             // its N line
+    std::vector<SigLine> lines;          // its F and D lines
+    std::vector<platform::FileSig> sigs;  // parallel to lines: the files now
+    std::vector<char> differs;            // not vector<bool>: written from several threads
+};
+
+std::shared_ptr<const InputScan> scanInputs(const std::string& buildDir) {
+    const auto scan = std::make_shared<InputScan>();
+    scan->recorded = readSigFile(buildDir);
+    if (!scan->recorded) return scan;
+    auto& lines = scan->lines;
+    forEachLine(scan->recorded->lines, [&](std::string_view line) {
         if (auto l = parseSigLine(line)) lines.push_back(*l);
-        else if (line.starts_with("N\t")) origin = line;
+        else if (line.starts_with("N\t")) scan->origin = line;
     });
     // Stat every recorded file and directory. Doc 19 P10: on several threads
     // (the kernel serves them in parallel; large trees spend most of a no-op
     // build here).
-    std::vector<platform::FileSig> sigs(lines.size());
-    std::vector<char> differs(lines.size());  // not vector<bool>: written from several threads
+    scan->sigs.resize(lines.size());
+    scan->differs.resize(lines.size());
     platform::forEachRange(lines.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to; ++i) {
-            sigs[i] = platform::fileSignature(platform::fromUtf8(lines[i].path));
-            differs[i] = sigText(sigs[i]) != lines[i].sig;
+            scan->sigs[i] = platform::fileSignature(platform::fromUtf8(lines[i].path));
+            scan->differs[i] = sigText(scan->sigs[i]) != lines[i].sig;
         }
     });
+    return scan;
+}
+
+Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange,
+                                             std::shared_ptr<const InputScan> scan) {
+    PrepassStats st;
+    if (!scan) scan = scanInputs(g.meta().buildDir);
+    const auto& [recorded, origin, lines, sigs, differs] = *scan;
+    if (!recorded) return st;  // first build: Ninja decides
+    st.haveSignatures = true;
     PathSet changedFiles;
     std::map<std::string_view, std::size_t> changedDirs;  // -> index of its line
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -739,6 +837,9 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         else changedDirs.emplace(lines[i].path, i);
     }
     if (changedFiles.empty() && changedDirs.empty()) return st;
+    // Also for what turns out to be a new comment: that costs a Ninja that is
+    // stopped again, while waiting for the answer costs every other edit more.
+    if (onChange && !changedFiles.empty()) onChange();
 
     Inputs inputs;
     if (!changedFiles.empty()) {
@@ -754,18 +855,26 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
     // Files of which only comments or whitespace changed, no token moved: the
     // readers' outputs stay as they are (Doc 19 P3). With the mtime they had.
     std::map<std::size_t, std::int64_t> commentsOnly;
+    std::set<std::string> stalePchs;
+    const bool pchChecksInputs = g.meta().family != toolchain::Family::Msvc;
     std::vector<ChecksumEdit> checksumEdits;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (!differs[i] || lines[i].line[0] != 'F' || lines[i].sig.starts_with(kRacy) || !sigs[i].exists) continue;
         const auto it = inputs.find(key(lines[i].path));
         if (it == inputs.end() || !cutoffCandidate(g, it->second)) continue;
-        if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
-        if (*cutoff == Cutoff::Off) break;
         const auto rec = tokens.find(it->second.path);
         if (!rec || rec->hash == "-" || rec->usesTimestamp) continue;
         const auto content = platform::readFile(platform::fromUtf8(it->second.path));
         const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
         if (!th || th->usesTimestamp || th->hash.hex() != rec->hash) continue;
+        // Last: it looks at every command, and most edits do not get here.
+        if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
+        if (*cutoff == Cutoff::Off) break;
+        // shortcut: precompiled headers hold checksums too, and updateChecksums does not
+        // know their format; teach it when comment edits with MSVC need to be faster.
+        if (*cutoff == Cutoff::OnWithChecksums &&
+            std::ranges::any_of(it->second.readers, [&](auto a) { return g.action(a).kind == graph::ActionKind::Pch; }))
+            continue;
         commentsOnly.emplace(i, rec->mtimeNs);
         checksumEdits.push_back({it->second.path, it->second.readers});
     }
@@ -784,13 +893,17 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
             restamped[lines[i].line.data()] = std::format("F\t{}\t{}", lines[i].path, sigText(now));
             tokensChanged = true;
             ++st.cutoff;
+            if (pchChecksInputs)
+                for (auto a : in.readers)
+                    if (const auto& act = g.action(a); act.kind == graph::ActionKind::Pch && !act.outputs.empty())
+                        stalePchs.insert(g.artifact(act.outputs.front()).path);
             continue;
         }
-        if (onChange) onChange();
         // Ninja may now run readers with this content: until a successful
         // build records it again, no reader is known to match the record.
         if (tokens.erase(path)) tokensChanged = true;
         ++st.changed;
+        st.changedFiles.push_back(path);
         diag::debug("pre-pass: {} changed", path);
         for (auto a : in.readers) {
             // Ninja reruns an action whose input is newer than its outputs
@@ -864,6 +977,11 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         if (!stale)
             for (const auto& [dir, i] : changedDirs) restamped[lines[i].line.data()] = std::format("D\t{}\t{}", dir, sigText(sigs[i]));
         else if (!origin.empty()) restamped[origin.data()] = "";
+    }
+    if (!stalePchs.empty()) {
+        // Before the new signatures: a build stopped in between looks again.
+        stalePchs.merge(readStalePchs(g));
+        if (auto w = writeStalePchs(g, stalePchs); !w) return std::unexpected(w.error());
     }
     std::error_code ec;
     for (auto a : dirty)
@@ -954,12 +1072,16 @@ std::string forgetUpToDate(const graph::Graph& g) {
     return text ? std::move(*text) : std::string();
 }
 
-Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs, std::string_view previous,
-                            const std::vector<graph::ActionId>* ranActions) {
+std::string upToDateNote(const graph::Graph& g, const std::vector<std::string>& outputs, std::string_view previous,
+                         const std::vector<graph::ActionId>* ranActions) {
     std::string s = upToDateState(g, previous, ranActions);
     if (outputs.empty()) s += "T\t*\n";
     for (const auto& o : outputs) s += std::format("T\t{}\n", o);
-    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, s);
+    return s;
+}
+
+Result<void> recordUpToDate(const graph::Graph& g, const std::string& s) {
+    return platform::atomicWriteUnflushed(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, s);
 }
 
 std::int64_t buildStartStamp(const graph::Graph& g) {
@@ -1120,7 +1242,7 @@ Result<bool> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     // it changed, so those readers still rebuild next time.
     std::vector<bool> ran;
     PathMap<std::string_view> previous;  // path -> its F line
-    const auto old = readSigFile(g);
+    const auto old = readSigFile(g.meta().buildDir);
     std::optional<std::string> oldShadows;  // C lines
     if (ranActions) {
         ran.assign(g.actions().size(), false);
@@ -1230,10 +1352,10 @@ Result<bool> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     const auto dir = platform::fromUtf8(g.meta().buildDir);
     const std::string shadowHash = fp::hashBytes(shadowText).hex();
     if (!oldShadows || shadowHash != old->shadowHash)
-        if (auto w = platform::atomicWrite(dir / kShadowFile, shadowText); !w) return std::unexpected(w.error());
+        if (auto w = platform::atomicWriteUnflushed(dir / kShadowFile, shadowText); !w) return std::unexpected(w.error());
     out += originLine(g, loaded.sig) + "\n";
     out += std::format("S\t{}\n", shadowHash);
-    if (auto w = platform::atomicWrite(dir / kSigFile, out); !w) return std::unexpected(w.error());
+    if (auto w = platform::atomicWriteUnflushed(dir / kSigFile, out); !w) return std::unexpected(w.error());
     recorded();
 
     // Token records (Doc 19 P3) of the project sources and headers.

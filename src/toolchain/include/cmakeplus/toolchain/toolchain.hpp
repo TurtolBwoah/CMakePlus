@@ -67,6 +67,9 @@ struct PchOptions {
     // there is one (clang-cl, without optimization). Only for standard headers: a project's inline
     // function may call code that a user of the PCH does not link.
     bool codegen = false;
+    // Create, where Naming::pchExtends: the header of the precompiled header
+    // that this one adds to. Its contents are not read or stored again.
+    std::string base{};
 };
 
 // The standard library module (`import std;`, Doc 18 L7). Build compiles the
@@ -179,6 +182,8 @@ struct Naming {
     std::string importSuffix;      // ".lib"
     std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
     bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link
+    bool pchExtends = false;       // Clang: a PCH can add to another one (PchOptions::base)
+    std::string pchEnd{};          // last lines of the PCH headers CMake+ writes (GccInstall::pchPlugin)
 };
 
 // What a package manager needs to build dependencies with the same compiler
@@ -206,6 +211,10 @@ public:
 
     // The localized /showIncludes prefix (MSVC); empty for other families.
     [[nodiscard]] virtual std::string showIncludesPrefix() const { return {}; }
+
+    // Where the compiler finds <windows.h> and the like, in search order (MSVC
+    // and clang-cl; empty for the others).
+    [[nodiscard]] virtual std::vector<std::string> systemIncludeDirs() const { return {}; }
 
     // Human-readable one-line description for `doctor` and logs.
     [[nodiscard]] virtual PackageBuildInfo packageBuildInfo() const = 0;
@@ -291,6 +300,9 @@ struct GccInstall {
     // The same for LTO links, which need a linker that reads this compiler's
     // LTO objects (lld cannot read GCC's). Unset: there is none.
     std::optional<std::string> ltoLinker;
+    // GCC: the plugin that instantiates a precompiled header's templates while
+    // GCC makes it (src/toolchain/gcc/pch_plugin.cpp); empty: it does not work here.
+    std::string pchPlugin;
     fp::Hash256 fingerprint;
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);

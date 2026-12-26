@@ -253,6 +253,49 @@ use it with the same settings (re2's `util/test.cc`, rocksdb's static and shared
 these changes CMake+ was about as fast as CMake on abseil and re2, and re2 was imported as C++20,
 which took it longer than CMake.
 
+### With `project_pch`
+
+`import cmake` now also writes `project_pch = true`: headers of the project itself are precompiled.
+Old and new CMake+ and CMake taking turns, clean builds, wall time; protobuf and flatbuffers are means of 2
+runs, the others single runs. (The container was faster than for the tables above and below: compare within a row.)
+
+| Project | Debug: CMake | before | now | Release: CMake | before | now |
+|---|---|---|---|---|---|---|
+| rocksdb 8.9 (static, shared, tools) | 196 s | 78 s | 36 s | 214 s | 92 s | 50 s |
+| protobuf 3.21 (libraries, protoc) | 23.8 s | 15.1 s | 9.1 s | 31.3 s | 22.6 s | 16.6 s |
+| flatbuffers 2.0 (library, flatc, tests) | 13.7 s | 10.4 s | 6.0 s | 28.9 s | 19.6 s | 15.3 s |
+| bullet 3.24 (libraries) | 9.2 s | 5.4 s | 4.7 s | | | |
+| abseil 20220623 (library) | 8.2 s | 3.5 s | 3.6 s | | | |
+| re2 2023-03-01 (with tests) | 5.4 s | 2.3 s | 2.2 s | | | |
+
+rocksdb gets nine precompiled headers for its 360 compiles, protobuf four. abseil and re2 get none:
+their own headers are small next to the standard library's. flatbuffers defines `_CRT_SECURE_NO_WARNINGS`,
+which kept it from `std_pch` before; part of its gain is that. With GCC 13, protobuf's debug build went from
+32.1 s to 27.2 s and flatbuffers' from 22.1 s to 19.4 s.
+
+### Projects with small headers
+
+Precompiled headers that add to each other (Clang), one set of them for libraries and programs in debug
+builds, and a first build that starts "all.cc" files early. Debug, CMake+ Clang 23.1.7-3, 4 cores, clean
+builds taking turns; medians of 3 runs, means of 2 for the last four. "Before" is `project_pch` as above.
+
+| Project | CMake: wall, CPU | before | now |
+|---|---|---|---|
+| abseil 20220623 (library) | 15.1 s, 59.2 s | 6.1 s, 20.5 s | 5.6 s, 17.9 s |
+| re2 2023-03-01 (with tests) | 10.8 s, 39.8 s | 4.5 s, 16.1 s | 4.0 s, 14.3 s |
+| leveldb 1.23 (library, leveldbutil) | 3.3 s, 11.3 s | 1.8 s, 5.1 s | 1.9 s, 4.9 s |
+| yaml-cpp 0.8 (library, tools) | 3.9 s, 14.3 s | 2.6 s, 8.0 s | 2.6 s, 7.8 s |
+| googletest 1.14 (with tests) | 58.9 s, 227.7 s | 49.8 s, 180.0 s | 43.7 s, 168.1 s |
+| protobuf 3.21 (libraries, protoc) | 48.0 s, 180.4 s | 18.6 s, 69.5 s | 17.4 s, 61.7 s |
+| flatbuffers 2.0 (library, flatc, tests) | 22.4 s, 81.7 s | 11.5 s, 43.5 s | 9.5 s, 33.9 s |
+| CMake+ itself | | 36.9 s, 143.6 s | 32.9 s, 127.2 s |
+
+Release: abseil 9.4 s to 8.5 s; re2, leveldb and yaml-cpp stay within 5%.
+
+Without a gain: instantiating common templates (`std::vector<std::string>` and the like) in the standard
+precompiled header saved 3% per compile and cost as much, and leaving rarely used standard headers out of it
+saved at most 0.1 s.
+
 ### Release builds
 
 The same projects and rules, CMake's Release flags (`-O3`, no debug info), clean builds; wall and
@@ -303,6 +346,31 @@ abseil, yaml-cpp and fmt did not change (within 2%). In release it is off: it sa
 Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads`, and 5, 6 or 8
 jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
 it was (217 s against 218 s). Links and archives are a small part of a full build.
+
+### With `project_pch`
+
+GitHub `windows-2022` runners (4 cores), 2026-12-26. Clean builds taking turns on one machine per row and
+configuration, after a build that is not counted; medians of 3 runs, single runs for rocksdb and for
+CMake. The machines differ, so compare within a row. "Off" is `project_pch = false`; "Linux version" is
+`project_pch` as first made, which left out most sources that reach `<windows.h>`.
+
+| Project | Compiler | Debug: CMake | off | Linux version | now | Release: CMake | off | Linux version | now |
+|---|---|---|---|---|---|---|---|---|---|
+| rocksdb 8.9 | MSVC | 458 s | 358 s | 297 s | 149 s | 793 s | 677 s | 600 s | 412 s |
+| | clang-cl | 336 s | 227 s | 213 s | 169 s | 586 s | 438 s | 416 s | 352 s |
+| | CMake+ Clang | 305 s | 217 s | 193 s | 149 s | 392 s | 290 s | 272 s | 230 s |
+| protobuf 3.21 | MSVC | 85.0 s | 50.3 s | 48.2 s | 26.7 s | 130.2 s | 94.2 s | 93.0 s | 75.5 s |
+| | clang-cl | 78.6 s | 36.2 s | 35.7 s | 29.7 s | 108.5 s | 56.2 s | 54.9 s | 44.4 s |
+| | CMake+ Clang | 71.1 s | 31.7 s | 31.0 s | 24.4 s | 72.1 s | 38.2 s | 37.3 s | 29.8 s |
+| flatbuffers 2.0 | MSVC | 36.4 s | 18.7 s | 29.7 s | 11.7 s | 111.5 s | 79.8 s | 90.3 s | 73.4 s |
+| | clang-cl | 22.7 s | 9.8 s | 14.2 s | 8.4 s | 39.3 s | 25.1 s | 31.5 s | 24.1 s |
+| | CMake+ Clang | 37.7 s | 15.6 s | 26.9 s | 12.9 s | 43.2 s | 26.3 s | 33.8 s | 24.3 s |
+
+flatbuffers' "Linux version" is slower than "off" because it left that project without `std_pch` too.
+CMake's Release has no debug info; CMake+ takes over those settings on import.
+
+The scan behind it takes 1.3 to 1.9 s for rocksdb's 880 files, 1.1 s for protobuf's 380 and 0.4 to 0.7 s for
+flatbuffers' 120, and 2 to 3 s more the first time, when Windows has not read the files yet.
 
 ## Release builds on Windows
 
@@ -392,3 +460,40 @@ CMake+'s own source:
 - **Not better than Meson:** a code edit in a near-empty source, by up to 15 ms.
 - MSVC and clang-cl before 21 take longer than CMake+ Clang after a comment edit, because CMake+
   writes the new source checksum into every object, library and PDB that holds the old one.
+
+## Small edits, 2026-12-26
+
+The same 1,001 near-empty translation units, medians of 9 runs in milliseconds, 4-core Linux
+container, taken as in the section of 2026-12-25. Raw data in `results/0.0.1-rebuild2/`.
+
+| Scenario | CMake+ Clang 23: before | after | Meson | GCC 13: before | after | Meson |
+|---|---|---|---|---|---|---|
+| 2 no-op | 7 | 5 | 8 | 7 | 5 | 8 |
+| 3a comment in a leaf source | 11 | 10 | 46 | 11 | 9 | 59 |
+| 3b code in a leaf source | 57 | 46 | 47 | 79 | 58 | 61 |
+| 3c code in the first library | 57 | 45 | 46 | 78 | 61 | 61 |
+| 4b code in a header one TU includes | 33 | 25 | 46 | 8 | 5 | 8 |
+
+- Ninja starts as soon as one input is seen to differ, not once the edit is known to matter; a
+  comment edit stops it again.
+- Ninja writes thin archives itself (10 ms with `gcc-ar`). GCC leaves split debug information
+  in the object, and the `.dwo` is a hard link to it, instead of running `objcopy` twice per
+  compile. That also takes a full build with GCC from 4.2 s to 3.3 s (3 runs each).
+- **With CMake+'s own cache on** a code edit went from 90 ms to 68 ms with GCC. Meson takes 72 ms
+  with ccache and 61 ms without a cache.
+
+The same on Windows (GitHub `windows-2022` runner, 4 cores), medians of 9 runs that take turns,
+before / after / Meson. clang-cl is the one the runner ships.
+
+| Scenario | CMake+ Clang 23 | MSVC | clang-cl |
+|---|---|---|---|
+| 2 no-op | 21 / 17 / 20 | 20 / 17 / 20 | 21 / 17 / 20 |
+| 3a comment in a leaf source | 25 / 23 / 97 | 51 / 37 / 109 | 52 / 36 / 114 |
+| 3b code in a leaf source | 111 / 91 / 95 | 111 / 82 / 108 | 127 / 106 / 111 |
+| 3c code in the first library | 110 / 90 / 95 | 113 / 85 / 108 | 124 / 104 / 112 |
+| 4a comment in a header every TU includes | 26 / 24 / 6,492 | 112 / 102 / 10,852 | 39 / 43 / 6,906 |
+| 4b code in a header one TU includes | 63 / 54 / 97 | 112 / 86 / 108 | 67 / 55 / 112 |
+
+- Ninja writes static libraries itself, which took 12 ms with `lib.exe` and `llvm-lib` and takes 2 ms.
+- **A little slower than before:** a comment in a header every TU includes with clang-cl, because
+  the Ninja that was started early is stopped again.
