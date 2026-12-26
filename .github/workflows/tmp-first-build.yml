@@ -32,22 +32,20 @@ jobs:
               exe = env['VCToolsInstallDir'] + r'bin\Hostx64\x64\cl.exe'
               r = subprocess.run([exe, '/showIncludes', '/c', 'p.cpp'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
               return time.time() - t
-          n = 0
-          def empty():
-              global n; n += 1; d = os.path.join(w, f'e{n}'); os.mkdir(d); return d
+          def show(f):
+              print('=====', f, flush=True)
+              if os.path.exists(f): print(open(f, errors='replace').read()[:9000], flush=True)
+          V = vs + r'\VC\vcpkg'
+          print(os.listdir(V))
+          show(vs + r'\Common7\Tools\vsdevcmd\ext\vcpkg.bat'); show(V + r'\vcpkg-init.cmd'); show(V + r'\vcpkg-init.ps1')
+          a = {}
+          full = {k: v for k, v in os.environ.items()}
           for i in range(2):
-              for name, extra in (('normal', {}), ('normal+skip', {'VSCMD_SKIP_SENDTELEMETRY': '1'}), ('empty', {'LOCALAPPDATA': empty()}), ('empty+skip', {'LOCALAPPDATA': empty(), 'VSCMD_SKIP_SENDTELEMETRY': '1'})):
-                  t, env = capture(**extra)
-                  print(i, name, 'vcvars', round(t, 2), 'cl', round(cl(env), 2), round(cl(env), 2), len(env), flush=True)
-          a, b = capture()[1], capture(VSCMD_SKIP_SENDTELEMETRY='1')[1]
-          print('env diff', {k: (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)}, flush=True)
-          # Where does the time go: the script's own commands with the time each one started.
-          for extra in ({}, {'VSCMD_SKIP_SENDTELEMETRY': '1'}):
-              p = subprocess.Popen(['cmd', '/d', '/c', f'{vs}\\VC\\Auxiliary\\Build\\vcvarsall.bat', 'x64'], env={**base, **extra, 'VSCMD_DEBUG': '3', 'LOCALAPPDATA': empty()}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
-              last, prev, t0, gaps = time.time(), '', time.time(), []
-              for l in p.stdout:
-                  now = time.time()
-                  if l.strip():
-                      gaps.append((now - last, prev, l.strip()[:200])); last, prev = now, l.strip()[:200]
-              print('trace total', round(time.time() - t0, 2), 'tail', round(time.time() - last, 2))
-              for g in sorted(gaps, reverse=True)[:12]: print('  gap', round(g[0], 2), '|', g[1], '=>', g[2], flush=True)
+              for name, env in (('minimal', base), ('PSModulePath', {**base, 'PSModulePath': os.environ.get('PSModulePath', '')}), ('full', full), ('test', {**base, 'VSCMD_SKIP_VCPKG': '1'})):
+                  t = time.time(); o = subprocess.run(['cmd', '/d', '/c', 'c.bat'], env=env, capture_output=True, text=True).stdout
+                  a[name] = dict(l.split('=', 1) for l in o.splitlines() if '=' in l)
+                  t = time.time() - t
+                  t2 = time.time(); subprocess.run(['cmd', '/d', '/c', V + r'\vcpkg-init.cmd'], env=env, capture_output=True); t2 = time.time() - t2
+                  t3 = time.time(); subprocess.run(['powershell', '-NoProfile', '-Command', 'exit'], env=env, capture_output=True); t3 = time.time() - t3
+                  print(i, name, 'vcvars', round(t, 2), 'vcpkg-init', round(t2, 2), 'powershell', round(t3, 2), flush=True)
+          print({k: v for k, v in a['minimal'].items() if 'vcpkg' in (k + v).lower()})
