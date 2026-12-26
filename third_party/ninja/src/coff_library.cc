@@ -62,7 +62,9 @@ bool DefinedSymbols(const string& o, vector<string>* names, uint32_t* stamp) {
     const int32_t section = big ? static_cast<int32_t>(Number(o, at + 12, 4))
                                 : static_cast<int16_t>(Number(o, at + 12, 2));
     const int kind = static_cast<unsigned char>(o[at + size - 2]);
-    const bool weak = kind == 105;  // IMAGE_SYM_CLASS_WEAK_EXTERNAL
+    // IMAGE_SYM_CLASS_WEAK_EXTERNAL defines the symbol only as an alias
+    // (IMAGE_WEAK_EXTERN_SEARCH_ALIAS); MSVC's `??_E` ones are references.
+    const bool weak = kind == 105 && i + 1 < count && Number(o, at + size + 4, 4) == 3;
     // External and not undefined; without a section but with a value: common.
     if (weak || (kind == 2 && (section != 0 || value != 0))) {
       string name;
