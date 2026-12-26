@@ -291,8 +291,8 @@ private:
         if (guard_ == Guard::Closed && word != "pragma") guard_ = Guard::No;
         if (guard_ == Guard::Maybe && !(word == "define" && identAt(d) == guardName_)) noGuard();
 
-        if (const auto name = undefinesOnly(word, d); !name.empty()) {
-            directive("undef " + std::string(name));
+        if (const auto undefined = undefinesOnly(word, d); !undefined.empty()) {
+            directive("undef " + std::string(undefined));
         } else if (word == "if" || word == "ifdef" || word == "ifndef") {
             open(word, d);
         } else if (word == "elif" || word == "else" || word == "elifdef" || word == "elifndef") {
