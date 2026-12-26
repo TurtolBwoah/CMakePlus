@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <format>
+#include <future>
 #include <set>
 
 namespace cmakeplus::toolchain {
@@ -341,6 +342,11 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     const std::filesystem::path cacheFile =
         req.stateDir / "toolchains" / (binDir ? "cmakeplus-clang.txt" : clang ? "clang.txt" : "gcc.txt");
 
+    // Relative to the project folder, where compiles run: the same command in every checkout.
+    const auto pluginArg = [&](const std::string& name) {
+        return name.empty() ? name : platform::toUtf8(req.stateDir.filename() / "toolchains" / name);
+    };
+
     // binDir (CMake+ Clang): only the compilers in that folder; CC/CXX do not apply.
     auto inBin = [&](const char* name) -> std::optional<std::string> {
         const auto p = *binDir / name;
@@ -394,7 +400,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
-                                             rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker")) {
+                                             rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker") && rec->fields.contains("pch-plugin")) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -404,6 +410,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             gi.targetTriple = rec->field("target");
             gi.linker = rec->field("linker");
             if (const auto lto = rec->field("lto-linker"); lto != "none") gi.ltoLinker = lto;
+            gi.pchPlugin = pluginArg(rec->field("pch-plugin"));
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
                 return makeGcc(std::move(gi));
@@ -415,15 +422,19 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!version) return std::unexpected(version.error());
     auto target = runCapture(*cxx, {"-dumpmachine"});
     if (!target) return std::unexpected(target.error());
-    const std::string linker = pickLinker(*cxx, wantLinker, probeDir);
-    const auto ltoLinker = pickLtoLinker(*cxx, clang, *version, linker, probeDir);
-    std::error_code ec;
-    std::filesystem::remove_all(probeDir, ec);
     // Not part of the fingerprint: compiles do not depend on the linker, and
     // links name it in their arguments (-fuse-ld). Its binary is stamped, so
     // removing or updating it re-probes.
     auto fph = fingerprintFiles({*cxx, *cc, *ar}, {{"version", *version}, {"target", *target}});
     if (!fph) return std::unexpected(fph.error());
+    auto plugin = std::async(std::launch::async, [&] {
+        return clang ? std::string() : buildPchPlugin(*cxx, *fph, cacheFile.parent_path(), probeDir / "plugin");
+    });
+    const std::string linker = pickLinker(*cxx, wantLinker, probeDir);
+    const auto ltoLinker = pickLtoLinker(*cxx, clang, *version, linker, probeDir);
+    const std::string pchPlugin = plugin.get();
+    std::error_code ec;
+    std::filesystem::remove_all(probeDir, ec);
 
     CacheRecord rec;
     std::vector<std::string> files{*cxx, *cc, *ar};
@@ -432,12 +443,13 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (auto p = binDir && !ld.empty() ? inBin(("ld." + ld).c_str()) : std::nullopt;
             !ld.empty() && (p || (p = resolveTool(nullptr, "ld." + ld))))
             files.push_back(*p);
+    if (!pchPlugin.empty()) files.push_back(platform::toUtf8(cacheFile.parent_path() / pchPlugin));
     for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},
                   {"target", *target}, {"fingerprint", fph->hex()},
                   {"linker", linker}, {"linker-request", wantLinker},
-                  {"lto-linker", ltoLinker.value_or("none")}};
+                  {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
 
     GccInstall gi;
@@ -449,6 +461,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.targetTriple = *target;
     gi.linker = linker;
     gi.ltoLinker = ltoLinker;
+    gi.pchPlugin = pluginArg(pchPlugin);
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
 }

@@ -138,6 +138,12 @@ With `std_pch = true` in a target itself, check first that no source defines mac
 `_USE_MATH_DEFINES` or `NOMINMAX`) before including them: `cmakeplus check --std-pch` lists
 them.
 
+With GCC, CMake+ also has the compiler instantiate the templates that the precompiled headers use while it
+makes them (Clang does so by itself). Plain GCC repeats that in every source file: with this, full debug
+builds of rocksdb, protobuf, abseil and bullet took 11 to 22% less time. CMake+ builds a small GCC plugin for this in
+`.cmakeplus/toolchains` and tries it out once. Where it does not work (GCC 14.0 to 14.2, or a GCC without
+plugins), builds go on as usual; `cmakeplus doctor` shows it under `pch plugin`.
+
 ### Your own headers
 
 ```toml
