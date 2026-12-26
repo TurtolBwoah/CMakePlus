@@ -5,41 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
-    if: contains(github.event.head_commit.message, '[measure]')
-    runs-on: windows-2022
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
-      - run: cmake --build build --config Release --parallel --target cmakeplus
-      - run: |
-          mkdir bins
-          copy build\bin\Release\cmakeplus.exe bins\
-          copy build\bin\Release\ninja.exe bins\
-          git worktree add ..\old a53756e
-          cmake -S ..\old -B ..\oldb -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
-          cmake --build ..\oldb --config Release --parallel --target cmakeplus
-          copy ..\oldb\bin\Release\cmakeplus.exe bins\old.exe
-      - uses: actions/upload-artifact@v4
-        with: { name: bins, path: bins }
   measure:
-    needs: build
+    if: contains(github.event.head_commit.message, '[measure]')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { project: self, tc: clang-cl, os: windows-2022 }
-          - { project: self, tc: cmakeplus-clang, os: windows-2022 }
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: bins, path: bins }
-      - run: python .github\tmp-msvc\m2.py ${{ matrix.project }} D:\w ${{ matrix.tc }}
+      - run: python .github\tmp-msvc\b.py cl
         env: { PYTHONUNBUFFERED: "1", PYTHONIOENCODING: utf-8 }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "save-${{ matrix.project }}-${{ matrix.tc }}-${{ matrix.os }}", path: save }

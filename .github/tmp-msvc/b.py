@@ -20,15 +20,33 @@ def run(c):
     p = subprocess.run(c, env=E, capture_output=True, text=True, shell=True)
     if p.returncode: print(c, p.stdout[-1500:], p.stderr[-500:])
     return p
-exes = []
-for v, t in V.items():
-    d = "D:/b/" + v; os.makedirs(d)
+
+import random, re, statistics
+random.seed(5); exes = {}
+FL = "/nologo /std:c++20 /EHsc /O2 /Ob2 /Gy /Gw /MD /DNDEBUG /Z7 /c"
+for v in ("base", "vformat"):
+    t = V[v]; d = "D:/b/" + v; os.makedirs(d)
     open(d + "/ext.h", "w").write("".join("extern " + l + "\n" for l in t.splitlines()))
     for n in range(4): open(f"{d}/s{n}.cpp", "w").write(src(n) + (MAIN if n == 0 else ""))
     open(d + "/defs.cpp", "w").write(INC + '#include "ext.h"\n' + t)
-    fs = ["s0", "s1", "s2", "s3", "defs"]
-    for f in fs: run(f'"{cc}" /nologo /std:c++20 /EHsc /O2 /Ob2 /Gy /Gw /MD /DNDEBUG /Z7 /c {d}/{f}.cpp /Fo{d}/{f}.obj' if cc != "cl" else f"cl /nologo /std:c++20 /EHsc /O2 /Ob2 /Gy /Gw /MD /DNDEBUG /Z7 /c {d}/{f}.cpp /Fo{d}/{f}.obj")
-    for o, l in (("", fs), (" reversed", fs[::-1])):
-        x = f"D:/b/{v}{len(o)}.exe"; run(f"link /nologo /OUT:{x} /DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO " + " ".join(f"{d}/{f}.obj" for f in l)); exes.append((v + o, x))
+    for f in ("s0", "s1", "s2", "s3", "defs"): run(f"cl {FL} {d}/{f}.cpp /Fo{d}/{f}.obj")
+    objs = " ".join(f"{d}/{f}.obj" for f in ("s0", "s1", "s2", "s3", "defs"))
+    link = f"link /nologo /DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO {objs}"
+    run(f"{link} /OUT:{d}/m.exe /MAP:{d}/m.map")
+    names = sorted(set(re.findall(r"^ 0001:\S+\s+(\S+)\s+\S+ f", open(d + "/m.map").read(), re.M)))
+    print("functions", v, len(names))
+    exes[v] = []
+    for k in range(24):
+        random.shuffle(names); open(f"{d}/o{k}.txt", "w").write("\n".join(names) + "\n")
+        run(f"{link} /ignore:4037 /OUT:{d}/x{k}.exe /ORDER:@{d}/o{k}.txt"); exes[v].append(f"{d}/x{k}.exe")
+    dis = run(f"dumpbin /disasm:nobytes {d}/s0.obj").stdout
+    m = re.search(r"^\?f0@@.*?(?=^\S)", dis, re.M | re.S); print("CALLS f0", v, re.findall(r"call\s+(\S+)", m[0]) if m else None)
+res = {v: {} for v in exes}
 for r in range(3):
-    for n, x in exes: print("RESULT", n, run(x).stdout.strip(), flush=True)
+    for k in range(24):
+        for v in exes:
+            for n, x in re.findall(r"(format(?:_to| int)?) ([\d.]+) ns", run(exes[v][k].replace("/", "\\")).stdout): res[v].setdefault(n, {}).setdefault(k, []).append(float(x))
+for n in ("format", "format_to", "format int"):
+    for v in exes:
+        b = sorted(min(x) for x in res[v][n].values())
+        print(f"RESULT {n} {v}: median {statistics.median(b):.1f} mean {statistics.mean(b):.1f} min {b[0]} max {b[-1]} stdev {statistics.stdev(b):.1f}", flush=True)
