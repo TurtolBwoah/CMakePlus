@@ -360,7 +360,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 
 - Until now `CMAKEPLUS_FUZZ=ON` instrumented only the fuzz drivers, not the modules they call, so libFuzzer had almost no coverage feedback. The option now lives in the root CMakeLists and adds `-fsanitize=fuzzer-no-link,address,undefined` to every module (the cache fuzzer went from 370 to 2,891 covered edges).
 - New target `fuzz_cache` (`tests/fuzz/cache_fuzz.cpp`): cache action results and manifests, remote ActionResult protobufs, depfiles, `/showIncludes`, cache spec files, sizes, cache URLs and graph.bin. The fuzzer appends graph.bin's checksum itself so the body reader is reached. Every entry format must round-trip.
-- Found: toml++ 3.4.0's `is_non_ascii_horizontal_whitespace` reached `TOML_UNREACHABLE` for most non-ASCII characters outside strings (e.g. `name = "x" é`), which is undefined behaviour in a release build. Patched with the 3.5 version of the function (noted in `third_party/tomlplusplus/VERSION`); regression case `invalid/33-non-ascii`.
+- Found: toml++ 3.4.0's `is_non_ascii_horizontal_whitespace` reached `TOML_UNREACHABLE` for most non-ASCII characters outside strings (e.g. `name = "x" é`), which is undefined behaviour in a release build. Patched with the 3.5 version of the function (noted in `third_party/tomlplusplus/VERSION.txt`); regression case `invalid/33-non-ascii`.
 - After the fix, 150 s × 4 workers of each fuzzer (manifest, cfg, pkg, ninja_deps, cache) found nothing more.
 
 ### Release packaging (Doc 12 M6, Doc 17 Q12)

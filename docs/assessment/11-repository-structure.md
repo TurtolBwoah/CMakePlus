@@ -32,7 +32,7 @@ cmakeplus/
 │   ├── exec/                   # L7  ninja/ and native/ executors, process groups
 │   ├── export/  testrun/  profile/    # L8
 │   └── cli/                    # L9  main.cpp
-├── third_party/                # vendored, pinned, each with LICENSE + VERSION + update script
+├── third_party/                # vendored, pinned, each with LICENSE + VERSION.txt + update script
 │   ├── tomlplusplus/  blake3/  xxhash/  zstd/  (fmt/)  catch2/
 │   └── ninja/                  # source, built as a separate exe and shipped alongside cmakeplus
 ├── data/

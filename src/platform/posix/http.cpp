@@ -24,6 +24,10 @@
 #include <unistd.h>
 #include <fcntl.h>
 
+#ifndef MSG_NOSIGNAL  // older macOS SDKs
+#define MSG_NOSIGNAL 0
+#endif
+
 namespace cmakeplus::platform {
 
 namespace {
