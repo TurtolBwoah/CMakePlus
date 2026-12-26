@@ -11,6 +11,7 @@ from pathlib import Path
 
 WIN = os.name == "nt"
 WRAPDB = "https://wrapdb.mesonbuild.com/v2/"
+BOOST = os.environ.get("VCPKG_INSTALLATION_ROOT", "C:/vcpkg").replace("\\", "/") + "/installed/x64-windows/include"
 RAPIDJSON = "subprojects/rapidjson-1.1.0/include"
 PROJECTS = {
     "abseil": dict(
@@ -72,7 +73,15 @@ def fetch(name, work):
             text = f.read_text().replace("dependency('gflags', include_type: 'system')", "disabler()")
             if WIN:  # there is no libdl, and Arrow's meson.build does not name the socket library
                 text = text.replace("dl_dep = dependency('dl')", "dl_dep = dependency('dl', required: false)")
-                p["meson"].append("-Dcpp_link_args=ws2_32.lib")
+                p["meson"] += ["-Dcpp_link_args=ws2_32.lib", "-Dcpp_args=-I" + BOOST]
+                boost = work / "boost"  # MSVC has no __int128: Arrow uses Boost's headers instead
+                boost.mkdir()
+                (boost / "BoostConfigVersion.cmake").write_text("set(PACKAGE_VERSION 1.86)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
+                (boost / "BoostConfig.cmake").write_text(
+                    "foreach(t headers boost)\n  if(NOT TARGET Boost::${t})\n    add_library(Boost::${t} INTERFACE IMPORTED)\n"
+                    f"    target_include_directories(Boost::${{t}} INTERFACE {BOOST})\n  endif()\nendforeach()\n"
+                    f"set(Boost_FOUND TRUE)\nset(Boost_INCLUDE_DIRS {BOOST})\ninclude_directories({BOOST})\n")
+                p["cmake"].append(f"-DBoost_DIR={boost.as_posix()}")
             f.write_text(text)
     return src / p["root"]
 
@@ -82,7 +91,7 @@ def merge_object_libraries(manifest):
     libraries empty. Put their sources into the shared libraries, as Arrow's meson.build does."""
     text = manifest.read_text(encoding="utf-8")
     targets = tomllib.loads(text)["target"]
-    head = text[:text.index("[target.")]
+    head = text[:text.index("\n[target.") + 1]
     out = [head]
     static = lambda n: targets.get(n, {}).get("type") == "static"
     for name, t in targets.items():

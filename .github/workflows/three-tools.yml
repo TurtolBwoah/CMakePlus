@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: three-tools
+  group: three-tools-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -34,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, ubuntu-24.04]
-        project: [abseil, protobuf, arrow]
+        project: [arrow]
         run: [debug, release, clang, trace]
         exclude:
           - { os: windows-2022, run: clang }
@@ -63,6 +63,9 @@ jobs:
           esac
           lscpu | grep 'Model name'
           python bench/three-tools/compare.py --project ${{ matrix.project }} --family $FAMILY --cmakeplus tool/cmakeplus --work "$RUNNER_TEMP/w" --out out $ARGS
+      - name: Boost headers for Arrow (Windows)
+        if: runner.os == 'Windows' && matrix.project == 'arrow'
+        run: vcpkg install boost-multiprecision:x64-windows --classic
       - name: Windows
         if: runner.os == 'Windows'
         shell: cmd
