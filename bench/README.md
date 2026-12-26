@@ -305,6 +305,31 @@ Tried without a gain on MSVC debug compiles: other compiler options, `/cgthreads
 jobs instead of 4. In release, `/Zc:inline` halves the object files but leaves the self-build where
 it was (217 s against 218 s). Links and archives are a small part of a full build.
 
+### With `project_pch`
+
+GitHub `windows-2022` runners (4 cores), 2026-12-26. Clean builds taking turns on one machine per row and
+configuration, after a build that is not counted; medians of 3 runs, single runs for rocksdb and for
+CMake. The machines differ, so compare within a row. "Off" is `project_pch = false`; "Linux version" is
+`project_pch` as first made, which left out most sources that reach `<windows.h>`.
+
+| Project | Compiler | Debug: CMake | off | Linux version | now | Release: CMake | off | Linux version | now |
+|---|---|---|---|---|---|---|---|---|---|
+| rocksdb 8.9 | MSVC | 458 s | 358 s | 297 s | 149 s | 793 s | 677 s | 600 s | 412 s |
+| | clang-cl | 336 s | 227 s | 213 s | 169 s | 586 s | 438 s | 416 s | 352 s |
+| | CMake+ Clang | 305 s | 217 s | 193 s | 149 s | 392 s | 290 s | 272 s | 230 s |
+| protobuf 3.21 | MSVC | 85.0 s | 50.3 s | 48.2 s | 26.7 s | 130.2 s | 94.2 s | 93.0 s | 75.5 s |
+| | clang-cl | 78.6 s | 36.2 s | 35.7 s | 29.7 s | 108.5 s | 56.2 s | 54.9 s | 44.4 s |
+| | CMake+ Clang | 71.1 s | 31.7 s | 31.0 s | 24.4 s | 72.1 s | 38.2 s | 37.3 s | 29.8 s |
+| flatbuffers 2.0 | MSVC | 36.4 s | 18.7 s | 29.7 s | 11.7 s | 111.5 s | 79.8 s | 90.3 s | 73.4 s |
+| | clang-cl | 22.7 s | 9.8 s | 14.2 s | 8.4 s | 39.3 s | 25.1 s | 31.5 s | 24.1 s |
+| | CMake+ Clang | 37.7 s | 15.6 s | 26.9 s | 12.9 s | 43.2 s | 26.3 s | 33.8 s | 24.3 s |
+
+flatbuffers' "Linux version" is slower than "off" because it left that project without `std_pch` too.
+CMake's Release has no debug info; CMake+ takes over those settings on import.
+
+The scan behind it takes 1.3 to 1.9 s for rocksdb's 880 files, 1.1 s for protobuf's 380 and 0.4 to 0.7 s for
+flatbuffers' 120, and 2 to 3 s more the first time, when Windows has not read the files yet.
+
 ## Release builds on Windows
 
 GitHub `windows-2022` runners (4 cores), clean builds that take turns on one machine per compiler

@@ -38,16 +38,24 @@ struct Project {
     ProjectModel pm;
     ProjectPchState state;
 
-    Project(const char* name, const std::map<std::string, std::string>& files, bool clang = false) {
-        toolchain::GccInstall gi;
-        if (clang) gi.family = toolchain::Family::Clang;
-        gi.cc = "gcc";
-        gi.cxx = "g++";
-        gi.ar = "ar";
-        gi.version = "13.3.0";
-        gi.targetTriple = "x86_64-linux-gnu";
-        tc = toolchain::makeGcc(gi);
+    // `msvc`: for Windows, with the files in sdk/ as its system headers.
+    Project(const char* name, const std::map<std::string, std::string>& files, bool msvc = false, bool clang = false) {
         root = fs::path(CMAKEPLUS_TEST_TMP) / name;
+        if (msvc) {
+            toolchain::MsvcInstall mi;
+            mi.clPath = "cl.exe";
+            mi.env = {{"INCLUDE", path("sdk") + ";"}};
+            tc = toolchain::makeMsvc(mi);
+        } else {
+            toolchain::GccInstall gi;
+            if (clang) gi.family = toolchain::Family::Clang;
+            gi.cc = "gcc";
+            gi.cxx = "g++";
+            gi.ar = "ar";
+            gi.version = "13.3.0";
+            gi.targetTriple = "x86_64-linux-gnu";
+            tc = toolchain::makeGcc(gi);
+        }
         fs::remove_all(root);
         for (const auto& [f, text] : files) put(f, text);
         pm.root = root;
@@ -106,6 +114,10 @@ TEST_CASE("scanHeader: includes that are read for certain", "[project_pch]") {
     CHECK(includes(s) == Names{"a.h", "b.h", "linux.h", "maybe.h", "maybe_not.h", "c.h", "last.h"});
     CHECK(includes(s, true) == Names{"a.h", "b.h", "linux.h", "last.h"});
     CHECK(includes(scanHeader(text, kWindows), true) == Names{"a.h", "b.h", "win.h", "last.h"});
+    // Each branch opens the same brace.
+    const std::string_view braces = "void f() {\n#ifdef A\n  if (a) {\n#elif defined(B)\n  if (b) {\n#else\n  if (c) {\n#endif\n}}\n#include \"after.h\"\n";
+    CHECK(includes(scanHeader(braces, kLinux), true) == Names{"after.h"});
+    CHECK(includes(scanHeader("#ifdef A\nnamespace a {\n#endif\n#include \"in.h\"\n#ifdef A\n}\n#endif\n#include \"after.h\"\n", kLinux), true) == Names{"after.h"});
 }
 
 TEST_CASE("scanHeader: include guards", "[project_pch]") {
@@ -118,6 +130,11 @@ TEST_CASE("scanHeader: include guards", "[project_pch]") {
     CHECK_FALSE(scanHeader("#ifndef A_H\n#define A_H\nint a;\n#endif\nint b;\n", kLinux).guarded);
     CHECK_FALSE(scanHeader("#ifndef A_H\n#define B_H\nint a;\n#endif\n", kLinux).guarded);
     CHECK_FALSE(scanHeader("int a;\n", kLinux).guarded);
+    // A first #ifndef that is no guard is a condition.
+    const auto c = scanHeader("#pragma once\n#ifndef NO_B\n#include \"b.h\"\n#endif\n", kLinux);
+    CHECK(includes(c) == Names{"b.h"});
+    CHECK(includes(c, true).empty());
+    CHECK(std::ranges::binary_search(c.identifiers, macroId("NO_B")));
 }
 
 TEST_CASE("scanHeader: macros, identifiers and the fingerprint", "[project_pch]") {
@@ -137,6 +154,16 @@ TEST_CASE("scanHeader: macros, identifiers and the fingerprint", "[project_pch]"
     CHECK(print("#include \"a.h\"\nint a;\n") == print("// c\n#include \"a.h\"\nint a; int b;\n"));
     CHECK(print("#include \"a.h\"\n") != print("#include \"b.h\"\n"));
     CHECK(print("#define A 1\n") != print("#define B 1\n"));
+}
+
+TEST_CASE("scanHeader: #undef before use", "[project_pch]") {
+    const auto reads = [](std::string_view text) { return std::ranges::binary_search(scanHeader(text, kLinux).identifiers, macroId("A")); };
+    CHECK_FALSE(reads("#undef A\nint A;\n"));
+    CHECK_FALSE(reads("#ifdef A\n#  undef A\n#endif\nint A;\n"));
+    CHECK(reads("int A;\n#undef A\n"));
+    CHECK(reads("#undef A\n#include \"b.h\"\nint A;\n"));
+    CHECK(reads("#ifdef B\n#undef A\n#endif\nint A;\n"));
+    CHECK(reads("#ifdef A\n#undef A\nint b;\n#endif\nint A;\n"));
 }
 
 TEST_CASE("chooseProjectPchs precompiles what all sources include", "[project_pch]") {
@@ -232,6 +259,111 @@ TEST_CASE("chooseProjectPchs: no header moves past one that a build step writes"
     CHECK(p.rootsFor("early.cpp").empty());
 }
 
+TEST_CASE("chooseProjectPchs: headers that include <windows.h>", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\nint x;\n");
+    files["sdk/windows.h"] = "#pragma once\n#include \"winbase.h\"\n#ifndef NOLOGO\n#define LOGO 1\n#endif\n";
+    files["sdk/winbase.h"] = "#pragma once\n#include <vcruntime.h>\n#define DeleteFile DeleteFileA\n#define SMALL char\n";
+    files["sdk/vcruntime.h"] = "#pragma once\n#ifdef __gone\n#include <gone.h>\n#endif\n";
+    files["big.h"] = "#pragma once\n#include \"port.h\"\n" + bigHeader("f");
+    files["port.h"] = "#pragma once\n#ifdef OS_POSIX\n#include <sys/mman.h>\n#define SMALL 1\n#elif defined(OS_WIN)\n#include <windows.h>\n#undef DeleteFile\n#endif\n";
+    // Uses the name of a macro that is gone again after port.h; undefines it first, or not.
+    files["file.h"] = "#pragma once\n#include \"port.h\"\n#ifdef DeleteFile\n#undef DeleteFile\n#endif\nvoid DeleteFile();\n";
+    files["early.h"] = "#pragma once\nvoid DeleteFile();\n";
+    files["small.h"] = "#pragma once\nint SMALL = 0;\n";
+    files["s0.cpp"] = "#include \"early.h\"\n#include \"file.h\"\n#include \"big.h\"\n";
+    files["s1.cpp"] = "#include \"small.h\"\n#include \"big.h\"\n";       // SMALL would be a macro
+    files["s2.cpp"] = "#define NOLOGO\n#include \"big.h\"\n";              // <windows.h> reads it
+    files["s3.cpp"] = "#include <windows.h>\n#include \"big.h\"\n";        // the same order as without
+    files["s4.cpp"] = "#include \"big.h\"\n#include \"small.h\"\n";
+    Project p("pch_windows", files, true);
+    p.pm.targets[0].compile.defines = {"OS_WIN"};
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 1);
+    for (const auto f : {"s0.cpp", "s3.cpp", "s4.cpp", "s5.cpp"}) CHECK(p.rootsFor(f) == Names{"big.h"});
+    CHECK(p.rootsFor("s1.cpp").empty());
+    CHECK(p.rootsFor("s2.cpp").empty());
+    // The plan after an edit comes to the same.
+    const auto before = p.state;
+    p.choose();
+    CHECK(p.state == before);
+    CHECK(std::ranges::none_of(p.state.files, [](const auto& f) { return f.first.starts_with('<'); }));
+
+    // A header that a build step writes may define anything.
+    p.put("port.h", files["port.h"] + "#include \"generated.h\"\n");
+    p.put("s5.cpp", "#include \"early.h\"\n#include \"big.h\"\n");
+    p.pm.targets[0].genHeaderDeps = {p.path("generated.h")};
+    p.choose();
+    CHECK(p.rootsFor("s5.cpp").empty());
+}
+
+TEST_CASE("chooseProjectPchs precompiles a system header that is worth it", "[project_pch]") {
+    auto files = sources(12, "#include <windows.h>\nint x;\n");
+    files["sdk/windows.h"] = bigHeader("w", 8'000'000);
+    files["s0.cpp"] = "#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n";
+    Project p("pch_windows_h", files, true);
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 1);
+    CHECK(p.pm.projectPchs[0].roots == Names{"<windows.h>"});
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 1);
+}
+
+TEST_CASE("chooseProjectPchs: an #include of a macro on Windows", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n#include HEADER\n");
+    files["sdk/windows.h"] = "#pragma once\n";
+    files["big.h"] = bigHeader("f");
+    files["s0.cpp"] = "#include HEADER\n#include \"big.h\"\n";  // may define anything
+    Project p("pch_windows_computed", files, true);
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 1);
+    CHECK(p.rootsFor("s0.cpp").empty());
+    CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
+    // Not where nothing defines the macro.
+    files["s0.cpp"] = "#ifdef HEADER\n#include HEADER\n#endif\n#include \"big.h\"\n";
+    for (int i = 1; i < 12; ++i) files["s" + std::to_string(i) + ".cpp"] = files["s0.cpp"];
+    Project q("pch_windows_computed", files, true);
+    q.choose();
+    CHECK(q.rootsFor("s0.cpp") == Names{"big.h"});
+    q.put("s1.cpp", "#define HEADER <windows.h>\n#include \"big.h\"\n");
+    q.choose();
+    CHECK(q.rootsFor("s0.cpp").empty());
+}
+
+TEST_CASE("chooseProjectPchs: macros that every target defines turn off those of <windows.h>", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n");
+    files["sdk/windows.h"] = "#pragma once\n#ifndef NOMINMAX\n#define min(a, b) 0\n#endif\n";
+    files["big.h"] = "#pragma once\n#include <windows.h>\n" + bigHeader("f");
+    files["min.h"] = "#pragma once\nint min(int, int);\n";
+    files["s0.cpp"] = "#include \"min.h\"\n#include \"big.h\"\n";
+    for (const bool all : {false, true}) {
+        Project p("pch_windows_nominmax", files, true);
+        if (all) p.pm.targets[0].compile.defines = {"NOMINMAX"};
+        p.choose();
+        CHECK(p.rootsFor("s0.cpp") == (all ? Names{"big.h"} : Names{}));
+        CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
+        if (!all) continue;
+        // Not when a file undefines it.
+        p.put("s1.cpp", "#undef NOMINMAX\n#include \"big.h\"\n");
+        p.choose();
+        CHECK(p.rootsFor("s0.cpp").empty());
+    }
+}
+
+TEST_CASE("chooseProjectPchs: <winnt.h> has a memcpy of its own only on demand", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n");
+    files["sdk/windows.h"] = "#pragma once\n#ifdef _DBG_MEMCPY_INLINE_\n#define memcpy memcpy_inline\n#endif\n";
+    files["big.h"] = "#pragma once\n#include <windows.h>\n" + bigHeader("f");
+    files["copy.h"] = "#pragma once\ninline void copy(void* a, void* b) { memcpy(a, b, 1); }\n";
+    files["s0.cpp"] = "#include \"copy.h\"\n#include \"big.h\"\n";
+    for (const bool set : {false, true}) {
+        Project p("pch_windows_memcpy", files, true);
+        if (set) p.pm.targets[0].compile.defines = {"_DBG_MEMCPY_INLINE_"};
+        p.choose();
+        CHECK(p.rootsFor("s0.cpp") == (set ? Names{} : Names{"big.h"}));
+        CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
+    }
+}
+
 TEST_CASE("chooseProjectPchs: with Clang, one adds to another", "[project_pch]") {
     auto files = sources(8, "#include \"low.h\"\n#include \"high.h\"\n");
     for (int i = 0; i < 8; ++i) files["low" + std::to_string(i) + ".cpp"] = "#include \"low.h\"\n";
@@ -241,7 +373,7 @@ TEST_CASE("chooseProjectPchs: with Clang, one adds to another", "[project_pch]")
     gcc.choose();
     CHECK(gcc.pm.projectPchs.empty());  // each would hold the standard headers again
 
-    Project p("pch_chain", files, true);
+    Project p("pch_chain", files, false, true);
     p.choose();
     REQUIRE(p.pm.projectPchs.size() == 2);
     CHECK_FALSE(p.pm.projectPchs[0].base);

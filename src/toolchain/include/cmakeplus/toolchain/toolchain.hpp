@@ -212,6 +212,10 @@ public:
     // The localized /showIncludes prefix (MSVC); empty for other families.
     [[nodiscard]] virtual std::string showIncludesPrefix() const { return {}; }
 
+    // Where the compiler finds <windows.h> and the like, in search order (MSVC
+    // and clang-cl; empty for the others).
+    [[nodiscard]] virtual std::vector<std::string> systemIncludeDirs() const { return {}; }
+
     // Human-readable one-line description for `doctor` and logs.
     [[nodiscard]] virtual PackageBuildInfo packageBuildInfo() const = 0;
 
