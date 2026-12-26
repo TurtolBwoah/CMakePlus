@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <fstream>
+#include <map>
 #include <set>
 
 namespace cmakeplus::exec {
@@ -143,10 +144,12 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     std::vector<Change> changes;
     std::set<std::uint32_t> objects;  // artifact ids
     std::vector<std::vector<std::size_t>> editsOf(g.artifacts().size());
+    std::map<std::string, std::vector<std::size_t>> pchs;  // precompiled headers -> edits
     for (std::size_t e = 0; e < edits.size(); ++e)
         for (auto a : edits[e].readers)
             for (auto o : g.action(a).outputs)
-                if (objects.insert(o.v).second || editsOf[o.v].back() != e) editsOf[o.v].push_back(e);
+                if (const auto& path = g.artifact(o).path; path.ends_with(".pch")) pchs[path].push_back(e);
+                else if (objects.insert(o.v).second || editsOf[o.v].back() != e) editsOf[o.v].push_back(e);
     std::vector<std::string> now(edits.size());
     for (std::size_t e = 0; e < edits.size(); ++e) {
         const auto content = platform::readFile(platform::fromUtf8(edits[e].file));
@@ -190,6 +193,20 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     for (std::size_t i = 0; i < changes.size(); ++i)
         for (std::size_t j = 0; j < i; ++j)
             if (changes[i].from == changes[j].from) return false;
+
+    // cl does not look at the headers again when it uses a precompiled header:
+    // their checksums come from there. (Clang does, so there it is made anew.)
+    if (g.meta().family == toolchain::Family::Msvc)
+        for (const auto& [path, of] : pchs) {
+            const auto file = platform::fromUtf8(path);
+            const auto bytes = platform::readFile(file);
+            if (!bytes) return false;
+            for (const auto e : of)
+                if (findChecksum(*bytes, now[e]).empty() &&
+                    std::ranges::none_of(changes, [&](const Change& c) { return c.to == now[e] && !findChecksum(*bytes, c.from).empty(); }))
+                    return false;
+            if (!rewrite(file, changes)) return false;
+        }
 
     // First what is made from the objects, so that an interrupted run finds
     // the old checksums in them again.

@@ -870,11 +870,6 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         // Last: it looks at every command, and most edits do not get here.
         if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
         if (*cutoff == Cutoff::Off) break;
-        // shortcut: precompiled headers hold checksums too, and updateChecksums does not
-        // know their format; teach it when comment edits with MSVC need to be faster.
-        if (*cutoff == Cutoff::OnWithChecksums &&
-            std::ranges::any_of(it->second.readers, [&](auto a) { return g.action(a).kind == graph::ActionKind::Pch; }))
-            continue;
         commentsOnly.emplace(i, rec->mtimeNs);
         checksumEdits.push_back({it->second.path, it->second.readers});
     }
