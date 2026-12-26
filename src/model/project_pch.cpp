@@ -754,7 +754,7 @@ private:
     // when one is not.
     struct SystemFile {
         HeaderScan scan;
-        std::vector<std::uint64_t> macros;
+        std::vector<std::uint64_t> defines, macros;  // sorted; `macros`: also those it undefines
         struct Includes {
             std::vector<const std::string*> files;  // that it may include: keys of systemTargets_
             std::vector<std::string> names;         // looked up in the include folders
@@ -806,15 +806,16 @@ private:
                 auto& f = read[k];
                 f.scan = std::move(scans[k]);
                 for (const auto& i : f.scan.items)
-                    if (i.kind == HeaderScan::Kind::Define || i.kind == HeaderScan::Kind::Undef) f.macros.push_back(macroId(i.name));
+                    if (i.kind == HeaderScan::Kind::Define || i.kind == HeaderScan::Kind::Undef)
+                        (i.kind == HeaderScan::Kind::Define ? f.defines : f.macros).push_back(macroId(i.name));
+                sortUnique(f.defines);
+                f.macros.insert(f.macros.end(), f.defines.begin(), f.defines.end());
                 sortUnique(f.macros);
             }
         }, 4);
         for (std::size_t k = 0; k < paths.size(); ++k) {
-            for (const auto& i : read[k].scan.items)
-                if (i.kind == HeaderScan::Kind::Define)
-                    if (auto& by = systemDefiners_[macroId(i.name)]; by.empty() || by.back() != paths[k]) by.push_back(paths[k]);
-            systemFiles_.emplace(paths[k], std::move(read[k]));
+            const auto& [path, f] = *systemFiles_.emplace(paths[k], std::move(read[k])).first;
+            for (const auto m : f.defines) systemDefiners_[m].push_back(&path);
         }
     }
     // Reads them again with what is known then: with NOMINMAX, <windows.h>
@@ -938,7 +939,7 @@ private:
     // that defines it: not when both get it from the same, only file.
     bool foreign(std::uint64_t m, const SystemHeader& reader) const {
         const auto& by = systemDefiners_.at(m);
-        return by.size() > 1 || !reader.files.contains(by.front());
+        return by.size() > 1 || !reader.files.contains(*by.front());
     }
 
     // Reads all files that these may include, with their include folders: those
@@ -1861,7 +1862,7 @@ private:
     std::unordered_map<std::string, std::string> systemTexts_;  // while collect() runs
     std::unordered_map<std::string, SystemFile> systemFiles_;
     bool systemIdentifiers_ = false;       // whether their identifiers are read as well
-    std::unordered_map<std::uint64_t, std::vector<std::string>> systemDefiners_;  // macro -> files
+    std::unordered_map<std::uint64_t, std::vector<const std::string*>> systemDefiners_;  // macro -> files (of systemFiles_)
     std::map<FileId, SystemHeader> systemHeaders_;
     std::map<FileId, std::vector<std::uint64_t>> systemMacros_;  // those that another file reads
     std::map<std::pair<FileId, std::size_t>, bool> systemKnown_;
