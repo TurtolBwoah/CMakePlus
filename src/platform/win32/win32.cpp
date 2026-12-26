@@ -290,6 +290,26 @@ fs::path longPathSafe(const fs::path& p) {
     return fs::path(L"\\\\?\\" + s);
 }
 
+// Not with an ifstream: Microsoft's reads 4 KB at a time, however much is asked for.
+Result<std::string> readFile(const fs::path& p) {
+    const UniqueHandle h(::CreateFileW(longPathSafe(p).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    if (!h) return diag::fail("", std::format("cannot open '{}' for reading", toUtf8(p)));
+    LARGE_INTEGER size{};
+    std::string data;
+    if (::GetFileSizeEx(h.get(), &size)) data.resize(static_cast<std::size_t>(size.QuadPart));
+    std::size_t done = 0;
+    while (done < data.size()) {
+        DWORD n = 0;
+        if (!::ReadFile(h.get(), data.data() + done, static_cast<DWORD>(std::min<std::size_t>(data.size() - done, 1u << 30)), &n, nullptr))
+            return diag::fail("", std::format("error while reading '{}'", toUtf8(p)));
+        if (n == 0) break;  // it got shorter
+        done += n;
+    }
+    data.resize(done);
+    return data;
+}
+
 namespace {
 
 struct RawStat {

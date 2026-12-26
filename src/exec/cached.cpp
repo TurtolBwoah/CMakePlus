@@ -1,3 +1,4 @@
+#include <chrono>
 // `cmakeplus __cache`: runs one action through CMake+'s own cache (Doc 7 §7.12).
 #include "cache_step.hpp"
 
@@ -363,8 +364,10 @@ Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, b
         // An equivalent file already in place keeps its mtime (early cutoff).
         if (std::ranges::contains(run.preserve, o.path))
             if (auto old = platform::readFile(p); old && outputsEquivalent(*old, hit.contents[i])) continue;
+        auto PT = std::chrono::steady_clock::now();
         const auto w = isDepfile ? platform::atomicWriteUnflushed(p, map.toLocal(hit.contents[i]))
                                  : platform::atomicWriteUnflushed(p, hit.contents[i], o.executable);
+        if (hit.contents[i].size() > 1000000) diag::debug("PROF write {} KB: {} us", hit.contents[i].size() / 1000, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count());
         if (!w) return w;
     }
     if (run.pch) writePchKeys(run, hit.key, hit.result);

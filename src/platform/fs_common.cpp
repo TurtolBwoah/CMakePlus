@@ -34,21 +34,6 @@ fs::path fromUtf8(std::string_view s) {
     return fs::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
 }
 
-Result<std::string> readFile(const fs::path& p) {
-    std::ifstream in(longPathSafe(p), std::ios::binary);
-    if (!in) return diag::fail("", std::format("cannot open '{}' for reading", toUtf8(p)));
-    std::string data;
-    in.seekg(0, std::ios::end);
-    const auto size = in.tellg();
-    if (size > 0) {
-        data.resize(static_cast<std::size_t>(size));
-        in.seekg(0, std::ios::beg);
-        in.read(data.data(), static_cast<std::streamsize>(data.size()));
-    }
-    if (in.bad()) return diag::fail("", std::format("error while reading '{}'", toUtf8(p)));
-    return data;
-}
-
 // A unique temp name in the same directory (same volume, so the rename is atomic).
 static fs::path tempNameFor(const fs::path& p) {
     static std::atomic<unsigned> counter{0};
