@@ -247,6 +247,10 @@ def main():
 
     # Meson first: its first configure downloads RapidJSON, which CMake then uses too.
     b.run(me.configure(), "warmup-meson.log", env)
+    if a.project == "arrow":  # RapidJSON 1.1.0 assigns to a const member here; newer Clangs refuse that
+        doc = b.src / RAPIDJSON / "rapidjson/document.h"
+        lines = doc.read_text().splitlines(keepends=True)
+        doc.write_text("".join(l for l in lines if "operator=(const GenericStringRef& rhs)" not in l))
     kept = b.work / "cmake-for-import"  # the manifest uses the headers that CMake generated here
     remove(kept)
     traced, b.trace = b.trace, False
