@@ -1,0 +1,48 @@
+name: tmp-rebuild
+on:
+  push:
+    branches: [claude/project-thread-ep7f5u]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-rebuild-${{ github.sha }}
+jobs:
+  build:
+    if: contains(github.event.head_commit.message, '[measure]')
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include: [{name: main, ref: main}, {name: new, ref: ""}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
+      - run: cmake --build build --config Release --parallel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.name }}
+          path: |
+            build/bin/Release/cmakeplus.exe
+            build/bin/Release/ninja.exe
+  measure:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        tc: [msvc, clang-cl, cmakeplus-clang]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+      - run: pip install meson
+      - run: python .github\tmp-rebuild\measure.py synthetic ${{ matrix.tc }} . D:\w main,new
+        env:
+          PYTHONUNBUFFERED: "1"
+          PYTHONIOENCODING: utf-8
+          REPS: "9"
+          EXP: "1"
