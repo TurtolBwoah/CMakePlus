@@ -734,12 +734,15 @@ UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
                 out.pchSources.insert(g.artifact(a.inputs.front()).path);
                 continue;
             }
-            const auto isPch = [&](graph::ArtifactId id) {
-                return std::ranges::find(a.outputs, id) != a.outputs.end() || std::ranges::find(a.implicitOutputs, id) != a.implicitOutputs.end();
-            };
-            for (const auto& c : g.actions())
-                if (c.kind == ActionKind::Compile && c.projectPch && std::ranges::any_of(c.implicitInputs, isPch))
-                    out.pchSources.insert(g.artifact(c.inputs.front()).path);
+            // Its users, and those of the precompiled headers that add to it.
+            std::set<graph::ArtifactId> failed(a.outputs.begin(), a.outputs.end());
+            failed.insert(a.implicitOutputs.begin(), a.implicitOutputs.end());
+            for (auto id : g.topoOrder()) {
+                const auto& c = g.action(id);
+                if (!c.projectPch || std::ranges::none_of(c.implicitInputs, [&](auto i) { return failed.contains(i); })) continue;
+                if (c.kind == ActionKind::Compile) out.pchSources.insert(g.artifact(c.inputs.front()).path);
+                else failed.insert(c.outputs.begin(), c.outputs.end());
+            }
             continue;
         }
         std::set<std::string> culprits;

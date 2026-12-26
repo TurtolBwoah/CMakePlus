@@ -464,11 +464,12 @@ bool shadowsStdHeader(const tc::CompileOptions& c, const std::vector<std::string
 // ---------------------------------------------------------------- the state file
 
 std::string ProjectPchState::serialize() const {
-    std::string o = "cmakeplus-project-pch 1\n";
+    std::string o = "cmakeplus-project-pch 2\n";
     for (const auto& g : groups) {
         o += "G\t" + g.key + "\n";
         for (const auto& r : g.roots) o += "R\t" + r + "\n";
         for (const auto& s : g.sources) o += "S\t" + s + "\n";
+        if (g.base) o += std::format("B\t{}\n", *g.base);
     }
     for (const auto& [key, n] : decided) o += std::format("K\t{}\t{}\n", key, n);
     for (const auto& [t, headers] : stdHeaders) {
@@ -482,7 +483,7 @@ std::string ProjectPchState::serialize() const {
 
 ProjectPchState ProjectPchState::parse(std::string_view text) {
     ProjectPchState st;
-    if (!text.starts_with("cmakeplus-project-pch 1\n") || !text.ends_with("\nEND\n")) return st;
+    if (!text.starts_with("cmakeplus-project-pch 2\n") || !text.ends_with("\nEND\n")) return st;
     while (!text.empty()) {
         const auto nl = text.find('\n');
         const std::string_view line = text.substr(0, nl);
@@ -495,13 +496,20 @@ ProjectPchState ProjectPchState::parse(std::string_view text) {
             if (t == std::string_view::npos) break;
             rest.remove_prefix(t + 1);
         }
+        const auto number = [](const std::string& c) -> std::optional<std::size_t> {
+            std::size_t n = 0;
+            return std::from_chars(c.data(), c.data() + c.size(), n).ec == std::errc() ? std::optional(n) : std::nullopt;
+        };
         switch (line[0]) {
             case 'G': st.groups.push_back({.key = cols[0], .roots = {}, .sources = {}}); break;
             case 'R': if (!st.groups.empty()) st.groups.back().roots.push_back(cols[0]); break;
             case 'S': if (!st.groups.empty()) st.groups.back().sources.insert(cols[0]); break;
+            case 'B':
+                if (const auto n = number(cols[0]); n && *n + 1 < st.groups.size() && st.groups[*n].key == st.groups.back().key)
+                    st.groups.back().base = n;
+                break;
             case 'K':
-                if (std::size_t n = 0; cols.size() == 2 && std::from_chars(cols[1].data(), cols[1].data() + cols[1].size(), n).ec == std::errc())
-                    st.decided[cols[0]] = n;
+                if (const auto n = cols.size() == 2 ? number(cols[1]) : std::nullopt) st.decided[cols[0]] = *n;
                 break;
             case 'T': st.stdHeaders[cols[0]] = {cols.begin() + 1, cols.end()}; break;
             case 'F': if (cols.size() == 2) st.files[cols[1]] = cols[0]; break;
@@ -520,6 +528,11 @@ namespace {
 constexpr double kPchBase = 500'000;    // the standard headers in every precompiled header
 constexpr double kPchFactor = 2.0;      // writing it costs about as much as reading the headers
 constexpr double kMinGain = 1'000'000;  // the sources wait for it, so it has to save clearly more
+// Where one can add to another (Naming::pchExtends), only its new headers cost anything. A lower
+// minimum made abseil and re2 no faster, a higher one slower.
+constexpr double kPchStart = 60'000;
+constexpr double kMinGainExtending = 60'000;
+constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
 using FileId = std::uint32_t;
 constexpr std::uint64_t kUnseen = 0;  // stands for macros nobody can list, see Chooser::unseen()
@@ -633,10 +646,11 @@ private:
                 if (!it.quoted && isStandardHeader(it.name)) continue;
                 if (const auto h = resolve(f, it, dirs)) visit(*h, dirs, nested || it.nested, w, time);
                 else {
+                    if (isCHeader(it.name)) continue;  // reads only reserved names, see stdPchOptions()
                     w.unresolved = true;
                     // <windows.h> and what comes with it define thousands of macros. shortcut: a system
                     // header elsewhere counts as harmless; find and scan those when one is not.
-                    if (!target_.windows || isCHeader(it.name)) continue;
+                    if (!target_.windows) continue;
                     const FileId h2 = idOf("<" + it.name + ">");
                     if (!w.at.try_emplace(h2, w.files.size()).second) continue;
                     w.files.push_back({h2, time, time, nested || it.nested});
@@ -809,6 +823,9 @@ private:
     struct Chosen {
         Candidate c;
         std::vector<std::size_t> users;
+        std::size_t owner = kNone;        // the source whose settings compile it
+        std::size_t base = kNone;         // adds to that one, which comes before it
+        std::vector<FileId> headers{};    // choose(): all it holds
     };
     void decide(const std::string& key, std::vector<Source>& sources, ProjectPchState& next) {
         std::vector<Chosen> chosen;
@@ -831,9 +848,17 @@ private:
         std::set<std::string> stdHeaders;
         for (const auto t : targets) stdHeaders.insert(pm_.targets[t].pch->stdHeaders.begin(), pm_.targets[t].pch->stdHeaders.end());
         const std::string root = fp::normalizePath(platform::toUtf8(pm_.root));
-        for (auto& ch : chosen) {
-            if (ch.users.empty()) continue;
-            const Source& owner = sources[ch.users.front()];
+        // One without users stays as long as another one adds to it.
+        std::vector<char> needed(chosen.size());
+        for (std::size_t k = chosen.size(); k-- > 0;) {
+            needed[k] = needed[k] || !chosen[k].users.empty();
+            if (needed[k] && chosen[k].base != kNone) needed[chosen[k].base] = true;
+        }
+        std::vector<std::size_t> pchOf(chosen.size()), groupOf(chosen.size());
+        for (std::size_t k = 0; k < chosen.size(); ++k) {
+            if (!needed[k]) continue;
+            auto& ch = chosen[k];
+            const Source& owner = sources[ch.owner];
             const Target& ot = pm_.targets[owner.target];
             ProjectPch out;
             out.compile = stdPchOptions(ot.compile);
@@ -849,6 +874,11 @@ private:
                 id += "\n" + fp::mapRoot(paths_[r], root, "$SRC");
             }
             for (const auto& d : out.compile.defines) id += "\nD" + d;
+            if (ch.base != kNone) {
+                out.base = pchOf[ch.base];
+                g.base = groupOf[ch.base];
+                id += "\nbase " + pm_.projectPchs[*out.base].name;
+            }
             out.name = fp::hashBytes(id).hexPrefix(12);
             g.roots = out.roots;
             for (const auto u : ch.users) {
@@ -856,6 +886,8 @@ private:
                 g.sources.insert(paths_[sources[u].file]);
             }
             diag::debug("project PCH {}: {} for {} sources", out.name, fp::relativeTo(out.roots.front(), root, target_.windows), ch.users.size());
+            groupOf[k] = next.groups.size();
+            pchOf[k] = pm_.projectPchs.size();
             next.groups.push_back(std::move(g));
             pm_.projectPchs.push_back(std::move(out));
         }
@@ -865,23 +897,28 @@ private:
     void reuse(const std::string& key, const std::vector<Source>& sources, std::vector<Chosen>& chosen,
                std::vector<std::optional<std::size_t>>& of) {
         std::vector<const std::set<std::string>*> members;
-        for (const auto& g : state_.groups) {
+        std::map<std::size_t, std::size_t> kept;  // group -> chosen
+        for (std::size_t i = 0; i < state_.groups.size(); ++i) {
+            const auto& g = state_.groups[i];
             if (g.key != key || g.roots.empty() || !std::ranges::all_of(g.roots, [&](const auto& r) { return exists(r); })) continue;
             std::vector<FileId> roots;
             for (const auto& r : g.roots) roots.push_back(idOf(r));
             if (!std::ranges::all_of(roots, [&](FileId r) { return scan(r).guarded; })) continue;
+            kept[i] = chosen.size();
             chosen.push_back({makeCandidate(std::move(roots), 0), {}});
+            if (const auto b = g.base ? kept.find(*g.base) : kept.end(); b != kept.end()) chosen.back().base = b->second;
             members.push_back(&g.sources);
         }
         // The settings of its first member compile it, so members come first.
-        for (const bool member : {true, false})
+        for (const bool member : {true, false}) {
+            if (!member) settleBases(sources, chosen);
             for (std::size_t s = 0; s < sources.size(); ++s) {
                 if (of[s]) continue;
                 double best = -1;
                 for (std::size_t k = 0; k < chosen.size(); ++k) {
                     auto& ch = chosen[k];
-                    if (member ? !members[k]->contains(paths_[sources[s].file]) : ch.users.empty()) continue;
-                    const Source& owner = sources[ch.users.empty() ? s : ch.users.front()];
+                    if (member ? !members[k]->contains(paths_[sources[s].file]) : ch.owner == kNone) continue;
+                    const Source& owner = sources[ch.owner == kNone ? s : ch.owner];
                     if (const auto why = unusable(ch.c, owner, sources[s]); !why.empty()) {
                         if (member) diag::debug("project PCH: not for {} any more: {}", paths_[sources[s].file], why);
                         continue;
@@ -893,9 +930,24 @@ private:
                         of[s] = k;
                     }
                 }
-                if (of[s]) chosen[*of[s]].users.push_back(s);
+                if (!of[s]) continue;
+                chosen[*of[s]].users.push_back(s);
+                if (chosen[*of[s]].owner == kNone) chosen[*of[s]].owner = s;
             }
+        }
         for (auto& ch : chosen) std::ranges::sort(ch.users);
+    }
+    // Drops the bases that no longer fit what adds to them. One without
+    // sources of its own takes the settings of the first that does.
+    void settleBases(const std::vector<Source>& sources, std::vector<Chosen>& chosen) {
+        for (std::size_t k = chosen.size(); k-- > 0;) {
+            auto& ch = chosen[k];
+            if (ch.base == kNone) continue;
+            auto& base = chosen[ch.base];
+            if (ch.owner == kNone) continue;
+            if (!unusable(base.c, sources[base.owner == kNone ? ch.owner : base.owner], sources[ch.owner]).empty()) ch.base = kNone;
+            else if (base.owner == kNone) base.owner = ch.owner;
+        }
     }
 
     // Greedy: again and again the precompiled header that saves the most on
@@ -910,11 +962,19 @@ private:
                 b.resize(words);
                 b[s / 64] |= std::uint64_t{1} << (s % 64);
             }
+        const bool extends = tc_.naming().pchExtends;
+        const double startCost = extends ? kPchStart : kPchBase, minGain = extends ? kMinGainExtending : kMinGain;
         struct Option {
             Bits users;
             std::vector<FileId> headers;
             double weight = 0;
+            std::size_t base = kNone;  // of `chosen`: the biggest one it holds all of
         };
+        const auto findBase = [&](Option& o, std::size_t from) {
+            for (std::size_t k = from; extends && k < chosen.size(); ++k)
+                if ((o.base == kNone || chosen[k].c.weight > chosen[o.base].c.weight) && std::ranges::includes(o.headers, chosen[k].headers)) o.base = k;
+        };
+        const auto weightOf = [&](std::size_t k) { return k == kNone ? 0.0 : chosen[k].c.weight; };
         const auto optionFor = [&](const Bits& users) {
             Option o{users, {}, 0};
             for (const auto& [h, b] : usersOf) {
@@ -924,6 +984,7 @@ private:
                 o.headers.push_back(h);
                 o.weight += static_cast<double>(scan(h).codeBytes);
             }
+            findBase(o, 0);
             return o;
         };
         std::set<Bits> tried;
@@ -937,7 +998,7 @@ private:
             double best = 0;
             std::size_t at = 0;
             for (std::size_t k = 0; k < options.size(); ++k) {
-                double gain = -kPchFactor * options[k].weight - kPchBase;
+                double gain = -kPchFactor * (options[k].weight - weightOf(options[k].base)) - startCost;
                 for (std::size_t s = 0; s < sources.size(); ++s)
                     if (options[k].users[s / 64] >> (s % 64) & 1) gain += std::max(0.0, options[k].weight - saved[s]);
                 if (k == 0 || gain > best) {
@@ -945,15 +1006,22 @@ private:
                     at = k;
                 }
             }
-            if (best < kMinGain) break;
-            const Option o = std::move(options[at]);
+            if (best < minGain) break;
+            Option o = std::move(options[at]);
             options.erase(options.begin() + static_cast<std::ptrdiff_t>(at));
             std::vector<std::size_t> users;
             for (std::size_t s = 0; s < sources.size(); ++s)
                 if (o.users[s / 64] >> (s % 64) & 1) users.push_back(s);
             const Source& owner = sources[users.front()];
-            Candidate c = makeCandidate(rootsOf(o.headers, owner), o.weight);
-            if (c.roots.empty()) continue;
+            std::vector<FileId> roots = rootsOf(o.headers, owner);
+            if (roots.empty()) continue;
+            if (o.base != kNone && !unusable(chosen[o.base].c, sources[chosen[o.base].owner], owner).empty()) o.base = kNone;
+            if (o.base != kNone) {  // what it holds already comes first
+                std::vector<FileId> all = chosen[o.base].c.roots;
+                std::ranges::copy_if(roots, std::back_inserter(all), [&](FileId r) { return !std::ranges::binary_search(chosen[o.base].headers, r); });
+                roots = std::move(all);
+            }
+            Candidate c = makeCandidate(std::move(roots), o.weight);
             Bits ok(words), rest(words);
             std::size_t n = 0;
             for (const auto s : users)
@@ -980,17 +1048,26 @@ private:
                     of[s] = chosen.size();
                     mine.push_back(s);
                 }
-            chosen.push_back({std::move(c), std::move(mine)});
+            chosen.push_back({std::move(c), std::move(mine), users.front(), o.base, o.headers});
+            for (auto& other : options) findBase(other, chosen.size() - 1);
         }
-        // A later choice can leave an earlier one with too few sources.
-        for (std::size_t k = 0; k < chosen.size(); ++k) {
-            const double weight = chosen[k].c.weight;
-            if (static_cast<double>(chosen[k].users.size()) * weight >= kPchFactor * weight + kPchBase + kMinGain) continue;
+        // A later choice can leave an earlier one with too few sources. Last
+        // ones first: what adds to another counts as a user of it.
+        for (std::size_t k = chosen.size(); k-- > 0;) {
+            const std::size_t base = chosen[k].base;
+            const double weight = chosen[k].c.weight - weightOf(base);
+            const auto children = std::ranges::count(chosen, k, &Chosen::base);
+            if ((static_cast<double>(chosen[k].users.size()) + kPchFactor * static_cast<double>(children)) * weight >=
+                kPchFactor * weight + startCost + minGain)
+                continue;
+            for (auto& ch : chosen)
+                if (ch.base == k) ch.base = base;
+            chosen[k].base = kNone;
             for (const auto s : std::exchange(chosen[k].users, {})) {
                 std::optional<std::size_t> to;
                 for (std::size_t j = 0; j < chosen.size(); ++j)
                     if (j != k && !chosen[j].users.empty() && (!to || chosen[j].c.weight > chosen[*to].c.weight) &&
-                        unusable(chosen[j].c, sources[chosen[j].users.front()], sources[s]).empty())
+                        unusable(chosen[j].c, sources[chosen[j].owner], sources[s]).empty())
                         to = j;
                 of[s] = to;
                 if (to) chosen[*to].users.push_back(s);

@@ -24,7 +24,8 @@ clean copy: re-apply these after updating.
    instead of 1, so the longest chain (a big translation unit, then its
    link) starts first. Edges with no record yet weigh the mean of the
    recorded ones. Without any record (a first build), a compile weighs the
-   size of its sources plus 10 kB (`FirstBuildWeight`), so big ones start first.
+   size of its sources, and of the sources they include, plus 10 kB
+   (`FirstBuildWeight`), so big ones start first.
 6. `src/deps_log.cc` (`DepsLog::Load`): records are checked before use (size,
    output and dependency ids in range, no empty or repeated path). Upstream
    only `assert`s these, so a `.ninja_deps` with a damaged tail (crash, full

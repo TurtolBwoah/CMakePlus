@@ -231,6 +231,29 @@ their own headers are small next to the standard library's. flatbuffers defines 
 which kept it from `std_pch` before; part of its gain is that. With GCC 13, protobuf's debug build went from
 32.1 s to 27.2 s and flatbuffers' from 22.1 s to 19.4 s.
 
+### Projects with small headers
+
+Precompiled headers that add to each other (Clang), one set of them for libraries and programs in debug
+builds, and a first build that starts "all.cc" files early. Debug, CMake+ Clang 23.1.7-3, 4 cores, clean
+builds taking turns; medians of 3 runs, means of 2 for the last four. "Before" is `project_pch` as above.
+
+| Project | CMake: wall, CPU | before | now |
+|---|---|---|---|
+| abseil 20220623 (library) | 15.1 s, 59.2 s | 6.1 s, 20.5 s | 5.6 s, 17.9 s |
+| re2 2023-03-01 (with tests) | 10.8 s, 39.8 s | 4.5 s, 16.1 s | 4.0 s, 14.3 s |
+| leveldb 1.23 (library, leveldbutil) | 3.3 s, 11.3 s | 1.8 s, 5.1 s | 1.9 s, 4.9 s |
+| yaml-cpp 0.8 (library, tools) | 3.9 s, 14.3 s | 2.6 s, 8.0 s | 2.6 s, 7.8 s |
+| googletest 1.14 (with tests) | 58.9 s, 227.7 s | 49.8 s, 180.0 s | 43.7 s, 168.1 s |
+| protobuf 3.21 (libraries, protoc) | 48.0 s, 180.4 s | 18.6 s, 69.5 s | 17.4 s, 61.7 s |
+| flatbuffers 2.0 (library, flatc, tests) | 22.4 s, 81.7 s | 11.5 s, 43.5 s | 9.5 s, 33.9 s |
+| CMake+ itself | | 36.9 s, 143.6 s | 32.9 s, 127.2 s |
+
+Release: abseil 9.4 s to 8.5 s; re2, leveldb and yaml-cpp stay within 5%.
+
+Without a gain: instantiating common templates (`std::vector<std::string>` and the like) in the standard
+precompiled header saved 3% per compile and cost as much, and leaving rarely used standard headers out of it
+saved at most 0.1 s.
+
 ### Release builds
 
 The same projects and rules, CMake's Release flags (`-O3`, no debug info), clean builds; wall and

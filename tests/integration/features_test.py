@@ -1187,7 +1187,7 @@ def test_project_pch(cmakeplus, work):
     write(root, {"src/big.h": big("big", "#ifdef MODE\ninline int mode() { return MODE; }\n#else\n"
                                          "inline int mode() { return 0; }\n#endif")})
     out = run(cmakeplus, root, "build")
-    check("PCH src/big.h" in out and out.count("] PCH") == 1, f"big.h is not precompiled once:\n{out}")
+    check(out.count("] PCH src/big.h") == 1, f"big.h is not precompiled once:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
     check(program(root, "debug", "app") == "1 0", "wrong output")
     check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
@@ -1237,6 +1237,45 @@ def test_project_pch(cmakeplus, work):
     append("src/s4.cpp", "int broken() { return missing; }\n")
     out = run(cmakeplus, root, "build", expect=1)
     check("missing" in out, f"no error for s4.cpp:\n{out}")
+
+    # Clang: one precompiled header adds to another. A comment edit remakes
+    # both, in order, and when the lower one fails its users of any level go without.
+    if clang and not WINDOWS:
+        root = os.path.join(work, "project_pch_chain")
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "projectpchchain"
+                [defaults]
+                std_pch = true
+                project_pch = true
+                [target.app]
+                type = "executable"
+                sources = ["src/*.cpp"]
+            """,
+            "src/low.h": big("low"),
+            "src/high.h": big("high"),
+            **{f"src/s{i}.cpp": "#include <signal.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
+                                f"int s{i}() {{ return low{i}(); }}\n" for i in range(n)},
+            "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n",
+        })
+        out = run(cmakeplus, root, "build")
+        check(out.count("] PCH") == 3, f"not one precompiled header each for std, low.h and high.h:\n{out}")
+        if int(clang[1]) >= 21:
+            append("src/low.h", "// a comment\n")
+            append("src/s2.cpp", "int more() { return 1; }\n")
+            out = run(cmakeplus, root, "build")
+            check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
+            check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
+        run(cmakeplus, root, "clean")
+        append("src/low.h", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }\n")
+        out = run(cmakeplus, root, "build")
+        check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
+        unsafe = open(os.path.join(root, "out", "debug", "pch-unsafe.txt"), encoding="utf-8").read()
+        check("s1.cpp" in unsafe and "s11.cpp" in unsafe, f"not all users go without:\n{unsafe}")
+        check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app")]).returncode == 0, "app failed")
+        check("no work to do" in run(cmakeplus, root, "build"), "the build after the fallback is not a no-op")
     print("ok: project_pch")
 
 

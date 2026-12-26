@@ -121,6 +121,7 @@ struct ProjectPch {
     std::vector<std::string> roots;      // absolute, included in this order after them
     std::vector<std::string> genHeaderDeps;
     toolchain::CompileOptions compile;
+    std::optional<std::size_t> base{};   // adds to that one of ProjectModel::projectPchs, before it
 };
 
 struct ProjectModel {

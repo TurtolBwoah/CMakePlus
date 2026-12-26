@@ -38,8 +38,9 @@ struct Project {
     ProjectModel pm;
     ProjectPchState state;
 
-    Project(const char* name, const std::map<std::string, std::string>& files) {
+    Project(const char* name, const std::map<std::string, std::string>& files, bool clang = false) {
         toolchain::GccInstall gi;
+        if (clang) gi.family = toolchain::Family::Clang;
         gi.cc = "gcc";
         gi.cxx = "g++";
         gi.ar = "ar";
@@ -229,4 +230,32 @@ TEST_CASE("chooseProjectPchs: no header moves past one that a build step writes"
     p.choose();
     CHECK(p.rootsFor("late.cpp") == Names{"big.h"});
     CHECK(p.rootsFor("early.cpp").empty());
+}
+
+TEST_CASE("chooseProjectPchs: with Clang, one adds to another", "[project_pch]") {
+    auto files = sources(8, "#include \"low.h\"\n#include \"high.h\"\n");
+    for (int i = 0; i < 8; ++i) files["low" + std::to_string(i) + ".cpp"] = "#include \"low.h\"\n";
+    files["low.h"] = bigHeader("f", 50'000);
+    files["high.h"] = bigHeader("g", 50'000);
+    Project gcc("pch_chain_gcc", files);
+    gcc.choose();
+    CHECK(gcc.pm.projectPchs.empty());  // each would hold the standard headers again
+
+    Project p("pch_chain", files, true);
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 2);
+    CHECK_FALSE(p.pm.projectPchs[0].base);
+    CHECK(p.pm.projectPchs[1].base == 0u);
+    CHECK(p.rootsFor("low0.cpp") == Names{"low.h"});
+    CHECK(p.rootsFor("s0.cpp") == Names{"low.h", "high.h"});
+
+    // The lower one stays while another adds to it, also without sources of its own.
+    const auto state = p.state;
+    CHECK(ProjectPchState::parse(state.serialize()) == state);
+    const auto names = std::pair(p.pm.projectPchs[0].name, p.pm.projectPchs[1].name);
+    for (int i = 0; i < 8; ++i) p.put("low" + std::to_string(i) + ".cpp", "int x;\n");
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 2);
+    CHECK(std::pair(p.pm.projectPchs[0].name, p.pm.projectPchs[1].name) == names);
+    CHECK(p.pm.projectPchs[1].base == 0u);
 }
