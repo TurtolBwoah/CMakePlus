@@ -116,6 +116,9 @@ public:
             a.push_back("-gsplit-dwarf");
             inv.implicitOutputs.push_back(std::filesystem::path(r.object).replace_extension(".dwo").generic_string());
         }
+        // The assembler works while the compiler still writes, without a file in
+        // between. Clang assembles by itself.
+        if (install_.family == Family::Gcc) a.push_back("-pipe");
         if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
         if (o.positionIndependent) a.push_back("-fPIC");
         if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");

@@ -142,6 +142,13 @@ struct NinjaMain : public BuildLogUser {
   /// @return false on error.
   bool OpenBuildLog(bool recompact_only = false);
 
+  /// CMake+ patch: starts to read the build log next to the manifest while the
+  /// manifest is parsed. cmakeplus always keeps the two together.
+  void ReadBuildLogEarly(const string& manifest);
+  thread log_reader_;
+  string early_log_path_, early_log_err_;
+  LoadStatus early_log_status_ = LOAD_ERROR;
+
   /// Open the deps log: load it, then open for writing.
   /// @return false on error.
   bool OpenDepsLog(bool recompact_only = false);
@@ -1282,13 +1289,33 @@ bool WaitAtGate() {
   return open;
 }
 
+void NinjaMain::ReadBuildLogEarly(const string& manifest) {
+  const char* gate = getenv("CMAKEPLUS_NINJA_GATE");
+  const size_t slash = manifest.rfind('/');
+  if (!gate || !*gate || slash == string::npos || g_metrics)
+    return;
+  early_log_path_ = manifest.substr(0, slash) + "/.ninja_log";
+  log_reader_ = thread([this] {
+    early_log_status_ = build_log_.Load(early_log_path_, &early_log_err_);
+  });
+}
+
 bool NinjaMain::OpenBuildLog(bool recompact_only) {
   string log_path = ".ninja_log";
   if (!build_dir_.empty())
     log_path = build_dir_ + "/" + log_path;
 
   string err;
-  const LoadStatus status = build_log_.Load(log_path, &err);
+  LoadStatus status;
+  if (log_reader_.joinable()) {
+    log_reader_.join();
+    if (log_path != early_log_path_)
+      Fatal("'%s' is not next to the manifest", log_path.c_str());
+    status = early_log_status_;
+    err = early_log_err_;
+  } else {
+    status = build_log_.Load(log_path, &err);
+  }
   if (status == LOAD_ERROR) {
     Error("loading build log %s: %s", log_path.c_str(), err.c_str());
     return false;
@@ -1642,6 +1669,7 @@ NORETURN void real_main(int argc, char** argv) {
     }
     ManifestParser parser(&ninja.state_, &ninja.disk_interface_, parser_opts);
     string err;
+    ninja.ReadBuildLogEarly(options.input_file);
     if (!parser.Load(options.input_file, &err)) {
       status->Error("%s", err.c_str());
       exit(1);
