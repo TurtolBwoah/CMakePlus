@@ -1,0 +1,232 @@
+#include "catch_amalgamated.hpp"
+
+#include <cmakeplus/model/project_pch.hpp>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+
+using namespace cmakeplus;
+using namespace cmakeplus::model;
+namespace fs = std::filesystem;
+using Kind = HeaderScan::Kind;
+
+namespace {
+
+const ScanTarget kLinux{.clang = true, .arch = "x64"};
+const ScanTarget kWindows{.windows = true, .msvc = true, .arch = "x64"};
+
+std::vector<std::string> includes(const HeaderScan& s, bool sureOnly = false) {
+    std::vector<std::string> v;
+    for (const auto& i : s.items)
+        if (i.kind == Kind::Include && (i.sure || !sureOnly)) v.push_back(i.name);
+    return v;
+}
+using Names = std::vector<std::string>;
+
+// A header worth precompiling: `bytes` of code behind an include guard.
+std::string bigHeader(const std::string& name, std::size_t bytes = 400'000) {
+    std::string s = "#pragma once\n";
+    for (std::size_t i = 0; s.size() < bytes; ++i) s += "inline int " + name + std::to_string(i) + "(){return 1;}\n";
+    return s;
+}
+
+// A project of one target with the given files; sources are the *.cpp.
+struct Project {
+    fs::path root;
+    std::unique_ptr<toolchain::Toolchain> tc;
+    ProjectModel pm;
+    ProjectPchState state;
+
+    Project(const char* name, const std::map<std::string, std::string>& files) {
+        toolchain::GccInstall gi;
+        gi.cc = "gcc";
+        gi.cxx = "g++";
+        gi.ar = "ar";
+        gi.version = "13.3.0";
+        gi.targetTriple = "x86_64-linux-gnu";
+        tc = toolchain::makeGcc(gi);
+        root = fs::path(CMAKEPLUS_TEST_TMP) / name;
+        fs::remove_all(root);
+        for (const auto& [f, text] : files) put(f, text);
+        pm.root = root;
+        Target t;
+        t.name = "t";
+        t.projectPch = true;
+        t.pch.emplace();
+        t.pch->stdHeaders = {"vector"};
+        for (const auto& [f, text] : files)
+            if (f.ends_with(".cpp")) {
+                auto& src = t.sources.emplace_back();
+                src.path = path(f);
+                src.language = toolchain::Language::Cxx;
+            }
+        pm.targets.push_back(std::move(t));
+    }
+    void put(const std::string& f, const std::string& text) {
+        fs::create_directories((root / f).parent_path());
+        std::ofstream(root / f, std::ios::binary) << text;
+    }
+    std::string path(const std::string& f) const { return (root / f).generic_string(); }
+    void choose(const std::set<std::string>& unsafe = {}) {
+        pm.projectPchs.clear();
+        for (auto& s : pm.targets[0].sources) s.projectPch.reset();
+        chooseProjectPchs(pm, *tc, unsafe, state);
+    }
+    // The headers (without the folder) that the source `f` gets precompiled.
+    Names rootsFor(const std::string& f) const {
+        const auto& s = *std::ranges::find(pm.targets[0].sources, path(f), &SourceFile::path);
+        Names v;
+        if (s.projectPch)
+            for (const auto& r : pm.projectPchs[*s.projectPch].roots) v.push_back(r.substr(path("").size()));
+        return v;
+    }
+};
+
+std::map<std::string, std::string> sources(int n, const std::string& text) {
+    std::map<std::string, std::string> f;
+    for (int i = 0; i < n; ++i) f["s" + std::to_string(i) + ".cpp"] = text;
+    return f;
+}
+
+}  // namespace
+
+TEST_CASE("scanHeader: includes that are read for certain", "[project_pch]") {
+    const std::string_view text =
+        "#include \"a.h\"\n"
+        "// #include \"comment.h\"\n"
+        "/* #include \"comment2.h\"\n */ #include <b.h>\n"
+        "const char* s = \"\\\"\"; const char* r = R\"x(\n#include \"raw.h\"\n)x\";\n"
+        "#ifdef _WIN32\n#include \"win.h\"\n#elif defined(__linux__) && !defined(_WIN32)\n#include \"linux.h\"\n#else\n#include \"other.h\"\n#endif\n"
+        "#if MAYBE\n#include \"maybe.h\"\n#else\n#include \"maybe_not.h\"\n#endif\n"
+        "extern \"C\" {\n#include \"c.h\"\n}\n"
+        "#include \"last.h\"\n";
+    const auto s = scanHeader(text, kLinux);
+    CHECK(includes(s) == Names{"a.h", "b.h", "linux.h", "maybe.h", "maybe_not.h", "c.h", "last.h"});
+    CHECK(includes(s, true) == Names{"a.h", "b.h", "linux.h", "last.h"});
+    CHECK(includes(scanHeader(text, kWindows), true) == Names{"a.h", "b.h", "win.h", "last.h"});
+}
+
+TEST_CASE("scanHeader: include guards", "[project_pch]") {
+    CHECK(scanHeader("// c\n#pragma once\nint a;\n", kLinux).guarded);
+    const auto s = scanHeader("/* c */\n#ifndef A_H\n#define A_H\n#include \"b.h\"\nint a;\n#endif  // A_H\n", kLinux);
+    CHECK(s.guarded);
+    CHECK(includes(s, true) == Names{"b.h"});
+    CHECK(s.items.size() == 1);  // the guard is no macro of interest
+    CHECK(scanHeader("#if !defined(A_H)\n#define A_H\nint a;\n#endif\n", kLinux).guarded);
+    CHECK_FALSE(scanHeader("#ifndef A_H\n#define A_H\nint a;\n#endif\nint b;\n", kLinux).guarded);
+    CHECK_FALSE(scanHeader("#ifndef A_H\n#define B_H\nint a;\n#endif\n", kLinux).guarded);
+    CHECK_FALSE(scanHeader("int a;\n", kLinux).guarded);
+}
+
+TEST_CASE("scanHeader: macros, identifiers and the fingerprint", "[project_pch]") {
+    const auto s = scanHeader("#define A(x) B\n#undef C\n#if D > 1\n#endif\n#pragma pack(1)\nint e = 0xF1; // G\n", kLinux);
+    REQUIRE(s.items.size() == 3);
+    CHECK(s.items[0].kind == Kind::Define);
+    CHECK(s.items[0].name == "A");
+    CHECK(s.items[1].kind == Kind::Undef);
+    CHECK(s.items[2].kind == Kind::Pack);
+    const auto reads = [&](std::string_view n) { return std::ranges::binary_search(s.identifiers, macroId(n)); };
+    CHECK(reads("B"));
+    CHECK(reads("D"));
+    CHECK(reads("e"));
+    CHECK_FALSE(reads("G"));
+    // Code may change without a new choice; an include or a macro may not.
+    const auto print = [](std::string_view t) { return scanFingerprint(scanHeader(t, kLinux)); };
+    CHECK(print("#include \"a.h\"\nint a;\n") == print("// c\n#include \"a.h\"\nint a; int b;\n"));
+    CHECK(print("#include \"a.h\"\n") != print("#include \"b.h\"\n"));
+    CHECK(print("#define A 1\n") != print("#define B 1\n"));
+}
+
+TEST_CASE("chooseProjectPchs precompiles what all sources include", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\nint x;\n");
+    files["big.h"] = "#pragma once\n#include \"inner.h\"\n";
+    files["inner.h"] = bigHeader("f");
+    files["alone.cpp"] = "int y;\n";
+    files["s0.cpp"] = "#ifdef OPTION\n#include \"big.h\"\n#endif\n";  // not for certain
+    Project p("pch_choose", files);
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 1);
+    CHECK(p.pm.projectPchs[0].stdHeaders == Names{"vector"});
+    CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("alone.cpp").empty());
+    CHECK(p.rootsFor("s0.cpp").empty());
+
+    // The choice is kept and survives the state file.
+    const auto text = p.state.serialize();
+    CHECK(ProjectPchState::parse(text) == p.state);
+    CHECK(ProjectPchState::parse(text.substr(0, text.size() - 5)) == ProjectPchState());
+    const auto name = p.pm.projectPchs[0].name;
+    p.choose({p.path("s1.cpp")});
+    CHECK(p.state.serialize() != text);  // one source less
+    REQUIRE(p.pm.projectPchs.size() == 1);
+    CHECK(p.pm.projectPchs[0].name == name);
+    CHECK(p.rootsFor("s1.cpp").empty());
+    CHECK(p.rootsFor("s2.cpp") == Names{"big.h"});
+
+    // A source that no longer includes it leaves; one that now does joins.
+    p.put("s2.cpp", "int z;\n");
+    p.put("alone.cpp", "#include \"big.h\"\n");
+    p.choose();
+    CHECK(p.rootsFor("s2.cpp").empty());
+    CHECK(p.rootsFor("alone.cpp") == Names{"big.h"});
+}
+
+TEST_CASE("chooseProjectPchs leaves small headers alone", "[project_pch]") {
+    auto files = sources(12, "#include \"small.h\"\n");
+    files["small.h"] = bigHeader("f", 2'000);
+    Project p("pch_small", files);
+    p.choose();
+    CHECK(p.pm.projectPchs.empty());
+}
+
+TEST_CASE("chooseProjectPchs keeps macros visible where they were", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\nint x;\n");
+    files["big.h"] = bigHeader("f") + "#ifdef TWEAK\nint tweak;\n#endif\n";
+    files["config.h"] = "#pragma once\n#define TWEAK\n";
+    files["early.cpp"] = "#include \"config.h\"\n#include \"big.h\"\n";
+    files["direct.cpp"] = "#define TWEAK 1\n#include \"big.h\"\n";
+    files["late.cpp"] = "#include \"big.h\"\n#include \"config.h\"\n";
+    files["other.cpp"] = "#define UNRELATED 1\n#include \"big.h\"\n";
+    files["braces.cpp"] = "namespace n {\n#include \"big.h\"\n}\n";
+    files["packed.cpp"] = "#pragma pack(1)\n#include \"big.h\"\n";
+    Project p("pch_macros", files);
+    p.choose();
+    CHECK(p.rootsFor("s0.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("late.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("other.cpp") == Names{"big.h"});
+    for (const char* f : {"early.cpp", "direct.cpp", "braces.cpp", "packed.cpp"}) {
+        INFO(f);
+        CHECK(p.rootsFor(f).empty());
+    }
+}
+
+TEST_CASE("chooseProjectPchs: a header of the PCH defines what another header reads", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n");
+    files["big.h"] = bigHeader("f") + "#define FROM_BIG 1\n";
+    files["reads.h"] = "#pragma once\n#ifdef FROM_BIG\nint a;\n#endif\n";
+    files["before.cpp"] = "#include \"reads.h\"\n#include \"big.h\"\n";
+    files["after.cpp"] = "#include \"big.h\"\n#include \"reads.h\"\n";
+    Project p("pch_order", files);
+    p.choose();
+    CHECK(p.rootsFor("before.cpp").empty());
+    CHECK(p.rootsFor("after.cpp") == Names{"big.h"});
+}
+
+TEST_CASE("chooseProjectPchs: no header moves past one that a build step writes", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n");
+    files["big.h"] = bigHeader("f");
+    files["early.cpp"] = "#include \"gen.h\"\n#include \"big.h\"\n";
+    files["late.cpp"] = "#include \"big.h\"\n#include \"gen.h\"\n";
+    Project p("pch_generated", files);
+    p.pm.targets[0].genHeaderDeps = {p.path("gen.h")};  // not there yet
+    p.choose();
+    CHECK(p.rootsFor("s0.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("late.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("early.cpp").empty());
+    // Made meanwhile: the same choice.
+    p.put("gen.h", "#pragma once\nint g;\n");
+    p.choose();
+    CHECK(p.rootsFor("late.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("early.cpp").empty());
+}

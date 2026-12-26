@@ -26,6 +26,7 @@ pch_reuse_from = "core"
 type = "static"
 sources = ["util/*.cpp"]
 std_pch = true
+project_pch = true
 
 [target.util_more]
 type = "static"

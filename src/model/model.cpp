@@ -632,7 +632,7 @@ const Builder::FileIncludes& Builder::includesOf(const std::string& path) {
             // libstdc++'s <execution> makes programs need TBB; <strstream> warns that it is deprecated.
             std::erase_if(it->second.standard, [](const std::string& h) { return h == "execution" || h == "strstream"; });
             it->second.other = projectIncludes(*text);
-            it->second.definesLibraryMacro = definesLibraryMacro(*text);
+            it->second.definesLibraryMacro = definesLibraryMacro(*text, tc_.naming().hasImportLibs);
         }
     return it->second;
 }
@@ -911,6 +911,15 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         for (const auto k : defaultStdPch) total += sourcesOf(k);
         for (const auto k : defaultStdPch)
             if (sourcesOf(k) == 0 || total < kMinSources) pm.targets[k].pch.reset();
+    }
+    // project_pch extends std_pch; the caller chooses the headers (chooseProjectPchs).
+    // Unity chunks already read shared headers once, and a source that imports
+    // std must not get the same declarations from headers.
+    for (std::size_t k = 0; k < order.size(); ++k) {
+        const auto& mt = m_.targets[order[k]];
+        const auto& on = mt.projectPch ? mt.projectPch : defaultsOf(mt).projectPch;
+        auto& t = pm.targets[k];
+        t.projectPch = on && on->value && t.pch && t.pch->header.empty() && !t.importStd && !cfg->unity;
     }
     // pch_reuse_from: the other target's PCH, if the compile flags match (Doc 8 §8.6).
     for (std::size_t k = 0; k < order.size(); ++k) {

@@ -774,7 +774,8 @@ CmakeImport Importer::run() {
     o += "\n";
 
     // Off for a target: std_pch = false in its table.
-    o += "[defaults]\nstd_pch = true  # precompiles the standard headers; set it to false in a target that does not build with it\n\n";
+    o += "[defaults]\nstd_pch = true  # precompiles the standard headers; set it to false in a target that does not build with it\n"
+         "project_pch = true  # and the project's own headers that many sources include\n\n";
 
     std::set<std::string> allPorts = ports_;
     for (const auto& [p, _] : assumedPorts) allPorts.insert(p);

@@ -27,7 +27,8 @@ struct IncludeLine {
 // True when `text` defines or undefines a macro that changes what the standard
 // headers declare (_GLIBCXX_DEBUG, _USE_MATH_DEFINES, private): it must stay
 // ahead of them, so `[defaults] std_pch` leaves out the sources that read it.
-[[nodiscard]] bool definesLibraryMacro(std::string_view text);
+// `msvc`: also macros that only Microsoft's library knows.
+[[nodiscard]] bool definesLibraryMacro(std::string_view text, bool msvc);
 
 // A preprocessor line that comes before the last standard include of a file:
 // with the standard headers force-included it would run after them instead,

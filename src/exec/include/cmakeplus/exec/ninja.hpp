@@ -62,6 +62,7 @@ struct RunOptions {
 // `wholeChunks`), or because a link failed on the chunk.
 struct UnityFailures {
     std::set<std::string> sources;  // absolute paths
+    std::set<std::string> pchSources;  // what to compile without its project PCH
     bool fromLinks = false;
     std::string otherErrors;  // of links that name no chunk: not shown yet
 };

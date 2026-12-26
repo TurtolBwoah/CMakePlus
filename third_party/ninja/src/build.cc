@@ -1188,7 +1188,8 @@ bool Builder::StartEdge(Edge* edge, string* err) {
 /// that do not work in a unity chunk on their own afterwards, so a chunk
 /// (`unity = 1`) that never compiled, or a link with chunks that never worked,
 /// leaves its errors in <output>.unity-failed and does not stop the build.
-/// After a first success, a failure is a real error.
+/// After a first success, a failure is a real error. The same goes for the
+/// precompiled headers that cmakeplus chose and their users (`unity = pch`).
 bool Builder::DeferUnityFailure(Edge* edge, const CommandRunner::Result& result) {
   if (result.status != ExitFailure || !getenv("CMAKEPLUS_UNITY_RETRY") ||
       !edge->GetBindingBool("unity"))
@@ -1197,6 +1198,7 @@ bool Builder::DeferUnityFailure(Edge* edge, const CommandRunner::Result& result)
   if (scan_.build_log()) {
     const BuildLog::LogEntry* entry = scan_.build_log()->LookupByOutput(output);
     if (entry && (edge->GetBinding("deps").empty() ||
+                  edge->GetBinding("unity") == "pch" ||
                   edge->inputs_[0]->mtime() <= entry->mtime))
       return false;
   }

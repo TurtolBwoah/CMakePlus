@@ -43,12 +43,15 @@ TEST_CASE("projectIncludes lists the other includes", "[std_pch]") {
 }
 
 TEST_CASE("definesLibraryMacro finds macros the standard headers read", "[std_pch]") {
-    CHECK(definesLibraryMacro("#define _GLIBCXX_DEBUG\n"));
-    CHECK(definesLibraryMacro("#  define _USE_MATH_DEFINES 1\n"));
-    CHECK(definesLibraryMacro("#undef _FORTIFY_SOURCE\n"));
-    CHECK(definesLibraryMacro("#define private public\n#include <sstream>\n"));
-    CHECK_FALSE(definesLibraryMacro("#ifndef __MY_HEADER_H__\n#define __MY_HEADER_H__\n#define NOMINMAX\n#endif\n"));
-    CHECK_FALSE(definesLibraryMacro("// #define _GLIBCXX_DEBUG\n#define privateer 1\n"));
+    CHECK(definesLibraryMacro("#define _GLIBCXX_DEBUG\n", false));
+    CHECK(definesLibraryMacro("#  define _USE_MATH_DEFINES 1\n", false));
+    CHECK(definesLibraryMacro("#undef _FORTIFY_SOURCE\n", false));
+    CHECK(definesLibraryMacro("#define private public\n#include <sstream>\n", false));
+    CHECK_FALSE(definesLibraryMacro("#ifndef __MY_HEADER_H__\n#define __MY_HEADER_H__\n#define NOMINMAX\n#endif\n", false));
+    CHECK_FALSE(definesLibraryMacro("// #define _GLIBCXX_DEBUG\n#define privateer 1\n", false));
+    // Of Microsoft's library: read by no other.
+    CHECK(definesLibraryMacro("#define _CRT_SECURE_NO_WARNINGS\n", true));
+    CHECK_FALSE(definesLibraryMacro("#define _CRT_SECURE_NO_WARNINGS\n", false));
 }
 
 TEST_CASE("stdPchHazards finds defines before the last standard include", "[std_pch]") {

@@ -58,7 +58,8 @@ What works today:
 - Faster builds: `pch = "src/pch.h"` precompiles a header and force-includes it into the
   target's C++ files (`pch_reuse_from` shares one between targets with the same flags);
   `std_pch = true` does the same for the standard headers the sources include, with no
-  header to write; `import_std = true` lets sources `import std;` (C++23; MSVC, or Clang
+  header to write, and `project_pch = true` for the project's own headers that many sources
+  include; `import_std = true` lets sources `import std;` (C++23; MSVC, or Clang
   with libc++), with the std module built once per set of flags; and
   `unity = { enabled = true }` in a config compiles C++ sources in stable chunks
   (`unity_exclude` opts a file out). `compile_commands.json` still lists every source.
