@@ -55,6 +55,7 @@ struct Project {
             gi.ar = "ar";
             gi.version = "13.3.0";
             gi.targetTriple = "x86_64-linux-gnu";
+            gi.includeDirs = {path("sys")};
             tc = toolchain::makeGcc(gi);
         }
         fs::remove_all(root);
@@ -228,6 +229,37 @@ TEST_CASE("chooseProjectPchs keeps macros visible where they were", "[project_pc
         INFO(f);
         CHECK(p.rootsFor(f).empty());
     }
+}
+
+TEST_CASE("chooseProjectPchs: targets with other defines share what does not depend on them", "[project_pch]") {
+    auto files = sources(6, "#include \"big.h\"\n");
+    files["big.h"] = "#pragma once\n#include <lib.h>\n#ifdef _WIN32\n#include <nowhere.h>\n#ifdef EXPORTING\n#endif\n#endif\n#ifdef OWN\n#endif\n" + bigHeader("f");
+    files["sys/lib.h"] = "#include <more.h>\n#ifdef EXPORTING_LIB\n#endif\n";
+    files["sys/more.h"] = "int more;\n#ifndef MORE_SIZE\n#define MORE_SIZE 1\n#endif\n";
+    const auto shared = [&](const std::string& define, const std::map<std::string, std::string>& more = {}) {
+        auto all = files;
+        for (const auto& [f, text] : more) all[f] = text;
+        Project p("pch_defines", all);
+        Target other = p.pm.targets[0];
+        other.name = "u";
+        other.compile.defines = {define};
+        for (auto& s : other.sources) s.path = p.path("u" + s.path.substr(p.path("").size()));
+        for (const auto& s : other.sources) p.put(s.path.substr(p.path("").size()), "#include \"big.h\"\n");
+        p.pm.targets.push_back(std::move(other));
+        p.choose();
+        const auto users = [&](std::size_t t) {
+            return std::ranges::count_if(p.pm.targets[t].sources, [](const SourceFile& s) { return s.projectPch == std::size_t{0}; });
+        };
+        return p.pm.projectPchs.size() == 1 && p.pm.projectPchs[0].compile.defines.empty() && users(0) == 6 && users(1) == 6;
+    };
+    CHECK(shared("EXPORTING"));  // only read on Windows
+    CHECK(shared("UNRELATED=2"));
+    CHECK_FALSE(shared("OWN"));
+    CHECK_FALSE(shared("EXPORTING_LIB"));  // a system header reads it
+    CHECK_FALSE(shared("MORE_SIZE=2"));    // and one that this one includes
+    CHECK_FALSE(shared("private=public"));
+    // An #include of a macro there: it could read anything.
+    CHECK_FALSE(shared("UNRELATED=2", {{"sys/more.h", "#include MORE_FILE\n"}}));
 }
 
 TEST_CASE("chooseProjectPchs: macros defined side by side", "[project_pch]") {

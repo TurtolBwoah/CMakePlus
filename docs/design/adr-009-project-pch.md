@@ -44,6 +44,17 @@ project. `import cmake` has to produce something fast that is also safe without 
    only used after it worked on a small header with the compiler at hand (GCC 14.0 to 14.2 crash; 9, 11 to 13, 14.3, 15
    and 16 work). Headers named by `pch` do not get the pragma: they may use types that only the sources complete.
 
+8. Targets share one although their defines differ, when no header in it reads those. For Apache Arrow with GCC 13
+   that means three instead of six, each with more sources, and 9% less time for a full debug build. It takes two things:
+   - Outside Windows the scan does not cover system headers. When defines differ, the system headers that the project
+     headers include are read to see whether they name one (`Chooser::macrosOfMissing()`).
+   - GCC refuses a precompiled header when a name it has read, even in lines it skipped, is a macro on the command
+     line now (`ARROW_EXPORTING` in the Windows part of `visibility.h`). Those defines go into a header that is
+     included right after the precompiled one (`PchOptions::defines`).
+
+9. Writing one costs GCC three times as much as reading the headers, so the search asks more of each there. For
+   abseil that means one instead of two: the same time, 10% less CPU.
+
 ## Alternatives considered
 
 - **One precompiled header per target with all common headers.** Simple, but targets rarely share
