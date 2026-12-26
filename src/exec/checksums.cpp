@@ -147,9 +147,10 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     std::map<std::string, std::vector<std::size_t>> pchs;  // precompiled headers -> edits
     for (std::size_t e = 0; e < edits.size(); ++e)
         for (auto a : edits[e].readers)
-            for (auto o : g.action(a).outputs)
-                if (const auto& path = g.artifact(o).path; path.ends_with(".pch")) pchs[path].push_back(e);
-                else if (objects.insert(o.v).second || editsOf[o.v].back() != e) editsOf[o.v].push_back(e);
+            for (const auto* list : {&g.action(a).outputs, &g.action(a).implicitOutputs})
+                for (auto o : *list)
+                    if (const auto& path = g.artifact(o).path; path.ends_with(".pch")) pchs[path].push_back(e);
+                    else if (list == &g.action(a).outputs && (objects.insert(o.v).second || editsOf[o.v].back() != e)) editsOf[o.v].push_back(e);
     std::vector<std::string> now(edits.size());
     for (std::size_t e = 0; e < edits.size(); ++e) {
         const auto content = platform::readFile(platform::fromUtf8(edits[e].file));

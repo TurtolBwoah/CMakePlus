@@ -18,8 +18,8 @@ def entries(p):
             nm, sz, kind = struct.unpack_from("<IBB", b, q); out.append((strs[nm:strs.find(b"\0", nm)].decode(errors="replace"), kind, b[q+6:q+6+sz].hex()[:12])); q += (6 + sz + 3) & ~3
     return out
 h = hashlib.sha256(open(root + "/src/big.h", "rb").read()); print("big.h", h.hexdigest()[:12])
-for p in (glob.glob(root + "/out/debug/**/*.obj", recursive=True))[:16]:
-    e = entries(p); print(p[len(root):], len(e), [x for x in e if "xtr" not in x[0]][:4])
+for p in (glob.glob(root + "/out/debug/**/*.obj", recursive=True))[:6]:
+    e = entries(p); print(p[len(root):], len(e), [(os.path.basename(x[0]), x[2]) for x in e][:7])
 for p in glob.glob(root + "/out/debug/**/*.pch", recursive=True): d = open(p, "rb").read(); print(p[len(root):], len(d), d.count(h.digest()))
 for l in open(root + "/out/debug/build.ninja"):
     if "s5.cpp" in l and "cmd" in l or "PCH" in l: print(l.strip()[:900])
