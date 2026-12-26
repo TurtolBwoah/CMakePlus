@@ -286,6 +286,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                       : std::format("PCH {}", fp::relativeTo(t.pch->header, meta.root, kCaseInsensitive));
                     orderOnly = genHeaders;
                 }
+                if (t.pch->header.empty()) text += nm.pchEnd;
                 buildPch(planned, t.id.v, text, std::format("{} {}", shared ? "targets" : "target", users), std::move(description),
                          shared ? model::stdPchOptions(t.compile) : t.compile, t.pch->header.empty(), headers, orderOnly, false);
             }
@@ -309,6 +310,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                     for (const auto& h : pp.stdHeaders) text += guardedInclude(h);
                 }
                 for (const auto& h : pp.roots) text += std::format("#include \"{}\"\n", h);
+                text += nm.pchEnd;
                 std::string description = std::format("PCH {}", fp::relativeTo(pp.roots.front(), meta.root, kCaseInsensitive));
                 if (pp.roots.size() > 1) description += std::format(" (+{})", pp.roots.size() - 1);
                 toolchain::CompileOptions opts = pp.compile;

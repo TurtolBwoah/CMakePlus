@@ -1156,6 +1156,50 @@ def test_default_std_pch(cmakeplus, work):
     check("] PCH" not in out, f"two sources do not pay for a PCH:\n{out}")
 
 
+def check_gcc_pch_plugin(cmakeplus, root):
+    """GCC instantiates the templates that a precompiled header uses while it makes
+    it: a source that uses none of them does not compile them again."""
+    doctor = run(cmakeplus, os.path.dirname(root) + "/project_pch", "doctor")
+    plugin = re.search(r"pch plugin +(\S+)", doctor)[1]
+    version = re.search(r"GCC (\d+\.\d+)", doctor)[1]
+    if plugin == "none":  # GCC 14.0 to 14.2 crash with it
+        check(version.startswith(("14.0", "14.1", "14.2")), f"the plugin does not work with GCC {version}")
+        return
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "gccpchplugin"
+            [defaults]
+            std_pch = true
+            warnings = "high"
+            warnings_as_errors = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/main.cpp": "#include <memory>\n#include <regex>\n#include <string>\n"
+                        "struct Base { virtual ~Base() {} int v = 3; };\n"
+                        "int main() { auto p = std::make_shared<Base>(); std::string s(\"12\");\n"
+                        "    return std::regex_match(s, std::regex(\"[0-9]+\")) ? p->v : 1; }\n",
+        **{f"src/s{i}.cpp": f"#include <vector>\nint s{i}() {{ return {i}; }}\n" for i in range(4)},
+    })
+    out = run(cmakeplus, root, "build")
+    check("warning" not in out, f"warnings:\n{out}")
+    check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app")]).returncode == 3, "app: wrong result")
+    # The plugin is a file of .cmakeplus: gone, it is made again.
+    os.remove(os.path.join(root, plugin))
+    out = run(cmakeplus, root, "build")
+    check(os.path.exists(os.path.join(root, plugin)) and "] CXX" not in out, f"the plugin is not made again:\n{out}")
+    # Another checkout runs the same commands, so that a cache can serve both.
+    copy = root + "_copy"
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns("out", ".cmakeplus"))
+    run(cmakeplus, copy, "build")
+    commands = [re.findall(r"^  cmd = .*c\+\+-header.*$", open(os.path.join(r, "out", "debug", "build.ninja"), encoding="utf-8").read(), re.M)
+                for r in (root, copy)]
+    check(commands[0] and "-fplugin=" in commands[0][0] and commands[0] == commands[1], f"commands differ:\n{commands}")
+
+
 def test_project_pch(cmakeplus, work):
     """project_pch = true: headers of the project that many sources include are
     precompiled, and nothing a source sees changes."""
@@ -1186,7 +1230,7 @@ def test_project_pch(cmakeplus, work):
     })
     write(root, {"src/big.h": big("big", "#ifdef MODE\ninline int mode() { return MODE; }\n#else\n"
                                          "inline int mode() { return 0; }\n#endif")})
-    out = run(cmakeplus, root, "build")
+    out = first = run(cmakeplus, root, "build")
     check(out.count("] PCH src/big.h") == 1, f"big.h is not precompiled once:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
     check(program(root, "debug", "app") == "1 0", "wrong output")
@@ -1237,6 +1281,9 @@ def test_project_pch(cmakeplus, work):
     append("src/s4.cpp", "int broken() { return missing; }\n")
     out = run(cmakeplus, root, "build", expect=1)
     check("missing" in out, f"no error for s4.cpp:\n{out}")
+
+    if re.search(r"with GCC ", first):
+        check_gcc_pch_plugin(cmakeplus, os.path.join(work, "gcc_pch_plugin"))
 
     # Clang: one precompiled header adds to another. A comment edit remakes
     # both, in order, and when the lower one fails its users of any level go without.

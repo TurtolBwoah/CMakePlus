@@ -35,6 +35,13 @@ project. `import cmake` has to produce something fast that is also safe without 
    abseil that costs 0.16 s instead of 1.1 s, so small headers are worth precompiling as well, and the search
    accepts candidates that save about a tenth as much. GCC cannot do this; for MSVC and clang-cl it is not done yet.
 
+7. GCC notes the function templates that a precompiled header uses, and every source that reads it instantiates
+   all of them again: 0.08 s of each 1 s compile in protobuf, and a quarter of all compile time in rocksdb. A plugin
+   (`src/toolchain/gcc/pch_plugin.cpp`) lets a pragma at the end of the generated headers call GCC's own
+   `instantiate_pending_templates()`, as `-fpch-instantiate-templates` does with Clang. It needs no GCC headers, and is
+   only used after it worked on a small header with the compiler at hand (GCC 14.0 to 14.2 crash; 9, 11 to 13, 14.3, 15
+   and 16 work). Headers named by `pch` do not get the pragma: they may use types that only the sources complete.
+
 ## Alternatives considered
 
 - **One precompiled header per target with all common headers.** Simple, but targets rarely share

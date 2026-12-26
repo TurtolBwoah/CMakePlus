@@ -23,6 +23,8 @@ public:
         fp_.version = install_.version;
         fp_.targetTriple = install_.targetTriple;
         naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false, install_.family == Family::Clang};
+        // Clang tools that read the header as text do not know the pragma.
+        if (!install_.pchPlugin.empty()) naming_.pchEnd = "#ifndef __clang__\n#pragma cmakeplus instantiate\n#endif\n";
     }
 
     Family family() const noexcept override { return install_.family; }
@@ -54,6 +56,7 @@ public:
                 {"lto linker", !install_.ltoLinker ? "none" : install_.ltoLinker->empty() ? "default (bfd)" : *install_.ltoLinker},
                 {"version", install_.version},
                 {"target", install_.targetTriple},
+                {"pch plugin", install_.pchPlugin.empty() ? "none" : install_.pchPlugin},
                 {"fingerprint", fp_.hash.hexPrefix(16)}};
     }
 
@@ -152,6 +155,7 @@ public:
                 // content: a checkout that rewrites a header would break the build.
                 if (install_.family == Family::Clang) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
                 if (!o.pch->base.empty()) a.insert(a.end(), {"-Winvalid-pch", "-include", o.pch->base});
+                if (!install_.pchPlugin.empty()) a.push_back("-fplugin=" + install_.pchPlugin);
                 // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
                 a.insert(a.end(), {"-MD", "-MF", r.depfile, "-x", "c++-header", "-c", r.source, "-o", r.object});
                 return inv;

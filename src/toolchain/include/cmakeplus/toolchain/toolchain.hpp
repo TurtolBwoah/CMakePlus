@@ -183,6 +183,7 @@ struct Naming {
     std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
     bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link
     bool pchExtends = false;       // Clang: a PCH can add to another one (PchOptions::base)
+    std::string pchEnd{};          // last lines of the PCH headers CMake+ writes (GccInstall::pchPlugin)
 };
 
 // What a package manager needs to build dependencies with the same compiler
@@ -295,6 +296,9 @@ struct GccInstall {
     // The same for LTO links, which need a linker that reads this compiler's
     // LTO objects (lld cannot read GCC's). Unset: there is none.
     std::optional<std::string> ltoLinker;
+    // GCC: the plugin that instantiates a precompiled header's templates while
+    // GCC makes it (src/toolchain/gcc/pch_plugin.cpp); empty: it does not work here.
+    std::string pchPlugin;
     fp::Hash256 fingerprint;
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);
