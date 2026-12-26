@@ -1,0 +1,57 @@
+name: tmp-first-build
+on:
+  push:
+    branches: [claude/project-thread-zk0okv]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Build old and new
+        shell: bash
+        run: |
+          git worktree add ../oldsrc origin/main
+          for s in ../oldsrc .; do
+            (cd $s && cmake -S . -B build -G "Visual Studio 17 2022" -A x64 >/dev/null && cmake --build build --config Release --parallel --target cmakeplus ninja | tail -2)
+          done
+      - name: Projects
+        shell: bash
+        run: |
+          git clone -q --depth 1 -b 20240722.0 https://github.com/abseil/abseil-cpp ../p/abseil
+          git clone -q --depth 1 -b v8.9.1 https://github.com/facebook/rocksdb ../p/rocksdb
+      - name: Measure
+        shell: python
+        run: |
+          import os, subprocess, time, shutil, statistics as st
+          top = os.path.abspath('..')
+          tools = {'old': top + r'\oldsrc\build\bin\Release\cmakeplus.exe', 'new': os.path.abspath(r'build\bin\Release\cmakeplus.exe')}
+          def run(a, d, **env):
+              t = time.time()
+              r = subprocess.run(a, cwd=d, capture_output=True, text=True, errors='replace', env={**os.environ, **env})
+              t = time.time() - t
+              if r.returncode: print('rc', r.returncode, (r.stdout + r.stderr)[-1500:], flush=True)
+              return t, r.stdout + r.stderr
+          print('install', run([tools['new'], 'toolchain', 'install'], '.')[0], flush=True)
+          for p, opt in (('abseil', []), ('rocksdb', ['-DWITH_GFLAGS=OFF', '-DWITH_TESTS=ON', '-DPORTABLE=1'])):
+              d = top + '\\p\\' + p
+              print(p, 'cmake configure (VS)', round(run(['cmake', '-S', '.', '-B', 'cb', '-G', 'Visual Studio 17 2022', '-A', 'x64'] + opt, d)[0], 2), flush=True)
+              run([tools['new'], 'import', 'cmake', 'cb', '--force'], d)
+              res = {}
+              for i in range(3):
+                  for w, exe in tools.items():
+                      res.setdefault(w, []).append(round(run([exe, 'import', 'cmake', 'cb', '-o', d + '\\' + w + '.toml', '--force'], d)[0], 2))
+              same = open(d + r'\old.toml').read() == open(d + r'\new.toml').read()
+              print(p, 'import', res, 'same' if same else 'DIFFERENT', flush=True)
+              shutil.copy(d + r'\new.toml', d + r'\cmakeplus.toml')
+              for tc in ('msvc', 'cmakeplus-clang', 'clang-cl'):
+                  for w, exe in tools.items():
+                      cache = top + '\\cache-' + p + tc + w
+                      for label in ('first project', 'next project', 'next project', 're-plan', 're-plan', 're-plan'):
+                          for x in (['out'] + (['.cmakeplus'] if 'project' in label else [r'.cmakeplus\debug'])): shutil.rmtree(d + '\\' + x, ignore_errors=True)
+                          # LOCALAPPDATA also finds CMake+ Clang: name it.
+                          t, o = run([exe, '--log=debug', 'graph', '-c', 'debug'], d, LOCALAPPDATA=cache, CMAKEPLUS_TOOLCHAIN=tc, CMAKEPLUS_CLANG_DIR=os.path.join(os.environ['LOCALAPPDATA'], 'cmakeplus', 'clang', '23.1.7-3'))
+                          print(p, tc, w, label, round(t, 2), [l for l in o.splitlines() if 'planned' in l][:1], flush=True)
