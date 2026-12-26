@@ -1090,11 +1090,22 @@ private:
                 sortUnique(reads);
                 for (const auto m : reads) readersOf_[m].push_back(static_cast<FileId>(f));
             }
+        std::map<std::uint64_t, std::vector<FileId>> definers;
         for (const auto& [f, h] : systemHeaders_)
             for (const auto m : h.macros)
                 if (!systemDefiners_.contains(m) && !names.contains(m)) continue;  // only undefined, in case
                 else if (const auto it = readersOf_.find(m); it != readersOf_.end() && (it->second.size() > 1 || it->second.front() != f))
-                    systemMacros_[f].push_back(m);
+                    definers[m].push_back(f);
+        // There are thousands, but those that the same headers define and the
+        // same files read all come to the same: one of them stands for all.
+        std::set<std::tuple<std::vector<FileId>, std::vector<FileId>, bool, bool>> seen;
+        for (const auto& [m, by] : definers) {
+            if (!names.contains(m)) {
+                const auto files = systemDefiners_.find(m);
+                if (!seen.emplace(by, readersOf_.at(m), files != systemDefiners_.end() && files->second.size() == 1, libraryMacros_.contains(m)).second) continue;
+            }
+            for (const auto f : by) systemMacros_[f].push_back(m);
+        }
     }
     static bool packsBeforeIncludes(const HeaderScan& s) {
         const auto pack = std::ranges::find(s.items, HeaderScan::Kind::Pack, &HeaderScan::Item::kind);
