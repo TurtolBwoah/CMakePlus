@@ -187,7 +187,6 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     for (const auto& f : objectFiles)
         for (const auto& c : f.changes)
             if (std::ranges::none_of(changes, [&](const Change& x) { return x.from == c.from && x.to == c.to; })) changes.push_back(c);
-    if (changes.empty()) return true;
     // Two files with the same old content and different new ones: their
     // checksums cannot be told apart in a library or a PDB.
     for (std::size_t i = 0; i < changes.size(); ++i)
@@ -207,6 +206,8 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
                     return false;
             if (!rewrite(file, changes)) return false;
         }
+
+    if (changes.empty()) return true;
 
     // First what is made from the objects, so that an interrupted run finds
     // the old checksums in them again.
