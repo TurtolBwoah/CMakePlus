@@ -1,0 +1,18 @@
+name: tmp-pch
+on:
+  push:
+    branches: [claude/project-thread-uln961]
+permissions:
+  contents: read
+jobs:
+  pch:
+    if: contains(github.event.head_commit.message, '[pch]')
+    strategy: { matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          python .github/tmp-all/pch.py
