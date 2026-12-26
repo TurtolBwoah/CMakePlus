@@ -32,13 +32,13 @@ jobs:
       fail-fast: false
       matrix:
         project: [self]
-        tc: [cmakeplus-clang]
+        tc: [msvc]
         os: [windows-2022]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: bins, path: bins }
-      - run: python .github\tmp-msvc\m2.py ${{ matrix.project }} D:\w ${{ matrix.tc }}
+      - run: python .github\tmp-msvc\m3.py ${{ matrix.project }} D:\w ${{ matrix.tc }}
         env: { PYTHONUNBUFFERED: "1", PYTHONIOENCODING: utf-8 }
       - uses: actions/upload-artifact@v4
         if: always()
