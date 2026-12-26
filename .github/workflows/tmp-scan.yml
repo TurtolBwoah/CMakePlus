@@ -22,11 +22,6 @@ jobs:
           exe = os.path.abspath(r"build\bin\Release\cmakeplus.exe")
           def sh(c, d=None, **e): return subprocess.run(c, cwd=d, env={**os.environ, **e}, capture_output=True, text=True, encoding="utf-8", errors="replace")
           sh([exe, "toolchain", "install"])
-          seg = os.path.abspath(r"seg\cmakeplus.exe"); shutil.copytree(os.path.dirname(exe), "seg")
-          open("s.manifest", "w").write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo><application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings"><heapType>SegmentHeap</heapType></windowsSettings></application></assembly>')
-          import glob
-          mt = sorted(glob.glob(r"C:\Program Files (x86)\Windows Kits\10\bin\10*\x64\mt.exe"))[-1]
-          print("MT", sh([mt, "-manifest", "s.manifest", "-outputresource:" + seg + ";#1"]).stdout)
           for name, url, tag, o in (("abseil", "abseil/abseil-cpp", "20240722.0", ["-DCMAKE_CXX_STANDARD=17"]), ("protobuf", "protocolbuffers/protobuf", "v21.12", ["-Dprotobuf_BUILD_TESTS=OFF"])):
               d = "D:\\p\\" + name
               sh(["git", "clone", "-q", "--depth", "1", "-b", tag, "https://github.com/" + url, d])
@@ -36,8 +31,18 @@ jobs:
               sh(["cmake", "-S", ".", "-B", "cb", "-G", "Visual Studio 17 2022", "-A", "x64", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"] + o, d)
               print(sh([exe, "import", "cmake", "cb", "--force"], d).stdout[-200:])
               t0 = open(d + r"\cmakeplus.toml", encoding="utf-8").read(); open(d + r"\cmakeplus.toml", "w", encoding="utf-8", newline="\n").write(t0 + '\n[cache]\nbackend = "cmakeplus"\n')
-              for cfg, tc in (("debug", "msvc"), ("debug", "cmakeplus-clang")):
+              plain = open(d + r"\cmakeplus.toml", encoding="utf-8").read(); print("HAS", plain.count("project_pch = true"))
+              off = t0.replace("project_pch = true", "project_pch = false")
+              for tc in ("cmakeplus-clang", "clang-cl", "msvc"):
+                  for i in range(4):
+                      shutil.rmtree(d + r"\out", True); shutil.rmtree(d + "/.cmakeplus/debug", True)
+                      t = time.time(); p = sh([exe, "--log=debug", "build", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc, CMAKEPLUS_CACHE_DIR="D:/cc-" + tc, CMAKEPLUS_CACHE_VERIFY="0"); t = time.time() - t
+                      print("CACHED", name, tc, i, round(t, 3), p.returncode, " ".join(l.replace("debug: ", "").replace("time: ", "").replace("project PCHs, ", "") for l in (p.stdout + p.stderr).splitlines() if "time: " in l or "planned" in l or "files read" in l), flush=True)
+                  if name == "protobuf": continue
                   for i in range(9):
-                      shutil.rmtree(d + r"\out", True); shutil.rmtree(d + "/.cmakeplus/" + cfg, True)
-                      t = time.time(); p = sh([seg if i % 2 == 0 and i else exe, "--log=debug", "build", "-c", cfg], d, CMAKEPLUS_TOOLCHAIN=tc, CMAKEPLUS_CACHE_DIR="D:/cc", CMAKEPLUS_CACHE_VERIFY="0"); t = time.time() - t
-                      print("CACHED", "seg" if i % 2 == 0 and i else "std", name, cfg, tc, i, round(t, 3), p.returncode, " ".join(l.replace("debug: ", "").replace("time: ", "").replace("project PCHs, ", "") for l in (p.stdout + p.stderr).splitlines() if "time: " in l or "planned" in l or "files read" in l or "PROF" in l), flush=True)
+                      which = ("on", "off")[i % 2]
+                      open(d + r"\cmakeplus.toml", "w", encoding="utf-8", newline="\n").write(t0 if which == "on" else off)
+                      shutil.rmtree(d + r"\out", True); shutil.rmtree(d + "/.cmakeplus/debug", True)
+                      t = time.time(); p = sh([exe, "--log=debug", "build", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc); t = time.time() - t
+                      print("FULL", name, tc, i, which, round(t, 3), p.returncode, " ".join(l for l in (p.stdout + p.stderr).splitlines() if "time: ninja" in l), flush=True)
+                  open(d + r"\cmakeplus.toml", "w", encoding="utf-8", newline="\n").write(plain)
