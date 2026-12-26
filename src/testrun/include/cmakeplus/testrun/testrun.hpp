@@ -24,6 +24,12 @@ struct TestCase {
     std::string workingDir;  // absolute
     std::chrono::seconds timeout{model::TestSpec::kDefaultTimeoutSeconds};
     std::vector<std::string> labels;
+    bool parallelCases = false;
+    std::optional<std::vector<std::string>> inputs;  // absolute files and folders it reads
+    std::vector<std::string> runtimeFiles;           // the target's outputs besides the program, absolute
+    // From the History:
+    std::optional<std::chrono::milliseconds> lastDuration;  // process time of the last run, all parts together
+    bool urgent = false;  // failed last time, or its program is new or changed: run early
 };
 
 struct Filter {
@@ -49,6 +55,8 @@ struct TestResult {
     int exitCode = -1;
     std::chrono::milliseconds duration{0};
     std::string output;  // merged stdout+stderr, or the reason it did not run
+    std::chrono::milliseconds work{0};  // the time of its processes added up (> duration when split)
+    bool reused = false;  // not run: an earlier pass stands
 };
 
 struct RunOptions {
@@ -59,7 +67,10 @@ struct RunOptions {
     std::function<void(const TestResult&, std::size_t, std::size_t)> onResult;
 };
 
-// Runs every test; results are returned in the order of `tests`.
+// Runs every test; results are returned in the order of `tests`. Long tests
+// start early enough not to be waited for at the end; the others go urgent
+// first. A test with parallelCases whose program uses GoogleTest or Catch2 3
+// runs as several processes, each with its share of the test cases.
 [[nodiscard]] std::vector<TestResult> run(std::span<const TestCase> tests, const RunOptions& o);
 
 // The environment tests run in. On Windows, PATH is reduced to the output

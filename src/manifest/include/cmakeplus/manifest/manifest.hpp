@@ -168,6 +168,8 @@ struct TestSettings {
     std::optional<Located<std::int64_t>> timeout;  // seconds
     std::optional<Located<std::string>> workingDir;  // relative to the manifest directory
     StringList labels;
+    bool parallelCases = false;        // its test cases may run in several processes at once
+    std::optional<StringList> inputs;  // every file and folder it reads: an unchanged pass may stand
 };
 
 struct Target {

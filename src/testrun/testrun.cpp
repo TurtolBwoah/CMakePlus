@@ -4,8 +4,8 @@
 #include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -65,6 +65,10 @@ std::vector<TestCase> collect(const graph::Graph& g, const Filter& f, const std:
         c.workingDir = t.test->workingDir;
         c.timeout = std::chrono::seconds(t.test->timeoutSeconds);
         c.labels = t.test->labels;
+        c.parallelCases = t.test->parallelCases;
+        c.inputs = t.test->inputs;
+        for (const auto o : t.outputs)
+            if (o.v != t.primaryOutput.v) c.runtimeFiles.push_back(g.artifact(o).path);
         out.push_back(std::move(c));
     }
     return out;
@@ -80,48 +84,185 @@ std::vector<std::string> unknownNames(const graph::Graph& g, const Filter& f) {
     return bad;
 }
 
+namespace {
+
+enum class Framework : std::uint8_t { Other, GoogleTest, Catch2 };
+
+// Read from the program's own strings: the variables and options that split a run.
+Framework frameworkOf(const std::string& exe) {
+    const auto bytes = platform::readFile(platform::fromUtf8(exe));
+    if (!bytes) return Framework::Other;
+    const auto has = [&](std::string_view s) {
+        return std::search(bytes->begin(), bytes->end(), std::boyer_moore_horspool_searcher(s.begin(), s.end())) != bytes->end();
+    };
+    if (has("shard-index") && has("Catch2")) return Framework::Catch2;
+    if (has("GTEST_TOTAL_SHARDS") || has("InitGoogleTest")) return Framework::GoogleTest;  // static or shared library
+    return Framework::Other;
+}
+
+// Parts would overwrite each other's report, or the user splits the run already.
+bool mayBeSplit(const TestCase& tc, const platform::Environment& env) {
+    for (const std::string& a : tc.args)
+        if (a.starts_with("--gtest_output") || a.starts_with("--gtest_list") || a.starts_with("--shard") || a.starts_with("-o") ||
+            a.starts_with("--out") || a.starts_with("--list") || a.contains("::out="))
+            return false;
+    return std::ranges::none_of(env, [](const platform::EnvVar& e) {
+        return e.first == "GTEST_OUTPUT" || e.first == "GTEST_TOTAL_SHARDS" || e.first == "BAZEL_TEST";
+    });
+}
+
+struct Part {
+    std::size_t test = 0;
+    unsigned index = 0;
+    std::chrono::milliseconds expected{0};
+    bool urgent = false;
+};
+
+struct TestState {
+    Framework framework = Framework::Other;
+    unsigned parts = 1;
+    unsigned left = 1;
+    std::optional<std::chrono::steady_clock::time_point> start;
+    std::vector<TestResult> results;  // one per part
+};
+
+// Takes the part to run next: a long one as soon as the rest would no longer
+// fill the time it takes, else the first in line.
+Part takeNext(std::vector<Part>& waiting, unsigned jobs) {
+    auto longest = waiting.begin();
+    std::chrono::milliseconds total{0};
+    for (auto it = waiting.begin(); it != waiting.end(); ++it) {
+        total += it->expected;
+        if (it->expected > longest->expected) longest = it;
+    }
+    const auto pick = longest->expected * jobs >= total ? longest : waiting.begin();
+    const Part p = *pick;
+    waiting.erase(pick);
+    return p;
+}
+
+TestResult runPart(const TestCase& tc, const TestState& st, unsigned index, const platform::Environment& env) {
+    TestResult r;
+    r.name = tc.name;
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(tc.exe);
+    spec.args = tc.args;
+    spec.cwd = platform::fromUtf8(tc.workingDir);
+    spec.env = env;
+    spec.captureOutput = true;
+    spec.timeout = std::chrono::duration_cast<std::chrono::milliseconds>(tc.timeout);
+    std::string how;
+    if (st.parts > 1 && st.framework == Framework::GoogleTest) {
+        const std::string count = std::to_string(st.parts), i = std::to_string(index);
+        spec.env->emplace_back("GTEST_TOTAL_SHARDS", count);
+        spec.env->emplace_back("GTEST_SHARD_INDEX", i);
+        how = std::format("GTEST_TOTAL_SHARDS={} GTEST_SHARD_INDEX={}", count, i);
+    } else if (st.parts > 1) {
+        spec.args.insert(spec.args.end(), {"--shard-count", std::to_string(st.parts), "--shard-index", std::to_string(index)});
+        // A part may have no cases, or only skipped ones. The first part has one
+        // if any has, so it still tells when the whole run has none.
+        if (index > 0) spec.args.push_back("--allow-running-no-tests");
+        how = std::format("--shard-count {} --shard-index {}", st.parts, index);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    auto pr = platform::runProcess(spec);
+    r.duration = r.work = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    if (!pr) {
+        r.status = Status::NotRun;
+        r.output = pr.error().message;
+        return r;
+    }
+    r.exitCode = pr->exitCode;
+    r.output = std::move(pr->output);
+    r.status = pr->timedOut ? Status::TimedOut : pr->exitCode == 0 ? Status::Passed : Status::Failed;
+    if (!how.empty() && r.status != Status::Passed)
+        r.output = std::format("part {} of {} of the test cases ({}):\n{}", index + 1, st.parts, how, r.output);
+    return r;
+}
+
+// The result of a test from its parts: that of the first one that did not
+// pass, with the output of all that did not.
+TestResult merge(std::vector<TestResult>& parts) {
+    if (parts.size() == 1) return std::move(parts.front());
+    const auto bad = std::ranges::find_if(parts, [](const TestResult& p) { return p.status != Status::Passed; });
+    TestResult r;
+    r.name = parts.front().name;
+    r.status = bad == parts.end() ? Status::Passed : bad->status;
+    r.exitCode = bad == parts.end() ? 0 : bad->exitCode;
+    for (const auto& p : parts) {
+        r.work += p.work;
+        if (r.status == Status::Passed || p.status != Status::Passed) r.output += p.output;
+    }
+    return r;
+}
+
+}  // namespace
+
 std::vector<TestResult> run(std::span<const TestCase> tests, const RunOptions& o) {
+    using std::chrono::milliseconds;
     std::vector<TestResult> results(tests.size());
     if (tests.empty()) return results;
-    unsigned jobs = o.jobs ? o.jobs : platform::hardwareConcurrency();
-    jobs = std::clamp<unsigned>(jobs, 1, static_cast<unsigned>(tests.size()));
+    const unsigned jobs = o.jobs ? o.jobs : platform::hardwareConcurrency();
+    const platform::Environment env = o.env ? *o.env : platform::currentEnvironment();
 
-    std::atomic<std::size_t> next{0};
-    std::mutex reportMutex;
+    // A process per 100 ms of work at least, and more parts than jobs, since
+    // the cases in them do not take equally long.
+    constexpr milliseconds kPart{100};
+    std::vector<TestState> states(tests.size());
+    std::vector<Part> waiting;
+    for (std::size_t i = 0; i < tests.size(); ++i) {
+        const TestCase& tc = tests[i];
+        TestState& st = states[i];
+        const milliseconds expected = tc.lastDuration.value_or(milliseconds(0));
+        if (tc.parallelCases && jobs > 1 && (!tc.lastDuration || expected >= 2 * kPart) && mayBeSplit(tc, env)) {
+            st.framework = frameworkOf(tc.exe);
+            if (st.framework != Framework::Other)
+                st.parts = tc.lastDuration ? static_cast<unsigned>(std::min<std::int64_t>(expected / kPart, 2LL * jobs)) : jobs;
+        }
+        st.left = st.parts;
+        st.results.resize(st.parts);
+        for (unsigned k = 0; k < st.parts; ++k) waiting.push_back({i, k, expected / st.parts, tc.urgent});
+    }
+    std::ranges::stable_sort(waiting, [](const Part& a, const Part& b) {
+        return a.urgent != b.urgent ? a.urgent : a.expected > b.expected;
+    });
+
+    std::mutex mutex;  // waiting, states, results and onResult
     std::size_t finished = 0;
     auto worker = [&] {
-        while (true) {
-            const std::size_t i = next.fetch_add(1);
-            if (i >= tests.size()) return;
-            const TestCase& tc = tests[i];
-            TestResult& r = results[i];
-            r.name = tc.name;
-            platform::ProcessSpec spec;
-            spec.exe = platform::fromUtf8(tc.exe);
-            spec.args = tc.args;
-            spec.cwd = platform::fromUtf8(tc.workingDir);
-            spec.env = o.env;
-            spec.captureOutput = true;
-            spec.timeout = std::chrono::duration_cast<std::chrono::milliseconds>(tc.timeout);
-            const auto start = std::chrono::steady_clock::now();
-            auto pr = platform::runProcess(spec);
-            r.duration = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
-            if (!pr) {
-                r.status = Status::NotRun;
-                r.output = pr.error().message;
-            } else {
-                r.exitCode = pr->exitCode;
-                r.output = std::move(pr->output);
-                r.status = pr->timedOut ? Status::TimedOut : pr->exitCode == 0 ? Status::Passed : Status::Failed;
+        std::unique_lock lock(mutex);
+        while (!waiting.empty()) {
+            const Part part = takeNext(waiting, jobs);
+            const TestCase& tc = tests[part.test];
+            TestState& st = states[part.test];
+            if (!st.start) st.start = std::chrono::steady_clock::now();
+            lock.unlock();
+            TestResult r = runPart(tc, st, part.index, env);
+            lock.lock();
+            st.results[part.index] = std::move(r);
+            if (--st.left > 0) continue;
+            // Catch2 exits with 4 when all cases of the first part are skipped,
+            // though others ran: only the undivided run can tell.
+            const bool onlySkipped = st.framework == Framework::Catch2 && st.parts > 1 && st.results[0].exitCode == 4 &&
+                                     std::all_of(st.results.begin() + 1, st.results.end(), [](const TestResult& p) { return p.status == Status::Passed; });
+            if (onlySkipped) {
+                st.parts = 1;
+                lock.unlock();
+                r = runPart(tc, st, 0, env);
+                lock.lock();
+                st.results.assign(1, std::move(r));
             }
-            std::lock_guard lock(reportMutex);
+            TestResult& out = results[part.test];
+            out = merge(st.results);
+            out.duration = std::chrono::duration_cast<milliseconds>(std::chrono::steady_clock::now() - *st.start);
             ++finished;
-            if (o.onResult) o.onResult(r, finished, tests.size());
+            if (o.onResult) o.onResult(out, finished, tests.size());
         }
     };
     // std::thread rather than std::jthread: libc++ 18 still hides jthread.
     std::vector<std::thread> pool;
-    for (unsigned j = 1; j < jobs; ++j) pool.emplace_back(worker);
+    const auto threads = std::min<std::size_t>(jobs, waiting.size());
+    for (std::size_t j = 1; j < threads; ++j) pool.emplace_back(worker);
     worker();
     for (auto& t : pool) t.join();
     return results;
@@ -161,6 +302,10 @@ std::string junitXml(std::string_view suite, std::span<const TestResult> results
     for (const auto& r : results) {
         x += std::format("    <testcase classname=\"{}\" name=\"{}\" time=\"{}\"", xmlEscape(suite), xmlEscape(r.name),
                          seconds(r.duration));
+        if (r.reused) {
+            x += "><properties><property name=\"reused\" value=\"true\"/></properties></testcase>\n";
+            continue;
+        }
         if (r.status == Status::Passed) {
             x += "/>\n";
             continue;

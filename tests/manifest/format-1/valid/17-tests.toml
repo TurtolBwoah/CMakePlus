@@ -18,6 +18,8 @@ args = ["--reporter", "compact"]
 timeout = 120
 working_dir = "tests/data"
 labels = ["unit"]
+parallel_cases = true
+inputs = ["tests/data"]
 
 [target.smoke]
 type = "test"

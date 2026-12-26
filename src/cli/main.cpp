@@ -50,6 +50,8 @@ commands:
       --exclude-label <l>    skip tests with this label (repeatable)
       --junit <file>         write a JUnit XML report
       --no-build             run without building first
+      --rerun                also run tests whose last pass still stands because
+                             nothing they declare as inputs changed
       --list                 list the selected tests and exit
       -- <args...>           pass the remaining arguments to every test
   clean                remove build outputs of one config
@@ -422,6 +424,8 @@ int run(std::vector<std::string> argv) {
             else (x == "--exclude-label" ? to.excludeLabels : to.labels).push_back(*v);
         } else if (command == "test" && x == "--no-build") {
             to.noBuild = true;
+        } else if (command == "test" && x == "--rerun") {
+            to.rerun = true;
         } else if (command == "test" && x == "--list") {
             to.list = true;
         } else if (command == "test" && x == "--") {
