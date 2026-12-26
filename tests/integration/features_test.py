@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
+MAC = sys.platform == "darwin"
 
 
 class Failure(Exception):
@@ -473,8 +474,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not incremental links (link.exe), nor thin archives (elsewhere)."""
-    return 4 if WINDOWS and "with lld-link" in out else 3
+    stores: not incremental links (link.exe), nor thin archives (Linux)."""
+    return 4 if WINDOWS and "with lld-link" in out or MAC else 3
 
 
 def test_own_cache(cmakeplus, work):
@@ -1937,7 +1938,7 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    n = 5 if WINDOWS else 4  # thin archives are not stored
+    n = 5 if WINDOWS or MAC else 4  # thin archives are not stored
     check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
     check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")

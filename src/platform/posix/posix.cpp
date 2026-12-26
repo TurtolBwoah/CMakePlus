@@ -271,8 +271,12 @@ Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup,
         posix_spawn_file_actions_adddup2(&actions, pipeFds[1], 2);
         posix_spawn_file_actions_addclose(&actions, pipeFds[1]);
     }
+#if defined(__APPLE__)
+    if (keepFd >= 0) posix_spawn_file_actions_addinherit_np(&actions, keepFd);
+#else
     // On the same number dup2 only clears close-on-exec, in the child alone.
     if (keepFd >= 0) posix_spawn_file_actions_adddup2(&actions, keepFd, keepFd);
+#endif
     if (!spec.cwd.empty()) {
 #if defined(__APPLE__) || defined(__FreeBSD__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29)))
         posix_spawn_file_actions_addchdir_np(&actions, spec.cwd.c_str());

@@ -348,7 +348,8 @@ std::optional<std::string> findArchiver(const std::string& cxx, bool clang, cons
     const std::string_view driver = clang ? "clang++" : "g++";
 #ifdef __APPLE__
     // The system's ar takes no response files and lets no two runs give the same bytes.
-    if (!clang || !platform::statFile(file.parent_path() / "llvm-ar").exists) return "/usr/bin/libtool";
+    const bool ours = prefix.empty() || prefix.find("apple") != std::string::npos;
+    if (ours && (!clang || !platform::statFile(file.parent_path() / "llvm-ar").exists)) return "/usr/bin/libtool";
 #endif
     if (const auto at = base.find(driver); at != std::string::npos) {
         const std::string name = base.substr(0, at) + (clang ? "llvm-ar" : "gcc-ar") + base.substr(at + driver.size());
@@ -617,6 +618,17 @@ diag::Result<std::unique_ptr<Toolchain>> discoverPlatform(const DiscoveryRequest
     auto macros = predefinedMacros(tools->cxx, flags, probeDir);
     if (!macros) return std::unexpected(macros.error().withNote(std::format("while looking at the compiler for {}", name)));
     const bool clang = macros->contains("__clang__");
+    // A Clang from PATH compiles for every system, but knows only this one's libraries.
+    if (tools->sdk.empty() && std::ranges::any_of(flags, [](const auto& f) { return f.starts_with("--target="); }) &&
+        platformOfTriple(tools->triple).os != "none") {
+        auto args = flags;
+        args.insert(args.end(), {"-fsyntax-only", platform::toUtf8(probeDir / "libraries.cpp")});
+        if (platform::atomicWrite(probeDir / "libraries.cpp", "#include <string>\n") && !runCapture(tools->cxx, args)) {
+            auto e = diag::makeError("E3011", std::format("Clang found no C++ library for {}", tools->triple));
+            e.withHelp(std::format("install a GCC for {}, or set sysroot in [platform.{}] to a folder with the system's headers and libraries", tools->triple, name));
+            return std::unexpected(std::move(e));
+        }
+    }
     const auto ask = [&](const char* what) {
         auto args = flags;
         args.emplace_back(what);
