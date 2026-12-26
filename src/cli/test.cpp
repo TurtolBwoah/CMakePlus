@@ -4,6 +4,7 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/model/model.hpp>
 #include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/testrun/history.hpp>
 #include <cmakeplus/testrun/testrun.hpp>
 
 #include <algorithm>
@@ -101,6 +102,43 @@ int cmdTest(Session& s, const TestOptions& o) {
     testrun::RunOptions ro;
     ro.jobs = o.build.jobs;
     ro.env = testrun::testEnvironment(platform::currentEnvironment(), g.meta().buildDir + "/bin");
+    const std::filesystem::path historyFile = platform::fromUtf8(g.meta().buildDir) / "tests.txt";
+    auto history = testrun::History::load(historyFile);
+    for (auto& t : tests) history.apply(t);
+
+    // A pass stands while nothing the test declares as its inputs changed.
+    // Tests named on the command line always run.
+    const auto passKeys = [&](std::span<const testrun::TestCase> of) {
+        std::vector<std::string> keys(of.size());
+        platform::forEachRange(of.size(), [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) keys[i] = testrun::passKey(of[i], *ro.env);
+        }, 1);
+        return keys;
+    };
+    std::vector<testrun::TestResult> reused;
+    auto keys = passKeys(tests);
+    if (!o.rerun && o.build.targets.empty()) {
+        std::vector<testrun::TestCase> left;
+        std::vector<std::string> leftKeys;
+        for (std::size_t i = 0; i < tests.size(); ++i) {
+            if (history.passStands(tests[i], keys[i])) {
+                testrun::TestResult r;
+                r.name = tests[i].name;
+                r.status = testrun::Status::Passed;
+                r.exitCode = 0;
+                r.reused = true;
+                reused.push_back(std::move(r));
+            } else {
+                left.push_back(std::move(tests[i]));
+                leftKeys.push_back(std::move(keys[i]));
+            }
+        }
+        tests = std::move(left);
+        keys = std::move(leftKeys);
+        if (!reused.empty())
+            diag::info("{} test{} unchanged since {} last pass (--rerun runs them too)", reused.size(),
+                       reused.size() == 1 ? "" : "s", reused.size() == 1 ? "its" : "their");
+    }
     const bool verbose = o.build.verbose;
     ro.onResult = [verbose](const testrun::TestResult& r, std::size_t done, std::size_t total) {
         std::string detail = seconds(r.duration);
@@ -110,10 +148,21 @@ int cmdTest(Session& s, const TestOptions& o) {
         if (r.status != testrun::Status::Passed || verbose) line += indent(r.output);
         diag::write(diag::Stream::Out, line);
     };
-    diag::info("running {} test{}", tests.size(), tests.size() == 1 ? "" : "s");
+    if (!tests.empty()) diag::info("running {} test{}", tests.size(), tests.size() == 1 ? "" : "s");
     const auto start = std::chrono::steady_clock::now();
-    const auto results = testrun::run(tests, ro);
+    auto results = testrun::run(tests, ro);
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+
+    // An input that changed during the run may or may not have been seen.
+    // With extra arguments (a filter, say) time and result say little about the test.
+    if (o.extraArgs.empty()) {
+        const auto keysAfter = passKeys(tests);
+        for (std::size_t i = 0; i < tests.size(); ++i)
+            history.record(tests[i], results[i], keys[i] == keysAfter[i] ? keys[i] : std::string());
+        if (auto w = history.save(historyFile); !w) diag::debug("{}", w.error().message);
+    }
+    const std::size_t ran = results.size();
+    results.insert(results.end(), std::make_move_iterator(reused.begin()), std::make_move_iterator(reused.end()));
 
     std::size_t passed = 0;
     std::vector<const testrun::TestResult*> bad;
@@ -121,8 +170,9 @@ int cmdTest(Session& s, const TestOptions& o) {
         if (r.status == testrun::Status::Passed) ++passed;
         else bad.push_back(&r);
     }
-    std::string summary = std::format("\ntest result: {}. {} passed, {} failed ({} total) in {}\n",
-                                      bad.empty() ? "ok" : "FAILED", passed, bad.size(), results.size(), seconds(elapsed));
+    std::string summary = std::format("\ntest result: {}. {} passed{}, {} failed ({} total) in {}\n", bad.empty() ? "ok" : "FAILED", passed,
+                                      ran == results.size() ? "" : std::format(" ({} unchanged, not run)", results.size() - ran),
+                                      bad.size(), results.size(), seconds(elapsed));
     for (const auto* r : bad) summary += std::format("    {} ({})\n", r->name, testrun::toString(r->status));
     diag::write(diag::Stream::Out, summary);
 

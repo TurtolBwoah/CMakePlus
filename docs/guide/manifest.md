@@ -219,6 +219,21 @@ For `type = "test"` targets.
 | `timeout` | integer | 1500 | Seconds before the test (and every process it started) is stopped |
 | `working_dir` | string | the manifest folder | Folder the test runs in |
 | `labels` | list | none | Labels for `cmakeplus test -l <label>` |
+| `parallel_cases` | bool | `false` | GoogleTest or Catch2 3: the test cases may run in several processes at the same time |
+| `inputs` | list | none | Every file and folder the test reads or starts. With it, a pass stands until something changes; `[]` means it needs none |
+
+**`parallel_cases`** makes a test program that takes long use all cores: `cmakeplus test` starts it
+several times, each time with another part of its cases. Leave it off when cases depend on each
+other or share a file, a port or a database. A test shorter than 0.2 s still runs as one process,
+and so does one with an argument that writes a report file.
+
+**`inputs`** lets `cmakeplus test` leave out a test that would only repeat its last pass. Without the
+key a test always runs. With it, the test runs again when any of these changed since it passed:
+its program, the shared libraries the program loads, its arguments, working folder or
+environment variables, or a listed file or folder (with everything in it). Files are compared by
+content. A test that failed always runs again. CMake+ cannot see what a test does, so list
+everything: data files, programs it starts, plugins it loads with `dlopen` or `LoadLibrary`. Do not
+use the key for a test that depends on the clock, the network, random numbers or timing.
 
 ### Generated sources: `[[target.<name>.generate]]`
 

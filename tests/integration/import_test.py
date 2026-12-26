@@ -67,6 +67,9 @@ add_executable(unit tests/unit.cpp)
 target_link_libraries(unit PRIVATE core)
 add_test(NAME unit COMMAND unit data)
 set_tests_properties(unit PROPERTIES LABELS "fast" TIMEOUT 30)
+include(GoogleTest)
+add_executable(cases tests/cases.cpp)
+gtest_discover_tests(cases DISCOVERY_MODE PRE_TEST)
 add_custom_target(docs COMMAND ${CMAKE_COMMAND} -E echo docs)
 """
 
@@ -85,6 +88,7 @@ SOURCES = {
                     "int mid_value();\nint ver_value();\n"
                     "int main() { std::printf(\"answer %d debug %d\\n\", mid_value() + ver_value() - 1, core_debug()); "
                     "return 0; }\n",
+    "tests/cases.cpp": "int main() { return 0; }\n",
     "tests/unit.cpp": "#include <core/core.h>\n#include <cstring>\n"
                       "int main(int argc, char** argv) { return argc == 2 && std::strcmp(argv[1], \"data\") == 0 "
                       "&& core_value() == 40 ? 0 : 1; }\n",
@@ -117,7 +121,7 @@ def test_project(cmakeplus, cmake, ninja, work):
     check("E3130" in out, f"expected E3130:\n{out}")
 
     out = run([cmakeplus, "import", "cmake", "build"], cwd=root)
-    check("wrote" in out and "5 targets" in out, out)
+    check("wrote" in out and "6 targets" in out, out)
     toml = read(os.path.join(root, "cmakeplus.toml"))
     print(toml)
     expect = [
@@ -131,6 +135,7 @@ def test_project(cmakeplus, cmake, ninja, work):
         'defines = ["FROM_FLAGS=1", "VER_BUILDING"]',
         'type = "test"',
         'test.args = ["data"]\ntest.labels = ["fast"]\ntest.timeout = 30',
+        'sources = ["tests/cases.cpp"]\ndefines = ["FROM_FLAGS=1"]\ntest.parallel_cases = true',
         "custom target 'docs'",
         "'version.h.in' is read by the configure step",
     ]
@@ -156,7 +161,7 @@ def test_project(cmakeplus, cmake, ninja, work):
     p = subprocess.run([os.path.join(root, "out", "release", "bin", "app" + EXE)], capture_output=True, text=True)
     check(p.returncode == 0 and p.stdout.strip() == "answer 42 debug 0", f"release app: {p.stdout!r}")
     out = run([cmakeplus, "test"], cwd=root)
-    check("1 passed" in out, out)
+    check("2 passed" in out, out)
     print("ok: import cmake (multi-config project)")
 
 

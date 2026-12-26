@@ -18,6 +18,7 @@ struct ImportedTest {
     double timeout = 0;                        // seconds; 0 = none
     std::vector<std::string> otherProperties;  // set_tests_properties CMake+ can't express ("ENVIRONMENT")
     std::string workingDir;                    // WORKING_DIRECTORY; empty: CTest's default, the build folder
+    bool discovered = false;                   // gtest_discover_tests(), catch_discover_tests(): a CTest test per case
 };
 
 struct CmakeImportOptions {

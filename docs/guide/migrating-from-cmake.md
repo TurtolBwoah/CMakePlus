@@ -37,7 +37,7 @@ What it cannot carry over is marked with a `# TODO` comment: custom commands and
 platform conditions (the File API only shows the platform you configured on). Search the
 draft for `TODO`, fix each one, and delete the comment.
 
-Four things to know:
+Five things to know:
 
 - Options that a project picks per compiler are the ones for the compiler CMake used. Use the
   same one for CMake+ (`CMAKEPLUS_TOOLCHAIN=gcc cmakeplus build` after a GCC configure), or
@@ -49,6 +49,8 @@ Four things to know:
 - CTest runs a test in its build folder, CMake+ in the manifest's folder. If a test does not
   find its files, set `test.working_dir`. Tests that CMake judged by their output
   (`PASS_REGULAR_EXPRESSION`) or expected to fail (`WILL_FAIL`) are left out, with a TODO.
+- A program whose cases CTest finds with `gtest_discover_tests` or `catch_discover_tests` becomes
+  one test with `test.parallel_cases = true`, so its cases still use all cores.
 
 ## How CMake concepts map
 

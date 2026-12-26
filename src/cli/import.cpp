@@ -70,6 +70,20 @@ std::vector<std::string> cmakeArgs(std::string_view s) {
     return out;
 }
 
+// The target of gtest_discover_tests() or catch_discover_tests(), which CTest
+// learns the cases of from "<target>[1]_include.cmake" (GoogleTest) or
+// "<target>-<hash>_include.cmake" (Catch2); "" for another file.
+std::string discoveredTarget(std::string file, const std::map<std::string, std::string>& programs) {
+    const auto end = file.rfind("_include");
+    if (end == std::string::npos) return {};
+    file.resize(end);
+    const auto cut = file.ends_with(']') ? file.rfind('[') : file.rfind('-');
+    if (cut == std::string::npos) return {};
+    file.resize(cut);
+    const bool known = std::ranges::any_of(programs, [&](const auto& p) { return p.second == file; });
+    return known ? file : std::string();
+}
+
 // Test programs, from the CTestTestfile.cmake files CMake generated (they
 // name the program even before it is built, unlike `ctest --show-only`).
 // Multi-config trees repeat every test per configuration: the first wins.
@@ -111,6 +125,16 @@ void readTests(const fs::path& build, const fa::Codemodel& cm, exporter::CmakeIm
             l.remove_prefix(first);
             const bool isAdd = l.starts_with("add_test(");
             const bool isProps = l.starts_with("set_tests_properties(");
+            if (l.starts_with("include(")) {
+                const auto args = cmakeArgs(l.substr(8, l.rfind(')') - 8));
+                const std::string target = args.empty() ? "" : discoveredTarget(platform::toUtf8(platform::fromUtf8(args[0]).filename()), byName);
+                if (target.empty() || !seen.insert(target).second) continue;
+                exporter::ImportedTest t;
+                t.target = t.name = target;
+                t.discovered = true;
+                opts.tests.push_back(std::move(t));
+                continue;
+            }
             if (!isAdd && !isProps) continue;
             const auto open = l.find('('), close = l.rfind(')');
             if (close == std::string_view::npos || close < open) continue;

@@ -42,6 +42,8 @@ struct TestSpec {
     std::int64_t timeoutSeconds = kDefaultTimeoutSeconds;
     std::string workingDir;  // absolute; defaults to the project root
     std::vector<std::string> labels;
+    bool parallelCases = false;
+    std::optional<std::vector<std::string>> inputs;  // absolute files and folders
     friend bool operator==(const TestSpec&, const TestSpec&) = default;
 };
 

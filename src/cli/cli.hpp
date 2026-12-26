@@ -51,6 +51,7 @@ struct TestOptions {
     std::vector<std::string> extraArgs;  // after "--": passed to every test
     std::optional<std::filesystem::path> junit;
     bool noBuild = false;
+    bool rerun = false;  // also the tests whose last pass still stands
     bool list = false;
 };
 

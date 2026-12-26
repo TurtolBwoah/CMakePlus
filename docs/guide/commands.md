@@ -43,7 +43,7 @@ again. Every build that runs steps writes a Chrome trace to `out/<config>/trace.
 ## `test`
 
 ```text
-cmakeplus test [-c <config>] [-j N] [-l <label>] [--exclude-label <label>] [--junit <file>] [--no-build] [--list] [tests...] [-- args...]
+cmakeplus test [-c <config>] [-j N] [-l <label>] [--exclude-label <label>] [--junit <file>] [--no-build] [--rerun] [--list] [tests...] [-- args...]
 ```
 
 Builds the selected test targets (`type = "test"`) and their dependencies, runs them in
@@ -58,10 +58,17 @@ table; when it expires, the test and every process it started are stopped.
 | `--exclude-label <label>` | Skip tests with this label (repeatable) |
 | `--junit <file>` | Write a JUnit XML report |
 | `--no-build` | Run without building first |
+| `--rerun` | Also run the tests whose last pass still stands (see `inputs` below) |
 | `--list` | List the selected tests and exit |
 | `-- <args...>` | Pass the remaining arguments to every test |
 
 Output of failed tests is printed; with `-v`, the output of every test.
+
+Tests that failed last time, and tests whose program is new or changed, start first, unless a
+longer test must start now to finish with the others. Two keys of
+[`[target.X.test]`](manifest.md#tests-targetnametest) make long test runs shorter:
+`parallel_cases` splits one test program over the cores, and `inputs` keeps the last pass of a
+test until something it depends on changes. Tests named on the command line always run.
 
 ## `clean`
 

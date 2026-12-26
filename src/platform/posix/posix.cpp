@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <limits>
 
 #include <fcntl.h>
 #include <poll.h>
@@ -21,6 +22,7 @@
 #if defined(__linux__)
 #include <sys/personality.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #endif
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -289,30 +291,36 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
 
     // Wait for the child to exit (or the deadline) while draining its output.
     // A grandchild that inherited the pipe must not keep us waiting after the
-    // child itself has exited, so exit is checked independently of EOF.
+    // child itself has exited, so exit is checked independently of EOF: with a
+    // descriptor of the process where the kernel has them, else by polling.
     int status = 0;
     bool exited = false;
     int fd = sp->outFd;
+    int pidFd = -1;
+#if defined(SYS_pidfd_open)
+    pidFd = static_cast<int>(::syscall(SYS_pidfd_open, sp->pid, 0));
+#endif
     char buf[65536];
     while (!exited) {
-        if (fd >= 0) {
-            pollfd pfd{fd, POLLIN, 0};
-            const int pr = ::poll(&pfd, 1, 20);
-            if (pr > 0) {
-                const ssize_t n = ::read(fd, buf, sizeof buf);
-                if (n > 0) {
-                    result.output.append(buf, static_cast<std::size_t>(n));
-                } else if (n == 0 || errno != EINTR) {
-                    ::close(fd);
-                    fd = -1;
-                }
-            }
-        } else if (!deadline) {
+        if (fd < 0 && !deadline) {
             while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
             }
             break;
-        } else {
-            ::usleep(2000);
+        }
+        int waitMs = pidFd >= 0 ? -1 : fd >= 0 ? 20 : 2;
+        if (pidFd >= 0 && deadline) {
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(*deadline - Clock::now()).count();
+            waitMs = static_cast<int>(std::clamp<std::int64_t>(left, 0, std::numeric_limits<int>::max()));
+        }
+        pollfd pfds[2] = {{fd, POLLIN, 0}, {pidFd, POLLIN, 0}};  // poll() skips negative descriptors
+        if (::poll(pfds, 2, waitMs) > 0 && pfds[0].revents) {
+            const ssize_t n = ::read(fd, buf, sizeof buf);
+            if (n > 0) {
+                result.output.append(buf, static_cast<std::size_t>(n));
+            } else if (n == 0 || errno != EINTR) {
+                ::close(fd);
+                fd = -1;
+            }
         }
         const pid_t r = ::waitpid(sp->pid, &status, WNOHANG);
         if (r == sp->pid || (r < 0 && errno != EINTR)) exited = true;
@@ -324,6 +332,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
             exited = true;
         }
     }
+    if (pidFd >= 0) ::close(pidFd);
     // Kill anything the child left behind in its process group, then collect
     // the output that is still buffered in the pipe.
     ::kill(-sp->pid, SIGKILL);

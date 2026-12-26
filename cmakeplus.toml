@@ -238,6 +238,7 @@ type = "static"
 sources = ["src/testrun/*.cpp"]
 std_pch = true
 public.includes = ["src/testrun/include"]
+deps = ["exec"]
 public_deps = ["flags", "graph"]
 
 [target.profile]

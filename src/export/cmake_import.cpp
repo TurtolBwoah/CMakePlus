@@ -914,6 +914,11 @@ CmakeImport Importer::run() {
                 args.push_back(r);
             }
             if (!args.empty()) testLines.push_back("test.args = " + tomlList(args));
+            if (test.discovered) {
+                testLines.push_back("test.parallel_cases = true  # CTest ran each case on its own");
+                testTodos.push_back("the tests came from gtest_discover_tests() or catch_discover_tests(): set test.args, "
+                                    "test.working_dir, test.labels and test.timeout if that call sets them");
+            }
             if (!test.labels.empty()) testLines.push_back("test.labels = " + tomlList(test.labels));
             if (test.timeout > 0) testLines.push_back(std::format("test.timeout = {}", test.timeout));
             if (!test.workingDir.empty()) {
