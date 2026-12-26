@@ -58,10 +58,17 @@ project. `import cmake` has to produce something fast that is also safe without 
 
 ## Consequences
 
-- The scan costs @LINUX@, on plans only, not on no-op builds or
+- The scan costs 0.02 s for abseil's 400 files, up to 0.1 s for protobuf and 0.2 s for rocksdb's 900, on plans only, not on no-op builds or
   ordinary edits. A clean build from the cache plans again, so there it counts.
+  So does writing the precompiled headers back: with MSVC, whose files have tens of MB each, a cached
+  build of protobuf takes 4.5 s instead of 2.4 s. Writing them in the background gained 3 to 12%, too little
+  for the ordering it needs.
+- A source with an error is compiled twice, with the header and without it, so that the header is
+  never the reason of an error.
 - On Windows the scan also reads the system headers. What it read there is kept for all projects in `scans` in the
-  user cache folder (`src/model/scan_cache.cpp`), with the macros that each header asked about. @WIN@
+  user cache folder (`src/model/scan_cache.cpp`), with the macros that each header asked about. With them in
+  memory a whole plan takes 0.2 s for re2, 0.5 to 0.7 s for protobuf and abseil and 1.0 to 1.3 s for
+  rocksdb; the first one after a boot reads them from disk, 5 to 7 s more on GitHub's runner
 - On Linux and macOS a header that tests a macro of a system header which it does not include itself
   can be read differently. The guide says so.
 - Comment-only edits still compile nothing. Clang checks the size of a precompiled header's

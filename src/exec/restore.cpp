@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
-#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <format>
@@ -301,8 +300,7 @@ private:
             const auto id = ready_.back();
             ready_.pop_back();
             lock.unlock();
-            std::function<void()> later;
-            const State state = resolve(id, store, remote ? &*remote : nullptr, later);
+            const State state = resolve(id, store, remote ? &*remote : nullptr);
             std::vector<graph::ActionId> next;
             const auto& a = g_.action(id);
             for (const auto* outs : {&a.outputs, &a.implicitOutputs})
@@ -316,15 +314,6 @@ private:
                     }
             lock.lock();
             ready_.insert(ready_.end(), next.begin(), next.end());
-            if (later) {
-                wake_.notify_all();
-                lock.unlock();
-                const auto t0 = std::chrono::steady_clock::now();  // PROF
-                later();
-                diag::debug("PROF write {} us", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
-                lock.lock();
-                if (--writing_ == 0) wake_.notify_all();
-            }
             if (--left_ == 0 || next.size() > 1) wake_.notify_all();
         }
     }
@@ -358,8 +347,7 @@ private:
         return false;
     }
 
-    // `later`: what is left to do once the steps that need this one can go on.
-    State resolve(graph::ActionId id, cache::Store& store, cache::Remote* remote, std::function<void()>& later) {
+    State resolve(graph::ActionId id, cache::Store& store, cache::Remote* remote) {
         const graph::Action& a = g_.action(id);
         Step& step = steps_[id.v];
         if (step.blocked) return State::Blocked;
@@ -382,9 +370,7 @@ private:
 
         const fp::Hash256 k1 = firstKey(run, files_);
         const auto dirs = searchDirsFor(run, *cmd);
-        const auto t0 = std::chrono::steady_clock::now();  // PROF
         auto hit = lookupLocal(store, k1, run, dirs, map_, files_);
-        if (run.pch) diag::debug("PROF lookup {} {} us", outs.front(), std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
         const bool askRemote = remote && !remoteFailed_;
         if (!hit && askRemote && !run.pch) {
             hit = lookupRemote(*remote, store, k1, run, dirs, map_, files_);
@@ -406,7 +392,6 @@ private:
                 return State::Changed;
             }
             platform::ProcessResult ran;
-            waitForFiles();
             Slot slot(cores_);
             const auto code = runAndStore(store, askRemote ? remote : nullptr, k1, run, *cmd, dirs, map_, ctx_, ran);
             // Ninja runs a failed command again and reports it.
@@ -423,7 +408,6 @@ private:
         }
         if (shouldVerify(run, hit->remote)) {
             platform::ProcessResult ran;
-            waitForFiles();
             Slot slot(cores_);
             // `rm -f` in front of Ninja's command: ar would add to an old archive.
             std::error_code ec;
@@ -435,54 +419,15 @@ private:
             if (*v == Verified::Same) setFacts(*hit, run);
             return s;
         }
-        const auto write = [this, &a, run, outs](const Hit& h, std::optional<std::int64_t> mtime) {
-            if (auto r = restore(h, run, map_, /*withDepfile=*/false, mtime); !r) {
-                diag::debug("cache: {}", r.error().message);
-                std::error_code ec;
-                for (const auto& out : outs) fs::remove(platform::fromUtf8(out), ec);  // no old one for the steps after it
-                return State::Blocked;
-            }
-            std::optional<std::string> depfile;
-            for (std::size_t i = 0; i < h.result.outputs.size(); ++i)
-                if (h.result.outputs[i].path == run.depfile) depfile = map_.toLocal(h.contents[i]);
-            return record(a, run, outs, h.stdoutText, depfile, h.remote ? 'R' : 'H');
-        };
-        setFacts(*hit, run);
-        // A precompiled header can have 100 MB, and the lookups of all that use
-        // it need only its key. It gets the build's start as its time, since what
-        // they write must not be older; so not when an input is newer than that.
-        // Should it not get written, Ninja makes it.
-        if (!run.pch || o_.startStamp == 0 || wroteInput(a, run, *hit)) return write(*hit, {});
-        {
-            const std::lock_guard lock(mutex_);
-            ++writing_;
+        if (auto r = restore(*hit, run, map_, /*withDepfile=*/false); !r) {
+            diag::debug("cache: {}", r.error().message);
+            return State::Blocked;
         }
-        later = [this, write, h = std::move(*hit)] { (void)write(h, o_.startStamp); };
-        return State::Changed;
-    }
-
-    // Whether this phase wrote an input of a precompiled header, such as a generated header.
-    bool wroteInput(const graph::Action& a, const CachedRun& run, const Hit& hit) {
-        std::string depfile;
-        for (std::size_t i = 0; i < hit.result.outputs.size(); ++i)
-            if (hit.result.outputs[i].path == run.depfile) depfile = map_.toLocal(hit.contents[i]);
-        const auto deps = reportedBy(run, depfile, hit.stdoutText).deps;
-        const std::int64_t start = ninjaTimestamp(o_.startStamp);
-        std::lock_guard lock(resultMutex_);
-        auto newer = [&](const std::string& path) {
-            const auto it = written_.find(path);
-            return it != written_.end() && it->second > start;
-        };
-        for (const auto* list : {&a.inputs, &a.implicitInputs})
-            for (auto in : *list)
-                if (newer(rel(pathOf(in)))) return true;
-        return std::ranges::any_of(deps, [&](const std::string& d) { return newer(rel(d)); });
-    }
-
-    // Before a command runs here: it may read a precompiled header that is still being written.
-    void waitForFiles() {
-        std::unique_lock lock(mutex_);
-        wake_.wait(lock, [&] { return writing_ == 0; });
+        std::optional<std::string> depfile;
+        for (std::size_t i = 0; i < hit->result.outputs.size(); ++i)
+            if (hit->result.outputs[i].path == run.depfile) depfile = map_.toLocal(hit->contents[i]);
+        setFacts(*hit, run);
+        return record(a, run, outs, hit->stdoutText, depfile, hit->remote ? 'R' : 'H');
     }
 
     // Thin archives are not cached; one of cached objects is written here, so
@@ -495,7 +440,6 @@ private:
         fs::create_directories(out.parent_path(), ec);
         std::vector<std::string> members;
         for (auto id : a.inputs) members.push_back(rel(pathOf(id)));
-        waitForFiles();
         if (!WriteThinArchive(outs.front(), members)) {
             Slot slot(cores_);
             const auto ran = runCommand({}, commandArgv(g_, a, tools_), ctx_);
@@ -508,12 +452,8 @@ private:
     // may be the old, equivalent one).
     void setFacts(const Hit& hit, const CachedRun& run) {
         for (const auto& out : hit.result.outputs)
-            if (o_.fetchOnly || !std::ranges::contains(run.preserve, out.path)) {
-                const auto& h = run.pch && !pchKeyedByContent(run) ? hit.key : out.digest;
-                files_.set(out.path, h);
-                // Clang names the header it builds on by absolute path, and it may not be written yet.
-                if (run.pch) files_.set(g_.meta().root + "/" + out.path, h);
-            }
+            if (o_.fetchOnly || !std::ranges::contains(run.preserve, out.path)) 
+                files_.set(out.path, run.pch && !pchKeyedByContent(run) ? hit.key : out.digest);
     }
 
     // Writes down what Ninja would after running the step. `depfile`: its
@@ -618,11 +558,10 @@ private:
     std::unordered_map<std::string, std::pair<std::int64_t, std::int64_t>> overrides_;
 
     std::vector<Step> steps_;
-    std::mutex mutex_;  // ready_, left_, writing_
+    std::mutex mutex_;  // ready_, left_
     std::condition_variable wake_;
     std::vector<graph::ActionId> ready_;
     std::size_t needed_ = 0, left_ = 0;
-    std::size_t writing_ = 0;  // see resolve()'s `later`
 
     std::mutex resultMutex_;  // the rest
     std::unordered_map<std::string, std::int64_t> written_;

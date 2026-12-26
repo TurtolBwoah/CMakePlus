@@ -528,3 +528,43 @@ before / after / Meson. clang-cl is the one the runner ships.
 - Ninja writes static libraries itself, which took 12 ms with `lib.exe` and `llvm-lib` and takes 2 ms.
 - **A little slower than before:** a comment in a header every TU includes with clang-cl, because
   the Ninja that was started early is stopped again.
+
+## All speedups together, 2026-12-26
+
+Seven pull requests were measured one by one (#24 to #30). This compares `main` before them with all of
+them together and the fixes that came out of this comparison. Real projects, both versions taking turns on
+the same GitHub runner (4 cores, `ubuntu-24.04` and `windows-2022`), seconds, before / after. Full builds are
+medians of 2 or 3 runs, first builds (import, compiler detection, plan, build) are single runs. The
+machines differ, so compare within a cell.
+
+| Debug, Linux | First build, GCC | Full build, GCC | From the cache, GCC | First, CMake+ Clang | Full, CMake+ Clang | From the cache, CMake+ Clang |
+|---|---|---|---|---|---|---|
+| protobuf | 38.2 / 26.7 | 34.4 / 24.4 | 0.48 / 0.82 | 19.9 / 9.9 | 19.6 / 10.0 | 0.35 / 0.38 |
+| flatbuffers | 22.5 / 14.3 | 21.9 / 14.4 | 0.77 / 0.35 | 13.4 / 6.6 | 12.7 / 6.4 | 0.52 / 0.16 |
+| abseil | 19.2 / 13.5 | 16.5 / 12.7 | 0.51 / 0.46 | 10.6 / 6.5 | 7.9 / 6.1 | 0.43 / 0.36 |
+| re2 | 8.2 / 6.6 | 7.3 / 6.3 | 0.26 / 0.23 | 4.5 / 3.7 | 4.0 / 3.6 | 0.19 / 0.17 |
+
+| Debug, Windows | Full build, MSVC | From the cache, MSVC | Full, clang-cl | From the cache, clang-cl | Full, CMake+ Clang | From the cache, CMake+ Clang |
+|---|---|---|---|---|---|---|
+| protobuf | 37.0 / 20.2 | 2.4 / 4.5 | 41.5 / 31.2 | 1.1 / 1.6 | 37.7 / 26.7 | 1.2 / 1.7 |
+| flatbuffers | 35.3 / 12.3 | 0.5 / 1.0 | 24.4 / 13.4 | 0.4 / 0.6 | 13.5 / 6.8 | 0.3 / 0.4 |
+| abseil | 14.6 / 14.3 | 1.1 / 1.9 | 15.6 / 16.6 | 0.9 / 1.2 | 13.8 / 14.6 | 1.0 / 1.2 |
+| re2 | 7.3 / 7.0 | 0.6 / 0.7 | 7.1 / 7.4 | 0.4 / 0.5 | 4.8 / 4.8 | 0.3 / 0.4 |
+
+rocksdb with CMake+ Clang on Linux: first build 82.4 / 35.9, full build 81.1 / 35.8, from the cache 0.80 / 0.83.
+
+| Release, full build | protobuf | abseil |
+|---|---|---|
+| Linux, GCC | 45.4 / 38.4 | 25.1 / 19.8 |
+| Linux, CMake+ Clang | 42.3 / 25.3 | 10.0 / 8.0 |
+| Windows, MSVC | not measured | 22.1 / 23.4 |
+| Windows, clang-cl | 47.3 / 38.2 | 18.0 / 18.4 |
+| Windows, CMake+ Clang | 35.7 / 26.8 | 14.6 / 16.0 |
+
+- First builds on Windows are faster everywhere (abseil with clang-cl 30.9 / 18.6, re2 20.0 / 8.7), mostly through compiler detection.
+- **Slower than before:** cached builds on Windows, which write back large precompiled headers, and full
+  builds of abseil with the Clangs on Windows (3 to 10%), where the headers save less than they cost.
+- After a comment edit in a precompiled header the next compile makes that header again, once: 4.1 s instead of
+  0.9 s for rocksdb on Linux.
+- Every build was checked: two clean builds, a cached build against the one that filled the cache, and clean builds
+  against incremental ones after lines moved in headers gave the same objects. An `#error` in a header failed.

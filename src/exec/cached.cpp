@@ -353,7 +353,7 @@ bool linkerWouldMiss(const Hit& hit, const CachedRun& run) {
     return false;
 }
 
-Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile, std::optional<std::int64_t> mtime) {
+Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile) {
     for (std::size_t i = 0; i < hit.result.outputs.size(); ++i) {
         const auto& o = hit.result.outputs[i];
         const fs::path p = platform::fromUtf8(o.path);
@@ -366,8 +366,6 @@ Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, b
         const auto w = isDepfile ? platform::atomicWriteUnflushed(p, map.toLocal(hit.contents[i]))
                                  : platform::atomicWriteUnflushed(p, hit.contents[i], o.executable);
         if (!w) return w;
-        if (mtime)
-            if (auto t = platform::setMtime(p, *mtime); !t) return t;
     }
     if (run.pch) writePchKeys(run, hit.key, hit.result);
     return {};
