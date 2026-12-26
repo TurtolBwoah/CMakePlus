@@ -780,7 +780,8 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     // Not freed: the process ends soon, and taking a large graph apart takes time.
     auto& p = *new std::optional<Prepared>(prepare(s, config));
     if (!p) return kUsage;
-    if (!p->regenerated) p->inputs = std::move(inputs);  // planning can write files that steps read
+    // Planning and installing packages can write files that steps read.
+    if (!p->regenerated && !s.packagesInstalled) p->inputs = std::move(inputs);
 
     std::vector<std::string> outputs;
     const auto selected = o.targets.empty() ? defaultTargets(s) : o.targets;

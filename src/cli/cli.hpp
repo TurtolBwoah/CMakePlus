@@ -66,6 +66,7 @@ struct Session {
     // compile. Sticky per config (.cmakeplus/<config>/time-trace); unset keeps
     // what the last build used.
     std::optional<bool> timeTrace;
+    bool packagesInstalled = false;  // by this run: files that steps read are new
 
     void report(const diag::Error& e) const;
     void report(const diag::Diagnostics& d) const;

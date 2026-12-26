@@ -2092,7 +2092,7 @@ def library(data):
             if name.startswith(b"/"):
                 start = int(name[1:])
                 name = long_names[start:long_names.index(b"\0", start)]
-            members[at] = (name.rstrip(b"/"), date, content)
+            members[at] = (name.rstrip(b"/").replace(b"\\", b"/"), date, content)  # lib.exe turns the slashes
         at += 60 + size + size % 2
     return [*members.values()], {symbol: members[offset][0] for symbol, offset in index.items()}
 

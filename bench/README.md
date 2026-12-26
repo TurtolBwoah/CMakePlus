@@ -371,3 +371,19 @@ container, taken as in the section of 2026-12-25. Raw data in `results/0.0.1-reb
   compile. That also takes a full build with GCC from 4.2 s to 3.3 s (3 runs each).
 - **With CMake+'s own cache on** a code edit went from 90 ms to 68 ms with GCC. Meson takes 72 ms
   with ccache and 61 ms without a cache.
+
+The same on Windows (GitHub `windows-2022` runner, 4 cores), medians of 9 runs that take turns,
+before / after / Meson. clang-cl is the one the runner ships.
+
+| Scenario | CMake+ Clang 23 | MSVC | clang-cl |
+|---|---|---|---|
+| 2 no-op | 21 / 17 / 20 | 20 / 17 / 20 | 21 / 17 / 20 |
+| 3a comment in a leaf source | 25 / 23 / 97 | 51 / 37 / 109 | 52 / 36 / 114 |
+| 3b code in a leaf source | 111 / 91 / 95 | 111 / 82 / 108 | 127 / 106 / 111 |
+| 3c code in the first library | 110 / 90 / 95 | 113 / 85 / 108 | 124 / 104 / 112 |
+| 4a comment in a header every TU includes | 26 / 24 / 6,492 | 112 / 102 / 10,852 | 39 / 43 / 6,906 |
+| 4b code in a header one TU includes | 63 / 54 / 97 | 112 / 86 / 108 | 67 / 55 / 112 |
+
+- Ninja writes static libraries itself, which took 12 ms with `lib.exe` and `llvm-lib` and takes 2 ms.
+- **A little slower than before:** a comment in a header every TU includes with clang-cl, because
+  the Ninja that was started early is stopped again.
