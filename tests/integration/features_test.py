@@ -1367,11 +1367,11 @@ def test_project_pch(cmakeplus, work):
     # Targets whose defines change nothing in the header share one. GCC would refuse it, since the
     # header names EXPORTING in lines that it skips.
     root = os.path.join(work, "project_pch_defines")
-    use = "#ifndef EXPORTING\n#error EXPORTING is not defined\n#endif\nstatic_assert(EXPORTING == 3);\n"
-    if not WINDOWS:  # MSVC's /D takes no macros with arguments
-        use += "static_assert(VALUE(2) == 4);\n"
+    # MSVC's /D takes no macros with arguments.
+    value, twice = ("VALUE=2", "VALUE * 2") if WINDOWS else ("VALUE(x)=(x)*2", "VALUE(2)")
+    use = f"#ifndef EXPORTING\n#error EXPORTING is not defined\n#endif\nstatic_assert(EXPORTING == 3 && {twice} == 4);\n"
     write(root, {
-        "cmakeplus.toml": """
+        "cmakeplus.toml": f"""
             format = 1
             [project]
             name = "projectpchdefines"
@@ -1381,7 +1381,7 @@ def test_project_pch(cmakeplus, work):
             [target.lib]
             type = "static"
             sources = ["lib/*.cpp"]
-            defines = ["EXPORTING=3", "VALUE(x)=(x)*2"]
+            defines = ["EXPORTING=3", "{value}"]
             includes = ["."]
             [target.app]
             type = "executable"
