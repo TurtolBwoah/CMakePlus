@@ -27,7 +27,7 @@ jobs:
               print("TEST", tc, p.returncode, (p.stdout + p.stderr)[-1500:] if p.returncode else "", flush=True)
               if tc == "msvc": print(sh([sys.executable, ".github/tmp-all/probe.py", "D:/ft-msvc/project_pch"]).stdout)
           if 'only tests' in os.environ['MSG']: sys.exit()
-          for name, url, tag, o in (("abseil", "abseil/abseil-cpp", "20240722.0", ["-DCMAKE_CXX_STANDARD=17"]), ("re2", "google/re2", "2022-12-01", ["-DRE2_BUILD_TESTING=ON"]), ("protobuf", "protocolbuffers/protobuf", "v21.12", ["-Dprotobuf_BUILD_TESTS=OFF"]), ("rocksdb", "facebook/rocksdb", "v8.9.1", ["-DWITH_GFLAGS=OFF", "-DWITH_TESTS=OFF", "-DPORTABLE=1"])):
+          for name, url, tag, o in (("abseil", "abseil/abseil-cpp", "20240722.0", ["-DCMAKE_CXX_STANDARD=17"]), ("re2", "google/re2", "2022-12-01", ["-DRE2_BUILD_TESTING=ON"])):
               d = "D:\\p\\" + name
               sh(["git", "clone", "-q", "--depth", "1", "-b", tag, "https://github.com/" + url, d])
               if name == "protobuf":
@@ -35,24 +35,9 @@ jobs:
                       q = d + "\\cmake\\" + f + ".cmake"; x = open(q).read(); open(q, "w").write(x.replace("${protobuf_version_rc_file}", ""))
               sh(["cmake", "-S", ".", "-B", "cb", "-G", "Visual Studio 17 2022", "-A", "x64", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"] + o, d)
               print(sh([exe, "import", "cmake", "cb", "--force"], d).stdout[-200:])
-              for tc in ("msvc", "cmakeplus-clang"):
-                  for i in range(2):
-                      shutil.rmtree(d + r"\out", True); shutil.rmtree(d + r"\.cmakeplus\debug", True)
-                      t = time.time(); p = sh([exe, "--log=debug", "graph", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc, CMP_PROF="1"); t = time.time() - t
-                      shutil.rmtree(d + r"\out", True); shutil.rmtree(d + r"\.cmakeplus\debug", True)
-                      t2 = time.time(); q = sh([exe, "graph", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc, CMP_PROF="1"); t2 = time.time() - t2
-                      print("SCAN", name, tc, i, "quiet", round(t2, 3), round(t, 3), " ".join(l.replace("debug: time: project PCHs, ", "") for l in (p.stdout + p.stderr).splitlines() if "time: project PCHs" in l or "planned" in l or "files read" in l), flush=True)
-                  L = (q.stderr + p.stdout + p.stderr).splitlines()
-                  print("\n".join(l for l in L if "PROF" in l or ("may read" in l and "0 files" not in l)))
-                  st = d + r"\out\debug\project-pch.txt"; one = open(st, encoding="utf-8").read(); tree = sorted(os.listdir(d + r"\out\debug"))
-                  def cmds(): return sh([exe, "graph", "-c", "debug", "--format=json"], d, CMAKEPLUS_TOOLCHAIN=tc).stdout
-                  n1 = open(d + r"\out\debug\build.ninja", encoding="utf-8").read() if "build.ninja" in tree else str(tree)
-                  shutil.rmtree(d + r"\out", True); shutil.rmtree(d + r"\.cmakeplus\debug", True); os.makedirs(d + r"\out\debug"); open(st, "w", encoding="utf-8", newline="\n").write(one)
-                  k = sh([exe, "--log=debug", "graph", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc); two = open(st, encoding="utf-8").read()
-                  n2 = open(d + r"\out\debug\build.ninja", encoding="utf-8").read() if "build.ninja" in tree else ""
-                  import difflib
-                  print("KEEP", name, tc, "same state", one == two, "same ninja", n1 == n2, len(n1)); print("\n".join([x[:300] for x in difflib.unified_diff(one.splitlines(), two.splitlines(), lineterm="", n=0)][:12]))
-                  print("\n".join([x[:400] for x in difflib.unified_diff(n1.splitlines(), n2.splitlines(), lineterm="", n=0)][:12])); print("\n".join([x[:250] for x in (k.stdout + k.stderr).splitlines() if "any more" in x or ("project PCH" in x and " for " in x and "not for" not in x)][:20]))
-                  print("\n".join([x[:250] for x in L if "project PCH" in x and " for " in x and "not for" not in x][:20]))
-                  import collections, re
-                  print("\n".join(f"WHY {n} {w}" for w, n in collections.Counter(re.sub(r".*not for \S+?: ", "", l) for l in L if "not for" in l).most_common(25)), flush=True)
+              t0 = open(d + r"\cmakeplus.toml", encoding="utf-8").read(); open(d + r"\cmakeplus.toml", "w", encoding="utf-8", newline="\n").write(t0 + '\n[cache]\nbackend = "cmakeplus"\n')
+              for cfg in ("debug", "release"):
+                  for i in range(4):
+                      shutil.rmtree(d + r"\out", True); shutil.rmtree(d + "/.cmakeplus/" + cfg, True)
+                      t = time.time(); p = sh([exe, "--log=debug", "build", "-c", cfg], d, CMAKEPLUS_TOOLCHAIN="msvc", CMAKEPLUS_CACHE_DIR="D:/cc", CMAKEPLUS_CACHE_VERIFY="0"); t = time.time() - t
+                      print("CACHED", name, cfg, i, round(t, 3), p.returncode, " ".join(l.replace("debug: ", "").replace("time: ", "").replace("project PCHs, ", "") for l in (p.stdout + p.stderr).splitlines() if "time: " in l or "planned" in l or "files read" in l), flush=True)
