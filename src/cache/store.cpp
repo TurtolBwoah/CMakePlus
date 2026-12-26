@@ -1,5 +1,3 @@
-#include <chrono>
-#include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/cache/cache.hpp>
 
 #include <cmakeplus/fp/path.hpp>
@@ -234,16 +232,10 @@ diag::Result<fp::Hash256> Store::putBlob(std::string_view content) {
 
 std::optional<std::string> Store::getBlob(const fp::Hash256& digest) {
     const fs::path p = pathOf("cas", digest);
-    auto PT = std::chrono::steady_clock::now();
     auto file = platform::readFile(p);
-    const auto r1 = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count();
     if (!file) return std::nullopt;
     auto text = decodeBlob(*file);
-    const auto r2 = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count();
-    const bool PROFok = text && fp::hashBytes(*text) == digest;
-    const auto r3 = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count();
-    if (file->size() > 1000000) diag::debug("PROF blob {} KB -> {} KB: read {} decode {} hash {} us", file->size() / 1000, text ? text->size() / 1000 : 0, r1, r2 - r1, r3 - r2);
-    if (!PROFok) {
+    if (!text || fp::hashBytes(*text) != digest) {
         // Torn or tampered: never serve it (Doc 7 §7.5).
         std::error_code ec;
         fs::remove(p, ec);

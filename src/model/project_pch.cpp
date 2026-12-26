@@ -901,7 +901,6 @@ private:
     }
     // Reads them and all they may include, so that systemHeader() finds them read.
     void readSystemHeaders(const std::set<std::string>& names) {
-        struct PR { std::chrono::steady_clock::time_point PT = std::chrono::steady_clock::now(); std::size_t n; ~PR() { if (n > 1) diag::debug("PROF system headers {} us", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count()); } } pr{.n = names.size()};
         std::vector<std::string> todo;
         std::unordered_set<std::string> seen;
         for (const auto& n : names)
@@ -1073,8 +1072,6 @@ private:
 
     // ---- sources by compile settings
     void collect() {
-        auto PT = std::chrono::steady_clock::now();
-        const auto lapP = [&](const char* w) { diag::debug("PROF collect {} {} us", w, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count()); PT = std::chrono::steady_clock::now(); };
         for (const auto& t : pm_.targets) generated_.insert(t.genHeaderDeps.begin(), t.genHeaderDeps.end());
         std::set<std::string> files;
         for (const auto& t : pm_.targets)
@@ -1109,18 +1106,13 @@ private:
                 byKey_[key].push_back(std::move(s));
             }
         }
-        lapP("sources");
         discover(std::move(found));
-        lapP("discover");
         for (FileId f = 0; f < paths_.size(); ++f)
             if (scans_[f] && !isSystem(f)) fingerprints_[paths_[f]] = scanFingerprint(*scans_[f]);
-        lapP("fingerprints");
         readConditions();
-        lapP("conditions");
         if (!systemIdentifiers_) readSystemFilesAgain(target_);
         systemTexts_.clear();
         if (cache_) cache_->store();
-        lapP("store");
     }
     // Reads the files again with what is known now that all macros are:
     // <windows.h> often comes behind an #ifdef of an option of the project.
@@ -1195,7 +1187,7 @@ private:
             }
         for (std::size_t f = 0; f < scans_.size(); ++f)
             if (again[f]) scans_[f] = std::move(again[f]);
-        { auto PT = std::chrono::steady_clock::now(); if (allKnown_) readSystemFilesAgain(target); diag::debug("PROF again {} us", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count()); }
+        if (allKnown_) readSystemFilesAgain(target);
     }
     // Of system files and those they include.
     void addMacros(std::vector<std::string> todo, std::set<std::uint64_t>& out) {
@@ -1269,7 +1261,7 @@ private:
         std::vector<std::uint64_t> used = system;
         used.insert(used.end(), names.begin(), names.end());
         sortUnique(used);
-        { auto PT = std::chrono::steady_clock::now(); finishSystemHeaders(used); diag::debug("PROF finish {} us", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PT).count()); }
+        finishSystemHeaders(used);
         std::unordered_set<std::uint64_t> alone = {commandLine_.begin(), commandLine_.end()};
         alone.insert(system.begin(), system.end());
         for (const auto& [f, h] : systemHeaders_) alone.insert(h.macros.begin(), h.macros.end());

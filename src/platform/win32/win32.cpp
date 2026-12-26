@@ -263,7 +263,8 @@ diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::f
     bool ok = true;
     while (ok && !bytes.empty()) {
         DWORD n = 0;
-        ok = ::WriteFile(h, bytes.data(), static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1u << 30)), &n, nullptr) && n > 0;
+        // In pieces: Windows writes one of 100 MB (a precompiled header) through to the disk, 40 times slower.
+        ok = ::WriteFile(h, bytes.data(), static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1u << 20)), &n, nullptr) && n > 0;
         bytes.remove_prefix(n);
     }
     DWORD err = ok ? 0 : ::GetLastError();
