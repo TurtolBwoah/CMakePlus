@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <format>
 #include <iterator>
 #include <memory>
@@ -651,7 +652,7 @@ struct Walk {
 // Of a source file with some include folders: the same for all targets that have both.
 struct Visit {
     Walk walk;
-    std::map<std::pair<FileId, std::uint64_t>, int> firstTime;  // of each file's macros in it
+    std::map<FileId, int> unseenAt;  // the first time each file may define macros that cannot be told
     std::vector<FileId> sure;   // sorted: headers it always includes
 };
 
@@ -677,11 +678,20 @@ public:
           systemDirs_(tc.systemIncludeDirs()) {}
 
     void run() {
+        auto last = std::chrono::steady_clock::now();
+        const auto lap = [&](const char* what) {
+            const auto now = std::chrono::steady_clock::now();
+            diag::debug("time: project PCHs, {}: {} us", what, std::chrono::duration_cast<std::chrono::microseconds>(now - std::exchange(last, now)).count());
+        };
         collect();
+        lap("read files");
         findReads();
+        lap("macros");
         walkSources();
+        lap("walk sources");
         ProjectPchState next;
         for (auto& [key, sources] : byKey_) decide(key, sources, next);
+        lap("choose");
         for (const auto& t : pm_.targets)
             if (const auto it = state_.stdHeaders.find(t.name); it != state_.stdHeaders.end()) next.stdHeaders.insert(*it);
         for (FileId f = 0; f < paths_.size(); ++f)
@@ -748,18 +758,34 @@ private:
             if (auto p = fp::joinPath(d, name); exists(p)) found.push_back(std::move(p));
         return found;
     }
-    // Several at a time: the first read of a file is slow on Windows.
+    // Opening a file is slow on Windows, so each is read once, and several at a time.
+    std::vector<HeaderScan> scanSystemFiles(const std::vector<std::string>& paths) {
+        std::vector<std::string*> texts;
+        std::vector<char> isNew;
+        for (const auto& p : paths) {
+            const auto [it, added] = systemTexts_.try_emplace(p);
+            texts.push_back(&it->second);
+            isNew.push_back(added);
+        }
+        std::vector<HeaderScan> scans(paths.size());
+        platform::forEachRange(paths.size(), [&](std::size_t from, std::size_t to) {
+            for (std::size_t k = from; k < to; ++k) {
+                if (isNew[k])
+                    if (auto text = platform::readFile(platform::fromUtf8(paths[k]))) *texts[k] = std::move(*text);
+                scans[k] = scanHeader(*texts[k], target_);
+            }
+        }, 2);
+        return scans;
+    }
     void readSystemFiles(std::vector<std::string> paths) {
-        std::ranges::sort(paths);
-        const auto dup = std::ranges::unique(paths);
-        paths.erase(dup.begin(), dup.end());
+        sortUnique(paths);
         std::erase_if(paths, [&](const auto& p) { return systemFiles_.contains(p); });
+        auto scans = scanSystemFiles(paths);
         std::vector<SystemFile> read(paths.size());
         platform::forEachRange(paths.size(), [&](std::size_t from, std::size_t to) {
             for (std::size_t k = from; k < to; ++k) {
-                const auto text = platform::readFile(platform::fromUtf8(paths[k]));
                 auto& f = read[k];
-                f.scan = scanHeader(text ? *text : std::string(), target_);
+                f.scan = std::move(scans[k]);
                 for (const auto& i : f.scan.items)
                     if (i.kind == HeaderScan::Kind::Define || i.kind == HeaderScan::Kind::Undef) f.macros.push_back(macroId(i.name));
                 sortUnique(f.macros);
@@ -786,7 +812,8 @@ private:
         for (const auto& n : names) systemHeader(n);
         target_ = before;
     }
-    static void sortUnique(std::vector<std::uint64_t>& v) {
+    template <class T>
+    static void sortUnique(std::vector<T>& v) {
         std::ranges::sort(v);
         const auto dup = std::ranges::unique(v);
         v.erase(dup.begin(), dup.end());
@@ -964,6 +991,7 @@ private:
         for (FileId f = 0; f < paths_.size(); ++f)
             if (scans_[f] && !isSystem(f)) fingerprints_[paths_[f]] = scanFingerprint(*scans_[f]);
         readConditions();
+        systemTexts_.clear();
     }
     // Reads the files again with what is known now that all macros are:
     // <windows.h> often comes behind an #ifdef of an option of the project.
@@ -978,9 +1006,11 @@ private:
         std::set<std::uint64_t> macros, defined;
         for (const auto& [m, by] : systemDefiners_) macros.insert(m);
         // The C library's; the C++ library defines only reserved names.
+        std::vector<std::string> library;
         for (const auto n : {"assert", "ctype", "errno", "fenv", "float", "inttypes", "iso646", "limits", "locale", "math", "setjmp", "signal", "stdarg",
                              "stddef", "stdint", "stdio", "stdlib", "string", "time", "uchar", "wchar", "wctype"})
-            for (const auto& path : findSystem(std::string(n) + ".h")) addMacros(path, libraryMacros_);
+            for (auto& path : findSystem(std::string(n) + ".h")) library.push_back(std::move(path));
+        addMacros(std::move(library), libraryMacros_);
         macros.insert(libraryMacros_.begin(), libraryMacros_.end());
         allKnown_ = target_.windows;
         for (const auto& s : scans_)
@@ -1038,21 +1068,20 @@ private:
             if (again[f]) scans_[f] = std::move(again[f]);
         if (allKnown_) readSystemFilesAgain(target);
     }
-    // Of a system file and those it includes.
-    void addMacros(const std::string& path, std::set<std::uint64_t>& out) {
-        std::vector<std::string> todo{path};
+    // Of system files and those they include.
+    void addMacros(std::vector<std::string> todo, std::set<std::uint64_t>& out) {
         std::set<std::string> seen;
         while (!todo.empty()) {
-            const std::string p = std::move(todo.back());
-            todo.pop_back();
-            if (!seen.insert(p).second) continue;
-            const auto text = platform::readFile(platform::fromUtf8(p));
-            if (!text) continue;
-            for (const auto& it : scanHeader(*text, target_).items) {
-                if (it.kind == HeaderScan::Kind::Define) out.insert(macroId(it.name));
-                if (it.kind == HeaderScan::Kind::Include)
-                    for (auto& q : findSystem(it.name)) todo.push_back(std::move(q));
-            }
+            sortUnique(todo);
+            std::erase_if(todo, [&](const auto& p) { return !seen.insert(p).second; });
+            std::vector<std::string> next;
+            for (const auto& scan : scanSystemFiles(todo))
+                for (const auto& it : scan.items) {
+                    if (it.kind == HeaderScan::Kind::Define) out.insert(macroId(it.name));
+                    if (it.kind == HeaderScan::Kind::Include)
+                        for (auto& q : findSystem(it.name)) next.push_back(std::move(q));
+                }
+            todo = std::move(next);
         }
     }
     void walkSources() {
@@ -1065,7 +1094,8 @@ private:
                 int time = 0;
                 visit(s.file, s.dirs, false, v.walk, time);
                 indexEvents(v.walk);
-                for (const auto& e : v.walk.events) v.firstTime.try_emplace({e.file, e.macro}, e.time);
+                for (const auto& e : v.walk.events)
+                    if (e.macro == kUnseen) v.unseenAt.try_emplace(e.file, e.time);
                 std::set<FileId> sure;
                 sureHeaders(s.file, s.dirs, sure);
                 sure.erase(s.file);
@@ -1328,7 +1358,7 @@ private:
             if (e.macro == kUnseen && e.time < last && !p.reads(e.file)) return {paths_[e.file] + " may define macros that it uses", kUnseen};
         for (const auto& e : p.events) {
             if (e.macro != kUnseen) continue;
-            const int inSource = s.visit->firstTime.at({e.file, kUnseen});
+            const int inSource = s.visit->unseenAt.at(e.file);
             for (const auto& there : s.visit->walk.files) {
                 const auto* here = p.find(there.file);
                 if (there.file != e.file && (here ? e.time < here->leave : true) != (inSource < there.leave))
@@ -1644,6 +1674,7 @@ private:
     std::unordered_map<std::uint64_t, std::vector<FileId>> readersOf_;
     std::unordered_map<std::string, bool> isFile_;
     std::vector<std::string> systemDirs_;
+    std::unordered_map<std::string, std::string> systemTexts_;  // while collect() runs
     std::unordered_map<std::string, SystemFile> systemFiles_;
     std::unordered_map<std::uint64_t, std::vector<std::string>> systemDefiners_;  // macro -> files
     std::map<FileId, SystemHeader> systemHeaders_;
