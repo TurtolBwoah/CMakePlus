@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [features, oracle-msvc, oracle-clang-cl, bench-named, bench-importstd]
+        part: [probe]
     steps:
       - uses: actions/checkout@v4
       - name: Probe
@@ -20,6 +20,9 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          curl -sL -o c.zip https://github.com/TurtolBwoah/CMakePlus/releases/download/clang-23.1.7-3/cmakeplus-clang-23.1.7-3-windows-x64.zip
+          mkdir %LOCALAPPDATA%\cmakeplus\c23
+          tar -xf c.zip -C %LOCALAPPDATA%\cmakeplus\c23
           python spikes\modules\ifc_probe.py
       - name: Build
         if: matrix.part != 'probe'

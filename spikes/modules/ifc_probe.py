@@ -1,40 +1,20 @@
-"""What changes in an .ifc and in importers' objects after a comment edit (run in a VS prompt)."""
-import hashlib,os,subprocess,sys,tempfile
+"""import std with MSVC's std.ixx and different Clangs (run in a VS prompt): which of these compile?"""
+import glob,os,subprocess,tempfile
 os.chdir(tempfile.mkdtemp())
-def w(f,s): open(f,"w",newline="\n").write(s)
-def cl(*a):
-    r=subprocess.run(["cl","/nologo","/c","/std:c++20","/EHsc","/Z7","/Brepro",*a],capture_output=True,text=True)
-    if r.returncode: print(r.stdout); sys.exit(1)
-def rd(f): return open(f,"rb").read()
-def diff(l,a,b):
-    a,b=rd(a),rd(b); d=[i for i in range(min(len(a),len(b))) if a[i]!=b[i]]
-    runs=[]
-    for i in d:
-        if runs and i-runs[-1][1]<=8: runs[-1][1]=i
-        else: runs.append([i,i])
-    print(l,"sizes",len(a),len(b),"differing",len(d),"runs",[(hex(x),y-x+1) for x,y in runs[:12]],flush=True)
-def dump(n,at,k=112):
-    b=rd(n)
-    for o in range(at,min(at+k,len(b)),16): print(" ",n,hex(o),b[o:o+16].hex(" ",4),"".join(chr(c) if 32<=c<127 else "." for c in b[o:o+16]))
-    print("  content hash ok:",hashlib.sha256(b[36:]).digest()==b[4:36],flush=True)
-base="module;\n#include \"h.h\"\nexport module m;\nexport inline int f(int x) { int y = x + H + hh(); return y * 2; }\nexport template<class T> T g(T x) { return x + hh(); }\n"
-h="#pragma once\n#define H 3\ninline int hh() { return 1; }\n"
-second="export module n;\nimport m;\nexport inline int nf(int x) { return f(x) + g(x); }\n"
-w("h.h",h); w("i.cpp","import n;\nint k() { return nf(1); }\n"); w("n.ixx",second)
-def build(n):
-    cl("/interface","/ifcOutput",n+"m.ifc","/Fo"+n+"m.obj","m.ixx")
-    cl("/interface","/ifcOutput",n+"n.ifc","/reference","m="+n+"m.ifc","/Fo"+n+"n.obj","n.ixx")
-    cl("/reference","m="+n+"m.ifc","/reference","n="+n+"n.ifc","/Fo"+n+"i.obj","i.cpp")
-w("m.ixx",base); build("a")
-hashes={}
-def sha(f): return hashlib.sha256(rd(f)).digest()
-hashes["m.ixx"]=sha("m.ixx"); hashes["h.h"]=sha("h.h")
-for n in ("am.ifc","an.ifc","am.obj","an.obj","ai.obj"):
-    b=rd(n); print(n,{k:[hex(i) for i in range(len(b)) if b.startswith(v,i)] for k,v in hashes.items()})
-at=rd("am.ifc").find(hashes["m.ixx"]); dump("am.ifc",at-96,224)
-for i,extra in enumerate(["// a","//ab","// a\n","// a\n// b\n","//"+"x"*300+"\n"]):
-    w("m.ixx",base+extra); n="v%d"%i; build(n); print("extra",repr(extra[:12]),"source size",len(base+extra))
-    diff(" m.ifc","am.ifc",n+"m.ifc"); diff(" n.ifc","an.ifc",n+"n.ifc"); diff(" i.obj","ai.obj",n+"i.obj"); dump(n+"m.ifc",at-32,64)
-w("m.ixx",base); w("h.h",h+"// c\n"); build("h"); print("header comment"); diff(" m.ifc","am.ifc","hm.ifc"); diff(" n.ifc","an.ifc","hn.ifc"); diff(" i.obj","ai.obj","hi.obj")
-import re
-print([m.group().decode() for m in re.finditer(rb"[ -~]{5,}",rd("am.ifc"))])
+src=os.environ["VCToolsInstallDir"]+r"\modules\std.ixx"
+cases={"braces":"import std;\nint main() { std::vector<int> v{1, 5, 3}; return (int)v.size(); }\n",
+"il first":"import std;\nstd::initializer_list<int> il{1,2};\nint main() { std::vector<int> v{1, 5, 3}; return (int)v.size(); }\n",
+"equals":"import std;\nint main() { std::vector<int> v = {1, 5, 3}; return (int)v.size(); }\n",
+"using":"import std;\nusing ilx = std::initializer_list<int>;\nint main() { std::vector<int> v{1, 5, 3}; return (int)v.size(); }\n",
+"after string":"import std;\nstd::string s(int);\nint main() { std::vector<int> v{1, 5, 3}; return (int)v.size(); }\n",
+"fwd ns":"namespace std {}\nimport std;\nint main() { std::vector<int> v{1, 5, 3}; return (int)v.size(); }\n",
+"println":"import std;\nint main() { std::println(\"{}\", 1); }\n"}
+for i,c in enumerate(cases.values()): open(f"c{i}.cpp","w").write(c)
+clangs=glob.glob(r"C:\Program Files\LLVM\bin\clang-cl.exe")+glob.glob(os.environ["VCINSTALLDIR"]+r"\Tools\Llvm\x64\bin\clang-cl.exe")+glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\cmakeplus\**\clang-cl.exe"),recursive=True)
+for c in clangs:
+    f=[c,"/nologo","/std:c++latest","/EHsc","/permissive-","/Zc:__cplusplus","/MDd","/c","-Wno-reserved-module-identifier"]
+    print(subprocess.run([c,"--version"],capture_output=True,text=True).stdout.splitlines()[0],c)
+    r=subprocess.run(f+["-fmodule-output=std.pcm","-x","c++-module",src,"/Fostd.obj"],capture_output=True,text=True); print("  module",r.returncode,(r.stdout+r.stderr)[:600])
+    for i,n in enumerate(cases):
+        r=subprocess.run(f+["-fmodule-file=std=std.pcm","-x","c++",f"c{i}.cpp",f"/Foc{i}.obj"],capture_output=True,text=True)
+        print("  ",n,"ok" if not r.returncode else "FAILED "+(r.stdout+r.stderr)[:160],flush=True)
