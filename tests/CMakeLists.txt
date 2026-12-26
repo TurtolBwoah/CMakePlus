@@ -149,12 +149,16 @@ if(Python3_FOUND)
               --cmakeplus $<TARGET_FILE:cmakeplus>
               --example ${PROJECT_SOURCE_DIR}/examples/skeleton
               --work ${CMAKE_CURRENT_BINARY_DIR}/integration-${_alt})
+    add_test(NAME integration.project_pch.${_alt}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/features_test.py
+              --cmakeplus $<TARGET_FILE:cmakeplus> --only project_pch
+              --work ${CMAKE_CURRENT_BINARY_DIR}/integration-project-pch-${_alt})
     add_test(NAME oracle.small.${_alt}
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
               --cmakeplus $<TARGET_FILE:cmakeplus>
               --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
               --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-${_alt})
-    set_tests_properties(integration.skeleton.${_alt} oracle.small.${_alt}
+    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt}
       PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
   endif()
 endif()

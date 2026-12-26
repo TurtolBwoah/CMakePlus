@@ -1,5 +1,4 @@
 #include <cmakeplus/exec/checksums.hpp>
-#include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 
 #include <cmakeplus/diag/log.hpp>
@@ -654,7 +653,7 @@ Result<void> writeStalePchs(const graph::Graph& g, const std::set<std::string>& 
 
 }  // namespace
 
-bool refreshStalePchs(const graph::Graph& g) {
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools) {
     const auto stale = readStalePchs(g);
     if (stale.empty()) return false;
     std::vector<const graph::Action*> todo;
@@ -675,8 +674,9 @@ bool refreshStalePchs(const graph::Graph& g) {
                 }
             if (!ok) continue;  // Ninja makes it anyway
             auto spec = stepEnvironment(g);
-            spec.exe = platform::fromUtf8(a.argv.front());
-            spec.args.assign(a.argv.begin() + 1, a.argv.end());
+            const auto argv = commandArgv(g, a, tools);
+            spec.exe = platform::fromUtf8(argv.front());
+            spec.args.assign(argv.begin() + 1, argv.end());
             spec.cwd = platform::fromUtf8(g.meta().root);
             spec.captureOutput = true;
             const auto r = platform::runProcess(spec);

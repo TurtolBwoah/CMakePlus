@@ -885,7 +885,7 @@ def test_pch_unity(cmakeplus, work):
     # Editing the PCH header rebuilds the PCH and every C++ compile, not the C file.
     time.sleep(0.05)
     with open(os.path.join(root, "src", "pch.h"), "a", encoding="utf-8") as f:
-        f.write("// edited\n")
+        f.write("#define EDITED 1\n")
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     check("PCH src/pch.h" in s and "CC src/cfile.c" not in s, f"after a pch.h edit: {s}")
     check(any("(unity, " in x for x in s), f"unity chunks did not rebuild: {s}")

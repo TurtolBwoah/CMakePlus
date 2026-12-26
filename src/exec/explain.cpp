@@ -207,7 +207,7 @@ std::vector<FailedStep> parseFailures(std::string_view output) {
 
 Result<CapturedRun> runNinjaCaptured(const graph::Graph& g, const Tools& tools, const std::vector<std::string>& outputs,
                                      unsigned jobs) {
-    (void)refreshStalePchs(g);
+    (void)refreshStalePchs(g, tools);
     platform::ProcessSpec spec;
     spec.exe = platform::fromUtf8(tools.ninja);
     spec.cwd = platform::fromUtf8(g.meta().root);

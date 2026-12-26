@@ -681,7 +681,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         return kOk;
     }
     std::string lastNote = exec::forgetUpToDate(*p.graph);
-    if (exec::refreshStalePchs(*p.graph)) lastNote.clear();  // look at every output again
+    if (exec::refreshStalePchs(*p.graph, tools)) lastNote.clear();  // look at every output again
     exec::syncLauncherServer(*p.graph);
     if (retry.round == 0) {
         retry.startStamp = exec::buildStartStamp(*p.graph);

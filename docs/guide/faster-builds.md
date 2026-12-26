@@ -147,7 +147,7 @@ project_pch = true
 also precompiles headers of the project itself, with nothing to write or maintain. CMake+ reads the
 sources, finds the headers that many of them include, and precompiles up to a few sets of those when
 that clearly saves more than it costs. Targets with the same compile settings share them. Full debug
-builds of protobuf and flatbuffers took 40% less time with it than with `std_pch` alone.
+builds took 54% less time with it than with `std_pch` alone for rocksdb, and 40% less for protobuf.
 Projects with small headers gain little and lose nothing: then CMake+ precompiles none.
 `cmakeplus import cmake` writes it for you. It needs `std_pch`, and a target can say
 `project_pch = false`.

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/graph/graph.hpp>
 
 #include <cstddef>
@@ -71,7 +72,7 @@ struct UndeclaredInput {
 
 // Before Ninja runs: makes the precompiled headers again of which the pre-pass
 // found only comments changed, without Ninja noticing. False: there were none.
-bool refreshStalePchs(const graph::Graph& g);
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools);
 
 // Skipping Ninja on a proven no-op (Doc 19 P4a). After a successful build of
 // `outputs` (empty: everything), recordUpToDate notes the graph, Ninja's files
