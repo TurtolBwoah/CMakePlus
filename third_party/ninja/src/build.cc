@@ -39,6 +39,7 @@
 
 #include "build_log.h"
 #include "clparser.h"
+#include "coff_library.h"
 #include "debug_flags.h"
 #include "depfile_parser.h"
 #include "deps_log.h"
@@ -819,21 +820,24 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       }
     }
   }
+#endif
   // CMake+ patch: `thin_archive = 1` says that the command is `ar` making a
-  // thin archive of the explicit inputs. Small ones take less time than
-  // starting ar does; large ones would hold up the other commands.
+  // thin archive of the explicit inputs, `coff_library = 1` that it is lib.exe
+  // or llvm-lib making a library of them. Small ones take less time than
+  // starting the tool does; large ones would hold up the other commands.
   const size_t kMaxMembers = 256;
   const size_t members = edge->inputs_.size() - edge->implicit_deps_ - edge->order_only_deps_;
-  if (members <= kMaxMembers && edge->GetBindingBool("thin_archive")) {
+  const bool thin = members <= kMaxMembers && edge->GetBindingBool("thin_archive");
+  if (thin || (members <= kMaxMembers && edge->GetBindingBool("coff_library"))) {
+    const string& archive = edge->outputs_[0]->path();
     vector<string> objects;
     for (size_t i = 0; i < members; ++i)
       objects.push_back(edge->inputs_[i]->path());
-    if (WriteThinArchive(edge->outputs_[0]->path(), objects)) {
+    if (thin ? WriteThinArchive(archive, objects) : WriteCoffLibrary(archive, objects)) {
       done_.push_back(edge);
       return true;
     }
   }
-#endif
   Subprocess* subproc = subprocs_.Add(command, edge->use_console());
   if (!subproc)
     return false;

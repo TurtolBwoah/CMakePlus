@@ -2075,6 +2075,75 @@ def test_thin_archive(cmakeplus, work):
     print("ok: thin archives and split debug information")
 
 
+def library(data):
+    """The members of a Windows static library (name, date, content) and which one its index gives for each symbol."""
+    members, index, long_names, at = {}, {}, b"", 8
+    check(data[:8] == b"!<arch>\n", "not a library")
+    while at < len(data):
+        name, date, size = data[at:at + 16].rstrip(), data[at + 16:at + 28].strip(), int(data[at + 48:at + 58])
+        content = data[at + 60:at + 60 + size]
+        if name == b"/" and not index:
+            n = int.from_bytes(content[:4], "big")
+            for i, symbol in enumerate(content[4 + 4 * n:].split(b"\0")[:n]):
+                index.setdefault(symbol, int.from_bytes(content[4 + 4 * i:8 + 4 * i], "big"))
+        elif name == b"//":
+            long_names = content
+        elif name != b"/" and not name.startswith(b"/<"):  # /<...>/: tables of newer tools
+            if name.startswith(b"/"):
+                start = int(name[1:])
+                name = long_names[start:long_names.index(b"\0", start)]
+            members[at] = (name.rstrip(b"/"), date, content)
+        at += 60 + size + size % 2
+    return [*members.values()], {symbol: members[offset][0] for symbol, offset in index.items()}
+
+
+def test_coff_library(cmakeplus, work):
+    """Windows: Ninja writes static libraries itself, as lib.exe does."""
+    if not WINDOWS:
+        return
+    root = os.path.join(work, "coff-library")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "cofflib"
+            [target.util]
+            type = "static"
+            sources = ["util/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["util"]
+        """,
+        "util/shared.h": "#pragma once\ntemplate <class T> struct S { virtual ~S() {} static inline T v = 1; };\n"
+                         "struct D : S<int> {};\ninline int twice(int x) { static int n = 2; return x * n; }\n",
+        "util/a.cpp": '#include "shared.h"\nint b();\nint zero;\nextern "C" __declspec(selectany) int any = 0;\n'
+                      "D* make() { return new D[2]; }\nvoid drop(D* d) { delete[] d; }\n"
+                      "int a() { return S<int>::v + twice(b()) + zero; }\n",
+        "util/b.cpp": '#include "shared.h"\n#include <stdexcept>\nint b() { D d; if (twice(1) != 2) throw std::runtime_error("b"); return d.v; }\n',
+        "util/c.cpp": "static_assert(true);\n",
+        "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+    })
+    run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "3", "library: wrong program")
+    with open(os.path.join(root, "out", "debug", "build.ninja"), encoding="utf-8") as f:
+        edge = next(e for e in f.read().split("\nbuild ") if e.startswith("out/debug/lib/util.lib:"))
+    check("coff_library = 1" in edge, f"library: {edge}")
+    objects = re.search(r": archive (.*)", edge)[1].split()
+    tool = re.search(r'  cmd = (?:"([^"]+)"|(\S+)) ', edge.replace("$ ", " ").replace("$:", ":"))
+    subprocess.run([tool[1] or tool[2], "/nologo", "/OUT:theirs.lib", *objects], cwd=root, check=True)
+    found = []
+    for name in ("theirs.lib", os.path.join("out", "debug", "lib", "util.lib")):
+        with open(os.path.join(root, name), "rb") as f:
+            found.append(library(f.read()))
+    (their_members, their_index), (members, index) = found
+    msvc = os.path.basename(tool[1] or tool[2]).lower() == "lib.exe"  # llvm-lib leaves the dates out
+    check([m if msvc else (m[0], m[2]) for m in their_members] == [m if msvc else (m[0], m[2]) for m in members],
+          f"library: members {[m[:2] for m in members]}, not {[m[:2] for m in their_members]}")
+    check(index == their_index, f"library: index differs: {set(index.items()) ^ set(their_index.items())}")
+    print("ok: static libraries without lib.exe")
+
+
 def test_watch(cmakeplus, work):
     """`cmakeplus watch` (Doc 19 P11): builds, then rebuilds after a save."""
     root = os.path.join(work, "watch")

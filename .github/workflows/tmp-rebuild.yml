@@ -40,9 +40,12 @@ jobs:
         with:
           pattern: bin-*
       - run: pip install meson
+      - run: python tests\integration\features_test.py --cmakeplus ${{ github.workspace }}\bin-new\cmakeplus.exe --work D:\ft --only coff_library
+        continue-on-error: true
+        env:
+          CMAKEPLUS_TOOLCHAIN: ${{ matrix.tc }}
       - run: python .github\tmp-rebuild\measure.py synthetic ${{ matrix.tc }} . D:\w main,new
         env:
           PYTHONUNBUFFERED: "1"
           PYTHONIOENCODING: utf-8
           REPS: "9"
-          EXP: "1"

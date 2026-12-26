@@ -368,6 +368,9 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         // Ninja writes the archive itself where that needs no ar (PATCHES.md).
         if (graph::isThinArchive(a) && isVendoredNinja(tools))
             o += "  thin_archive = 1\n";
+        // Not with /Brepro or /LTCG, nor for a library that goes into the cache.
+        if (a.kind == ActionKind::Archive && msvcDeps && a.argv.size() == 3 && a.cache == graph::ActionCache::None && isVendoredNinja(tools))
+            o += "  coff_library = 1\n";
         std::size_t wrapperArgs = 0;
         auto argv = commandArgv(g, a, tools, &wrapperArgs);
         if (wrapperArgs > 0) {  // our Ninja skips it when no output exists (PATCHES.md)

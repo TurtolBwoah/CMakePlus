@@ -159,6 +159,7 @@ TEST_CASE("emitNinja: MSVC rules, restat and order-only edges") {
     CHECK(contains(n, "  pool = link\n"));
     CHECK(contains(n, "build all: phony"));
     CHECK(contains(n, "default all\n"));
+    CHECK(contains(n, "  coff_library = 1\n"));
     // Spaces in paths are escaped on build lines.
     CHECK(contains(n, "a/with$ space.cpp"));
     // Deterministic.

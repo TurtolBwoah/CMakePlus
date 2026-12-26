@@ -124,6 +124,7 @@ add_library(libninja OBJECT
 	src/build.cc
 	src/clean.cc
 	src/clparser.cc
+	src/coff_library.cc
 	src/dyndep.cc
 	src/dyndep_parser.cc
 	src/debug_flags.cc
