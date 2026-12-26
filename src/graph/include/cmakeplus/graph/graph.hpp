@@ -83,6 +83,8 @@ struct Action {
     bool cacheable = false;             // Generate only: the step declared cacheable = true (not serialized)
     fp::Hash256 identity;               // Doc 5 §5.1
 };
+// `ar` making an archive that only names its members (Doc 19 P12).
+[[nodiscard]] bool isThinArchive(const Action& a);
 
 // Unity chunking (Doc 6 §6.6): splits sources sorted by path into chunks of
 // about `batch` files. A chunk ends after a path whose hash is 0 mod batch

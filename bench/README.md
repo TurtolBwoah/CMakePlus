@@ -370,3 +370,40 @@ CMake+'s own source:
 - **Not better than Meson:** a code edit in a near-empty source, by up to 15 ms.
 - MSVC and clang-cl before 21 take longer than CMake+ Clang after a comment edit, because CMake+
   writes the new source checksum into every object, library and PDB that holds the old one.
+
+## Small edits, 2026-12-26
+
+The same 1,001 near-empty translation units, medians of 9 runs in milliseconds, 4-core Linux
+container, taken as in the section of 2026-12-25. Raw data in `results/0.0.1-rebuild2/`.
+
+| Scenario | CMake+ Clang 23: before | after | Meson | GCC 13: before | after | Meson |
+|---|---|---|---|---|---|---|
+| 2 no-op | 7 | 5 | 8 | 7 | 5 | 8 |
+| 3a comment in a leaf source | 11 | 10 | 46 | 11 | 9 | 59 |
+| 3b code in a leaf source | 57 | 46 | 47 | 79 | 58 | 61 |
+| 3c code in the first library | 57 | 45 | 46 | 78 | 61 | 61 |
+| 4b code in a header one TU includes | 33 | 25 | 46 | 8 | 5 | 8 |
+
+- Ninja starts as soon as one input is seen to differ, not once the edit is known to matter; a
+  comment edit stops it again.
+- Ninja writes thin archives itself (10 ms with `gcc-ar`). GCC leaves split debug information
+  in the object, and the `.dwo` is a hard link to it, instead of running `objcopy` twice per
+  compile. That also takes a full build with GCC from 4.2 s to 3.3 s (3 runs each).
+- **With CMake+'s own cache on** a code edit went from 90 ms to 68 ms with GCC. Meson takes 72 ms
+  with ccache and 61 ms without a cache.
+
+The same on Windows (GitHub `windows-2022` runner, 4 cores), medians of 9 runs that take turns,
+before / after / Meson. clang-cl is the one the runner ships.
+
+| Scenario | CMake+ Clang 23 | MSVC | clang-cl |
+|---|---|---|---|
+| 2 no-op | 21 / 17 / 20 | 20 / 17 / 20 | 21 / 17 / 20 |
+| 3a comment in a leaf source | 25 / 23 / 97 | 51 / 37 / 109 | 52 / 36 / 114 |
+| 3b code in a leaf source | 111 / 91 / 95 | 111 / 82 / 108 | 127 / 106 / 111 |
+| 3c code in the first library | 110 / 90 / 95 | 113 / 85 / 108 | 124 / 104 / 112 |
+| 4a comment in a header every TU includes | 26 / 24 / 6,492 | 112 / 102 / 10,852 | 39 / 43 / 6,906 |
+| 4b code in a header one TU includes | 63 / 54 / 97 | 112 / 86 / 108 | 67 / 55 / 112 |
+
+- Ninja writes static libraries itself, which took 12 ms with `lib.exe` and `llvm-lib` and takes 2 ms.
+- **A little slower than before:** a comment in a header every TU includes with clang-cl, because
+  the Ninja that was started early is stopped again.

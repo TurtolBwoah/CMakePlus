@@ -221,7 +221,7 @@ deps = ["zstd"]
 
 [target.exec]
 type = "static"
-sources = ["src/exec/*.cpp"]
+sources = ["src/exec/*.cpp", "third_party/ninja/src/thin_archive.cc"]
 std_pch = true
 public.includes = ["src/exec/include"]
 public_deps = ["flags", "graph", "cache"]

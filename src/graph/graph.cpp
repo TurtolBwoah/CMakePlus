@@ -152,6 +152,11 @@ ArtifactId GraphBuilder::artifact(std::string_view path, ArtifactKind kind) {
     return ArtifactId{it->second};
 }
 
+bool isThinArchive(const Action& a) {
+    return a.kind == ActionKind::Archive &&
+           std::ranges::any_of(a.argv, [](std::string_view x) { return x == "qcsDT" || x == "--thin"; });
+}
+
 namespace {
 
 // Doc 7 §7.1: what CMake+'s own cache may store. Never trade correctness for
@@ -163,10 +168,8 @@ ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts)
         case ActionKind::Compile:
             if (hasArg("/Zi") || hasArg("/ZI") || hasArg("-Zi") || hasArg("-ZI")) return ActionCache::None;
             return ActionCache::Direct;
-        // Thin archives (Doc 19 P12) too: they hold their members' paths relative
-        // to the archive, the same in every checkout. Small, but a build whose
-        // links are cached then runs no process at all.
-        case ActionKind::Archive: return ActionCache::Declared;
+        // Thin archives (Doc 19 P12) are made faster than looked up.
+        case ActionKind::Archive: return isThinArchive(a) ? ActionCache::None : ActionCache::Declared;
         // GCC/Clang precompiled headers and std module BMIs embed absolute
         // paths (Doc 6 §6.6): the cache keeps them per folder and off the remote.
         // An MSVC PCH and its object are one entry: they only work as a pair.

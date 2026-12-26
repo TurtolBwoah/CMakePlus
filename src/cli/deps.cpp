@@ -82,6 +82,7 @@ static std::optional<pkg::PackageSet> resolveVcpkg(Session& s, const toolchain::
         s.report(inst.error());
         return std::nullopt;
     }
+    s.packagesInstalled |= inst->ran;
     if (inst->ran)
         diag::info("vcpkg: {} package(s) installed for {} ({} ms)", inst->ports.size(), inst->triplet,
                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());

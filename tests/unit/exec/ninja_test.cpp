@@ -88,18 +88,19 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
         CHECK(contains(text, "--log out/debug/cache.log"));
         CHECK_FALSE(contains(text, "__preserve-mtime"));
-        // Archives and links: declared inputs in a spec file.
+        // Links: declared inputs in a spec file. Thin archives are not cached.
         std::size_t specs = 0;
         for (const auto& a : g.actions()) {
             if (a.kind == graph::ActionKind::Compile) CHECK(a.cache == graph::ActionCache::Direct);
-            if (a.kind == graph::ActionKind::Archive || a.kind == graph::ActionKind::Link) {
+            if (a.kind == graph::ActionKind::Archive) CHECK(a.cache == graph::ActionCache::None);
+            if (a.kind == graph::ActionKind::Link) {
                 CHECK(a.cache == graph::ActionCache::Declared);
                 const std::string spec = exec::cacheSpecPath(g, a);
                 CHECK(contains(text, "--spec " + spec.substr(g.meta().root.size() + 1)));
                 ++specs;
             }
         }
-        CHECK(specs == 3);
+        CHECK(specs == 2);
         // graph.bin keeps the policy.
         fp::Hash256 key;
         auto back = graph::Graph::deserialize(g.serialize(key), key);
@@ -158,6 +159,7 @@ TEST_CASE("emitNinja: MSVC rules, restat and order-only edges") {
     CHECK(contains(n, "  pool = link\n"));
     CHECK(contains(n, "build all: phony"));
     CHECK(contains(n, "default all\n"));
+    CHECK(contains(n, "  coff_library = 1\n"));
     // Spaces in paths are escaped on build lines.
     CHECK(contains(n, "a/with$ space.cpp"));
     // Deterministic.
@@ -167,19 +169,20 @@ TEST_CASE("emitNinja: MSVC rules, restat and order-only edges") {
 TEST_CASE("emitNinja: GCC depfiles") {
     const auto g = skeleton(false);
     const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
-    CHECK(contains(n, "  deps = gcc\n  depfile = $depfile\n"));
-    CHECK(contains(n, "  depfile = out/debug/obj/mathlib/"));
+    CHECK(contains(n, "  deps = gcc\n  depfile = $out.d\n"));
     // Early cutoff: restat compiles; the vendored Ninja next to cmakeplus keeps
     // unchanged objects' mtimes itself (Doc 19 P4b).
-    CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = $desc\n  deps = gcc\n  depfile = $depfile\n  restat = 1\n"));
-    CHECK(contains(n, ": compile_restat "));
+    CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = CXX $in\n  deps = gcc\n  depfile = $out.d\n  restat = 1\n"));
 #ifdef _WIN32
+    CHECK(contains(n, ": compile_restat "));
     // The command keeps the wrapper; the vendored Ninja leaves it out when it can.
     CHECK(contains(n, "__preserve-mtime"));
     CHECK(contains(n, ".o --\n  preserve = 1\n"));
 #else
-    CHECK(contains(n, "  preserve = 1\n"));
+    CHECK(contains(n, "depfile = $out.d\n  restat = 1\n  preserve = 1\n"));
+    CHECK(contains(n, ": compile_dwo "));
     CHECK_FALSE(contains(n, "__preserve-mtime"));
+    CHECK(contains(n, "  thin_archive = 1\n"));
     // It also deletes archives before `ar` itself, and limits links by memory.
     CHECK(contains(n, "  remove_first = 1\n"));
     CHECK_FALSE(contains(n, "rm -f"));
@@ -193,6 +196,7 @@ TEST_CASE("emitNinja: GCC depfiles") {
     CHECK(contains(other, ".o --\n"));
     CHECK_FALSE(contains(other, "preserve = 1"));
     CHECK_FALSE(contains(other, "remove_first"));
+    CHECK_FALSE(contains(other, "thin_archive"));
     CHECK_FALSE(contains(other, "link_memory"));
 }
 
