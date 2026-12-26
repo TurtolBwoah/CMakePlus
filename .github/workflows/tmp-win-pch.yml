@@ -1,0 +1,43 @@
+name: tmp-win-pch
+on:
+  push:
+    branches: [claude/project-thread-gnbpkj]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: contains(github.event.head_commit.message, '[measure]')
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
+      - run: cmake --build build --config Release --parallel --target cmakeplus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bins
+          path: |
+            build/bin/Release/cmakeplus.exe
+            build/bin/Release/ninja.exe
+  measure:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        tc: [msvc, clang-cl, cmakeplus-clang]
+        project: [rocksdb, protobuf, flatbuffers]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bins, path: bins }
+      - run: python .github\tmp-win\measure.py ${{ matrix.project }} ${{ matrix.tc }} debug,release D:\w
+        env:
+          PYTHONUNBUFFERED: "1"
+          PYTHONIOENCODING: utf-8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: save-${{ matrix.project }}-${{ matrix.tc }}
+          path: save
