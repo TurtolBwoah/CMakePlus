@@ -94,14 +94,14 @@ class Oracle:
                 f.write(text)
         if project_pch:
             # The unity corpus with precompiled headers that CMake+ picks:
-            # math.hpp is made large enough to be worth one.
+            # math.hpp is made large enough to be worth one (250 KB on Windows).
             text = open(self.path("cmakeplus.toml"), encoding="utf-8").read()
             text = re.sub(r"(?m)^(pch|unity|unity_exclude) = .*\n", "", text)
             with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text + "\n[defaults]\nstd_pch = true\nproject_pch = true\n")
             with open(self.path("core/include/core/math.hpp"), "a", encoding="utf-8", newline="\n") as f:
                 f.write("#include <string>\n#include <vector>\n")
-                f.writelines(f"inline int core_filler_{i}(int a) {{ return a + {i}; }}\n" for i in range(2000))
+                f.writelines(f"inline int core_filler_{i}(int a) {{ return a + {i}; }}\n" for i in range(7000))
             # And one that half of its users include too: with Clang, its
             # precompiled header adds to the one of math.hpp.
             with open(self.path("core/include/core/more.hpp"), "w", encoding="utf-8", newline="\n") as f:
