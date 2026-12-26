@@ -566,6 +566,7 @@ Result<GatedChild> GatedChild::start(ProcessSpec spec, const std::string& gateVa
 
 GatedChild::~GatedChild() {
     if (child_ == -1) return;
+    ::TerminateProcess(asHandle(child_), 1);  // it only reads until the gate opens
     ::CloseHandle(asHandle(gate_));
     ::WaitForSingleObject(asHandle(child_), INFINITE);
     ::CloseHandle(asHandle(child_));

@@ -39,6 +39,7 @@
 
 #include "build_log.h"
 #include "clparser.h"
+#include "coff_library.h"
 #include "debug_flags.h"
 #include "depfile_parser.h"
 #include "deps_log.h"
@@ -48,6 +49,7 @@
 #include "state.h"
 #include "status.h"
 #include "subprocess.h"
+#include "thin_archive.h"
 #include "util.h"
 
 using namespace std;
@@ -667,6 +669,9 @@ struct RealCommandRunner : public CommandRunner {
 #endif
   };
   map<const Subprocess*, vector<Preserved> > preserved_;
+
+  /// CMake+ patch: edges that StartCommand already did itself (thin_archive).
+  vector<Edge*> done_;
 };
 
 namespace {
@@ -733,7 +738,7 @@ void RealCommandRunner::Abort() {
 
 size_t RealCommandRunner::CanRunMore() const {
   size_t subproc_number =
-      subprocs_.running_.size() + subprocs_.finished_.size();
+      subprocs_.running_.size() + subprocs_.finished_.size() + done_.size();
 
   int64_t capacity = config_.parallelism - subproc_number;
 
@@ -746,7 +751,7 @@ size_t RealCommandRunner::CanRunMore() const {
   if (capacity < 0)
     capacity = 0;
 
-  if (capacity == 0 && subprocs_.running_.empty())
+  if (capacity == 0 && subprocs_.running_.empty() && done_.empty())
     // Ensure that we make progress.
     capacity = 1;
 
@@ -816,6 +821,23 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
     }
   }
 #endif
+  // CMake+ patch: `thin_archive = 1` says that the command is `ar` making a
+  // thin archive of the explicit inputs, `coff_library = 1` that it is lib.exe
+  // or llvm-lib making a library of them. Small ones take less time than
+  // starting the tool does; large ones would hold up the other commands.
+  const size_t kMaxMembers = 256;
+  const size_t members = edge->inputs_.size() - edge->implicit_deps_ - edge->order_only_deps_;
+  const bool thin = members <= kMaxMembers && edge->GetBindingBool("thin_archive");
+  if (thin || (members <= kMaxMembers && edge->GetBindingBool("coff_library"))) {
+    const string& archive = edge->outputs_[0]->path();
+    vector<string> objects;
+    for (size_t i = 0; i < members; ++i)
+      objects.push_back(edge->inputs_[i]->path());
+    if (thin ? WriteThinArchive(archive, objects) : WriteCoffLibrary(archive, objects)) {
+      done_.push_back(edge);
+      return true;
+    }
+  }
   Subprocess* subproc = subprocs_.Add(command, edge->use_console());
   if (!subproc)
     return false;
@@ -827,6 +849,12 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
 }
 
 bool RealCommandRunner::WaitForCommand(Result* result) {
+  if (!done_.empty()) {
+    result->status = ExitSuccess;
+    result->edge = done_.back();
+    done_.pop_back();
+    return true;
+  }
   Subprocess* subproc;
   while ((subproc = subprocs_.NextFinished()) == NULL) {
     bool interrupted = subprocs_.DoWork();
@@ -840,6 +868,26 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
   map<const Subprocess*, Edge*>::iterator e = subproc_to_edge_.find(subproc);
   result->edge = e->second;
   subproc_to_edge_.erase(e);
+
+#ifndef _WIN32
+  // CMake+ patch: with `dwo_link = 1` the object holds its split debug
+  // information itself; the .dwo that debuggers look for is the same file.
+  if (result->success() && result->edge->GetBindingBool("dwo_link")) {
+    const string& object = result->edge->outputs_[0]->path();
+    for (size_t i = 1; i < result->edge->outputs_.size(); ++i) {
+      const string& dwo = result->edge->outputs_[i]->path();
+      unlink(dwo.c_str());
+      string content;
+      RealDiskInterface disk;
+      // Copied where the file system has no hard links.
+      if (link(object.c_str(), dwo.c_str()) != 0 &&
+          !(ReadWholeFile(object, &content) && disk.WriteFile(dwo, content))) {
+        result->output += "cannot write " + dwo + ": " + strerror(errno) + "\n";
+        result->status = ExitFailure;
+      }
+    }
+  }
+#endif
 
   map<const Subprocess*, vector<Preserved> >::iterator p = preserved_.find(subproc);
   if (p != preserved_.end()) {

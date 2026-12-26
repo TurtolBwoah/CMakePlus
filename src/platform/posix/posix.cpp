@@ -402,6 +402,7 @@ Result<GatedChild> GatedChild::start(ProcessSpec spec, const std::string& gateVa
 
 GatedChild::~GatedChild() {
     if (child_ < 0) return;
+    ::kill(static_cast<pid_t>(child_), SIGKILL);  // it only reads until the gate opens
     ::close(static_cast<int>(gate_));
     while (::waitpid(static_cast<pid_t>(child_), nullptr, 0) < 0 && errno == EINTR) {
     }

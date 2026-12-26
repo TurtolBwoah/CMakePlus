@@ -396,8 +396,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not incremental links (link.exe)."""
-    return 3 if WINDOWS and "with lld-link" not in out else 4
+    stores: not incremental links (link.exe), nor thin archives (elsewhere)."""
+    return 4 if WINDOWS and "with lld-link" in out else 3
 
 
 def test_own_cache(cmakeplus, work):
@@ -1568,9 +1568,10 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    check("5 stored" in out, f"first checkout:\n{out}")
+    n = 5 if WINDOWS else 4  # thin archives are not stored
+    check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
     with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
         check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -1583,7 +1584,7 @@ def test_own_cache_portable(cmakeplus, work):
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
     out = go(roots[1], "explain", "--cache")
-    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check(f"{n} of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
     check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
@@ -2110,6 +2111,122 @@ def test_nested_include_dirs(cmakeplus, work):
     out = run(cmakeplus, root, "build", env=env)
     check(program(root, "debug", "app") == "5" and "0 hits" not in out, f"nested include folders: first result not reused:\n{out}")
     print("ok: nested include folders")
+
+
+def test_thin_archive(cmakeplus, work):
+    """Linux: Ninja writes thin archives itself, byte for byte as ar does, and
+    leaves GCC's split debug information in the object."""
+    if not sys.platform.startswith("linux") or not shutil.which("g++") or not shutil.which("gcc-ar"):
+        return
+    root = os.path.join(work, "thin")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "thin"
+            [target.util]
+            type = "static"
+            sources = ["util/**/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["util"]
+        """,
+        # Weak, unique, common-looking and local symbols; an object without any.
+        "util/a.cpp": "template <class T> struct S { static inline T v = 1; };\nint b();\nstatic int l() { return 2; }\n"
+                      "int zero;\nint a() { return S<int>::v + l() + b() + zero; }\n",
+        "util/deep/b.cpp": "inline int w() { static int n = 3; return n; }\nint b() { return w(); }\n",
+        "util/empty.cpp": "static_assert(true);\n",
+        "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+    })
+    env = dict(os.environ, CMAKEPLUS_TOOLCHAIN="gcc")
+    archive = os.path.join(root, "out", "debug", "lib", "libutil.a")
+    for value, edit in (("6", None), ("7", "inline int w() { static int n = 4; return n; }\nint b() { return w(); }\nint c() { return 0; }\n")):
+        if edit:
+            write(root, {"util/deep/b.cpp": edit})
+        run(cmakeplus, root, "build", env=env)
+        check(program(root, "debug", "app") == value, "thin archive: wrong program")
+        with open(archive, "rb") as f:
+            ours = f.read()
+        members = subprocess.run(["ar", "t", archive], cwd=root, capture_output=True, text=True, check=True).stdout.split()
+        check(len(members) == 3, f"thin archive: members {members}")
+        os.remove(archive)
+        subprocess.run(["gcc-ar", "qcsDT", archive[len(root) + 1:], *(os.path.relpath(os.path.join(root, m), root) for m in members)],
+                       cwd=root, check=True)
+        with open(archive, "rb") as f:
+            check(f.read() == ours, "thin archive: not what ar writes")
+        for m in members:
+            check(os.path.samefile(os.path.join(root, m), os.path.join(root, m[:-2] + ".dwo")), f"{m}: its .dwo is another file")
+    print("ok: thin archives and split debug information")
+
+
+def library(data):
+    """The members of a Windows static library (name, date, content) and which one its index gives for each symbol."""
+    members, index, long_names, at = {}, {}, b"", 8
+    check(data[:8] == b"!<arch>\n", "not a library")
+    while at < len(data):
+        name, date, size = data[at:at + 16].rstrip(), data[at + 16:at + 28].strip(), int(data[at + 48:at + 58])
+        content = data[at + 60:at + 60 + size]
+        if name == b"/" and not index:
+            n = int.from_bytes(content[:4], "big")
+            for i, symbol in enumerate(content[4 + 4 * n:].split(b"\0")[:n]):
+                index.setdefault(symbol, int.from_bytes(content[4 + 4 * i:8 + 4 * i], "big"))
+        elif name == b"//":
+            long_names = content
+        elif name != b"/" and not name.startswith(b"/<"):  # /<...>/: tables of newer tools
+            if name.startswith(b"/"):
+                start = int(name[1:])
+                name = long_names[start:long_names.index(b"\0", start)]
+            members[at] = (name.rstrip(b"/").replace(b"\\", b"/"), date, content)  # lib.exe turns the slashes
+        at += 60 + size + size % 2
+    return [*members.values()], {symbol: members[offset][0] for symbol, offset in index.items()}
+
+
+def test_coff_library(cmakeplus, work):
+    """Windows: Ninja writes static libraries itself, as lib.exe does."""
+    if not WINDOWS:
+        return
+    root = os.path.join(work, "coff-library")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "cofflib"
+            [target.util]
+            type = "static"
+            sources = ["util/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["util"]
+        """,
+        "util/shared.h": "#pragma once\ntemplate <class T> struct S { virtual ~S() {} static inline T v = 1; };\n"
+                         "struct D : S<int> {};\ninline int twice(int x) { static int n = 2; return x * n; }\n",
+        "util/a.cpp": '#include "shared.h"\nint b();\nint zero;\nextern "C" __declspec(selectany) int any = 0;\n'
+                      "D* make() { return new D[2]; }\nvoid drop(D* d) { delete[] d; }\n"
+                      "int a() { return S<int>::v + twice(b()) + zero; }\n",
+        "util/b.cpp": '#include "shared.h"\n#include <stdexcept>\nint b() { D d; if (twice(1) != 2) throw std::runtime_error("b"); return d.v; }\n',
+        "util/c.cpp": "static_assert(true);\n",
+        "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+    })
+    run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "3", "library: wrong program")
+    with open(os.path.join(root, "out", "debug", "build.ninja"), encoding="utf-8") as f:
+        edge = next(e for e in f.read().split("\nbuild ") if e.startswith("out/debug/lib/util.lib:"))
+    check("coff_library = 1" in edge, f"library: {edge}")
+    objects = re.search(r": archive (.*)", edge)[1].split()
+    tool = re.search(r'  cmd = (?:"([^"]+)"|(\S+)) ', edge.replace("$ ", " ").replace("$:", ":"))
+    subprocess.run([tool[1] or tool[2], "/nologo", "/OUT:theirs.lib", *objects], cwd=root, check=True)
+    found = []
+    for name in ("theirs.lib", os.path.join("out", "debug", "lib", "util.lib")):
+        with open(os.path.join(root, name), "rb") as f:
+            found.append(library(f.read()))
+    (their_members, their_index), (members, index) = found
+    msvc = os.path.basename(tool[1] or tool[2]).lower() == "lib.exe"  # llvm-lib leaves the dates out
+    check([m if msvc else (m[0], m[2]) for m in their_members] == [m if msvc else (m[0], m[2]) for m in members],
+          f"library: members {[m[:2] for m in members]}, not {[m[:2] for m in their_members]}")
+    check(index == their_index, f"library: index differs: {set(index.items()) ^ set(their_index.items())}")
+    print("ok: static libraries without lib.exe")
 
 
 def test_watch(cmakeplus, work):

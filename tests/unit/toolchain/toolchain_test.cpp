@@ -247,7 +247,7 @@ TEST_CASE("GCC compile, link and archive") {
     auto inv = tc->compile(o, {"/p/a.cpp", "/p/a.o", "/p/a.o.d"});
     CHECK(inv.depsStyle == DepsStyle::GccDepfile);
     CHECK(join(inv.argv) ==
-          "/usr/bin/g++ -std=c++20 -O0 -g -fPIC -DA -DB=2 -IC:/p/inc -isystem C:/vcpkg/include -MD -MF /p/a.o.d "
+          "/usr/bin/g++ -std=c++20 -O0 -g -pipe -fPIC -DA -DB=2 -IC:/p/inc -isystem C:/vcpkg/include -MD -MF /p/a.o.d "
           "-c /p/a.cpp -o /p/a.o");
 
     LinkOptions lo;
