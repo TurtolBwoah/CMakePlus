@@ -604,11 +604,10 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         t = now;
     };
     // Once a changed input shows that there is work, Ninja starts loading its
-    // files next to the rest of the checks (not with our own cache:
-    // restoreFromCache() writes those files first).
+    // files next to the rest of the checks.
     std::optional<platform::GatedChild> early;
     const auto startEarly = [&] {
-        if (!early && !p.graph->meta().ownCache) early = exec::startNinjaEarly(*p.graph, tools, ro);
+        if (!early) early = exec::startNinjaEarly(*p.graph, tools, ro);
     };
     const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly, p.inputs.valid() ? p.inputs.get() : nullptr);
     if (!pre) s.report(pre.error());
@@ -635,6 +634,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
         diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
                     static_cast<double>(st.bytes) / (1024.0 * 1024.0));
+        if (st.wroteLogs) early.reset();  // it read them as they were before
         phase("restore");
     }
     auto rc = exec::runNinja(*p.graph, tools, ro, early ? &*early : nullptr);

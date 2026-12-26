@@ -120,6 +120,7 @@ cmakeplus_module(cache
 
 cmakeplus_module(exec
   SOURCES ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp restore.cpp configure.cpp
+          ../../third_party/ninja/src/thin_archive.cc
   DEPS cmakeplus::graph cmakeplus::cache)
 
 cmakeplus_module(export

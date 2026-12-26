@@ -2027,6 +2027,53 @@ def test_nested_include_dirs(cmakeplus, work):
     print("ok: nested include folders")
 
 
+def test_thin_archive(cmakeplus, work):
+    """Linux: Ninja writes thin archives itself, byte for byte as ar does, and
+    leaves GCC's split debug information in the object."""
+    if not sys.platform.startswith("linux") or not shutil.which("g++") or not shutil.which("gcc-ar"):
+        return
+    root = os.path.join(work, "thin")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "thin"
+            [target.util]
+            type = "static"
+            sources = ["util/**/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["util"]
+        """,
+        # Weak, unique, common-looking and local symbols; an object without any.
+        "util/a.cpp": "template <class T> struct S { static inline T v = 1; };\nint b();\nstatic int l() { return 2; }\n"
+                      "int zero;\nint a() { return S<int>::v + l() + b() + zero; }\n",
+        "util/deep/b.cpp": "inline int w() { static int n = 3; return n; }\nint b() { return w(); }\n",
+        "util/empty.cpp": "static_assert(true);\n",
+        "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+    })
+    env = dict(os.environ, CMAKEPLUS_TOOLCHAIN="gcc")
+    archive = os.path.join(root, "out", "debug", "lib", "libutil.a")
+    for value, edit in (("6", None), ("7", "inline int w() { static int n = 4; return n; }\nint b() { return w(); }\nint c() { return 0; }\n")):
+        if edit:
+            write(root, {"util/deep/b.cpp": edit})
+        run(cmakeplus, root, "build", env=env)
+        check(program(root, "debug", "app") == value, "thin archive: wrong program")
+        with open(archive, "rb") as f:
+            ours = f.read()
+        members = subprocess.run(["ar", "t", archive], cwd=root, capture_output=True, text=True, check=True).stdout.split()
+        check(len(members) == 3, f"thin archive: members {members}")
+        os.remove(archive)
+        subprocess.run(["gcc-ar", "qcsDT", archive[len(root) + 1:], *(os.path.relpath(os.path.join(root, m), root) for m in members)],
+                       cwd=root, check=True)
+        with open(archive, "rb") as f:
+            check(f.read() == ours, "thin archive: not what ar writes")
+        for m in members:
+            check(os.path.samefile(os.path.join(root, m), os.path.join(root, m[:-2] + ".dwo")), f"{m}: its .dwo is another file")
+    print("ok: thin archives and split debug information")
+
+
 def test_watch(cmakeplus, work):
     """`cmakeplus watch` (Doc 19 P11): builds, then rebuilds after a save."""
     root = os.path.join(work, "watch")

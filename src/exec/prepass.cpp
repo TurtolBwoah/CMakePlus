@@ -755,6 +755,9 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         else changedDirs.emplace(lines[i].path, i);
     }
     if (changedFiles.empty() && changedDirs.empty()) return st;
+    // Also for what turns out to be a new comment: that costs a Ninja that is
+    // stopped again, while waiting for the answer costs every other edit more.
+    if (onChange && !changedFiles.empty()) onChange();
 
     Inputs inputs;
     if (!changedFiles.empty()) {
@@ -802,7 +805,6 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
             ++st.cutoff;
             continue;
         }
-        if (onChange) onChange();
         // Ninja may now run readers with this content: until a successful
         // build records it again, no reader is known to match the record.
         if (tokens.erase(path)) tokensChanged = true;

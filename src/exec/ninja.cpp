@@ -14,6 +14,7 @@
 #include <format>
 #include <set>
 #include <thread>
+#include <unordered_set>
 
 namespace cmakeplus::exec {
 
@@ -56,11 +57,11 @@ bool nativePreserve(const graph::Graph& g, const graph::Action& a, const Tools& 
 
 // Whether GCC leaves the split debug information in the object, which it
 // otherwise takes apart with two runs of objcopy per compile. The vendored
-// Ninja then makes the .dwo a second name of the object (`dwo_link = 1`):
+// Ninja (`dwo_link = 1`), or the cache wrapper, then makes the .dwo a second name of the object:
 // linkers skip those sections, debuggers find them there.
 bool dwoInObject(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     return a.kind == ActionKind::Compile && g.meta().family == toolchain::Family::Gcc && g.meta().compilerLauncher.empty() &&
-           nativePreserve(g, a, tools) && a.restat && a.outputs.size() == 1 &&
+           (nativePreserve(g, a, tools) || (a.cache == graph::ActionCache::Direct && isVendoredNinja(tools))) && a.restat && a.outputs.size() == 1 &&
            std::ranges::any_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".dwo"); }) &&
            // These split the compile into steps that do not all get the option.
            std::ranges::none_of(a.argv, [](std::string_view x) {
@@ -115,6 +116,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
                     argv.push_back("--out");
                     argv.push_back(rel(g, g.artifact(id).path));
                 }
+            if (dwoInObject(g, a, tools)) argv.push_back("--dwo-link");
             if (a.hasDeps && a.depsStyle == toolchain::DepsStyle::MsvcShowIncludes) {
                 argv.insert(argv.end(), {"--deps", "msvc", "--deps-prefix", g.meta().showIncludesPrefix});
             } else if (a.hasDeps && !a.depfile.empty()) {
@@ -327,7 +329,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         switch (a.kind) {
             case ActionKind::Compile:
             case ActionKind::Pch:
-                rule = compileRules[!a.restat ? kPlain : dwoInObject(g, a, tools) ? kDwo : nativePreserve(g, a, tools) ? kPreserve : kRestat];
+                rule = compileRules[!a.restat ? kPlain : !nativePreserve(g, a, tools) ? kRestat : dwoInObject(g, a, tools) ? kDwo : kPreserve];
                 break;
             case ActionKind::Archive: rule = "archive"; break;
             case ActionKind::Link: rule = a.restat ? "link_restat" : "link"; break;
@@ -364,7 +366,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         if (a.unity || (unity && a.kind == ActionKind::Link)) o += "  unity = 1\n";
         if (a.removeOutputFirst && !kWindows && isVendoredNinja(tools)) o += "  remove_first = 1\n";
         // Ninja writes the archive itself where that needs no ar (PATCHES.md).
-        if (a.kind == ActionKind::Archive && !msvcDeps && a.cache == graph::ActionCache::None && isVendoredNinja(tools))
+        if (graph::isThinArchive(a) && isVendoredNinja(tools))
             o += "  thin_archive = 1\n";
         std::size_t wrapperArgs = 0;
         auto argv = commandArgv(g, a, tools, &wrapperArgs);
@@ -397,8 +399,20 @@ namespace {
 
 std::string cacheSpecText(const graph::Graph& g, const graph::Action& a) {
     std::string o;
+    std::unordered_set<std::uint32_t> all;
     for (const auto* list : {&a.inputs, &a.implicitInputs})
-        for (auto id : *list) o += "in " + rel(g, g.artifact(id).path) + "\n";
+        for (auto id : *list) all.insert(id.v);
+    // A thin archive only names its members: with those among the inputs, the
+    // step that made it stands for its content, which `fetch` does not have.
+    const auto producer = [&](graph::ArtifactId id) -> const graph::Action* {
+        const auto p = g.producerOf(id);
+        if (!p.valid() || !graph::isThinArchive(g.action(p))) return nullptr;
+        return std::ranges::all_of(g.action(p).inputs, [&](auto m) { return all.contains(m.v); }) ? &g.action(p) : nullptr;
+    };
+    for (const auto* list : {&a.inputs, &a.implicitInputs})
+        for (auto id : *list)
+            if (const auto* p = producer(id)) o += "made " + p->identity.hex() + "\n";
+            else o += "in " + rel(g, g.artifact(id).path) + "\n";
     for (const auto* list : {&a.outputs, &a.implicitOutputs})
         for (auto id : *list) o += "out " + rel(g, g.artifact(id).path) + "\n";
     return o;
@@ -410,10 +424,11 @@ Result<std::vector<std::string>> parseCacheArgs(const std::vector<std::string>& 
     std::size_t i = 0;
     for (; i < args.size() && args[i] != "--"; ++i) {
         const std::string& opt = args[i];
-        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable" || opt == "--pch") {
+        if (opt == "--direct" || opt == "--remote-write" || opt == "--portable" || opt == "--pch" || opt == "--dwo-link") {
             (opt == "--direct"     ? run.direct
              : opt == "--portable" ? run.portable
              : opt == "--pch"      ? run.pch
+             : opt == "--dwo-link" ? run.dwoLink
                                    : run.remoteWritable) = true;
             continue;
         }
@@ -453,7 +468,8 @@ Result<void> readCacheSpec(std::string_view text, CachedRun& run) {
         if (sp == std::string_view::npos) return diag::fail("", "__cache: bad spec line");
         const std::string_view k = line.substr(0, sp);
         std::string v(line.substr(sp + 1));
-        if (k == "in") run.inputs.push_back(std::move(v));
+        if (k == "made") run.made.push_back(std::move(v));
+        else if (k == "in") run.inputs.push_back(std::move(v));
         else if (k == "out") run.outputs.push_back(std::move(v));
         else if (k == "preserve") run.preserve.push_back(std::move(v));
         else return diag::fail("", "__cache: bad spec line");
