@@ -8,44 +8,40 @@ jobs:
   measure:
     runs-on: ${{ matrix.os }}
     strategy: { matrix: { os: [windows-2022, windows-2025] } }
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Build old and new
+        shell: bash
+        run: |
+          f=src/toolchain/msvc/msvc_discovery.cpp
+          cp $f new.cpp && git show beb65df:$f > $f
+          b() { cmake --build build --config Release --parallel --target cmakeplus ninja > build.log || { grep -E "error|rror :" build.log | head; false; }; }
+          cmake -S . -B build && b && cp -r build/bin/Release ../old
+          cp new.cpp $f && b && cp -r build/bin/Release ../new
       - name: Measure
         shell: python
         run: |
-          import os, subprocess, time, tempfile
-          vs = subprocess.run([os.environ['ProgramFiles(x86)'] + r'\Microsoft Visual Studio\Installer\vswhere.exe', '-latest', '-products', '*', '-property', 'installationPath'], capture_output=True, text=True).stdout.strip()
-          print(vs, flush=True)
-          w = tempfile.mkdtemp(); os.chdir(w)
-          keys = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "CommonProgramFiles", "CommonProgramFiles(x86)", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "USERNAME", "COMPUTERNAME"]
-          base = {k: os.environ[k] for k in keys if k in os.environ}
-          R = base['SystemRoot']
-          base['PATH'] = rf'{R}\System32;{R};{R}\System32\Wbem;{R}\System32\WindowsPowerShell\v1.0'
-          open('c.bat', 'w').write(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvarsall.bat" x64 >nul 2>&1\n@set\n')
-          open('p.cpp', 'w').write('int main(){return 0;}\n')
-          def capture(**extra):
-              t = time.time()
-              o = subprocess.run(['cmd', '/d', '/c', 'c.bat'], env={**base, **extra}, capture_output=True, text=True).stdout
-              return time.time() - t, dict(l.split('=', 1) for l in o.splitlines() if '=' in l)
-          def cl(env):
-              t = time.time()
-              exe = env['VCToolsInstallDir'] + r'bin\Hostx64\x64\cl.exe'
-              r = subprocess.run([exe, '/showIncludes', '/c', 'p.cpp'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-              return time.time() - t
-          def show(f):
-              print('=====', f, flush=True)
-              if os.path.exists(f): print(open(f, errors='replace').read()[:9000], flush=True)
-          V = vs + r'\VC\vcpkg'
-          print(os.listdir(V))
-          show(vs + r'\Common7\Tools\vsdevcmd\ext\vcpkg.bat'); show(V + r'\vcpkg-init.cmd'); show(V + r'\vcpkg-init.ps1')
-          a = {}
-          full = {k: v for k, v in os.environ.items()}
-          for i in range(2):
-              for name, env in (('minimal', base), ('PSModulePath', {**base, 'PSModulePath': os.environ.get('PSModulePath', '')}), ('full', full), ('test', {**base, 'VSCMD_SKIP_VCPKG': '1'})):
-                  t = time.time(); o = subprocess.run(['cmd', '/d', '/c', 'c.bat'], env=env, capture_output=True, text=True).stdout
-                  a[name] = dict(l.split('=', 1) for l in o.splitlines() if '=' in l)
-                  t = time.time() - t
-                  t2 = time.time(); subprocess.run(['cmd', '/d', '/c', V + r'\vcpkg-init.cmd'], env=env, capture_output=True); t2 = time.time() - t2
-                  t3 = time.time(); subprocess.run(['powershell', '-NoProfile', '-Command', 'exit'], env=env, capture_output=True); t3 = time.time() - t3
-                  print(i, name, 'vcvars', round(t, 2), 'vcpkg-init', round(t2, 2), 'powershell', round(t3, 2), flush=True)
-          print({k: v for k, v in a['minimal'].items() if 'vcpkg' in (k + v).lower()})
+          import os, subprocess, time, glob, shutil
+          top = os.path.abspath('..')
+          os.makedirs(top + r'\p'); os.chdir(top + r'\p')
+          open('a.cpp', 'w').write('int main(){}\n')
+          open('cmakeplus.toml', 'w').write('format = 1\n[project]\nname = "p"\nversion = "1.0.0"\n[target.a]\ntype = "executable"\nsources = ["a.cpp"]\n')
+          recs = {}
+          for i in range(3):
+              for w in ('old', 'new'):
+                  shutil.rmtree('.cmakeplus', ignore_errors=True); shutil.rmtree('out', ignore_errors=True)
+                  c = f'{top}\\c{w}{i}'
+                  t = time.time()
+                  r = subprocess.run([f'{top}\\{w}\\cmakeplus.exe', 'build'], env={**os.environ, 'LOCALAPPDATA': c, 'CMAKEPLUS_TOOLCHAIN': 'msvc'}, capture_output=True, text=True, errors='replace')
+                  print(w, 'first build', round(time.time() - t, 2), 'rc', r.returncode, (r.stdout + r.stderr)[-600:] if r.returncode else '', flush=True)
+                  fs = glob.glob(c + r'\cmakeplus\**\msvc.txt', recursive=True)
+                  recs[w] = open(fs[0], encoding='utf-8').read() if fs else print('no record', os.listdir(c))
+          print('record', 'SAME' if recs['old'] == recs['new'] else 'DIFFERENT')
+          a, b = (recs[w].splitlines() for w in ('old', 'new'))
+          for l in a:
+              if l not in b: print('-', l)
+          for l in b:
+              if l not in a: print('+', l)
+          print([l for l in b if 'PATH' in l][:3])
