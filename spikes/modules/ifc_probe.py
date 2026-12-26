@@ -13,17 +13,28 @@ def diff(l,a,b):
         if runs and i-runs[-1][1]<=8: runs[-1][1]=i
         else: runs.append([i,i])
     print(l,"sizes",len(a),len(b),"differing",len(d),"runs",[(hex(x),y-x+1) for x,y in runs[:12]],flush=True)
-src="module;\n#include \"h.h\"\nexport module m;\nexport inline int f(int x) { int y = x + H; return y * 2; }\nexport template<class T> T g(T x) { return x + 1; }\n"
-w("h.h","#define H 3\ninline int hh() { return 1; }\n"); w("m.ixx",src); w("i.cpp","import m;\nint k() { return f(1) + g(2); }\n")
-def iface(n): cl("/interface","/ifcOutput",n+".ifc","/Fo"+n+".obj","m.ixx")
-def imp(n,ifc): cl("/reference","m="+ifc+".ifc","/Fo"+n+".obj","i.cpp")
-iface("a"); iface("b"); diff("same source: ifc","a.ifc","b.ifc"); diff("same source: obj","a.obj","b.obj")
-imp("ia","a"); imp("ib","b"); diff("same source: importer","ia.obj","ib.obj")
-old=hashlib.sha256(rd("m.ixx")).digest()
-w("m.ixx",src+"// a comment\n"); new=hashlib.sha256(rd("m.ixx")).digest()
-iface("c"); diff("comment: ifc","a.ifc","c.ifc"); diff("comment: obj","a.obj","c.obj")
-imp("ic","c"); diff("comment: importer, new ifc","ia.obj","ic.obj")
-imp("id","a"); diff("comment: importer, old ifc against new ifc","id.obj","ic.obj")
-for n in ("a.ifc","c.ifc","a.obj","ia.obj","ic.obj","id.obj"):
-    b=rd(n); print(n,"old hash at",b.find(old),"new hash at",b.find(new),"old hex",b.lower().find(old.hex().encode()),"name",b.find(b"m.ixx"))
-w("h.h","#define H 3\ninline int hh() { return 1; }\n// c\n"); iface("e"); diff("comment in header: ifc","c.ifc","e.ifc")
+def dump(n,at,k=112):
+    b=rd(n)
+    for o in range(at,min(at+k,len(b)),16): print(" ",n,hex(o),b[o:o+16].hex(" ",4),"".join(chr(c) if 32<=c<127 else "." for c in b[o:o+16]))
+    print("  content hash ok:",hashlib.sha256(b[36:]).digest()==b[4:36],flush=True)
+base="module;\n#include \"h.h\"\nexport module m;\nexport inline int f(int x) { int y = x + H + hh(); return y * 2; }\nexport template<class T> T g(T x) { return x + hh(); }\n"
+h="#pragma once\n#define H 3\ninline int hh() { return 1; }\n"
+second="export module n;\nimport m;\nexport inline int nf(int x) { return f(x) + g(x); }\n"
+w("h.h",h); w("i.cpp","import n;\nint k() { return nf(1); }\n"); w("n.ixx",second)
+def build(n):
+    cl("/interface","/ifcOutput",n+"m.ifc","/Fo"+n+"m.obj","m.ixx")
+    cl("/interface","/ifcOutput",n+"n.ifc","/reference","m="+n+"m.ifc","/Fo"+n+"n.obj","n.ixx")
+    cl("/reference","m="+n+"m.ifc","/reference","n="+n+"n.ifc","/Fo"+n+"i.obj","i.cpp")
+w("m.ixx",base); build("a")
+hashes={}
+def sha(f): return hashlib.sha256(rd(f)).digest()
+hashes["m.ixx"]=sha("m.ixx"); hashes["h.h"]=sha("h.h")
+for n in ("am.ifc","an.ifc","am.obj","an.obj","ai.obj"):
+    b=rd(n); print(n,{k:[hex(i) for i in range(len(b)) if b.startswith(v,i)] for k,v in hashes.items()})
+at=rd("am.ifc").find(hashes["m.ixx"]); dump("am.ifc",at-96,224)
+for i,extra in enumerate(["// a","//ab","// a\n","// a\n// b\n","//"+"x"*300+"\n"]):
+    w("m.ixx",base+extra); n="v%d"%i; build(n); print("extra",repr(extra[:12]),"source size",len(base+extra))
+    diff(" m.ifc","am.ifc",n+"m.ifc"); diff(" n.ifc","an.ifc",n+"n.ifc"); diff(" i.obj","ai.obj",n+"i.obj"); dump(n+"m.ifc",at-32,64)
+w("m.ixx",base); w("h.h",h+"// c\n"); build("h"); print("header comment"); diff(" m.ifc","am.ifc","hm.ifc"); diff(" n.ifc","an.ifc","hn.ifc"); diff(" i.obj","ai.obj","hi.obj")
+import re
+print([m.group().decode() for m in re.finditer(rb"[ -~]{5,}",rd("am.ifc"))])
