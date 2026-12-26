@@ -8,7 +8,7 @@ Pick one backend in `[cache]`:
 
 | Backend | What it caches | Shared cache | Notes |
 |---|---|---|---|
-| `"cmakeplus"` | Compiles, precompiled headers, archives, links, `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
+| `"cmakeplus"` | Compiles, precompiled headers, links, archives (not the thin ones of Linux, which are quicker to write than to look up), `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
 | `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
 | `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
 | `"none"` | Nothing | | The default |

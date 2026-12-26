@@ -395,8 +395,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not incremental links (link.exe)."""
-    return 3 if WINDOWS and "with lld-link" not in out else 4
+    stores: not incremental links (link.exe), nor thin archives (elsewhere)."""
+    return 4 if WINDOWS and "with lld-link" in out else 3
 
 
 def test_own_cache(cmakeplus, work):
@@ -1483,9 +1483,10 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    check("5 stored" in out, f"first checkout:\n{out}")
+    n = 5 if WINDOWS else 4  # thin archives are not stored
+    check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
     with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
         check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -1498,7 +1499,7 @@ def test_own_cache_portable(cmakeplus, work):
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
     out = go(roots[1], "explain", "--cache")
-    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check(f"{n} of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
     check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
