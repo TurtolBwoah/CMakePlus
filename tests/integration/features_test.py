@@ -1488,6 +1488,101 @@ def check_import_std(cmakeplus, root, toolchain, options):
     check(got == "hi 3 6", f"after the edit the app printed {got!r}; the build said:\n{out}")
 
 
+def test_modules(cmakeplus, work):
+    """C++20 modules of the project itself: partitions, implementation units and
+    imports across targets, with edges that follow the sources."""
+    names = ["msvc", "clang-cl"] if os.name == "nt" else ["clang", "gcc"]
+    found = [n for n in names if n == "msvc" or shutil.which({"clang": "clang++"}.get(n, n))]
+    if "gcc" in found:
+        out = subprocess.run([os.environ.get("CXX", "g++"), "--version"], capture_output=True, text=True).stdout
+        version = re.search(r"\) (\d+)\.", out)
+        if "clang" in out or not version or int(version.group(1)) < 14:
+            found.remove("gcc")
+    for toolchain in found:
+        print(f"modules: {toolchain}")
+        check_modules(cmakeplus, os.path.join(work, "modules_" + toolchain), toolchain)
+
+
+def check_modules(cmakeplus, root, toolchain):
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "modules"
+            cxx_std = "c++20"
+            [toolchain]
+            prefer = ["{toolchain}"]
+            [defaults]
+            warnings = "high"
+            warnings_as_errors = true
+            std_pch = true
+            [configs.debug]
+            [configs.release]
+            unity = {{ enabled = true }}
+            [target.math]
+            type = "static"
+            sources = ["math/*.cppm", "math/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["math"]
+        """,
+        "math/math.cppm": "module;\n#include <string>\nexport module math;\nexport import :types;\n"
+                          "export int area(Size s);\nexport std::string text(Size s);\nexport inline int twice(int x) { return 2 * x; }\n",
+        "math/types.cppm": "export module math:types;\nexport struct Size { int w, h; };\n",
+        "math/table.cppm": "module math:table;\nint factor() { return 1; }\n",
+        "math/area.cpp": "module;\n#include <string>\nmodule math;\nimport :table;\n"
+                         "int area(Size s) { return s.w * s.h * factor(); }\nstd::string text(Size s) { return std::to_string(area(s)); }\n",
+        "math/plain.cpp": "#include <vector>\nint plain() { return int(std::vector<int>(3).size()); }\n",
+        "src/main.cpp": "#include <cstdio>\n#include <string>\nimport math;\nint plain();\n"
+                        "int main() { std::printf(\"%s %d %d\\n\", text(Size{2, 3}).c_str(), twice(4), plain()); }\n",
+    })
+    drop = {"CMAKEPLUS_TOOLCHAIN"} if toolchain == "gcc" else {"CMAKEPLUS_TOOLCHAIN", "CXX", "CC"}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+
+    def build(*args, expect=0):
+        time.sleep(0.05)
+        return run(cmakeplus, root, "build", *args, expect=expect, env=env)
+
+    def app(config="debug"):
+        return program(root, config, "app")
+
+    build()
+    check(app() == "6 8 3", f"app printed {app()!r}")
+    check("no work to do" in build(), "second build is not a no-op")
+    build("--config", "release")  # unity: module units stay on their own
+    check(app("release") == "6 8 3", f"release app printed {app('release')!r}")
+
+    # Only what imports a unit follows it.
+    write(root, {"math/table.cppm": "module math:table;\nint factor() { return 10; }\n"})
+    out = build()
+    check(app() == "60 8 3", f"after an edit in a partition: {app()!r}")
+    check("main.cpp" not in out and "math.cppm" not in out, f"units that don't import :table were compiled:\n{out}")
+
+    # A new module and a new import, then both gone again.
+    main = open(os.path.join(root, "src", "main.cpp")).read()
+    write(root, {"math/extra.cppm": "export module extra;\nexport inline int extra() { return 5; }\n",
+                 "src/main.cpp": main.replace("import math;", "import math;\nimport extra;").replace("plain())", "plain() + extra())")})
+    build()
+    check(app() == "60 8 8", f"with a new module: {app()!r}")
+    write(root, {"math/extra.cppm": "export module extra;\nexport inline int extra() { return 6; }\n"})
+    build()
+    check(app() == "60 8 9", f"after an edit in the new module: {app()!r}")
+    os.remove(os.path.join(root, "math", "extra.cppm"))
+    build(expect=1)  # main.cpp still imports it
+    write(root, {"src/main.cpp": main})
+    build()
+    check(app() == "60 8 3", f"without the new module: {app()!r}")
+
+    # Mistakes are reported before anything is compiled.
+    write(root, {"math/again.cppm": "export module math;\n"})
+    out = build(expect=2)
+    check("E0427" in out and "again.cppm" in out and "math.cppm" in out, f"two units of one name:\n{out}")
+    write(root, {"math/again.cppm": "export module again;\nimport again2;\n", "math/again2.cppm": "export module again2;\nimport again;\n"})
+    out = build(expect=2)
+    check("again.cppm" in out and "cycle" in out, f"modules that import each other:\n{out}")
+
+
 def test_shared_msvc(cmakeplus, work):
     """The captured MSVC environment is shared between projects (Doc 8 §8.1)."""
     if os.name != "nt":

@@ -5,6 +5,7 @@
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
 #include <cmakeplus/pkg/probe.hpp>
+#include <cmakeplus/model/modules.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <cstdint>
@@ -33,6 +34,7 @@ struct SourceFile {
     bool unityExcluded = false;  // listed in unity_exclude: always compiled on its own
     std::optional<std::size_t> projectPch{};  // uses this one of ProjectModel::projectPchs instead of the target's
     bool pchExcluded = false;    // [defaults] std_pch: a macro must come before its standard headers
+    std::optional<ModuleUnit> module{};  // takes part in C++20 modules (findModules)
 };
 
 // How `cmakeplus test` runs a test target (from [target.X.test]).
@@ -134,6 +136,9 @@ struct ProjectModel {
     ResolvedConfig config;
     std::vector<Target> targets;  // dependencies before dependents (stable)
     std::vector<ProjectPch> projectPchs;
+    // Sources read for module declarations and imports, with ModuleUnit::text(). An
+    // edit that changes one needs a new plan.
+    std::vector<std::pair<std::string, std::string>> moduleScans{};
     std::vector<std::string> globDirs;  // absolute directories listed while globbing
     fp::Hash256 packagesKey;            // PackageSet::key of the packages used (zero if none)
     std::string compilerLauncher;       // [cache] backend program (absolute), or empty

@@ -83,7 +83,7 @@ double verifyRate(bool remoteHit) {
 
 // Outputs that are valid but not byte-reproducible: never verified.
 bool reproducible(const CachedRun& run) {
-    return std::ranges::none_of(run.outputs, [](const std::string& o) { return o.ends_with(".gch") || o.ends_with(".pch"); });
+    return std::ranges::none_of(run.outputs, [](const std::string& o) { return o.ends_with(".gch") || o.ends_with(".pch") || o.ends_with(".gcm"); });
 }
 
 // Whether an earlier search folder holds a file of the header's name.
@@ -128,7 +128,7 @@ fp::Hash256 storeKey(const fp::Hash256& k, const CachedRun& run, const RootMap& 
     return h.finish();
 }
 
-bool isPch(std::string_view path) { return path.ends_with(".gch") || path.ends_with(".pch") || path.ends_with(".pcm"); }
+bool isPch(std::string_view path) { return path.ends_with(".gch") || path.ends_with(".pch") || path.ends_with(".pcm") || path.ends_with(".gcm"); }
 
 // The files graph::plan writes that include others by absolute path.
 bool isOwnWrapper(std::string_view path) {

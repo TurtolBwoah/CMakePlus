@@ -84,6 +84,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     meta.cacheRemote = pm.cacheRemote;
     meta.cacheRemoteWritable = pm.cacheRemoteWritable;
     meta.cachePortable = pm.cachePortable;
+    meta.moduleScans = pm.moduleScans;
 
     const std::string bd = meta.buildDir;
     const auto& nm = tc.naming();
@@ -92,6 +93,20 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     // The standard library module (Doc 18 L7), one per distinct set of
     // compile flags: key -> {BMI, object}.
     std::map<std::string, std::pair<ArtifactId, ArtifactId>> stdModules;
+
+    // Paths in it are relative to the root, where compilers run.
+    const auto addModuleMap = [&](toolchain::ModuleOptions m) {
+        m.bmi = fp::relativeTo(m.bmi, meta.root, kCaseInsensitive);
+        for (auto& [name, bmi] : m.imports) bmi = fp::relativeTo(bmi, meta.root, kCaseInsensitive);
+        if (auto map = tc.moduleMap(m)) b.addFile(m.mapFile, std::move(*map));
+    };
+
+    // The project's own modules by name, per target.
+    struct PlannedModule {
+        const model::ModuleUnit* unit = nullptr;
+        ArtifactId bmi, stdBmi;  // stdBmi: of the std module it may import
+    };
+    std::vector<std::map<std::string, PlannedModule>> ownModules(pm.targets.size());
 
     // Per target: the artifact other targets link against.
     std::vector<ArtifactId> linkArtifact(pm.targets.size());
@@ -376,7 +391,6 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         };
 
         // ---- the std module (import_std): built once per flag set and shared
-        std::optional<toolchain::StdModuleOptions> stdUse;
         ArtifactId stdBmi, stdObject;
         if (t.importStd && anyCxx) {
             toolchain::CompileOptions so = t.compile;
@@ -392,7 +406,9 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 return std::unexpected(std::move(e));
             }
             // The key is the command line with placeholder paths: same flags, same module.
-            so.stdModule = toolchain::StdModuleOptions{toolchain::StdModuleOptions::Mode::Build, "BMI"};
+            // Position-independent code serves programs and libraries alike.
+            if (!nm.hasImportLibs) so.positionIndependent = true;
+            so.modules = toolchain::ModuleOptions{toolchain::ModuleOptions::Unit::Interface, "std", "BMI", {}, "MAP"};
             std::string keyText = *source;
             for (const auto& x : tc.compile(so, toolchain::CompileRequest{*source, "OBJ", "OBJ.d"}).argv) keyText += "\n" + x;
             const std::string key = fp::hashBytes(keyText).hexPrefix(12);
@@ -401,8 +417,9 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             auto it = stdModules.find(key);
             if (it == stdModules.end()) {
                 const std::string object = dir + "/std" + nm.objectSuffix;
-                so.stdModule->bmi = bmi;
-                if (auto map = tc.stdModuleMap(bmi)) b.addFile(std::move(map->first), std::move(map->second));
+                so.modules->bmi = bmi;
+                so.modules->mapFile = bmi + ".map";
+                addModuleMap(*so.modules);
                 toolchain::CompileRequest req{*source, object, object + ".d"};
                 auto inv = tc.compile(so, req);
                 Action a;
@@ -424,8 +441,60 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             }
             stdBmi = it->second.first;
             stdObject = it->second.second;
-            stdUse = toolchain::StdModuleOptions{toolchain::StdModuleOptions::Mode::Use, bmi};
         }
+
+        // ---- C++20 modules (Doc 5 §5.3): the edges come from the sources, read while planning
+        const auto objectPath = [&](const std::string& rel) {
+            return std::format("{}/obj/{}/{}_{}{}", bd, t.name, fp::hashBytes(rel).hexPrefix(8), stemOf(rel), nm.objectSuffix);
+        };
+        const auto bmiPath = [&](const std::string& rel) {
+            const std::string obj = objectPath(rel);
+            return obj.substr(0, obj.size() - nm.objectSuffix.size()) + tc.bmiSuffix();
+        };
+        auto& modules = ownModules[t.id.v];
+        {
+            std::map<std::string, std::string> declaredIn;
+            for (const auto& src : t.sources) {
+                if (!src.module || !src.module->importable()) continue;
+                const auto [it, fresh] = declaredIn.emplace(src.module->name, src.relPath);
+                if (!fresh) {
+                    diag::Error e = diag::makeError("E0427", std::format("[target.{}]: '{}' and '{}' both declare the module '{}'",
+                                                                         t.name, it->second, src.relPath, src.module->name));
+                    e.loc = t.loc;
+                    e.help.push_back("give one of them another name, or list it in `exclude`");
+                    return std::unexpected(std::move(e));
+                }
+                modules.emplace(src.module->name, PlannedModule{&*src.module, b.artifact(bmiPath(src.relPath), ArtifactKind::Aux), stdBmi});
+            }
+        }
+        // This target's modules first, then those of everything it depends on.
+        const auto findModule = [&](const std::string& name) -> const PlannedModule* {
+            std::set<std::uint32_t> seen{t.id.v};
+            std::vector<std::uint32_t> todo{t.id.v};
+            for (std::size_t i = 0; i < todo.size(); ++i) {
+                const auto& own = ownModules[todo[i]];
+                if (const auto it = own.find(name); it != own.end()) return &it->second;
+                for (const auto d : pm.targets[todo[i]].directDeps)
+                    if (seen.insert(d.v).second) todo.push_back(d.v);
+            }
+            return nullptr;
+        };
+        // What a compile may import: compilers also want the BMIs of indirect imports.
+        // A name that no source declares is left for the compiler to report.
+        const auto importsOf = [&](const model::ModuleUnit& unit) {
+            std::map<std::string, ArtifactId> found;
+            if (stdBmi.valid()) found.emplace("std", stdBmi);
+            std::vector<const model::ModuleUnit*> todo{&unit};
+            for (std::size_t i = 0; i < todo.size(); ++i)
+                for (const auto& name : todo[i]->imports) {
+                    const auto* m = found.contains(name) ? nullptr : findModule(name);
+                    if (!m) continue;
+                    found.emplace(name, m->bmi);
+                    if (m->stdBmi.valid()) found.emplace("std", m->stdBmi);
+                    todo.push_back(m->unit);
+                }
+            return found;
+        };
 
         // ---- compile units: one per source, or unity chunks (Doc 8 §8.7)
         struct Unit {
@@ -436,6 +505,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             bool pch = true;
             std::optional<std::size_t> projectPch{};
             std::string content{};             // unity: the text of `path`
+            const model::ModuleUnit* module = nullptr;
         };
         std::vector<Unit> units;
         {
@@ -446,7 +516,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                     !(pchUse && src.pchExcluded))
                     pool.push_back(&src);
                 else
-                    units.push_back(Unit{src.path, src.relPath, src.language, {}, !src.pchExcluded, src.projectPch});
+                    units.push_back(Unit{src.path, src.relPath, src.language, {}, !src.pchExcluded, src.projectPch, {}, src.module ? &*src.module : nullptr});
             }
             std::vector<std::string> rels;
             for (const auto* p : pool) rels.push_back(p->relPath);
@@ -480,18 +550,32 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         std::vector<std::string> objPaths;
         for (const auto& src : units) {
             const std::string rel = src.rel;
-            const std::string obj = std::format("{}/obj/{}/{}_{}{}", bd, t.name,
-                                                fp::hashBytes(rel).hexPrefix(8), stemOf(rel), nm.objectSuffix);
+            const std::string obj = objectPath(rel);
             toolchain::CompileOptions opts = t.compile;
             opts.language = src.language;
             const PlannedPch* pch = nullptr;
+            std::map<std::string, ArtifactId> imports;
             if (src.language == toolchain::Language::Cxx) {
                 if (src.projectPch) pch = &projectPchOf(projectPchOf, *src.projectPch);
                 else if (src.pch && pchUse) pch = &*pchUse;
                 if (pch) opts.pch = pch->use;
                 if (pch && pch->object.valid()) pchObjects.insert(pch->object);
                 if (pch && pch->templates.valid()) pchObjects.insert(pch->templates);
-                opts.stdModule = stdUse;
+                if (src.module) {
+                    imports = importsOf(*src.module);
+                    auto& m = opts.modules.emplace();
+                    if (src.module->importable()) {
+                        m.unit = src.module->kind == model::ModuleUnit::Kind::Interface ? toolchain::ModuleOptions::Unit::Interface
+                                                                                        : toolchain::ModuleOptions::Unit::InternalPartition;
+                        m.name = src.module->name;
+                        m.bmi = bmiPath(rel);
+                    }
+                } else if (stdBmi.valid()) {
+                    imports.emplace("std", stdBmi);
+                    opts.modules.emplace();
+                }
+                for (const auto& [name, bmi] : imports) opts.modules->imports.emplace_back(name, b.artifactPath(bmi));
+                if (opts.modules) opts.modules->mapFile = obj + ".map";
             }
             std::string sharedKey;
             if (sourceUses[src.members.empty() ? src.path : src.members.front()] > 1) {
@@ -507,6 +591,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 }
             }
             if (!src.members.empty()) b.addFile(src.path, src.content);
+            if (opts.modules) addModuleMap(*opts.modules);
             toolchain::CompileRequest req{src.path, obj, obj + ".d"};
             auto inv = tc.compile(opts, req);
             Action a;
@@ -528,12 +613,14 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             for (const auto& m : src.members) a.implicitInputs.push_back(b.artifact(m, ArtifactKind::Source));
             if (pch) a.implicitInputs.push_back(pch->file);
             a.projectPch = src.projectPch.has_value();
-            if (opts.stdModule) a.implicitInputs.push_back(stdBmi);
+            // All of them: an indirect import's BMI can change while the one that imports it stays.
+            for (const auto& [name, bmi] : imports) a.implicitInputs.push_back(bmi);
             a.orderOnly = genHeaders;
             const ArtifactId objId = b.artifact(obj, ArtifactKind::Object);
             a.outputs.push_back(objId);
-            // Early cutoff (Doc 18 L4): an unchanged object keeps its mtime.
-            a.preserveIfEquivalent.push_back(objId);
+            if (opts.modules && !opts.modules->bmi.empty()) a.outputs.push_back(b.artifact(opts.modules->bmi, ArtifactKind::Aux));
+            // Early cutoff (Doc 18 L4): an unchanged object, or BMI, keeps its mtime.
+            a.preserveIfEquivalent = a.outputs;
             a.restat = true;
             b.addAction(std::move(a));
             if (!sharedKey.empty()) sharedObjects.emplace(std::move(sharedKey), objId);
@@ -562,7 +649,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             b.addAction(std::move(a));
         }
         // The std module's object holds its initializer, which importers call.
-        if (stdUse) {
+        if (stdObject.valid()) {
             objects.push_back(stdObject);
             objPaths.push_back(b.artifactPath(stdObject));
         }

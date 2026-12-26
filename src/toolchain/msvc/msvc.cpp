@@ -1,4 +1,6 @@
 // MSVC option mapping (Doc 8 §8.3, §8.4). Pure: produces argv only.
+#include "../detail/clang_modules.hpp"
+
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
@@ -112,8 +114,8 @@ public:
         a.push_back(compiler_);
         a.insert(a.end(), {"/nologo", "/showIncludes", "/FC", "/diagnostics:caret"});
         if (o.language == Language::Cxx) {
-            // "-x c++-module" below says it for clang-cl, which warns about both.
-            if (!(clang_ && o.stdModule && o.stdModule->mode == StdModuleOptions::Mode::Build)) a.push_back("/TP");
+            // "-x" below says it for clang-cl, which warns about both.
+            if (!clang_ || !o.modules) a.push_back("/TP");
             switch (o.cxxStd) {
                 case CxxStd::Cxx11:  // cl has no switch below C++14
                 case CxxStd::Cxx14: a.push_back("/std:c++14"); break;
@@ -201,17 +203,15 @@ public:
         if (anyExternal) a.push_back("/external:W0");
         if (o.timeTrace && clang_) a.push_back("/clang:-ftime-trace");
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
-        if (o.stdModule && o.language == Language::Cxx) {
+        if (o.modules && o.language == Language::Cxx) {
+            const auto& m = *o.modules;
             if (clang_) {
-                // clang-cl takes Clang's module options, with the object and BMI in one step.
-                if (o.stdModule->mode == StdModuleOptions::Mode::Build)
-                    a.insert(a.end(), {"-Wno-reserved-module-identifier", "-fmodule-output=" + o.stdModule->bmi, "-x", "c++-module"});
-                else
-                    a.push_back("-fmodule-file=std=" + o.stdModule->bmi);
-            } else if (o.stdModule->mode == StdModuleOptions::Mode::Build) {
-                a.insert(a.end(), {"/interface", "/ifcOutput", o.stdModule->bmi});
+                appendClangModuleFlags(a, m, majorVersion(clang_->version));
+                a.insert(a.end(), {"-x", m.unit != ModuleOptions::Unit::None ? "c++-module" : "c++"});
             } else {
-                a.insert(a.end(), {"/reference", "std=" + o.stdModule->bmi});
+                if (m.unit != ModuleOptions::Unit::None)
+                    a.insert(a.end(), {m.unit == ModuleOptions::Unit::Interface ? "/interface" : "/internalPartition", "/ifcOutput", m.bmi});
+                for (const auto& [name, bmi] : m.imports) a.insert(a.end(), {"/reference", name + "=" + bmi});
             }
         }
         if (o.pch && o.language == Language::Cxx) {

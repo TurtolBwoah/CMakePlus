@@ -21,14 +21,14 @@ for i in range(n):
 if kind=="named": w("src/main.cpp","#include <iostream>\n"+"".join(f"import m{i};\n" for i in range(n))+"int main() { unsigned t = 0;\n"+"".join(f"t += unit{i}(20).size() + S{i}().get();\n" for i in range(n))+"std::cout << t << '\\n'; }\n")
 else: w("src/main.cpp",inc+"".join(f"std::string unit{i}(int);\n" for i in range(n))+"int main() { unsigned t = 0;\n"+"".join(f"t += unit{i}(20).size();\n" for i in range(n))+"std::cout << t << '\\n'; }\n")
 std=20 if kind=="named" else 23
-o='["-stdlib=libc++"]' if kind!="named" and os.name!="nt" and not os.environ.get("GCC") else "[]"
+o='["-stdlib=libc++"]' if os.name!="nt" and not os.environ.get("GCC") else "[]"
 w("cmakeplus.toml",f"""format = 1
 [project]
 name = "bench"
 cxx_std = "c++{std}"
 [target.lib]
 type = "static"
-sources = ["lib/*.cpp"]
+sources = ["lib/*.cpp"{', "lib/*.cppm"' if kind=="named" else ''}]
 compile_options = {o}
 {'import_std = true' if kind=='importstd' else ''}
 [target.app]

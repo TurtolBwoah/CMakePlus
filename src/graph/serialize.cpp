@@ -15,7 +15,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 11;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable, 10: project PCHs, 11: test cases and inputs
+constexpr std::uint32_t kVersion = 12;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable, 10: project PCHs, 11: test cases and inputs, 12: module scans
 
 class Writer {
 public:
@@ -135,6 +135,11 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.str(k);
         w.str(v);
     }
+    w.u32(static_cast<std::uint32_t>(meta_.moduleScans.size()));
+    for (const auto& [k, v] : meta_.moduleScans) {
+        w.str(k);
+        w.str(v);
+    }
     w.u32(static_cast<std::uint32_t>(meta_.env.size()));
     for (const auto& [k, v] : meta_.env) {
         w.str(k);
@@ -232,6 +237,12 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
         auto k = r.str();
         auto v = r.str();
         m.files.emplace_back(std::move(k), std::move(v));
+    }
+    const auto nscans = r.u32();
+    for (std::uint32_t i = 0; i < nscans && r.ok(); ++i) {
+        auto k = r.str();
+        auto v = r.str();
+        m.moduleScans.emplace_back(std::move(k), std::move(v));
     }
     const auto nenv = r.u32();
     for (std::uint32_t i = 0; i < nenv && r.ok(); ++i) {

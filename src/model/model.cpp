@@ -121,7 +121,7 @@ std::optional<std::pair<toolchain::Language, bool>> classify(std::string_view pa
     if (dot == std::string_view::npos) return std::nullopt;
     const std::string ext = fp::asciiLower(path.substr(dot));
     if (ext == ".c") return std::pair{tc::Language::C, true};
-    if (ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++")
+    if (ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++" || isModuleFile(path))
         return std::pair{tc::Language::Cxx, true};
     if (ext == ".h" || ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".inl" || ext == ".ipp")
         return std::pair{tc::Language::Cxx, false};
@@ -507,7 +507,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
             diag::Error e = diag::makeError(
                 "E0312", std::format("[target.{}]: '{}' has a file type cmakeplus cannot compile yet",
                                      t.name.value, f));
-            e.help.push_back("supported: .c, .cpp, .cc, .cxx (headers are allowed and ignored); "
+            e.help.push_back("supported: .c, .cpp, .cc, .cxx, .cppm, .ixx (headers are allowed and ignored); "
                              "add it to `exclude` or narrow the glob");
             if (!t.sources.empty()) e.loc = t.sources.front().loc;
             diags_.add(std::move(e));
@@ -936,6 +936,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         }
         pm.targets.push_back(std::move(t));
     }
+    findModules(pm);
     // [defaults] std_pch applies where the PCH pays for itself. Targets share one,
     // so all their sources count.
     {

@@ -251,6 +251,18 @@ bool projectPchsOutdated(const Session& s, const std::string& config, const Prep
     });
 }
 
+// Whether an edit changed what a source declares or imports as a C++20 module:
+// the graph has edges for that.
+bool modulesOutdated(const graph::Graph& g, const std::vector<std::string>& changed) {
+    const auto& scans = g.meta().moduleScans;  // sorted
+    return !scans.empty() && std::ranges::any_of(changed, [&](const std::string& f) {
+        const auto it = std::ranges::lower_bound(scans, f, {}, &std::pair<std::string, std::string>::first);
+        if (it == scans.end() || it->first != f) return false;
+        const auto text = platform::readFile(platform::fromUtf8(f));
+        return !text || model::scanModuleUnit(*text).text() != it->second;
+    });
+}
+
 bool hasUnity(const graph::Graph& g) {
     return std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
 }
@@ -663,7 +675,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly, p.inputs.valid() ? p.inputs.get() : nullptr);
     if (!pre) s.report(pre.error());
     phase("pre-pass");
-    if (pre && !retry.replanned && projectPchsOutdated(s, config, p, pre->changedFiles)) {
+    if (pre && !retry.replanned && (projectPchsOutdated(s, config, p, pre->changedFiles) || modulesOutdated(*p.graph, pre->changedFiles))) {
         early.reset();
         auto again = prepare(s, config, true);
         if (!again) return kUsage;

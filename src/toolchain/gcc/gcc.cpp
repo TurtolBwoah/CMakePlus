@@ -3,12 +3,14 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include "../detail/cache.hpp"
+#include "../detail/clang_modules.hpp"
 
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
+#include <map>
 #include <optional>
 #include <tuple>
 
@@ -136,17 +138,17 @@ public:
             }
         }
         a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
-        if (o.stdModule && o.language == Language::Cxx) {
+        if (o.modules && o.language == Language::Cxx) {
+            const auto& m = *o.modules;
+            const bool exports = m.unit != ModuleOptions::Unit::None;
             if (install_.family == Family::Gcc) {
-                // GCC reads and writes the BMI where the map file says, and its
+                // GCC reads and writes BMIs where the map file says, and its
                 // depfile would hold make rules that Ninja cannot parse.
-                a.insert(a.end(), {"-fmodules", "-fmodule-mapper=" + stdModuleMap(o.stdModule->bmi)->first, "-Mno-modules"});
-            } else if (o.stdModule->mode == StdModuleOptions::Mode::Build) {
-                // One step writes the object (module initializer) and the BMI.
-                // libstdc++'s std.cc has no module suffix.
-                a.insert(a.end(), {"-Wno-reserved-module-identifier", "-fmodule-output=" + o.stdModule->bmi, "-x", "c++-module"});
+                a.insert(a.end(), {majorVersion(install_.version) >= 15 ? "-fmodules" : "-fmodules-ts",
+                                   "-fmodule-mapper=" + m.mapFile, "-Mno-modules", "-x", "c++"});
             } else {
-                a.push_back("-fmodule-file=std=" + o.stdModule->bmi);
+                appendClangModuleFlags(a, m, majorVersion(install_.version));
+                a.insert(a.end(), {"-x", exports ? "c++-module" : "c++"});
             }
         }
         if (o.pch && o.language == Language::Cxx) {
@@ -214,9 +216,12 @@ public:
     }
 
     std::string bmiSuffix() const override { return install_.family == Family::Gcc ? ".gcm" : ".pcm"; }
-    std::optional<std::pair<std::string, std::string>> stdModuleMap(const std::string& bmi) const override {
+    std::optional<std::string> moduleMap(const ModuleOptions& m) const override {
         if (install_.family != Family::Gcc) return std::nullopt;
-        return std::pair{bmi + ".map", std::format("std {}\n", bmi)};
+        std::string text;
+        if (m.unit != ModuleOptions::Unit::None) text += m.name + " " + m.bmi + "\n";
+        for (const auto& [name, bmi] : m.imports) text += name + " " + bmi + "\n";
+        return text;
     }
 
     bool supportsLto() const override {

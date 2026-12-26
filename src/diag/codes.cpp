@@ -125,6 +125,9 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "combined with 'pch' or 'pch_reuse_from'. Put the standard headers into your own pch.h instead."},
     {"E0426", "import_std needs C++23",
      "`import std;` is part of C++23. Set cxx_standard = 23 (or later) on the target, or remove import_std."},
+    {"E0427", "A module declared twice",
+     "Two sources of one target declare the same C++20 module or partition (`export module name;`). A name\n"
+     "stands for one interface; rename one of them, or keep one out of the target with `exclude`."},
 
     // ---- E05xx: workspaces
     {"E0501", "Duplicate target name in a workspace",
@@ -219,8 +222,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "A test compile (or --version) with the selected compiler failed. The output is shown; it is usually\n"
      "a broken installation or a missing component."},
     {"E3005", "import std is not available",
-     "The toolchain has no std module source: Clang needs libc++ (-stdlib=libc++ in compile_options and\n"
-     "link_options); GCC is not supported yet; MSVC needs Visual Studio 2022 17.5 or later."},
+     "The toolchain has no std module source: GCC needs version 15; Clang needs libstdc++ 15, or libc++ 17\n"
+     "(-stdlib=libc++ in compile_options and link_options); MSVC needs Visual Studio 2022 17.5; clang-cl 19."},
     {"E3006", "Portable cache keys not supported by this toolchain",
      "[cache] portable = true needs reliable path mapping in the compiler (-ffile-prefix-map on GCC and\n"
      "Clang). It is refused for toolchains without it rather than silently falling back."},

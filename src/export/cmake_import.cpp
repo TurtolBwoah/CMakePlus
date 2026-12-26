@@ -1,6 +1,7 @@
 #include <cmakeplus/export/cmake_import.hpp>
 
 #include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/model/modules.hpp>
 #include <cmakeplus/pkg/probe.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
@@ -259,9 +260,13 @@ struct TargetData {
     bool windowsSubsystem = false;
     bool groupsDiffer = false;
     bool pch = false;
+    bool importStd = false, importStdCompat = false;
     bool gnuC = false;  // C sources compiled as GNU C or without a -std flag
     std::string cxxStd, cStd, outputName;
 };
+
+// The target CMake makes up to compile the standard library's modules.
+bool isStdModuleTarget(std::string_view nameOrId) { return nameOrId.starts_with("@cmake_cxx_std@") || nameOrId.starts_with("__cmake_cxx"); }
 
 // The manifest lists of one target in one configuration.
 using Lists = std::map<std::string, std::vector<std::string>>;
@@ -369,6 +374,15 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
         else if (outside) addUnique(d.outside, rel);
         else addUnique(d.sources, rel);
     }
+
+    // CMake lets every target with modules import std: look which ones do.
+    if (std::ranges::any_of(t.dependencies, isStdModuleTarget))
+        for (const auto& f : d.sources)
+            if (const auto text = platform::readFile(root_ / platform::fromUtf8(f)))
+                for (const auto& name : model::scanModuleUnit(*text).imports) {
+                    if (name == "std") d.importStd = true;
+                    if (name == "std.compat") d.importStdCompat = true;
+                }
 
     // Compile groups: CMake+ has one set of flags per target, so take the
     // union and note when groups of one language disagree.
@@ -515,7 +529,7 @@ std::map<std::string, Lists> Importer::resolveConfig(const fa::Configuration& c)
     std::map<std::string, std::string> artifacts, idToName;
     std::map<std::string, const fa::Target*> byName;
     for (const auto& t : c.targets) {
-        if (t.type == "UTILITY" || t.type == "GLOBAL_TARGET") continue;
+        if (t.type == "UTILITY" || t.type == "GLOBAL_TARGET" || isStdModuleTarget(t.name)) continue;
         idToName[t.id] = cmakeplusTargetName(t.name);
         for (const auto& a : t.artifacts) {
             fs::path p = platform::fromUtf8(a);
@@ -894,6 +908,7 @@ CmakeImport Importer::run() {
     const std::string srcAbs = root_.lexically_normal().generic_string();
     const std::string buildAbs = cm_.buildDir.lexically_normal().generic_string();
     for (const auto& t : cm_.configurations.front().targets) {
+        if (isStdModuleTarget(t.name)) continue;
         const std::string n = cmakeplusTargetName(t.name);
         if (!first_.contains(n)) continue;
         const TargetData& d = first_[n];
@@ -987,6 +1002,7 @@ CmakeImport Importer::run() {
         }
         if (d.groupsDiffer) tt.push_back("some sources had their own flags (set_source_files_properties); "
                                          "CMake+ applies one set per target");
+        if (d.importStdCompat) tt.push_back("imports std.compat, which CMake+ does not build; use `import std;` with import_std = true");
         if (d.pch) tt.push_back("used target_precompile_headers; set pch = \"<header>\"");
         for (const auto& dep : d.deps)
             if (!first_.contains(dep)) tt.push_back("depended on '" + dep + "', which was not migrated");
@@ -1025,6 +1041,7 @@ CmakeImport Importer::run() {
         o += std::format("type = {}\n", tomlString(type));
         if (!d.outputName.empty()) o += std::format("output_name = {}\n", tomlString(d.outputName));
         if (d.windowsSubsystem) o += "subsystem = \"windows\"\n";
+        if (d.importStd) o += "import_std = true\n";
 
         // Common lists, then per-configuration extras.
         Lists common;

@@ -100,7 +100,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
             if (g.meta().cacheRemoteWritable) argv.push_back("--remote-write");
         }
         if (g.meta().cachePortable) argv.push_back("--portable");
-        if (a.kind == ActionKind::Pch) argv.push_back("--pch");
+        if (a.kind == ActionKind::Pch || graph::exportsModule(a)) argv.push_back("--pch");
         for (auto id : a.preserveIfEquivalent) {
             argv.push_back("--preserve");
             argv.push_back(rel(g, g.artifact(id).path));
@@ -178,6 +178,10 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
             if (x.starts_with(p) && fp::isAbsolutePath(std::string_view(x).substr(p.size())))
                 x = std::string(p) + rel(g, x.substr(p.size()));
         }
+        // BMIs: -fmodule-output=<path>, -fmodule-file=<module>=<path>, /reference <module>=<path>.
+        if (x.starts_with("-fmodule-") || argv[i - 1] == "/reference")
+            if (const auto eq = x.find_last_of('='); eq != std::string::npos && fp::isAbsolutePath(std::string_view(x).substr(eq + 1)))
+                x = x.substr(0, eq + 1) + rel(g, x.substr(eq + 1));
     }
     return argv;
 }

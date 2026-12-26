@@ -248,3 +248,24 @@ TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tes
     CHECK(toml.find("left out: old_fails") != std::string::npos);
     CHECK(toml.find("set test.working_dir") != std::string::npos);
 }
+
+TEST_CASE("import cmake: CMake's own target for the std module becomes import_std") {
+    fa::Codemodel cm;
+    cm.sourceDir = fs::path(CMAKEPLUS_TEST_TMP) / "import-std";
+    cm.buildDir = cm.sourceDir / "build";
+    fs::remove_all(cm.sourceDir);
+    fs::create_directories(cm.sourceDir);
+    std::ofstream(cm.sourceDir / "app.cpp") << "import std;\nint main() {}\n";
+    std::ofstream(cm.sourceDir / "core.cppm") << "export module core;\n";
+    auto synth = target("@cmake_cxx_std@synth_0", "INTERFACE_LIBRARY", {"/llvm/std.cppm"});
+    auto core = target("core", "STATIC_LIBRARY", {"core.cppm"});
+    core.dependencies = {synth.id};
+    auto app = target("app", "EXECUTABLE", {"app.cpp"});
+    app.dependencies = {synth.id, core.id};
+    cm.configurations.push_back({"Debug", {synth, core, app}});
+    const auto toml = exporter::importCmake(cm, {}).toml;
+    INFO(toml);
+    CHECK(toml.find("cxx_std_") == std::string::npos);
+    CHECK(toml.find("[target.app]\ntype = \"executable\"\nimport_std = true\n") != std::string::npos);
+    CHECK(toml.find("[target.core]\ntype = \"static\"\nsources") != std::string::npos);
+}

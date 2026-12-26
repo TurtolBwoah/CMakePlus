@@ -83,6 +83,8 @@ struct Action {
     bool cacheable = false;             // Generate only: the step declared cacheable = true (not serialized)
     fp::Hash256 identity;               // Doc 5 §5.1
 };
+// Whether a compile also writes a module's BMI, its second output.
+[[nodiscard]] bool exportsModule(const Action& a);
 // `ar` making an archive that only names its members (Doc 19 P12).
 [[nodiscard]] bool isThinArchive(const Action& a);
 
@@ -121,6 +123,8 @@ struct GraphMeta {
     // Files cmakeplus writes before running Ninja (write-if-changed): PCH
     // wrapper headers and stubs, unity sources (Doc 6 §6.6). Absolute path, content.
     std::vector<std::pair<std::string, std::string>> files;
+    // ProjectModel::moduleScans: what the module edges of this graph rest on.
+    std::vector<std::pair<std::string, std::string>> moduleScans;
 };
 
 class Graph {
