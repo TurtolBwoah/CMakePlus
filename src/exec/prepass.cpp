@@ -778,13 +778,14 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         if (!differs[i] || lines[i].line[0] != 'F' || lines[i].sig.starts_with(kRacy) || !sigs[i].exists) continue;
         const auto it = inputs.find(key(lines[i].path));
         if (it == inputs.end() || !cutoffCandidate(g, it->second)) continue;
-        if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
-        if (*cutoff == Cutoff::Off) break;
         const auto rec = tokens.find(it->second.path);
         if (!rec || rec->hash == "-" || rec->usesTimestamp) continue;
         const auto content = platform::readFile(platform::fromUtf8(it->second.path));
         const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
         if (!th || th->usesTimestamp || th->hash.hex() != rec->hash) continue;
+        // Last: it looks at every command, and most edits do not get here.
+        if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
+        if (*cutoff == Cutoff::Off) break;
         commentsOnly.emplace(i, rec->mtimeNs);
         checksumEdits.push_back({it->second.path, it->second.readers});
     }

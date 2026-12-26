@@ -777,7 +777,8 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     const std::string config = o.config.value_or(names.front());
     // The inputs are looked at while the graph loads.
     auto inputs = std::async(std::launch::async, exec::scanInputs, platform::toUtf8(s.root / "out" / config));
-    auto p = prepare(s, config);
+    // Not freed: the process ends soon, and taking a large graph apart takes time.
+    auto& p = *new std::optional<Prepared>(prepare(s, config));
     if (!p) return kUsage;
     if (!p->regenerated) p->inputs = std::move(inputs);  // planning can write files that steps read
 
