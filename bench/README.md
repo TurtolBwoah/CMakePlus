@@ -627,10 +627,14 @@ Linux container, 4 cores:
 | Comment in an interface | 23.8 / 0.007 | 25.1 / 0.007 | | |
 | Code in an interface | 25.0 / 20.6 | 25.5 / 26.9 | | |
 
-- Repeated full builds: modules with Clang 23, the best of two in turns, 39.7 / 35.3. `import std`
-  with Clang 23 14.0 / 12.9, and with GCC 16 17.7 / 19.3.
-- **Slower than CMake:** full builds with GCC. Tests of single compiles point to `-gsplit-dwarf` and
-  `-pipe`, about 0.05 s per compile each, which make links and small edits faster.
+- Repeated full builds, taking turns: modules with Clang 23 39.7 / 35.3 (best of 2), `import std` with
+  Clang 23 14.0 / 12.9.
+- **Full builds with GCC 16 take the same time as CMake's.** Medians of builds in turns, without CMake's
+  configure: modules 46.4 / 44.9 (4 each), `import std` 19.1 / 18.8 (6 each). Builds of the same tool differ by up to
+  15%, so the single runs in the table say nothing about which is faster.
+- `-gsplit-dwarf` costs GCC 4.5% per compile and `-pipe` 1% (`import std`, pinned to one core). Without
+  `-gsplit-dwarf` the program is 2.3 to 2.7 times as large, code edits here take the same time, and a full
+  Debug build of CMake+ itself was not faster (80 s against 76 s, single runs with GCC 14).
 - A full build from CMake+'s own cache takes 0.48 s (modules, Clang 23), 0.27 s (modules, GCC 16)
   and 0.19 s (`import std`, Clang 23).
 - Without modules the same units take 18.9 s (CMake+, Clang 23): interfaces that include large
