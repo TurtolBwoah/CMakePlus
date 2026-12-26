@@ -112,18 +112,21 @@ std::vector<IncludeLine> projectIncludes(std::string_view text) {
     return out;
 }
 
-bool definesLibraryMacro(std::string_view text) {
-    static constexpr std::array<std::string_view, 18> kPrefixes{
-        "_GLIBCXX_", "_LIBCPP_", "_USE_MATH_DEFINES", "_ITERATOR_DEBUG_LEVEL", "_SILENCE_", "_SCL_",
-        "_CRT", "_SECURE_", "_ALLOW_", "_ENABLE_", "_DISABLE_", "_FILE_OFFSET_BITS", "_LARGEFILE", "_TIME_BITS",
+bool definesLibraryMacro(std::string_view text, bool msvc) {
+    static constexpr std::array<std::string_view, 10> kPrefixes{
+        "_GLIBCXX_", "_LIBCPP_", "_USE_MATH_DEFINES", "_FILE_OFFSET_BITS", "_LARGEFILE", "_TIME_BITS",
         "_POSIX_", "_XOPEN_", "__STDC_WANT_", "_FORTIFY_SOURCE"};
+    // Only Microsoft's library reads these; portable code defines them everywhere.
+    static constexpr std::array<std::string_view, 8> kMsvcPrefixes{
+        "_ITERATOR_DEBUG_LEVEL", "_SILENCE_", "_SCL_", "_CRT", "_SECURE_", "_ALLOW_", "_ENABLE_", "_DISABLE_"};
     static constexpr std::array<std::string_view, 4> kKeywords{"private", "protected", "class", "struct"};
     for (const auto& d : directives(text)) {
         const std::size_t skip = d.text.starts_with("define") ? 6 : d.text.starts_with("undef") ? 5 : 0;
         if (!skip) continue;
         std::string_view name = trim(d.text.substr(skip));
         name = name.substr(0, name.find_first_of(" \t(/"));
-        if (std::ranges::any_of(kPrefixes, [&](std::string_view p) { return name.starts_with(p); }) ||
+        const auto matches = [&](std::string_view p) { return name.starts_with(p); };
+        if (std::ranges::any_of(kPrefixes, matches) || (msvc && std::ranges::any_of(kMsvcPrefixes, matches)) ||
             std::ranges::find(kKeywords, name) != kKeywords.end())
             return true;
     }

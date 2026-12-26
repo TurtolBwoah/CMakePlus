@@ -136,6 +136,40 @@ With `std_pch = true` in a target itself, check first that no source defines mac
 `_USE_MATH_DEFINES` or `NOMINMAX`) before including them: `cmakeplus check --std-pch` lists
 them.
 
+### Your own headers
+
+```toml
+[defaults]
+std_pch = true
+project_pch = true
+```
+
+also precompiles headers of the project itself, with nothing to write or maintain. CMake+ reads the
+sources, finds the headers that many of them include, and precompiles up to a few sets of those when
+that clearly saves more than it costs. Targets with the same compile settings share them. Full debug
+builds of protobuf and flatbuffers took 40% less time with it than with `std_pch` alone.
+Projects with small headers gain little and lose nothing: then CMake+ precompiles none.
+`cmakeplus import cmake` writes it for you. It needs `std_pch`, and a target can say
+`project_pch = false`.
+
+Unlike with `pch`, sources see nothing new:
+
+- A source only uses a precompiled header if it includes every header in it anyway. So editing a
+  header rebuilds the files that include it, and no others.
+- A source is left out when it defines a macro that one of those headers reads, or includes them in
+  another order where that matters, inside braces, or after a header that a build step writes. On Windows
+  the same goes for headers after `<windows.h>` and other system headers.
+- A header that does not compile on its own is found during the build: CMake+ goes on without
+  precompiling it, and remembers that in `out/<config>/pch-unsafe.txt` until `cmakeplus clean`.
+
+What it does not notice: a header of yours that behaves differently after a system header that it does not
+include itself (on Linux and macOS), for example with `#ifdef PATH_MAX`. Set `project_pch = false` for
+such a target.
+
+The choice stays the same from build to build (`out/<config>/project-pch.txt`), so that editing does not
+recompile files for a slightly better one. Sources join and leave as their includes change. `cmakeplus clean`
+starts over. Unity builds and targets with `import_std` don't use it.
+
 ## Sources used by several targets
 
 Nothing to configure. When targets compile the same source with the same settings, such as a
@@ -209,8 +243,7 @@ compiles that read the file: fixing a doc comment in a header everything include
 milliseconds instead of a full rebuild. An edit that moves code (a new line above it, a
 re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
 
-This applies to the project's own C and C++ files read only by ordinary compiles (not by
-precompiled headers or module interfaces), with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
+This applies to the project's own C and C++ files, but not to module interfaces, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
 later (CMake+ Clang is 23). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0`
 to always recompile.
 
@@ -227,6 +260,10 @@ change the objects:
 
 `cmakeplus explain` describes what Ninja alone would do, so after a comment edit it can show
 steps that `cmakeplus build` then skips.
+
+After a comment edit in a precompiled header, the next build that compiles something first
+precompiles that header again. The files that use it stay as they are. With MSVC and older clang-cl,
+debug builds do compile those files again.
 
 ## No-op builds
 

@@ -952,7 +952,7 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"warnings", "warnings_as_errors", "exceptions",
-                                                "rtti", "conformance", "utf8", "std_pch"};
+                                                "rtti", "conformance", "utf8", "std_pch", "project_pch"};
     for (auto [kp, np] : ordered(*t)) {
         const toml::key& k = *kp;
         const toml::node& n = *np;
@@ -971,6 +971,8 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
             d.utf8 = getBool(k, n, "[defaults]");
         else if (k.str() == "std_pch")
             d.stdPch = getBool(k, n, "[defaults]");
+        else if (k.str() == "project_pch")
+            d.projectPch = getBool(k, n, "[defaults]");
         else
             unknownKey(k, "[defaults]", kKeys, {});
     }
@@ -1098,7 +1100,8 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
         "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
         "public", "private", "interface", "when", "test", "generate", "configure", "host_tool",
-        "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "import_std", "unity_exclude"};
+        "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "project_pch", "import_std",
+        "unity_exclude"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
@@ -1156,11 +1159,13 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
             target.pchReuseFrom = getString(k, n, where);
         } else if (s == "std_pch") {
             target.stdPch = getBool(k, n, where);
+        } else if (s == "project_pch" && !when) {
+            target.projectPch = getBool(k, n, where);
         } else if (s == "import_std" && !when) {
             target.importStd = getBool(k, n, where);
         } else if (s == "unity_exclude" && !when) {
             getStringList(k, n, where, target.unityExclude);
-        } else if ((s == "host_tool" || s == "pch" || s == "pch_reuse_from" ||
+        } else if ((s == "host_tool" || s == "pch" || s == "pch_reuse_from" || s == "project_pch" ||
                     s == "import_std" || s == "unity_exclude") && when) {
             error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
                                        "version of cmakeplus", s, where),

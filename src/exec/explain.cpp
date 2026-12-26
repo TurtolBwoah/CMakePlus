@@ -1,4 +1,5 @@
 #include <cmakeplus/exec/explain.hpp>
+#include <cmakeplus/exec/prepass.hpp>
 
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/process.hpp>
@@ -206,6 +207,7 @@ std::vector<FailedStep> parseFailures(std::string_view output) {
 
 Result<CapturedRun> runNinjaCaptured(const graph::Graph& g, const Tools& tools, const std::vector<std::string>& outputs,
                                      unsigned jobs) {
+    (void)refreshStalePchs(g);
     platform::ProcessSpec spec;
     spec.exe = platform::fromUtf8(tools.ninja);
     spec.cwd = platform::fromUtf8(g.meta().root);

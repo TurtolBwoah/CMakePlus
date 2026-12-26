@@ -114,6 +114,10 @@
         "std_pch": {
           "type": "boolean",
           "description": "std_pch for every target without a precompiled header of its own (default false)"
+        },
+        "project_pch": {
+          "type": "boolean",
+          "description": "With std_pch: also precompile project headers that many sources include (default false)"
         }
       },
       "additionalProperties": false,
@@ -516,6 +520,10 @@
         "std_pch": {
           "type": "boolean",
           "description": "Precompile the standard library headers the sources include"
+        },
+        "project_pch": {
+          "type": "boolean",
+          "description": "With std_pch: also precompile project headers that many sources include"
         },
         "import_std": {
           "type": "boolean",

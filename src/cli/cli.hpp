@@ -86,7 +86,7 @@ struct Prepared {
 };
 
 // Resolve + plan, or reuse graph.bin when nothing changed (the no-op fast path).
-[[nodiscard]] std::optional<Prepared> prepare(Session& s, const std::string& config);
+[[nodiscard]] std::optional<Prepared> prepare(Session& s, const std::string& config, bool replan = false);  // replan: even if no input of the plan changed
 
 // Targets that `build`/`test` act on when none are named: the targets of
 // the workspace member we were started in, else of [workspace]

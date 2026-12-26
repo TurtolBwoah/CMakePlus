@@ -60,7 +60,8 @@ clean copy: re-apply these after updating.
     `CMAKEPLUS_UNITY_RETRY` in the environment, a failed edge with `unity = 1`
     (a unity chunk, or a link of some) whose output was never built writes its errors to `<output>.unity-failed`
     instead of the terminal and does not stop the build. `cmakeplus` then
-    compiles the sources named there on their own.
+    compiles the sources named there on their own. `unity = pch` (a `project_pch` precompiled header or a
+    source that uses one) does the same if the output was never built, whatever changed since.
 13. `src/build.cc` (`RealCommandRunner`), Windows only: with `preserve = 1` or
     `remove_first = 1` next to `wrapper` (patch 11), Ninja does the wrapper's
     work itself when outputs exist and starts the tool directly: it deletes

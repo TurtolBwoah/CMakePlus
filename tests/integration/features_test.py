@@ -10,6 +10,7 @@
   explain  `cmakeplus explain` for targets, sources, headers and outputs
   report   the Chrome trace written by each build and `cmakeplus report`
   pch      precompiled headers (pch, pch_reuse_from) and unity builds
+  project_pch  precompiled headers picked from the project's own headers
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
   templates `cmakeplus templates <target> --apply` shares repeated instantiations
@@ -1153,6 +1154,87 @@ def test_default_std_pch(cmakeplus, work):
                  "macro/m.cpp": "int m;\n"})
     out = run(cmakeplus, root, "build")
     check("] PCH" not in out, f"two sources do not pay for a PCH:\n{out}")
+
+
+def test_project_pch(cmakeplus, work):
+    """project_pch = true: headers of the project that many sources include are
+    precompiled, and nothing a source sees changes."""
+    root = os.path.join(work, "project_pch")
+
+    def big(name, extra=""):
+        lines = "".join(f"inline int {name}{i}() {{ return {i}; }}\n" for i in range(9000))
+        return f"#pragma once\n#include <vector>\n{lines}{extra}\n"
+
+    n = 12
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "projectpch"
+            [defaults]
+            std_pch = true
+            project_pch = true
+            warnings_as_errors = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/config.h": "#pragma once\n",
+        **{f"src/s{i}.cpp": f"#include \"big.h\"\nint s{i}() {{ return big{i}(); }}\n" for i in range(n)},
+        "src/main.cpp": "#include \"config.h\"\n#include \"big.h\"\n#include <cstdio>\nint s1();\n"
+                        "int main() { std::printf(\"%d %d\", s1(), mode()); }\n",
+    })
+    write(root, {"src/big.h": big("big", "#ifdef MODE\ninline int mode() { return MODE; }\n#else\n"
+                                         "inline int mode() { return 0; }\n#endif")})
+    out = run(cmakeplus, root, "build")
+    check("PCH src/big.h" in out and out.count("] PCH") == 1, f"big.h is not precompiled once:\n{out}")
+    check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+    check(program(root, "debug", "app") == "1 0", "wrong output")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+
+    # A comment in the precompiled header compiles nothing. The next source to
+    # compile still gets one that the compiler accepts.
+    def append(rel, text):
+        time.sleep(0.05)
+        with open(os.path.join(root, rel), "a", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    if not WINDOWS:  # there, checksums in the precompiled header have to follow
+        append("src/big.h", "// a comment\n")
+        check("no work to do" in run(cmakeplus, root, "build"), "a comment edit in big.h compiles something")
+        append("src/s2.cpp", "int more() { return 1; }\n")
+        out = run(cmakeplus, root, "build")
+        check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
+        check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
+        run(cmakeplus, root, "build")
+
+    # A macro that big.h reads, defined before it in one source: that source
+    # may not use the precompiled header any more.
+    append("src/config.h", "#define MODE 7\n")
+    out = run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "1 7", f"main.cpp does not see MODE in big.h:\n{out}")
+    check("s3.cpp" not in out, f"sources without config.h compiled again:\n{out}")
+    append("src/big.h", "inline int late() { return 1; }\n")
+    out = run(cmakeplus, root, "build")
+    check(f"s{n - 1}.cpp" in out and "main.cpp" in out, f"an edit in big.h must reach every user:\n{out}")
+
+    # A header that only compiles after a system header its users include first:
+    # the build goes on without the precompiled header, now and next time.
+    os.remove(os.path.join(root, "src", "config.h"))
+    for i in range(n):
+        write(root, {f"src/s{i}.cpp": f"#include <signal.h>\n#include \"needs.h\"\nint s{i}() {{ return needs{i}(); }}\n"})
+    write(root, {"src/needs.h": big("needs", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }"),
+                 "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n"})
+    os.remove(os.path.join(root, "src", "big.h"))
+    run(cmakeplus, root, "clean")
+    out = run(cmakeplus, root, "build")
+    check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
+    check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 0, "app failed")
+    check("no work to do" in run(cmakeplus, root, "build"), "the build after the fallback is not a no-op")
+    # An error of the source's own is reported.
+    append("src/s4.cpp", "int broken() { return missing; }\n")
+    out = run(cmakeplus, root, "build", expect=1)
+    check("missing" in out, f"no error for s4.cpp:\n{out}")
+    print("ok: project_pch")
 
 
 def test_import_std(cmakeplus, work):

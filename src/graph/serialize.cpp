@@ -14,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 9;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable
+constexpr std::uint32_t kVersion = 10;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable, 10: project PCHs
 
 class Writer {
 public:
@@ -164,7 +164,7 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.strs(a.stagedOutputs);
         w.ids(a.implicitOutputs);
         w.str(a.pool);
-        w.u8(static_cast<std::uint8_t>((a.restat ? 1 : 0) | (a.removeOutputFirst ? 2 : 0) | (a.unity ? 4 : 0) |
+        w.u8(static_cast<std::uint8_t>((a.restat ? 1 : 0) | (a.removeOutputFirst ? 2 : 0) | (a.unity ? 4 : 0) | (a.projectPch ? 32 : 0) |
                                        (static_cast<unsigned>(a.cache) << 3)));
         w.ids(a.preserveIfEquivalent);
         w.hash(a.identity);
@@ -267,6 +267,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
         a.restat = (flags & 1) != 0;
         a.removeOutputFirst = (flags & 2) != 0;
         a.unity = (flags & 4) != 0;
+        a.projectPch = (flags & 32) != 0;
         if (((flags >> 3) & 3) > 2) return bad();
         a.cache = static_cast<ActionCache>((flags >> 3) & 3);
         a.preserveIfEquivalent = r.ids(nart);

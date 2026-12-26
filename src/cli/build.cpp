@@ -10,6 +10,7 @@
 #include <cmakeplus/export/export.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/model.hpp>
+#include <cmakeplus/model/project_pch.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 #include <cmakeplus/profile/profile.hpp>
@@ -218,6 +219,38 @@ fs::path unityUnsafeFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "unity-unsafe.txt";
 }
 
+// The same for sources that did not compile with a project PCH.
+fs::path pchUnsafeFile(const Session& s, const std::string& config) {
+    return s.root / "out" / config / "pch-unsafe.txt";
+}
+// Which headers project_pch precompiles for which sources.
+fs::path projectPchFile(const Session& s, const std::string& config) {
+    return s.root / "out" / config / "project-pch.txt";
+}
+
+model::ProjectPchState readProjectPchs(const Session& s, const std::string& config) {
+    const auto text = platform::readFile(projectPchFile(s, config));
+    return text ? model::ProjectPchState::parse(*text) : model::ProjectPchState();
+}
+
+bool hasProjectPch(const graph::Graph& g) {
+    return std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.projectPch; });
+}
+
+// Whether an edit changed a line that the choice of project PCHs depends on
+// (an #include or a macro).
+bool projectPchsOutdated(const Session& s, const std::string& config, const Prepared& p, const std::vector<std::string>& changed) {
+    if (changed.empty() || !hasProjectPch(*p.graph)) return false;
+    const auto state = readProjectPchs(s, config);
+    const auto target = model::scanTargetOf(*p.toolchain);
+    return std::ranges::any_of(changed, [&](const std::string& f) {
+        const auto it = state.files.find(f);
+        if (it == state.files.end()) return false;
+        const auto text = platform::readFile(platform::fromUtf8(f));
+        return !text || model::scanFingerprint(model::scanHeader(*text, target)) != it->second;
+    });
+}
+
 bool hasUnity(const graph::Graph& g) {
     return std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
 }
@@ -265,7 +298,7 @@ void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
 
 }  // namespace
 
-std::optional<Prepared> prepare(Session& s, const std::string& config) {
+std::optional<Prepared> prepare(Session& s, const std::string& config, bool replan) {
     const auto t0 = std::chrono::steady_clock::now();
     Prepared p;
     toolchain::DiscoveryRequest req;
@@ -322,6 +355,12 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         all.insert(unsafe.begin(), unsafe.end());
         return all;
     };
+    const std::set<std::string> pchUnsafe = readIsolated(pchUnsafeFile(s, config));
+    const auto exceptions = [&] {  // for the key
+        std::set<std::string> all = alone();
+        for (const auto& f : pchUnsafe) all.insert("pch " + f);
+        return all;
+    };
 
     // ---- the no-op fast path
     std::optional<graph::Graph> previous;
@@ -335,8 +374,8 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
                 for (auto& f : editedUnityMembers(*g)) newlyEdited |= isolated.insert(f).second;
                 if (newlyEdited) diag::verbose("unity: isolating files edited since the last build");
             }
-            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, alone(), timeTrace);
-            if (!newlyEdited && key == storedKey && exec::responseFilesPresent(*g) &&
+            const auto key = inputsKey(s, config, *p.toolchain, dirs, packages->key, g->meta().compilerLauncher, exceptions(), timeTrace);
+            if (!replan && !newlyEdited && key == storedKey && exec::responseFilesPresent(*g) &&
                 platform::statFile(platform::fromUtf8(g->meta().buildDir) / "build.ninja").exists) {
                 diag::debug("graph.bin is current; skipping resolve and plan ({} us)",
                             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -376,6 +415,16 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
         pm->ownCache = false;
         pm->compilerLauncher.clear();
         pm->launcherEnv.clear();
+    }
+    if (std::ranges::any_of(pm->targets, &model::Target::projectPch)) {
+        const auto t1 = std::chrono::steady_clock::now();
+        auto state = readProjectPchs(s, config);
+        model::chooseProjectPchs(*pm, *p.toolchain, pchUnsafe, state);
+        std::error_code ec;
+        fs::create_directories(projectPchFile(s, config).parent_path(), ec);
+        if (auto w = platform::writeIfChanged(projectPchFile(s, config), state.serialize()); !w) s.report(w.error());
+        diag::debug("project PCHs: {} of {} files read, in {} ms", pm->projectPchs.size(), state.files.size(),
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count());
     }
     auto g = graph::plan(*pm, *p.toolchain);
     if (!g) {
@@ -428,7 +477,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
     std::string dirs;
     for (const auto& d : keyDirs) dirs += d + "\n";
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
-    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, alone(), timeTrace);
+    const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, exceptions(), timeTrace);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
     // Keep .cmakeplus and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");
@@ -575,6 +624,8 @@ struct UnityRetry {
     std::uint64_t logSize = 0;
     bool fromLinks = false;
     std::set<std::string> added;  // sources these rounds took out of their chunks
+    std::set<std::string> pchAdded;  // or compile without their project PCH
+    bool replanned = false;  // an edit changed what the project PCHs depend on
 };
 
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
@@ -592,8 +643,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.verbose = o.verbose;
     ro.explain = o.explain;
     ro.outputs = std::move(outputs);
-    ro.unityRetry = hasUnity(*p.graph);
-    if (retry.round == 0) diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
+    ro.unityRetry = hasUnity(*p.graph) || hasProjectPch(*p.graph);
+    if (retry.round == 0 && !retry.replanned) diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
     // Phase timings for `--log=debug` (where CMake+'s own time goes around Ninja).
     auto phase = [t = std::chrono::steady_clock::now()](std::string_view what) mutable {
@@ -611,6 +662,14 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly);
     if (!pre) s.report(pre.error());
     phase("pre-pass");
+    if (pre && !retry.replanned && projectPchsOutdated(s, config, p, pre->changedFiles)) {
+        early.reset();
+        auto again = prepare(s, config, true);
+        if (!again) return kUsage;
+        p = std::move(*again);
+        retry.replanned = true;
+        return buildOutputs(s, p, config, o, std::move(ro.outputs), std::move(retry));
+    }
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
     const auto logBefore = platform::statFile(ninjaLog);
     // Doc 19 P4a: nothing changed since a build that made these outputs, so
@@ -621,7 +680,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         writeFlameGraph(*p.graph, o.flamegraph);
         return kOk;
     }
-    const std::string lastNote = exec::forgetUpToDate(*p.graph);
+    std::string lastNote = exec::forgetUpToDate(*p.graph);
+    if (exec::refreshStalePchs(*p.graph)) lastNote.clear();  // look at every output again
     exec::syncLauncherServer(*p.graph);
     if (retry.round == 0) {
         retry.startStamp = exec::buildStartStamp(*p.graph);
@@ -652,6 +712,20 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         // the culprits; when that did not settle it twice, the whole chunk goes.
         const auto failures = exec::takeUnityFailures(*p.graph, retry.round >= 2);
         if (!failures.otherErrors.empty()) diag::write(diag::Stream::Out, failures.otherErrors);
+        if (!failures.pchSources.empty()) {
+            auto unsafe = readIsolated(pchUnsafeFile(s, config));
+            unsafe.insert(failures.pchSources.begin(), failures.pchSources.end());
+            retry.pchAdded.insert(failures.pchSources.begin(), failures.pchSources.end());
+            writeIsolated(pchUnsafeFile(s, config), unsafe);
+            diag::verbose("project PCH: compiling {} sources without it", failures.pchSources.size());
+        }
+        if (failures.otherErrors.empty() && failures.sources.empty() && !failures.pchSources.empty()) {
+            ++retry.round;
+            auto again = prepare(s, config);
+            if (!again) return kUsage;
+            p = std::move(*again);
+            return buildOutputs(s, p, config, o, std::move(ro.outputs), std::move(retry));
+        }
         if (failures.otherErrors.empty() && !failures.sources.empty()) {
             retry.fromLinks |= failures.fromLinks;
             auto unsafe = readIsolated(unityUnsafeFile(s, config));
@@ -681,6 +755,16 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
                 unsafe.erase(source);
         }
         writeIsolated(unityUnsafeFile(s, config), unsafe);
+    }
+    if (*rc != 0 && !retry.pchAdded.empty()) {
+        // The same for sources that do not compile without the project PCH either.
+        auto unsafe = readIsolated(pchUnsafeFile(s, config));
+        for (const auto& a : p.graph->actions())
+            if (a.kind == graph::ActionKind::Compile && !a.inputs.empty() && !a.outputs.empty())
+                if (const auto& source = p.graph->artifact(a.inputs.front()).path;
+                    retry.pchAdded.contains(source) && !platform::statFile(platform::fromUtf8(p.graph->artifact(a.outputs.front()).path)).exists)
+                    unsafe.erase(source);
+        writeIsolated(pchUnsafeFile(s, config), unsafe);
     }
     if (*rc != 0) {
         for (const auto& v : exec::variablesUsedAcrossLibraries(*p.graph)) {

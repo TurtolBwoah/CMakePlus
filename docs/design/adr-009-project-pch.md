@@ -1,0 +1,54 @@
+# ADR-009: Precompiled headers picked from the project's own headers
+
+- **Status:** accepted
+- **Date:** 2026-12-26
+- **Decision tag:** none (Doc 18 L6, follow-up of `std_pch`)
+
+## Context
+
+With `std_pch` and shared compiles, what is left of a full build of a larger project is mostly
+the parsing of its own headers, again for every source: about 80% of the compile time of rocksdb.
+A hand-written `pch` or a unity build removes that, but both change what a source sees (hidden
+missing includes, clashing names, more rebuilding after a header edit) and both need work per
+project. `import cmake` has to produce something fast that is also safe without review.
+
+## Decision
+
+`project_pch = true` lets CMake+ pick the headers (`src/model/project_pch.cpp`):
+
+1. A small scanner reads the preprocessor lines of every source and of the headers it reaches.
+2. Candidates are the sets of headers that all sources including some header have in common.
+   A greedy search takes the candidate that saves the most, measured in bytes of code read,
+   until the next one would save too little.
+3. A source uses one only if that cannot change its meaning: it includes every header of it for
+   certain, and each header sees the same macros in both orders. Where the scanner cannot tell,
+   the source stays out. Headers written by build steps, and system headers on Windows, count as
+   defining anything.
+4. The choice is kept in `out/<config>/project-pch.txt`. Later plans only repair it. An edit that
+   changes an `#include` or a macro line of a scanned file plans again before the build.
+5. If a precompiled header, or a source that uses one, fails on its first compile, the vendored
+   Ninja reports it as deferred; the source is noted in `out/<config>/pch-unsafe.txt` and compiled
+   without.
+
+## Alternatives considered
+
+- **One precompiled header per target with all common headers.** Simple, but targets rarely share
+  one set: rocksdb needs nine, over two libraries.
+- **Asking the compiler for the includes (`-M`, or the dependency log of the last build).** Exact,
+  but the first build would not gain, and dependency lists do not say in which order or under
+  which macros a header was read.
+- **Clang modules or header units.** They isolate macros by design, but most existing headers do
+  not build as modules unchanged, and support differs between the three compilers.
+
+## Consequences
+
+- The scan costs about 0.1 s for 400 files and 0.4 s for 900, on plans only, not on no-op builds or
+  ordinary edits.
+- On Linux and macOS a header that tests a macro of a system header which it does not include itself
+  can be read differently. The guide says so.
+- Comment-only edits still compile nothing. Clang checks the size of a precompiled header's
+  inputs and GCC their content, so CMake+ remakes that header before the next compile and
+  keeps its modification time. MSVC's checksums inside precompiled headers are not patched: there, users
+  compile again in debug builds.
+- Revisit when: the greedy choice is clearly worse than a hand-picked `pch` on a real project, or
+  header units work across the three compilers.

@@ -326,6 +326,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         }
         if (nativePreserve(g, a, tools)) o += "  preserve = 1\n";
         if (a.unity || (unity && a.kind == ActionKind::Link)) o += "  unity = 1\n";
+        else if (a.projectPch) o += "  unity = pch\n";
         if (a.removeOutputFirst && !kWindows && isVendoredNinja(tools)) o += "  remove_first = 1\n";
         std::size_t wrapperArgs = 0;
         auto argv = commandArgv(g, a, tools, &wrapperArgs);
@@ -662,13 +663,27 @@ UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
         return members;
     };
     for (const auto& a : g.actions()) {
-        if ((!a.unity && a.kind != ActionKind::Link) || a.outputs.empty()) continue;
+        if ((!a.unity && !a.projectPch && a.kind != ActionKind::Link) || a.outputs.empty()) continue;
         const fs::path file = platform::fromUtf8(g.artifact(a.outputs.front()).path + ".unity-failed");
         if (!platform::statFile(file).exists) continue;
         const auto text = platform::readFile(file);
         std::error_code ec;
         fs::remove(file, ec);
         if (!text) continue;
+        if (a.projectPch) {
+            diag::verbose("{} failed with a project PCH:\n{}", a.description, *text);
+            if (a.kind == ActionKind::Compile) {
+                out.pchSources.insert(g.artifact(a.inputs.front()).path);
+                continue;
+            }
+            const auto isPch = [&](graph::ArtifactId id) {
+                return std::ranges::find(a.outputs, id) != a.outputs.end() || std::ranges::find(a.implicitOutputs, id) != a.implicitOutputs.end();
+            };
+            for (const auto& c : g.actions())
+                if (c.kind == ActionKind::Compile && c.projectPch && std::ranges::any_of(c.implicitInputs, isPch))
+                    out.pchSources.insert(g.artifact(c.inputs.front()).path);
+            continue;
+        }
         std::set<std::string> culprits;
         if (a.unity) {
             const auto members = membersOf(a);

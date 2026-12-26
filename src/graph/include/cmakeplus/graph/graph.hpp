@@ -76,6 +76,7 @@ struct Action {
     std::string pool;                   // "" or "link"
     bool restat = false;                // outputs may keep their mtime (early cutoff)
     bool unity = false;                 // compile of a unity chunk; implicitInputs start with its members
+    bool projectPch = false;            // Pch, Compile: makes or uses one of ProjectModel::projectPchs
     bool removeOutputFirst = false;     // delete outputs before running (ar)
     std::vector<ArtifactId> preserveIfEquivalent;  // import libs: keep mtime if content-equivalent
     ActionCache cache = ActionCache::None;         // set by GraphBuilder when GraphMeta::ownCache

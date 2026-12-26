@@ -46,6 +46,7 @@ struct NinjaDepsLog {
 struct PrepassStats {
     std::size_t inputs = 0;       // signatures compared
     std::size_t changed = 0;      // inputs whose signature changed
+    std::vector<std::string> changedFiles;  // the files among them
     std::size_t invalidated = 0;  // outputs deleted
     bool haveSignatures = false;  // a previous build recorded signatures to compare with
     std::size_t cutoff = 0;       // inputs whose edit only touched comments (Doc 19 P3)
@@ -67,6 +68,10 @@ struct UndeclaredInput {
 // Before running Ninja. `onChange` is called when a changed input means
 // that something has to run, before anything is deleted or written.
 [[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange = {});
+
+// Before Ninja runs: makes the precompiled headers again of which the pre-pass
+// found only comments changed, without Ninja noticing. False: there were none.
+bool refreshStalePchs(const graph::Graph& g);
 
 // Skipping Ninja on a proven no-op (Doc 19 P4a). After a successful build of
 // `outputs` (empty: everything), recordUpToDate notes the graph, Ninja's files
