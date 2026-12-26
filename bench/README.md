@@ -429,7 +429,7 @@ Seconds of wall time.
 | 400 empty programs (median of 5 to 7 runs) | 0.39 | 0.21 | 0.84 | 1.70 |
 | abseil 20220623, 182 programs (one run each) | 240.6 | 124.2 | 180.5 | not measured |
 
-- **Empty programs:** the runner polled every 2 ms for a program that had closed its output but
+- **Empty programs:** on Linux the runner polled every 2 ms for a program that had closed its output but
   not exited yet. It now waits on a process descriptor.
 - **abseil:** two programs take about 170 to 220 s each, so they decide how long a run takes.
   "Now" has `test.parallel_cases = true` on the 24 programs that take over 2 s, and uses the
@@ -439,6 +439,16 @@ Seconds of wall time.
   tests and the program that does not compile here (memory_test) left out: 0.6 s when nothing
   changed, 2.9 s after adding a case to `ascii_test`, 11.0 s after a new function in the library
   behind `pow10_helper_test`, which 3 test programs link. Without the key all 181 run again.
+
+Windows (windows-2022 GitHub runner, 4 cores, MSVC, Debug), medians in seconds:
+
+| Tests | CMake+ before | CMake+ now | ctest | meson test |
+|---|---|---|---|---|
+| 200 empty programs (7 runs) | 0.46 | 0.47 | 0.86 | 0.79 |
+| one Catch2 program, 40 cases of 0.1 s (3 to 5 runs) | 4.02 | 1.05 | not measured | not measured |
+
+"Now" has `parallel_cases = true` for the Catch2 program; with `inputs = []` a run without changes
+takes 0.01 s.
 
 ## Small edits, 2026-12-26
 
