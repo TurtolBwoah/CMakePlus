@@ -14,6 +14,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -286,6 +287,9 @@ Inputs collectInputs(const graph::Graph& g, const Deps& deps, const PathSet* onl
     auto slot = [&](Input*& s, std::string_view name, auto&& path) {
         if (s) return s;
         s = &none;
+        // A precompiled header that another one adds to is a step's output, which Ninja looks
+        // at; refreshStalePchs() may write it again.
+        if (name == "cmakeplus_pch.hxx.gch") return s;
         if (only && (!names.contains(name) || !only->contains(path()))) return s;
         Input& in = inputs[key(path())];
         if (in.path.empty()) in.path = path();
@@ -656,11 +660,21 @@ Result<void> writeStalePchs(const graph::Graph& g, const std::set<std::string>& 
 bool refreshStalePchs(const graph::Graph& g, const Tools& tools) {
     const auto stale = readStalePchs(g);
     if (stale.empty()) return false;
-    std::vector<const graph::Action*> todo;
-    for (const auto& a : g.actions())
-        if (a.kind == graph::ActionKind::Pch && !a.outputs.empty() && stale.contains(g.artifact(a.outputs.front()).path)) todo.push_back(&a);
-    diag::verbose("precompiling {} headers again: only comments in them changed", todo.size());
-    platform::forEachRange(todo.size(), [&](std::size_t from, std::size_t to) {
+    // One that adds to another comes after it: in waves.
+    std::vector<std::vector<const graph::Action*>> waves;
+    std::map<graph::ArtifactId, std::size_t> waveOf;
+    for (auto id : g.topoOrder()) {
+        const auto& a = g.action(id);
+        if (a.kind != graph::ActionKind::Pch || a.outputs.empty() || !stale.contains(g.artifact(a.outputs.front()).path)) continue;
+        std::size_t wave = 0;
+        for (auto in : a.implicitInputs)
+            if (const auto it = waveOf.find(in); it != waveOf.end()) wave = std::max(wave, it->second + 1);
+        for (auto o : a.outputs) waveOf[o] = wave;
+        waves.resize(std::max(waves.size(), wave + 1));
+        waves[wave].push_back(&a);
+    }
+    diag::verbose("precompiling {} headers again: only comments in them changed", waveOf.size());
+    for (const auto& todo : waves) platform::forEachRange(todo.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to; ++i) {
             const auto& a = *todo[i];
             std::vector<std::pair<fs::path, std::int64_t>> outputs;

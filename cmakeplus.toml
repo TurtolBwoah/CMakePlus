@@ -11,7 +11,7 @@
 #
 # Every module and test sets std_pch = true: targets with the same flags share
 # one precompiled header of the standard library (two with GCC and Clang on
-# Linux: libraries and programs differ in -fPIC). A full Clang debug build on
+# Linux: libraries and optimized programs differ in -fPIC). A full Clang debug build on
 # 4 cores went from 69 s to 51 s with it.
 format = 1
 

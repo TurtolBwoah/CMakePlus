@@ -67,6 +67,9 @@ struct PchOptions {
     // there is one (clang-cl, without optimization). Only for standard headers: a project's inline
     // function may call code that a user of the PCH does not link.
     bool codegen = false;
+    // Create, where Naming::pchExtends: the header of the precompiled header
+    // that this one adds to. Its contents are not read or stored again.
+    std::string base{};
 };
 
 // The standard library module (`import std;`, Doc 18 L7). Build compiles the
@@ -179,6 +182,7 @@ struct Naming {
     std::string importSuffix;      // ".lib"
     std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
     bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link
+    bool pchExtends = false;       // Clang: a PCH can add to another one (PchOptions::base)
 };
 
 // What a package manager needs to build dependencies with the same compiler

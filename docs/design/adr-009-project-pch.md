@@ -32,6 +32,11 @@ project. `import cmake` has to produce something fast that is also safe without 
    Ninja reports it as deferred; the source is noted in `out/<config>/pch-unsafe.txt` and compiled
    without.
 
+6. With Clang on Linux and macOS, a precompiled header adds to another one instead of holding the standard headers
+   itself: to the biggest one already chosen whose headers it includes too, else to the `std_pch` one. For
+   abseil that costs 0.16 s instead of 1.1 s, so small headers are worth precompiling as well, and the search
+   accepts candidates that save about a tenth as much. GCC cannot do this; for MSVC and clang-cl it is not done yet.
+
 ## Alternatives considered
 
 - **One precompiled header per target with all common headers.** Simple, but targets rarely share

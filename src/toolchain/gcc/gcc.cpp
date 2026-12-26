@@ -22,7 +22,7 @@ public:
         fp_.hash = install_.fingerprint;
         fp_.version = install_.version;
         fp_.targetTriple = install_.targetTriple;
-        naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false};
+        naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false, install_.family == Family::Clang};
     }
 
     Family family() const noexcept override { return install_.family; }
@@ -151,6 +151,7 @@ public:
                 // one differs, although CMake+ rebuilds or restores PCHs by
                 // content: a checkout that rewrites a header would break the build.
                 if (install_.family == Family::Clang) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
+                if (!o.pch->base.empty()) a.insert(a.end(), {"-Winvalid-pch", "-include", o.pch->base});
                 // The header itself is the translation unit; GCC and Clang write the .gch named by -o.
                 a.insert(a.end(), {"-MD", "-MF", r.depfile, "-x", "c++-header", "-c", r.source, "-o", r.object});
                 return inv;

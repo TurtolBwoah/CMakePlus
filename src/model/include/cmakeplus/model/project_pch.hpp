@@ -56,6 +56,7 @@ struct ProjectPchState {
         std::string key;                 // the compile settings it was made for
         std::vector<std::string> roots;  // absolute, in include order
         std::set<std::string> sources;   // absolute
+        std::optional<std::size_t> base{};  // adds to that one of `groups`, before it, with the same key
         friend bool operator==(const Group&, const Group&) = default;
     };
     std::vector<Group> groups;
