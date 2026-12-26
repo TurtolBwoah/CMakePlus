@@ -870,11 +870,6 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         // Last: it looks at every command, and most edits do not get here.
         if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
         if (*cutoff == Cutoff::Off) break;
-        // shortcut: precompiled headers hold checksums too, and updateChecksums does not
-        // know their format; teach it when comment edits with MSVC need to be faster.
-        if (*cutoff == Cutoff::OnWithChecksums &&
-            std::ranges::any_of(it->second.readers, [&](auto a) { return g.action(a).kind == graph::ActionKind::Pch; }))
-            continue;
         commentsOnly.emplace(i, rec->mtimeNs);
         checksumEdits.push_back({it->second.path, it->second.readers});
     }
@@ -1113,14 +1108,21 @@ std::string racyLine(const std::string& path) {
 
 // The token record of an input stat'ed after a build (Doc 19 P3): hashed when
 // it changed since it was, once all its readers were built from it.
+// The files to read are left in `todo`, for hashTokens.
+struct TokenJob {
+    const std::string* path;
+    std::string sig;
+    std::int64_t mtimeNs;
+};
+
 void recordTokens(const graph::Graph& g, TokenState& tokens, const Input& in, const platform::FileSig& sig, bool racy,
-                  const std::vector<bool>& ran) {
+                  const std::vector<bool>& ran, std::vector<TokenJob>& todo) {
     const std::string& p = in.path;
     if (racy || !sig.exists) {
         tokens.erase(p);
         return;
     }
-    const std::string now = sigText(sig);
+    std::string now = sigText(sig);
     if (const auto rec = tokens.find(p); rec && rec->sig == now) return;
     if (const auto o = tokens.overrides.find(p); o != tokens.overrides.end() && o->second.first == sig.mtimeNs) return;
     // Every reader must have been built from this content: it ran in this
@@ -1134,10 +1136,22 @@ void recordTokens(const graph::Graph& g, TokenState& tokens, const Input& in, co
             return os.exists && os.mtimeNs > changed;
         });
     });
-    if (!consistent) return;
-    const auto content = platform::readFile(platform::fromUtf8(p));
-    const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
-    tokens.set(p, TokenRecord{th ? th->hash.hex() : "-", th && th->usesTimestamp, now, sig.mtimeNs});
+    if (consistent) todo.push_back({&p, std::move(now), sig.mtimeNs});
+}
+
+void hashTokens(TokenState& tokens, std::vector<TokenJob>& todo) {
+    std::vector<TokenRecord> records(todo.size());
+    platform::forEachRange(
+        todo.size(),
+        [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) {
+                const auto content = platform::readFile(platform::fromUtf8(*todo[i].path));
+                const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;
+                records[i] = {th ? th->hash.hex() : "-", th && th->usesTimestamp, std::move(todo[i].sig), todo[i].mtimeNs};
+            }
+        },
+        8);
+    for (std::size_t i = 0; i < todo.size(); ++i) tokens.set(*todo[i].path, std::move(records[i]));
 }
 
 // The usual build after an edit: the graph and every dependency list are what
@@ -1203,6 +1217,7 @@ std::optional<Result<void>> recordRanInputs(const graph::Graph& g, const LoadedD
         if (look) wanted.insert(*r.path);
     }
     std::unordered_map<const char*, std::string> edits;
+    std::vector<TokenJob> todo;
     const Inputs inputs = wanted.empty() ? Inputs{} : collectInputs(g, deps, &wanted);
     for (const auto& r : reads) {
         if (!wanted.contains(*r.path)) continue;
@@ -1218,8 +1233,9 @@ std::optional<Result<void>> recordRanInputs(const graph::Graph& g, const LoadedD
             if (!std::ranges::all_of(it->second.readers, [&](graph::ActionId a) { return ran[a.v]; })) continue;
             edits[r.line->line.data()] = std::format("F\t{}\t{}", *r.path, now);
         }
-        if (cutoffCandidate(g, it->second)) recordTokens(g, tokens, it->second, r.sig, racy, ran);
+        if (cutoffCandidate(g, it->second)) recordTokens(g, tokens, it->second, r.sig, racy, ran, todo);
     }
+    hashTokens(tokens, todo);
     edits[oldOrigin.data()] = originLine(g, loaded.sig);
     if (auto w = rewriteSignatures(g, old, edits); !w) return w;
     return tokens.store(g);
@@ -1364,8 +1380,10 @@ Result<bool> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     for (const auto* e : entries)
         if (cutoffCandidate(g, *e)) live.insert(e->path);
     tokens.retain([&](std::string_view p) { return live.contains(p); });
+    std::vector<TokenJob> todo;
     for (const auto& f : fresh)
-        if (live.contains(f.entry->path)) recordTokens(g, tokens, *f.entry, f.sig, f.racy, ran);
+        if (live.contains(f.entry->path)) recordTokens(g, tokens, *f.entry, f.sig, f.racy, ran, todo);
+    hashTokens(tokens, todo);
     if (auto w = tokens.store(g); !w) return std::unexpected(w.error());
     return false;
 }

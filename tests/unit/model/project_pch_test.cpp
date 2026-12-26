@@ -25,7 +25,7 @@ std::vector<std::string> includes(const HeaderScan& s, bool sureOnly = false) {
 using Names = std::vector<std::string>;
 
 // A header worth precompiling: `bytes` of code behind an include guard.
-std::string bigHeader(const std::string& name, std::size_t bytes = 400'000) {
+std::string bigHeader(const std::string& name, std::size_t bytes = 1'000'000) {
     std::string s = "#pragma once\n";
     for (std::size_t i = 0; s.size() < bytes; ++i) s += "inline int " + name + std::to_string(i) + "(){return 1;}\n";
     return s;
@@ -37,6 +37,7 @@ struct Project {
     std::unique_ptr<toolchain::Toolchain> tc;
     ProjectModel pm;
     ProjectPchState state;
+    fs::path scans;  // keeps what is read in system headers
 
     // `msvc`: for Windows, with the files in sdk/ as its system headers.
     Project(const char* name, const std::map<std::string, std::string>& files, bool msvc = false, bool clang = false) {
@@ -80,7 +81,7 @@ struct Project {
     void choose(const std::set<std::string>& unsafe = {}) {
         pm.projectPchs.clear();
         for (auto& s : pm.targets[0].sources) s.projectPch.reset();
-        chooseProjectPchs(pm, *tc, unsafe, state);
+        chooseProjectPchs(pm, *tc, unsafe, state, scans);
     }
     // The headers (without the folder) that the source `f` gets precompiled.
     Names rootsFor(const std::string& f) const {
@@ -229,6 +230,25 @@ TEST_CASE("chooseProjectPchs keeps macros visible where they were", "[project_pc
     }
 }
 
+TEST_CASE("chooseProjectPchs: macros defined side by side", "[project_pch]") {
+    // One of them stands for all in the comparison, but not for one behind an include.
+    auto files = sources(12, "#include \"big.h\"\nint x;\n");
+    files["big.h"] = bigHeader("f") + "#ifdef THIRD\nint third;\n#endif\n#ifdef BEHIND\nint behind;\n#endif\n";
+    files["config.h"] = "#pragma once\n#define FIRST\n#define SECOND\n#define THIRD\n";
+    files["small.h"] = "#pragma once\n#ifdef FIRST\nint first;\n#endif\n";
+    files["split.h"] = "#pragma once\n#define BEFORE\n#include \"big.h\"\n#define BEHIND\n";
+    files["third.cpp"] = "#include \"config.h\"\n#include \"big.h\"\n";
+    files["first.cpp"] = "#include \"config.h\"\n#include \"small.h\"\n";
+    files["behind.cpp"] = "#include \"split.h\"\n";
+    files["ahead.cpp"] = "#define BEHIND\n#include \"big.h\"\n";
+    Project p("pch_alike", files);
+    p.choose();
+    CHECK(p.rootsFor("s0.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("behind.cpp") == Names{"big.h"});
+    CHECK(p.rootsFor("third.cpp").empty());
+    CHECK(p.rootsFor("ahead.cpp").empty());
+}
+
 TEST_CASE("chooseProjectPchs: a header of the PCH defines what another header reads", "[project_pch]") {
     auto files = sources(12, "#include \"big.h\"\n");
     files["big.h"] = bigHeader("f") + "#define FROM_BIG 1\n";
@@ -294,6 +314,40 @@ TEST_CASE("chooseProjectPchs: headers that include <windows.h>", "[project_pch]"
     p.pm.targets[0].genHeaderDeps = {p.path("generated.h")};
     p.choose();
     CHECK(p.rootsFor("s5.cpp").empty());
+}
+
+TEST_CASE("chooseProjectPchs: what was read in system headers is kept", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\nint x;\n");
+    files["sdk/windows.h"] = "#pragma once\n#include <winbase.h>\n#ifdef EXTRA\n#define MORE char\n#endif\n";
+    files["sdk/winbase.h"] = "#pragma once\n#define SMALL char\n#ifdef int\n#define int EMIT WARNING\n#error int is a macro\n#endif\n";
+    files["big.h"] = "#pragma once\n#include <windows.h>\n" + bigHeader("f");
+    files["s1.cpp"] = "int SMALL;\n#include \"small.h\"\n#include \"big.h\"\n";
+    files["small.h"] = "#pragma once\nint SMALL = 0;\n";
+    files["s2.cpp"] = "#include \"more.h\"\n#include \"big.h\"\n";
+    files["more.h"] = "#pragma once\nint MORE = 0;\n";
+    Project p("pch_scans", files, true);
+    p.scans = p.root / "scans";
+    const auto check = [&](const Names& s1, const Names& s2) {
+        for (int i = 0; i < 2; ++i) {  // read, then kept
+            p.state = {};
+            p.choose();
+            CHECK(p.rootsFor("s0.cpp") == Names{"big.h"});
+            CHECK(p.rootsFor("s1.cpp") == s1);
+            CHECK(p.rootsFor("s2.cpp") == s2);
+        }
+    };
+    check({}, {"big.h"});
+    // Another project asks the same headers about other macros.
+    p.pm.targets[0].compile.defines = {"EXTRA"};
+    check({}, {});
+    p.put("sdk/winbase.h", "#pragma once\n");
+    check({"big.h"}, {});
+    // Damaged: read again.
+    REQUIRE(std::ranges::distance(fs::directory_iterator(p.scans)) == 1);
+    const auto file = fs::directory_iterator(p.scans)->path();
+    fs::resize_file(file, fs::file_size(file) / 2);
+    p.pm.targets[0].compile.defines = {};
+    check({"big.h"}, {"big.h"});
 }
 
 TEST_CASE("chooseProjectPchs precompiles a system header that is worth it", "[project_pch]") {

@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <limits>
 
 #include <fcntl.h>
@@ -80,6 +81,21 @@ diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::f
 }
 
 }  // namespace detail
+
+Result<std::string> readFile(const fs::path& p) {
+    std::ifstream in(longPathSafe(p), std::ios::binary);
+    if (!in) return diag::fail("", std::format("cannot open '{}' for reading", toUtf8(p)));
+    std::string data;
+    in.seekg(0, std::ios::end);
+    const auto size = in.tellg();
+    if (size > 0) {
+        data.resize(static_cast<std::size_t>(size));
+        in.seekg(0, std::ios::beg);
+        in.read(data.data(), static_cast<std::streamsize>(data.size()));
+    }
+    if (in.bad()) return diag::fail("", std::format("error while reading '{}'", toUtf8(p)));
+    return data;
+}
 
 fs::path longPathSafe(const fs::path& p) { return p; }
 

@@ -17,6 +17,7 @@
 """
 import argparse
 import glob
+import hashlib
 import os
 import re
 import shutil
@@ -1281,7 +1282,7 @@ def test_project_pch(cmakeplus, work):
     root = os.path.join(work, "project_pch")
 
     def big(name, extra=""):
-        lines = "".join(f"inline int {name}{i}() {{ return {i}; }}\n" for i in range(9000))
+        lines = "".join(f"inline int {name}{i}() {{ return {i}; }}\n" for i in range(14000))
         return f"#pragma once\n#include <vector>\n{lines}{extra}\n"
 
     n = 12
@@ -1317,15 +1318,20 @@ def test_project_pch(cmakeplus, work):
         time.sleep(0.05)
         with open(os.path.join(root, rel), "a", encoding="utf-8", newline="\n") as f:
             f.write(text)
-    # Not on Windows, where checksums in the precompiled header have to follow,
-    # nor with Clang before 21, which cannot leave them out.
+    # Not with Clang before 21 on Linux, which cannot leave out the checksums in debug info.
     clang = re.search(r"with Clang (\d+)", out)
-    if not WINDOWS and not (clang and int(clang[1]) < 21):
+    if WINDOWS or not (clang and int(clang[1]) < 21):
         append("src/big.h", "// a comment\n")
         check("no work to do" in run(cmakeplus, root, "build"), "a comment edit in big.h compiles something")
         append("src/s2.cpp", "int more() { return 1; }\n")
         out = run(cmakeplus, root, "build")
         check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
+        if "with MSVC" in first:  # s2.cpp got it from the precompiled header, the others from CMake+
+            with open(os.path.join(root, "src", "big.h"), "rb") as f:
+                now = hashlib.sha256(f.read()).digest()
+            objs = [o for o in glob.glob(os.path.join(root, "out", "debug", "obj", "**", "*.obj"), recursive=True) if re.search(r"s\d+(\.cpp)?\.obj$", o)]
+            old = [o for o in objs if now not in open(o, "rb").read()]
+            check(len(objs) == n and not old, f"objects without the new checksum of big.h: {old} of {objs}")
         check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
         run(cmakeplus, root, "build")
 
