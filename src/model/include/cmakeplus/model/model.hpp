@@ -25,7 +25,8 @@ struct TargetId {
     friend auto operator<=>(TargetId, TargetId) = default;
 };
 
-enum class TargetKind : std::uint8_t { Executable, StaticLibrary, SharedLibrary };
+// ObjectLibrary: no file of its own; its objects go into every target that lists it in its deps.
+enum class TargetKind : std::uint8_t { Executable, StaticLibrary, SharedLibrary, ObjectLibrary };
 
 struct SourceFile {
     std::string path;     // absolute, normalized, '/'-separated

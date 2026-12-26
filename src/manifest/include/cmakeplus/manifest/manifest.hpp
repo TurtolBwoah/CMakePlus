@@ -28,7 +28,7 @@ struct Located {
 
 using StringList = std::vector<Located<std::string>>;
 
-enum class TargetType : std::uint8_t { Executable, Static, Shared, Test };
+enum class TargetType : std::uint8_t { Executable, Static, Shared, Object, Test };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
 enum class DebugInfo : std::uint8_t { None, Lines, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };

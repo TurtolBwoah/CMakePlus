@@ -114,6 +114,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     // links depend on the members themselves (for cache keys and Ninja).
     std::vector<std::vector<ArtifactId>> archiveMembers(pm.targets.size());
     std::vector<ArtifactId> primary(pm.targets.size());
+    // An object library's objects, for the targets that list it in their deps.
+    std::vector<std::vector<ArtifactId>> libraryObjects(pm.targets.size());
     ArtifactId lastFunction;  // the object of msvcLastFunctionObject(), once a link needs it
 
     auto rspPathFor = [&](std::string_view content, std::string_view salt) {
@@ -628,6 +630,14 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             objects.push_back(objId);
             objPaths.push_back(obj);
         }
+        const auto addObject = [&](ArtifactId object) {
+            if (std::ranges::contains(objects, object)) return;
+            objects.push_back(object);
+            objPaths.push_back(b.artifactPath(object));
+        };
+        if (t.kind != model::TargetKind::ObjectLibrary)
+            for (const auto dep : t.directDeps)
+                for (const auto object : libraryObjects[dep.v]) addObject(object);
         // Component builds on Windows (Doc 19 P8): the DLL exports every
         // function of its own objects (not the std module's or the PCH's).
         ArtifactId defFile;
@@ -650,14 +660,16 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             b.addAction(std::move(a));
         }
         // The std module's object holds its initializer, which importers call.
-        if (stdObject.valid()) {
-            objects.push_back(stdObject);
-            objPaths.push_back(b.artifactPath(stdObject));
-        }
+        if (stdObject.valid()) addObject(stdObject);
         // MSVC: the /Yc object carries the PCH's debug types; every user links it.
-        for (const auto object : pchObjects) {
-            objects.push_back(object);
-            objPaths.push_back(b.artifactPath(object));
+        for (const auto object : pchObjects) addObject(object);
+
+        if (t.kind == model::TargetKind::ObjectLibrary) {
+            info.outputs = objects;
+            info.primaryOutput = objects.empty() ? b.artifact(std::format("{}/obj/{}", bd, t.name), ArtifactKind::Aux) : objects.front();
+            libraryObjects[t.id.v] = std::move(objects);
+            b.addTarget(std::move(info));
+            continue;
         }
 
         if (t.kind == model::TargetKind::StaticLibrary) {

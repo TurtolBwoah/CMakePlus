@@ -25,6 +25,7 @@ std::string_view toString(TargetKind k) noexcept {
         case TargetKind::Executable: return "executable";
         case TargetKind::StaticLibrary: return "static";
         case TargetKind::SharedLibrary: return "shared";
+        case TargetKind::ObjectLibrary: return "object";
     }
     return "?";
 }
@@ -441,21 +442,21 @@ const Exported& Builder::exported(std::size_t t) {
 void Builder::collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std::vector<std::string>& libs,
                                int depth) {
     // Emits the library itself, then what it propagates: through public deps
-    // always, and through private deps too for static libraries (their code is
-    // not linked yet). Shared libraries already contain their private deps.
+    // always, and through private deps too for static and object libraries
+    // (their code is not linked yet). Shared libraries already contain their private deps.
     const auto& mt = m_.targets[t];
     seq.push_back(t);
     for (const auto& l : mt.publicUsage.linkLibraries) libs.push_back(l.value);
     for (const auto& l : mt.interfaceUsage.linkLibraries) libs.push_back(l.value);
     addPackageLinks(mt.publicPackages, libs);
-    const bool isStatic = mt.type.value == mf::TargetType::Static;
-    if (isStatic) {
+    const bool unlinked = mt.type.value == mf::TargetType::Static || mt.type.value == mf::TargetType::Object;
+    if (unlinked) {
         for (const auto& l : mt.privateUsage.linkLibraries) libs.push_back(l.value);
         addPackageLinks(mt.packages, libs);
     }
     if (depth > 1000) return;  // cycles are rejected earlier; belt and braces
     for (const auto& d : mt.publicDeps) collectLinkItems(index_.at(d.value), seq, libs, depth + 1);
-    if (isStatic)
+    if (unlinked)
         for (const auto& d : mt.deps) collectLinkItems(index_.at(d.value), seq, libs, depth + 1);
 }
 
@@ -792,6 +793,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         t.loc = mt.name.loc;
         t.kind = mt.type.value == mf::TargetType::Static   ? TargetKind::StaticLibrary
                  : mt.type.value == mf::TargetType::Shared ? TargetKind::SharedLibrary
+                 : mt.type.value == mf::TargetType::Object ? TargetKind::ObjectLibrary
                                                            : TargetKind::Executable;
         if (mt.type.value == mf::TargetType::Test) {
             TestSpec ts;
@@ -881,7 +883,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         c.extraFlags = eff.compileOptions;
         dedup(c.extraFlags, false);
 
-        if (t.kind != TargetKind::StaticLibrary) {
+        if (t.kind != TargetKind::StaticLibrary && t.kind != TargetKind::ObjectLibrary) {
             auto& l = t.link;
             l.kind = t.kind == TargetKind::SharedLibrary ? tc::BinaryKind::SharedLibrary : tc::BinaryKind::Executable;
             l.optimize = c.optimize;

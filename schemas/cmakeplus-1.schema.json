@@ -486,6 +486,7 @@
             "executable",
             "static",
             "shared",
+            "object",
             "test"
           ],
           "description": "Target kind"

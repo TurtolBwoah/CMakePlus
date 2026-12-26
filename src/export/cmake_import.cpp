@@ -251,6 +251,7 @@ std::vector<FoundPackage> foundPackages(const fa::Codemodel& cm) {
 struct TargetData {
     std::string cmakeName, name, type;  // name: CMake+ name; type: File API type
     std::vector<std::string> deps;      // CMake+ names of every dependency the reply lists
+    std::vector<std::string> objectDeps;  // those of them whose object files go into this target
     // Lists, keyed by kind: "includes", "defines", "compile_options"
     std::map<std::string, std::vector<std::string>> own, inherited;
     std::vector<std::string> sources, generated, outside;
@@ -362,9 +363,15 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
         if (auto it = idToName.find(id); it != idToName.end()) addUnique(d.deps, it->second);
 
     for (const auto& s : t.sources) {
-        if (s.compileGroup < 0) continue;
         bool inBuild = false, outside = false;
         const std::string rel = relSource(s.path, &inBuild, &outside);
+        if (s.compileGroup < 0) {
+            // CMake lists the object files that a target takes from OBJECT libraries.
+            const fs::path file = (root_ / platform::fromUtf8(rel)).lexically_normal();
+            if (auto it = artifacts.find(file.generic_string()); it != artifacts.end())
+                addUnique(d.objectDeps, cmakeplusTargetName(it->second));
+            continue;
+        }
         if (s.generated || inBuild) {
             addUnique(d.generated, rel);
             // Written by the configure step or an earlier CMake build: usable as it is.
@@ -560,6 +567,10 @@ std::map<std::string, Lists> Importer::resolveConfig(const fa::Configuration& c)
     for (const auto& [n, d] : data)
         for (const auto& dep : d.deps) {
             if (!data.contains(dep) || data[dep].type == "EXECUTABLE") continue;
+            if (std::ranges::contains(d.objectDeps, dep)) {
+                direct[n].push_back(dep);  // another library may bring its usage, but not its objects
+                continue;
+            }
             bool viaOther = false;
             for (const auto& other : d.deps)
                 if (other != dep && data.contains(other) && closure[other].contains(dep)) viaOther = true;
@@ -958,13 +969,13 @@ CmakeImport Importer::run() {
         }
         std::string type;
         if (d.type == "EXECUTABLE") type = tests.contains(t.name) ? "test" : "executable";
-        else if (d.type == "STATIC_LIBRARY" || d.type == "OBJECT_LIBRARY" || d.type == "INTERFACE_LIBRARY") type = "static";
+        else if (d.type == "STATIC_LIBRARY" || d.type == "INTERFACE_LIBRARY") type = "static";
+        else if (d.type == "OBJECT_LIBRARY") type = "object";
         else if (d.type == "SHARED_LIBRARY" || d.type == "MODULE_LIBRARY") type = "shared";
         else continue;
         ++result.targets;
         auto& tt = todos_[n];
         if (n != t.name) tt.insert(tt.begin(), std::format("renamed from CMake target '{}'", t.name));
-        if (d.type == "OBJECT_LIBRARY") tt.push_back("was an OBJECT library; CMake+ builds it as a static library");
         if (d.type == "MODULE_LIBRARY") tt.push_back("was a MODULE library (a plugin); CMake+ builds it as shared");
         if (d.type == "INTERFACE_LIBRARY") tt.push_back("was an INTERFACE library; CMake+ builds it as a static library without sources");
         if (!d.generated.empty()) {

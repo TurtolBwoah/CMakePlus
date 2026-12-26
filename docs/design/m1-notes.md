@@ -307,7 +307,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 - `cxx_std` is the newest standard a target was really compiled with. Without a `-std` flag that is the compiler's default (`CMAKE_CXX_STANDARD_COMPUTED_DEFAULT`), not CMake+'s C++20, whose standard headers made re2 compile 30% slower.
 - `c_std` is left out when CMake used `-std=gnu..` for C: `c_std` means strict C, which hides `strdup` or `M_PI`.
 - Tried on 38 C and C++ libraries from Ubuntu's source packages (GCC, Linux): see the pull request "import cmake: draft manifests that build for real projects".
-- TODOs (in the TOML as comments): custom targets, `configure_file` inputs, generated sources and headers (used from the CMake build tree), per-source flags, OBJECT/MODULE/INTERFACE libraries, PCH, renamed targets, values that hard-code this machine's folders, platform conditions.
+- TODOs (in the TOML as comments): custom targets, `configure_file` inputs, generated sources and headers (used from the CMake build tree), per-source flags, MODULE/INTERFACE libraries, PCH, renamed targets, values that hard-code this machine's folders, platform conditions.
 - `tools/check_layering.py` now flags TODO only in code comments; `import` has TODO in string literals as output text.
 - Checked on CMake+'s own CMakeLists.txt (33 targets): the draft builds everything except ninja's browse.cc (its generated header is a TODO), and `cmakeplus test` passes 15 of 15. `tests/integration/import_test.py` covers a multi-config project and a vcpkg-toolchain project with an overlay port; the unit tests cover the inference on File API models built in memory.
 

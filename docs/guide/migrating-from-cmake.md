@@ -33,7 +33,7 @@ The draft has:
   build folder is multi-config.
 
 What it cannot carry over is marked with a `# TODO` comment: custom commands and targets,
-`configure_file`, per-source flags, OBJECT and INTERFACE libraries, precompiled headers, and
+`configure_file`, per-source flags, INTERFACE libraries, precompiled headers, and
 platform conditions (the File API only shows the platform you configured on). Search the
 draft for `TODO`, fix each one, and delete the comment.
 
@@ -60,6 +60,7 @@ Five things to know:
 | `add_executable(app ...)` | `[target.app] type = "executable"` |
 | `add_library(core STATIC ...)` | `type = "static"` |
 | `add_library(core SHARED ...)` | `type = "shared"` |
+| `add_library(parts OBJECT ...)` | `type = "object"`; its objects go into the targets that list it in `deps` or `public_deps` |
 | `add_library(hdr INTERFACE)` | A target without `sources`; its `public` settings reach dependents |
 | `add_executable` + `add_test` | `type = "test"`, with `[target.X.test]` for arguments |
 | `target_sources` / `file(GLOB ...)` | `sources = ["src/**/*.cpp"]`; new files are picked up without re-running anything |
