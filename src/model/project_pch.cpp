@@ -1755,7 +1755,7 @@ private:
                 b[s / 64] |= std::uint64_t{1} << (s % 64);
             }
         const bool extends = tc_.naming().pchExtends;
-        const double startCost = extends ? kPchStart : kPchBase, minGain = std::getenv("PROF_GAIN") ? std::atof(std::getenv("PROF_GAIN")) : extends ? kMinGainExtending : kMinGain;
+        const double startCost = extends ? kPchStart : kPchBase, minGain = extends ? kMinGainExtending : kMinGain;
         struct Option {
             Bits users;
             std::vector<FileId> headers;
@@ -1787,6 +1787,7 @@ private:
         };
         for (const auto& [h, b] : usersOf) add(b);
         std::vector<double> saved(sources.size(), 0);
+        if (std::getenv("PROF_MINW")) std::erase_if(options, [&](const Option& o) { return target_.windows && o.weight < std::atof(std::getenv("PROF_MINW")); });
         while (!options.empty()) {
             double best = 0;
             std::size_t at = 0;
