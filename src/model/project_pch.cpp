@@ -222,7 +222,15 @@ private:
         bool taken = false;    // an earlier branch certainly was
         bool unknown = false;  // an earlier branch may have been
         bool guard = false;
+        int depth = 0;         // of braces before it
+        std::optional<int> after;  // after the branches so far
     };
+    // Each branch of an #if starts at the same depth of braces: often each
+    // has its own version of one line that ends with a brace.
+    void endBranch(Frame& f) {
+        if (f.now != false) f.after = std::max(f.after.value_or(0), depth_);
+        depth_ = f.depth;
+    }
     std::optional<bool> active() const { return frames_.empty() ? std::optional(true) : frames_.back().now; }
     bool dead() const { return active() == false; }
 
@@ -291,6 +299,7 @@ private:
             if (frames_.empty()) return;
             Frame& f = frames_.back();
             if (f.guard) guard_ = Guard::No;
+            endBranch(f);
             if (f.now == true) f.taken = true;
             if (!f.now) f.unknown = true;
             std::optional<bool> v = true;
@@ -304,6 +313,8 @@ private:
         } else if (word == "endif") {
             if (frames_.empty()) return;
             if (frames_.back().guard && guard_ == Guard::Open) guard_ = Guard::Closed;
+            endBranch(frames_.back());
+            depth_ = frames_.back().after.value_or(depth_);
             frames_.pop_back();
         } else if (dead()) {
             return;
@@ -394,6 +405,7 @@ private:
         }
         Frame f;
         f.outer = active();
+        f.depth = depth_;
         if (guard_ == Guard::None && !guard.empty() && frames_.empty()) {
             guard_ = Guard::Maybe;
             guardName_ = guard;
@@ -577,14 +589,15 @@ constexpr double kMinGain = 1'000'000;  // the sources wait for it, so it has to
 constexpr double kSystemShare = 0.1;
 
 using FileId = std::uint32_t;
+constexpr std::size_t kMaxEntries = 20'000;  // of a walk, for files that include each other again and again
 constexpr std::uint64_t kUnseen = 0;  // stands for macros nobody can list, see Chooser::unseen()
 using Bits = std::vector<std::uint64_t>;
 
 bool has(const std::vector<std::uint64_t>& sorted, std::uint64_t id) { return std::ranges::binary_search(sorted, id); }
 
-// The files that a source, or a precompiled header, reads: in order, each once.
+// The files that a source, or a precompiled header, reads: in order.
 struct Walk {
-    static constexpr std::size_t kNone = ~std::size_t{0};
+    static constexpr std::size_t kNone = ~std::size_t{0}, kDeep = kNone - 1;
     struct Entry {
         FileId file;
         int enter = 0, leave = 0;
@@ -596,10 +609,13 @@ struct Walk {
         FileId file;
         int time;
         bool undef;
-        bool sure;  // certainly happens
+        // kNone: certainly happens. Else: when this entry is read, or kDeep: on
+        // its own condition.
+        std::size_t branch;
         std::size_t entry;  // of `file`, in files
+        FileId owner;       // the file, or the one that includes it if it has no include guard
     };
-    std::vector<Entry> files;
+    std::vector<Entry> files;  // those without an include guard each time
     std::vector<std::uint32_t> at;  // by FileId: 1 + index in files; 0: not read
     std::vector<MacroEvent> events;
     std::unordered_map<std::uint64_t, std::vector<MacroEvent>> byMacro;  // `events` but kUnseen, those that matter
@@ -797,19 +813,26 @@ private:
         }
     }
 
-    void visit(FileId f, std::size_t dirs, bool nested, Walk& w, int& time, std::size_t parent = Walk::kNone, bool sure = true) {
-        if (!w.enter(f)) return;
+    void visit(FileId f, std::size_t dirs, bool nested, Walk& w, int& time, std::size_t parent = Walk::kNone, std::size_t branch = Walk::kNone) {
         const std::size_t self = w.files.size();
+        if (!w.enter(f)) {
+            // Without an include guard it defines its macros again.
+            if (scan(f).guarded || scan(f).items.empty() || self > kMaxEntries) return;
+            for (std::size_t i = parent; i != Walk::kNone; i = w.files[i].parent)
+                if (w.files[i].file == f) return;
+        }
         w.files.push_back({f, time++, 0, nested, parent});
+        std::size_t owner = self;
+        while (!scan(w.files[owner].file).guarded && w.files[owner].parent != Walk::kNone) owner = w.files[owner].parent;
         // By index: scanning another file must not move the items of this one (they are behind a pointer).
         const HeaderScan& s = scan(f);
         if (generated_.contains(paths_[f])) unseen(w, f, self, time);
         for (const auto& it : s.items) {
             if (it.kind == HeaderScan::Kind::Define || it.kind == HeaderScan::Kind::Undef) {
-                w.events.push_back({macroId(it.name), f, time++, it.kind == HeaderScan::Kind::Undef, sure && it.sure, self});
+                w.events.push_back({macroId(it.name), f, time++, it.kind == HeaderScan::Kind::Undef, it.sure ? branch : Walk::kDeep, self, w.files[owner].file});
             } else if (it.kind == HeaderScan::Kind::Include) {
                 if (!it.quoted && isStandardHeader(it.name)) continue;
-                if (const auto h = resolve(f, it, dirs)) visit(*h, dirs, nested || it.nested, w, time, self, sure && it.sure);
+                if (const auto h = resolve(f, it, dirs)) visit(*h, dirs, nested || it.nested, w, time, self, it.sure ? branch : w.files.size());
                 else {
                     if (!target_.windows) w.unresolved = true;
                     if (!target_.windows || isCHeader(it.name)) continue;
@@ -825,12 +848,12 @@ private:
         if (!w.enter(f)) return;
         const int enter = time++;
         if (paths_[f] == "<>" || !isKnown(f, dirs)) unseen(w, f, self, time);
-        else for (const auto m : systemMacros_[f]) w.events.push_back({m, f, enter, false, false, self});
+        else for (const auto m : systemMacros_[f]) w.events.push_back({m, f, enter, false, Walk::kDeep, self, f});
         w.files.push_back({f, enter, time++, nested, parent});
     }
     // `f` may define macros that cannot be told now. As every file could use
     // one, a precompiled header must not move any header past it.
-    void unseen(Walk& w, FileId f, std::size_t entry, int& time) { w.events.push_back({kUnseen, f, time++, false, false, entry}); }
+    void unseen(Walk& w, FileId f, std::size_t entry, int& time) { w.events.push_back({kUnseen, f, time++, false, Walk::kDeep, entry, f}); }
     void indexEvents(Walk& w) const {
         for (const auto& e : w.events)
             if (e.macro != kUnseen && (!e.undef || target_.windows || defined_.contains(e.macro))) w.byMacro[e.macro].push_back(e);
@@ -974,6 +997,7 @@ private:
         for (const auto& g : state_.groups)
             for (const auto& root : g.roots)
                 if (target_.windows && root.starts_with('<')) systemHeader(root.substr(1, root.size() - 2));
+        if (target_.windows) scans_[idOf("<>")] = std::make_unique<HeaderScan>();  // for #include MACRO
         std::vector<std::uint64_t> system;
         for (const auto& [m, by] : systemDefiners_) system.push_back(m);
         std::ranges::sort(system);
@@ -1059,13 +1083,15 @@ private:
         const auto add = [&](std::uint64_t x) {
             if (std::ranges::find(out, x) == out.end()) out.push_back(x);
         };
-        for (; n > 0; --n) {
-            const auto& e = events[n - 1];
+        while (n > 0) {
+            const auto& e = events[--n];
             if (e.file == reader) continue;
             // Several system headers may get it from one file.
             const auto by = isSystem(e.file) ? systemDefiners_.find(macro) : systemDefiners_.end();
             add(e.undef ? kUndefined : by != systemDefiners_.end() && by->second.size() == 1 ? kFromSystem : e.file);
-            if (e.sure) return out;
+            if (e.branch == Walk::kNone) return out;
+            // Either all of the branch happened, and then this was the last of it, or nothing.
+            while (e.branch != Walk::kDeep && n > 0 && events[n - 1].entry >= e.branch && (events[n - 1].time < 0) == (e.time < 0)) --n;
         }
         // The compiler or the C library may define others.
         const bool known = !target_.windows || (allKnown_ && !reserved_.contains(macro) && !libraryMacros_.contains(macro));
@@ -1121,7 +1147,7 @@ private:
         std::vector<Walk::MacroEvent> after = first;
         for (auto& e : after) e.time = -1;
         for (const auto& e : before)
-            if (!p.reads(e.file)) after.push_back(e);
+            if (!p.reads(e.owner)) after.push_back(e);
         const bool sameOrder = std::ranges::equal(before, after, {}, &Walk::MacroEvent::file, &Walk::MacroEvent::file);
         const auto until = [](const std::vector<Walk::MacroEvent>& events, int time) {
             return std::ranges::partition_point(events, [&](const auto& e) { return e.time < time; }) - events.begin();
@@ -1146,9 +1172,10 @@ private:
     // `owner`; empty: it can. It can when it reads all of its headers anyway,
     // and each header, in `c` or not, sees the same macros as without it.
     std::string unusable(Candidate& c, const Source& owner, const Source& s) {
-        const Walk& p = walkOf(c, owner.dirs);
+        // First: only then its files are known with these include folders.
         for (const auto r : c.roots)
             if (!std::ranges::binary_search(s.sure, r)) return paths_[r] + " is not included";
+        const Walk& p = walkOf(c, owner.dirs);
         if (s.dirs != owner.dirs && !std::ranges::equal(walkOf(c, s.dirs).files, p.files, {}, &Walk::Entry::file, &Walk::Entry::file))
             return "its include folders lead to other headers";
         if (s.target != owner.target && relevantDefines(c, p, s) != relevantDefines(c, p, owner)) return "its defines differ";

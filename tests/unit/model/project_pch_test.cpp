@@ -113,6 +113,10 @@ TEST_CASE("scanHeader: includes that are read for certain", "[project_pch]") {
     CHECK(includes(s) == Names{"a.h", "b.h", "linux.h", "maybe.h", "maybe_not.h", "c.h", "last.h"});
     CHECK(includes(s, true) == Names{"a.h", "b.h", "linux.h", "last.h"});
     CHECK(includes(scanHeader(text, kWindows), true) == Names{"a.h", "b.h", "win.h", "last.h"});
+    // Each branch opens the same brace.
+    const std::string_view braces = "void f() {\n#ifdef A\n  if (a) {\n#elif defined(B)\n  if (b) {\n#else\n  if (c) {\n#endif\n}}\n#include \"after.h\"\n";
+    CHECK(includes(scanHeader(braces, kLinux), true) == Names{"after.h"});
+    CHECK(includes(scanHeader("#ifdef A\nnamespace a {\n#endif\n#include \"in.h\"\n#ifdef A\n}\n#endif\n#include \"after.h\"\n", kLinux), true) == Names{"after.h"});
 }
 
 TEST_CASE("scanHeader: include guards", "[project_pch]") {
@@ -301,4 +305,16 @@ TEST_CASE("chooseProjectPchs precompiles a system header that is worth it", "[pr
     CHECK(p.pm.projectPchs[0].roots == Names{"<windows.h>"});
     p.choose();
     REQUIRE(p.pm.projectPchs.size() == 1);
+}
+
+TEST_CASE("chooseProjectPchs: an #include of a macro on Windows", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n#include HEADER\n");
+    files["sdk/windows.h"] = "#pragma once\n";
+    files["big.h"] = bigHeader("f");
+    files["s0.cpp"] = "#include HEADER\n#include \"big.h\"\n";  // may define anything
+    Project p("pch_windows_computed", files, true);
+    p.choose();
+    REQUIRE(p.pm.projectPchs.size() == 1);
+    CHECK(p.rootsFor("s0.cpp").empty());
+    CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
 }

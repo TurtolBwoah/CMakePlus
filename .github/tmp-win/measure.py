@@ -38,6 +38,20 @@ def summary(label, dt, path, top=0):
     if top:
         for a, b, o in rs:
             if kind(o) == "pch": print(f"   pch {(b-a)/1000:.1f}s at {a/1000:.1f} {o}")
+def symbols(root):  # {object: (symbols, code size)}
+    objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "obj")) for f in fs if f.endswith(".obj")]
+    L = "C:/Program Files/LLVM/bin/"
+    def one(o):
+        n = subprocess.run([L + "llvm-nm", "--no-sort", "--format=just-symbols", o], capture_output=True, text=True, errors="replace").stdout
+        z = subprocess.run([L + "llvm-size", "-A", o], capture_output=True, text=True, errors="replace").stdout
+        return os.path.basename(o), (frozenset(n.split("\n")), sum(int(l.split()[1]) for l in z.splitlines() if l.startswith((".text", ".rdata", ".data", ".bss"))))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(6) as ex: return dict(ex.map(one, objs))
+def compare(a, b):
+    ds = [k for k in a if k in b and a[k][0] != b[k][0]]; dz = [k for k in a if k in b and a[k][1] != b[k][1]]
+    print(f"RESULT objects {len(a)}/{len(b)}: symbols differ in {len(ds)}, sizes in {len(dz)}")
+    for k in ds[:6]: print("   ", k, "now only", sorted(a[k][0] - b[k][0])[:4], "before only", sorted(b[k][0] - a[k][0])[:4])
+    for k in dz[:6]: print("   ", k, a[k][1], b[k][1])
 POL = "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 url, tag, sub, opts = {
   "rocksdb": ("facebook/rocksdb", "v8.9.1", "", ["-DWITH_TESTS=OFF", "-DWITH_GFLAGS=OFF", "-DFAIL_ON_WARNINGS=OFF", "-DWITH_BENCHMARK_TOOLS=OFF", "-DPORTABLE=1"]),
@@ -55,16 +69,20 @@ for cfg in cfgs.split(","):
     man = os.path.join(r, "cmakeplus.toml")
     sh([exe, "import", "cmake", b, "--force", "-o", man], cwd=r, show=True)
     base = open(man, encoding="utf-8").read(); shutil.copy(man, os.path.join(save, f"{cfg}.toml"))
+    syms = {}
     for rep in range(REPS):
         if os.environ.get("CMAKE_TOO", "0") == "1":
             sh([ninja, "-C", b, "-t", "clean"]); lg = os.path.join(b, ".ninja_log")
             if os.path.exists(lg): os.remove(lg)
             t, p = sh([ninja, "-C", b, "-k", "0"], log=f"{cfg}-cmake.log"); summary(f"{name} {tc} {cfg} cmake rc {p.returncode}", t, lg, 6 if rep == 0 else 0)
-        for vn, on in (("now", True), ("before", False)) if os.environ.get("BEFORE", "1") == "1" else (("now", True),):
+        for vn, on in (("now", True), ("pr25", True), ("before", False)) if os.environ.get("BEFORE", "1") == "1" else (("now", True),):
             t = base if on else re.sub(r"(?m)^project_pch = true", "project_pch = false", base)
             open(man, "w", encoding="utf-8", newline="\n").write(t)
             for d in ("out", ".cmakeplus"): shutil.rmtree(os.path.join(r, d, cfg), ignore_errors=True)
-            dt, p = sh([exe, "--log=debug", "build", "-c", cfg, "--keep-going"] if on else [exe, "build", "-c", cfg, "--keep-going"], cwd=r, ok=False, log=f"{cfg}-{vn}.log")
+            dt, p = sh([exe.replace("cmakeplus.exe", "pr25.exe") if vn == "pr25" else exe, "--log=debug", "build", "-c", cfg, "--keep-going"] if on else [exe, "build", "-c", cfg, "--keep-going"], cwd=r, ok=False, log=f"{cfg}-{vn}.log")
+            if os.environ.get("SYMBOLS") and rep == 0:
+                syms[vn] = symbols(os.path.join(r, "out", cfg))
+                if vn == "before": compare(syms["now"], syms["before"]); compare(syms["pr25"], syms["before"])
             if p.returncode: print((p.stdout+p.stderr)[-3000:])
             try: summary(f"{name} {tc} {cfg} {vn} rc {p.returncode}", dt, os.path.join(r, "out", cfg, ".ninja_log"), 10 if rep == 0 else 0)
             except Exception as x: print("RESULT", vn, dt, p.returncode, x)

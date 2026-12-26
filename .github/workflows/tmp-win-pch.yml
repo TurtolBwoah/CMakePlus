@@ -13,12 +13,17 @@ jobs:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
       - run: cmake --build build --config Release --parallel --target cmakeplus
+      - uses: actions/checkout@v4
+        with: { ref: claude/project-thread-hdfu5t, path: old }
+      - run: cmake -S old -B oldb -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_BUILD_TESTS=OFF
+      - run: cmake --build oldb --config Release --parallel --target cmakeplus
+      - run: |
+          mkdir bins
+          copy build\bin\Release\cmakeplus.exe bins\
+          copy build\bin\Release\ninja.exe bins\
+          copy oldb\bin\Release\cmakeplus.exe bins\pr25.exe
       - uses: actions/upload-artifact@v4
-        with:
-          name: bins
-          path: |
-            build/bin/Release/cmakeplus.exe
-            build/bin/Release/ninja.exe
+        with: { name: bins, path: bins }
   measure:
     needs: build
     runs-on: windows-2022
@@ -26,19 +31,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tc: [msvc, cmakeplus-clang]
+        tc: [msvc, clang-cl, cmakeplus-clang]
+        cfg: [debug, release]
         project: [rocksdb, protobuf, flatbuffers]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: bins, path: bins }
-      - run: python .github\tmp-win\measure.py ${{ matrix.project }} ${{ matrix.tc }} debug D:\w
+      - run: python .github\tmp-win\measure.py ${{ matrix.project }} ${{ matrix.tc }} ${{ matrix.cfg }} D:\w
         env:
           PYTHONUNBUFFERED: "1"
-          BEFORE: "0"
+          BEFORE: "1"
+          CMAKE_TOO: "1"
+          SYMBOLS: "1"
           PYTHONIOENCODING: utf-8
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: save-${{ matrix.project }}-${{ matrix.tc }}
+          name: save-${{ matrix.project }}-${{ matrix.tc }}-${{ matrix.cfg }}
           path: save
