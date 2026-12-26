@@ -353,6 +353,10 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
     ci.archiverPath = fs::exists(llvmLib) ? platform::toUtf8(llvmLib.lexically_normal().make_preferred()) : msvc->libPath;
 
     const fs::path cacheFile = req.stateDir / "toolchains" / (tunedBin ? "cmakeplus-clang.txt" : "clang-cl.txt");
+    const auto sharedFile = [&] {
+        return sharedCacheFile(cacheFile, {ci.clangClPath, ci.linkerPath, ci.archiverPath, msvc->fingerprint.hex()});
+    };
+    if (!req.refresh && !fs::exists(cacheFile)) copyShared(sharedFile(), cacheFile);
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("clang-cl") == ci.clangClPath &&
                                              rec->field("msvc") == msvc->fingerprint.hex()) {
@@ -384,6 +388,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
     rec.fields = {{"clang-cl", ci.clangClPath}, {"msvc", msvc->fingerprint.hex()}, {"version", ci.version},
                   {"fingerprint", fph->hex()}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+    if (const auto file = sharedFile())
+        if (auto w = storeCache(*file, rec); !w) diag::debug("shared toolchain cache not written: {}", w.error().message);
     ci.msvc = std::move(*msvc);
     return makeClangCl(std::move(ci));
 #endif

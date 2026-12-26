@@ -39,6 +39,12 @@ struct CacheRecord {
 [[nodiscard]] std::optional<CacheRecord> loadCache(const std::filesystem::path& file);
 [[nodiscard]] diag::Result<void> storeCache(const std::filesystem::path& file, const CacheRecord& rec);
 [[nodiscard]] bool stampsValid(const CacheRecord& rec);
+// Where all of the user's projects share the record that a project keeps in
+// `cacheFile` (Doc 8 §8.1); `key` is what the search for the compiler found.
+[[nodiscard]] std::optional<std::filesystem::path> sharedCacheFile(const std::filesystem::path& cacheFile,
+                                                                   const std::vector<std::string>& key);
+// Takes over the shared record if its files are unchanged.
+void copyShared(const std::optional<std::filesystem::path>& shared, const std::filesystem::path& cacheFile);
 [[nodiscard]] std::optional<FileStamp> stamp(const std::filesystem::path& p);
 
 // Hash of a set of files' contents plus extra strings, for fingerprints.

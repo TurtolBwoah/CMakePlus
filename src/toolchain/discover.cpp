@@ -108,6 +108,21 @@ diag::Result<void> storeCache(const std::filesystem::path& file, const CacheReco
     return platform::atomicWrite(file, out);
 }
 
+std::optional<std::filesystem::path> sharedCacheFile(const std::filesystem::path& cacheFile, const std::vector<std::string>& key) {
+    const auto dir = platform::userCacheDir();
+    if (!dir) return std::nullopt;
+    fp::Hasher h;
+    for (const auto& k : key) h.field("key", k);
+    return *dir / "toolchains" / std::format("{}-{}.txt", cacheFile.stem().string(), h.finish().hexPrefix(16));
+}
+
+void copyShared(const std::optional<std::filesystem::path>& shared, const std::filesystem::path& cacheFile) {
+    const auto rec = shared ? loadCache(*shared) : std::nullopt;
+    if (!rec || !stampsValid(*rec)) return;
+    diag::debug("using the shared toolchain cache {}", platform::toUtf8(*shared));
+    if (auto w = storeCache(cacheFile, *rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+}
+
 std::optional<FileStamp> stamp(const std::filesystem::path& p) {
     const auto st = platform::statFile(p);
     if (!st.exists) return std::nullopt;
@@ -391,6 +406,14 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     const auto probeDir = req.stateDir / "toolchains" /
                           std::format("probe-{}", std::chrono::steady_clock::now().time_since_epoch().count());
 
+    // The probes choose among the linkers on PATH: a new one is noticed.
+    const auto sharedFile = [&] {
+        std::vector<std::string> key{*cxx, *cc, *ar, wantLinker};
+        for (const char* ld : {"ld.mold", "ld.lld", "ld.gold"}) key.push_back(resolveTool(nullptr, ld).value_or(""));
+        return sharedCacheFile(cacheFile, key);
+    };
+    if (!req.refresh && !platform::statFile(cacheFile).exists) copyShared(sharedFile(), cacheFile);
+
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
@@ -439,6 +462,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
                   {"linker", linker}, {"linker-request", wantLinker},
                   {"lto-linker", ltoLinker.value_or("none")}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+    if (const auto file = sharedFile())
+        if (auto w = storeCache(*file, rec); !w) diag::debug("shared toolchain cache not written: {}", w.error().message);
 
     GccInstall gi;
     gi.family = family;
