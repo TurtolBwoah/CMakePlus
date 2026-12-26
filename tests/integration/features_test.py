@@ -1282,7 +1282,7 @@ def test_project_pch(cmakeplus, work):
     root = os.path.join(work, "project_pch")
 
     def big(name, extra=""):
-        lines = "".join(f"inline int {name}{i}() {{ return {i}; }}\n" for i in range(9000))
+        lines = "".join(f"inline int {name}{i}() {{ return {i}; }}\n" for i in range(14000))
         return f"#pragma once\n#include <vector>\n{lines}{extra}\n"
 
     n = 12

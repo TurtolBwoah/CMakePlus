@@ -632,9 +632,10 @@ constexpr double kSystemShare = 0.1;
 // minimum made abseil and re2 no faster, a higher one slower.
 constexpr double kPchStart = 60'000;
 constexpr double kMinGainExtending = 60'000;
-// On Windows a second copy of Microsoft's standard headers costs more than elsewhere: with smaller
-// ones (170 to 200 KB) abseil and protobuf built 1 to 4% slower than without them.
-constexpr double kMinWeightWindows = 250'000;
+// What a source on Windows loses when it uses one instead of the standard headers' alone, which it
+// has to load beside Microsoft's large headers: with ones that save less, abseil and protobuf built
+// 1 to 4% slower than without them.
+constexpr double kUseCostWindows = 200'000;
 constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
 using FileId = std::uint32_t;
@@ -1786,11 +1787,10 @@ private:
         std::set<Bits> tried;
         std::vector<Option> options;
         const auto add = [&](const Bits& users) {
-            if (!tried.insert(users).second) return;
-            if (auto o = optionFor(users); !target_.windows || o.weight >= kMinWeightWindows) options.push_back(std::move(o));
+            if (tried.insert(users).second) options.push_back(optionFor(users));
         };
         for (const auto& [h, b] : usersOf) add(b);
-        std::vector<double> saved(sources.size(), 0);
+        std::vector<double> saved(sources.size(), target_.windows ? kUseCostWindows : 0);
         while (!options.empty()) {
             double best = 0;
             std::size_t at = 0;
