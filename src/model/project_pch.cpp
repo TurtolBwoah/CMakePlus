@@ -709,6 +709,7 @@ public:
         std::string key = std::format("{} {} {}", target_.msvc, target_.clang, target_.arch);
         for (const auto& d : systemDirs_) key += "\n" + d;
         cache_.emplace(scanCache / (fp::hashBytes(key).hexPrefix(16) + ".bin"));
+        systemIdentifiers_ = true;  // kept, they cost less than a second look
     }
 
     void run() {
@@ -1168,6 +1169,18 @@ private:
                 return f.contains("arch") || f.starts_with("-m") || f.contains(":-m") || f == "-Xclang";
             });
         });
+        // An #include of a macro may define anything, unless its own condition
+        // is false: then what was assumed here holds.
+        const auto computed = [](const HeaderScan& s) {
+            return std::ranges::any_of(s.items, [](const auto& i) { return i.kind == HeaderScan::Kind::Include && i.name.empty(); });
+        };
+        for (std::size_t f = 0; f < scans_.size(); ++f) {
+            if (!scans_[f] || isSystem(static_cast<FileId>(f)) || !computed(*scans_[f])) continue;
+            const auto text = platform::readFile(platform::fromUtf8(paths_[f]));
+            if (text && !computed(scanHeader(*text, target))) continue;
+            allKnown_ = false;
+            return;
+        }
         std::vector<std::unique_ptr<HeaderScan>> again(scans_.size());
         platform::forEachRange(scans_.size(), [&](std::size_t from, std::size_t to) {
             for (std::size_t f = from; f < to; ++f)
@@ -1175,16 +1188,6 @@ private:
                     (allKnown_ || std::ranges::any_of(defined, [&](std::uint64_t m) { return std::ranges::binary_search(scans_[f]->identifiers, m); })))
                     if (const auto text = platform::readFile(platform::fromUtf8(paths_[f]))) again[f] = std::make_unique<HeaderScan>(scanHeader(*text, target));
         }, 16);
-        // An #include of a macro may define anything, unless its own condition
-        // is false: then what was assumed here holds.
-        const auto computed = [](const HeaderScan& s) {
-            return std::ranges::any_of(s.items, [](const auto& i) { return i.kind == HeaderScan::Kind::Include && i.name.empty(); });
-        };
-        for (std::size_t f = 0; f < scans_.size(); ++f)
-            if (scans_[f] && !isSystem(static_cast<FileId>(f)) && computed(again[f] ? *again[f] : *scans_[f])) {
-                allKnown_ = false;
-                return;
-            }
         for (std::size_t f = 0; f < scans_.size(); ++f)
             if (again[f]) scans_[f] = std::move(again[f]);
         if (allKnown_) readSystemFilesAgain(target);
@@ -1267,21 +1270,29 @@ private:
         for (const auto& [f, h] : systemHeaders_) alone.insert(h.macros.begin(), h.macros.end());
         findAlike(alone);
         reads_.resize(scans_.size());
-        for (std::size_t f = 0; f < scans_.size(); ++f)
-            if (scans_[f]) {
+        const auto common = [](const std::vector<std::uint64_t>& few, const auto& many, std::vector<std::uint64_t>& out) {
+            if (few.size() * 16 > many.size()) std::ranges::set_intersection(few, many, std::back_inserter(out));
+            else std::ranges::copy_if(few, std::back_inserter(out), [&](std::uint64_t m) { return has(many, m); });
+        };
+        const std::vector<std::uint64_t> known(names.begin(), names.end());
+        platform::forEachRange(scans_.size(), [&](std::size_t from, std::size_t to) {
+            for (std::size_t f = from; f < to; ++f) {
+                if (!scans_[f]) continue;
                 auto& reads = reads_[f];
-                std::ranges::set_intersection(scans_[f]->identifiers, names, std::back_inserter(reads));
+                common(scans_[f]->identifiers, known, reads);
                 for (auto& m : reads)
                     if (const auto it = alike_.find(m); it != alike_.end()) m = it->second;
                 std::vector<std::uint64_t> more;
-                std::ranges::set_intersection(scans_[f]->identifiers, system, std::back_inserter(more));
+                common(scans_[f]->identifiers, system, more);
                 if (const auto h = systemHeaders_.find(static_cast<FileId>(f)); h != systemHeaders_.end())
                     std::erase_if(more, [&](std::uint64_t m) { return !foreign(m, h->second); });
                 reads.insert(reads.end(), more.begin(), more.end());
                 reads.push_back(kUnseen);
                 sortUnique(reads);
-                for (const auto m : reads) readersOf_[m].push_back(static_cast<FileId>(f));
             }
+        }, 16);
+        for (std::size_t f = 0; f < reads_.size(); ++f)
+            for (const auto m : reads_[f]) readersOf_[m].push_back(static_cast<FileId>(f));
         std::map<std::uint64_t, std::vector<FileId>> definers;
         for (const auto& [f, h] : systemHeaders_)
             for (const auto m : h.macros)
