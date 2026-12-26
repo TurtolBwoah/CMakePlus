@@ -21,5 +21,5 @@ jobs:
           pip install meson
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Measure
-        shell: bash
+        shell: pwsh
         run: python tools/tmp/measure.py "$PWD/build/bin/Release/cmakeplus.exe" "$PWD/../old/build/bin/Release/cmakeplus.exe" "$PWD/third_party/catch2"
