@@ -192,6 +192,34 @@ turns; GitHub `windows-2022` runner (4 cores), MSVC, Release cmakeplus, near-emp
 
 The same script on Linux (GCC, this container): 4.7 -> 4.5 and 19.5 -> 15.0.
 
+## From a checkout to the first build
+
+Everything that happens once: configuring with CMake, `cmakeplus import cmake` (which also asks CMake for
+its File API reply), the first plan and the first debug build. CMake+ Clang 23.1.7-3, 4 cores, this
+container, medians of 3 runs taking turns, 2026-12-26. "Before" is CMake+ without the changes below.
+
+| Project | CMake | CMake+, before | CMake+ | of that: configure, import, plan, build |
+|---|---|---|---|---|
+| abseil 20220623 | 7.4 s | 4.3 s | 3.4 s | 0.38, 0.20, 0.05, 2.75 s |
+| protobuf 3.21 | 21.5 s | 14.2 s | 14.0 s | 0.51, 0.06, 0.04, 13.40 s |
+| leveldb 1.23 | 2.3 s | 1.9 s | 1.8 s | 0.91, 0.03, 0.01, 0.80 s |
+| yaml-cpp 0.8 | 1.9 s | 1.4 s | 1.3 s | 0.18, 0.03, 0.01, 1.08 s |
+
+The steps on their own, before -> after:
+
+| Project | import, CMake's reply there | plan, compiler known |
+|---|---|---|
+| rocksdb 8.9 (224 targets) | 3,110 -> 141 ms | 409 -> 253 ms |
+| z3 4.8 (72 targets) | 1,190 -> 114 ms | 178 -> 146 ms |
+| abseil (65 targets) | 776 -> 34 ms | 52 -> 38 ms |
+
+- The import looked for globs that match exactly the sources of a target by walking the source tree
+  again for every target and pattern. It now lists every folder once.
+- Finding a compiler and its linkers takes 0.1 to 0.3 s with GCC, Clang and CMake+ Clang. The result is
+  kept per user, so that only the first project on a machine pays for it.
+- The plan looks up each `#include` once for all targets with the same include folders.
+- The CMake run that reads the usage of vcpkg packages takes 0.3 s, once per change of the dependencies.
+
 ## Full builds of real projects
 
 Debug, CMake+ Clang 23.1.7-3 for both tools, 4 cores, this container. The manifests come from
