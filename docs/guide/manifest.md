@@ -148,11 +148,15 @@ Target names may contain letters, digits, `_` and `-`.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `type` | string | `"executable"`, `"static"`, `"shared"` or `"test"`. Required. |
+| `type` | string | `"executable"`, `"static"`, `"shared"`, `"object"` or `"test"`. Required. |
 | `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files and [C++20 module files](faster-builds.md#c20-modules) such as `.cppm` and `.ixx` are compiled. |
 | `exclude` | list | Globs removed from `sources` |
 | `output_name` | string | File name of the output without prefix and suffix (default: the target name) |
 | `subsystem` | string | Windows programs: `"console"` (default) or `"windows"` |
+
+The objects of an `"object"` target go straight into every target that lists it in `deps` or
+`public_deps`, as with an OBJECT library in CMake. From a static library, a linker takes only
+the objects that something refers to, so a shared library made of static ones alone comes out empty.
 
 A target without sources is allowed. It carries settings to its dependents, like an
 interface library in CMake.

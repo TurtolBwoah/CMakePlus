@@ -61,8 +61,10 @@ target_include_directories(ver PRIVATE ${CMAKE_BINARY_DIR}/gen)
 set_target_properties(ver PROPERTIES VERSION 1.2.3 SOVERSION 1 DEFINE_SYMBOL VER_BUILDING)
 add_library(mid STATIC src/mid/mid.cpp)
 target_link_libraries(mid PUBLIC core)
+add_library(parts OBJECT src/parts/parts.cpp)
+add_library(whole SHARED $<TARGET_OBJECTS:parts>)
 add_executable(app app/main.cpp)
-target_link_libraries(app PRIVATE mid ver iface)
+target_link_libraries(app PRIVATE mid ver whole iface)
 add_executable(unit tests/unit.cpp)
 target_link_libraries(unit PRIVATE core)
 add_test(NAME unit COMMAND unit data)
@@ -84,9 +86,11 @@ SOURCES = {
     "src/ver/ver.cpp": "#include <version.h>\n#if !defined(VER_BUILDING) || !FROM_FLAGS\n#error flags\n#endif\n"
                        "#ifdef _WIN32\n__declspec(dllexport)\n#endif\nint ver_value() { return DEMO_VERSION; }\n",
     "src/mid/mid.cpp": "#include <core/core.h>\nint mid_value() { return core_value() + 2; }\n",
+    # The only code of a shared library, which nothing in it calls.
+    "src/parts/parts.cpp": "#ifdef _WIN32\n__declspec(dllexport)\n#endif\nint parts_value() { return 1; }\n",
     "app/main.cpp": "#include <cstdio>\n#include <core/core.h>\n#ifndef USE_IFACE\n#error USE_IFACE\n#endif\n"
-                    "int mid_value();\nint ver_value();\n"
-                    "int main() { std::printf(\"answer %d debug %d\\n\", mid_value() + ver_value() - 1, core_debug()); "
+                    "int mid_value();\nint ver_value();\nint parts_value();\n"
+                    "int main() { std::printf(\"answer %d debug %d\\n\", mid_value() + ver_value() - parts_value(), core_debug()); "
                     "return 0; }\n",
     "tests/cases.cpp": "int main() { return 0; }\n",
     "tests/unit.cpp": "#include <core/core.h>\n#include <cstring>\n"
@@ -121,7 +125,7 @@ def test_project(cmakeplus, cmake, ninja, work):
     check("E3130" in out, f"expected E3130:\n{out}")
 
     out = run([cmakeplus, "import", "cmake", "build"], cwd=root)
-    check("wrote" in out and "6 targets" in out, out)
+    check("wrote" in out and "8 targets" in out, out)
     toml = read(os.path.join(root, "cmakeplus.toml"))
     print(toml)
     expect = [
@@ -133,6 +137,8 @@ def test_project(cmakeplus, cmake, ninja, work):
         '[target.mid]\ntype = "static"\nsources = ["src/mid/mid.cpp"]\npublic_deps = ["core"]',
         'defines = ["FROM_FLAGS=1", "USE_IFACE=1"]',
         'defines = ["FROM_FLAGS=1", "VER_BUILDING"]',
+        '[target.parts]\ntype = "object"\nsources = ["src/parts/parts.cpp"]',
+        '[target.whole]\ntype = "shared"\ndeps = ["parts"]',
         'type = "test"',
         'test.args = ["data"]\ntest.labels = ["fast"]\ntest.timeout = 30',
         'sources = ["tests/cases.cpp"]\ndefines = ["FROM_FLAGS=1"]\ntest.parallel_cases = true',

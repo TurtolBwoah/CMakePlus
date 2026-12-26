@@ -24,9 +24,10 @@ struct EnumEntry {
 constexpr std::array kTargetTypes{EnumEntry<TargetType>{"executable", TargetType::Executable},
                                   EnumEntry<TargetType>{"static", TargetType::Static},
                                   EnumEntry<TargetType>{"shared", TargetType::Shared},
+                                  EnumEntry<TargetType>{"object", TargetType::Object},
                                   EnumEntry<TargetType>{"test", TargetType::Test}};
 // Target types from the format-1 schema that are not implemented yet.
-constexpr std::array<std::string_view, 2> kFutureTargetTypes{"interface", "object"};
+constexpr std::array<std::string_view, 1> kFutureTargetTypes{"interface"};
 
 constexpr std::array kOptimize{EnumEntry<Optimize>{"none", Optimize::None},
                                EnumEntry<Optimize>{"size", Optimize::Size},
@@ -1117,7 +1118,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
                 error("E0411", std::format("'type' cannot be set in {}; it is the same for every configuration", where), keyLoc(k));
                 continue;
             }
-            static constexpr std::array<std::string_view, 2> future = kFutureTargetTypes;
+            static constexpr auto future = kFutureTargetTypes;
             if (auto e = getEnum(k, n, where, kTargetTypes, &future)) target.type = *e;
             haveType = true;
         } else if (s == "sources") {

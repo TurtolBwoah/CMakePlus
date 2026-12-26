@@ -759,3 +759,58 @@ TEST_CASE("plan: targets with the same sources and settings share unity chunks")
     for (const auto& [path, content] : shared->meta().files) files += path.find("/unity/") != std::string::npos;
     CHECK(files == static_cast<std::size_t>(std::ranges::count_if(shared->actions(), [](const Action& a) { return a.unity; })));
 }
+
+TEST_CASE("plan: an object library's objects go into every target that lists it, and only there") {
+    auto tc = fakeGcc();
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "object-library";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    for (const char* f : {"z.cpp", "one.cpp", "two.cpp", "app.cpp"}) std::ofstream(root / f) << "int x;\n";
+    diag::Diagnostics d;
+    auto m = manifest::parse(R"(format = 1
+[project]
+name = "o"
+[target.z]
+type = "static"
+sources = ["z.cpp"]
+[target.one]
+type = "object"
+sources = ["one.cpp"]
+deps = ["z"]
+[target.two]
+type = "object"
+sources = ["two.cpp"]
+public_deps = ["one"]
+[target.both]
+type = "shared"
+deps = ["one", "two"]
+[target.pack]
+type = "static"
+deps = ["two"]
+[target.app]
+type = "executable"
+sources = ["app.cpp"]
+deps = ["pack"]
+)", "cmakeplus.toml", d);
+    REQUIRE(m);
+    m->dir = root;
+    auto pm = model::buildModel(*m, *tc, "debug", d);
+    REQUIRE(pm);
+    auto g = plan(*pm, *tc);
+    REQUIRE(g);
+    auto inputs = [&](std::string_view action) {
+        std::vector<std::string> names;
+        for (auto i : find(*g, action).inputs) {
+            const std::string name = fs::path(g->artifact(i).path).filename().string();
+            names.push_back(name.substr(name.find('_') + 1));  // objects are named <hash>_<source>
+        }
+        return names;
+    };
+    using Names = std::vector<std::string>;
+    CHECK(inputs("LINK out/debug/bin/libboth.so") == Names{"one.o", "two.o", "libz.a"});
+    CHECK(inputs("LIB out/debug/lib/libpack.a") == Names{"two.o"});
+    CHECK(inputs("LINK out/debug/bin/app") == Names{"app.o", "libpack.a", "libz.a"});
+    for (const auto& a : g->actions()) CHECK_FALSE(a.description == "LIB out/debug/lib/libone.a");
+    fp::Hash256 key;
+    CHECK(Graph::deserialize(g->serialize(key), key));
+}

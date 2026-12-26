@@ -269,3 +269,35 @@ TEST_CASE("import cmake: CMake's own target for the std module becomes import_st
     CHECK(toml.find("[target.app]\ntype = \"executable\"\nimport_std = true\n") != std::string::npos);
     CHECK(toml.find("[target.core]\ntype = \"static\"\nsources") != std::string::npos);
 }
+
+TEST_CASE("import cmake: OBJECT libraries stay dependencies of every target that takes their objects") {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "import-objects";
+    fs::remove_all(root);
+    for (const char* f : {"one.cpp", "two.cpp", "main.cpp"}) touch(root / f);
+
+    fa::Codemodel cm;
+    cm.sourceDir = root;
+    cm.buildDir = root / "build";
+    cm.projectName = "objects";
+    fa::Configuration c;
+    auto one = target("one", "OBJECT_LIBRARY", {"one.cpp"});
+    one.artifacts = {"CMakeFiles/one.dir/./one.cpp.o"};
+    auto two = target("two", "OBJECT_LIBRARY", {"two.cpp"});
+    two.artifacts = {"CMakeFiles/two.dir/./two.cpp.o"};
+    two.dependencies = {one.id};
+    auto lib = target("lib", "SHARED_LIBRARY", {});
+    lib.artifacts = {"liblib.so"};
+    lib.dependencies = {one.id, two.id};
+    lib.sources = {{"build/CMakeFiles/one.dir/one.cpp.o", false, -1}, {"build/CMakeFiles/two.dir/two.cpp.o", false, -1}};
+    auto app = target("app", "EXECUTABLE", {"main.cpp"});
+    app.artifacts = {"app"};
+    app.dependencies = {lib.id, one.id, two.id};  // through lib alone
+    c.targets = {one, two, lib, app};
+    cm.configurations.push_back(c);
+
+    const std::string toml = exporter::importCmake(cm, {}).toml;
+    INFO(toml);
+    CHECK(toml.contains("[target.one]\ntype = \"object\"\nsources = [\"one.cpp\"]\n"));
+    CHECK(toml.contains("[target.lib]\ntype = \"shared\"\ndeps = [\"one\", \"two\"]\n"));
+    CHECK(toml.contains("[target.app]\ntype = \"executable\"\nsources = [\"main.cpp\"]\ndeps = [\"lib\"]\n"));
+}
