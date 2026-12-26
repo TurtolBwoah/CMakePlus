@@ -757,25 +757,19 @@ private:
             systemFiles_.emplace(paths[k], std::move(read[k]));
         }
     }
-    // Reads those again that test macros which every target defines: with
-    // NOMINMAX, <windows.h> defines no min and max.
-    void readSystemFilesAgain(const std::set<std::uint64_t>& defined) {
-        std::vector<std::string> paths;
-        for (const auto& [path, f] : systemFiles_)
-            if (std::ranges::any_of(defined, [&](std::uint64_t m) { return std::ranges::binary_search(f.scan.identifiers, m); })) paths.push_back(path);
-        if (paths.empty()) return;
-        for (const auto& p : paths) {
-            for (const auto m : systemFiles_.at(p).macros)
-                if (const auto it = systemDefiners_.find(m); it != systemDefiners_.end() && std::erase(it->second, p) > 0 && it->second.empty()) systemDefiners_.erase(it);
-            systemFiles_.erase(p);
-        }
-        target_.defined = &defined;
-        readSystemFiles(std::move(paths));
-        std::vector<std::string> names;
+    // Reads them again with what is known then: with NOMINMAX, <windows.h>
+    // defines no min and max, and no memcpy without an option for that.
+    void readSystemFilesAgain(const ScanTarget& target) {
+        std::vector<std::string> paths, names;
+        for (const auto& [path, f] : systemFiles_) paths.push_back(path);
         for (const auto& [f, h] : systemHeaders_) names.push_back(paths_[f].substr(1, paths_[f].size() - 2));
+        systemFiles_.clear();
+        systemDefiners_.clear();
         systemHeaders_.clear();
+        const ScanTarget before = std::exchange(target_, target);
+        readSystemFiles(std::move(paths));
         for (const auto& n : names) systemHeader(n);
-        target_.defined = nullptr;
+        target_ = before;
     }
     static void sortUnique(std::vector<std::uint64_t>& v) {
         std::ranges::sort(v);
@@ -1024,7 +1018,7 @@ private:
             }
         for (std::size_t f = 0; f < scans_.size(); ++f)
             if (again[f]) scans_[f] = std::move(again[f]);
-        readSystemFilesAgain(defined);
+        if (allKnown_) readSystemFilesAgain(target);
     }
     // Of a system file and those it includes.
     void addMacros(const std::string& path, std::set<std::uint64_t>& out) {
@@ -1078,6 +1072,7 @@ private:
             for (const auto& root : g.roots)
                 if (target_.windows && root.starts_with('<')) systemHeader(root.substr(1, root.size() - 2));
         if (target_.windows) scans_[idOf("<>")] = std::make_unique<HeaderScan>();  // for #include MACRO
+        systemDefiners_.erase(macroId("NULL"));  // all the same
         std::vector<std::uint64_t> system;
         for (const auto& [m, by] : systemDefiners_) system.push_back(m);
         std::ranges::sort(system);
