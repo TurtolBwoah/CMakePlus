@@ -276,6 +276,10 @@ TEST_CASE("GCC compile, link and archive") {
     CHECK(join(plugin->compile(o, {"h.hxx", "h.hxx.gch", "h.d"}).argv).find(" -fplugin=.cmakeplus/toolchains/p.so ") != std::string::npos);
     o.pch->mode = PchOptions::Mode::Use;
     CHECK(join(plugin->compile(o, {"a.cpp", "a.o", "a.d"}).argv).find("-fplugin") == std::string::npos);
+    // GCC wants the defines that a precompiled header was not made with after it.
+    CHECK(plugin->naming().pchDefinesAfter);
+    o.pch->defines = "d.hxx";
+    CHECK(join(plugin->compile(o, {"a.cpp", "a.o", "a.d"}).argv).find(" -include h.hxx -include d.hxx ") != std::string::npos);
 
     // A discovered fast linker (Doc 19 P1) goes first in the link arguments.
     CHECK(gcc("mold")->link(lo, r, "x.rsp").rspContent.starts_with("-shared\n-Wl,-soname,libr.so\n-fuse-ld=mold\n"));

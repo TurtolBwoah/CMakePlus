@@ -25,6 +25,7 @@ public:
         fp_.version = install_.version;
         fp_.targetTriple = install_.targetTriple;
         naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false, install_.family == Family::Clang};
+        naming_.pchDefinesAfter = install_.family == Family::Gcc;
         // Clang tools that read the header as text do not know the pragma.
         if (!install_.pchPlugin.empty()) naming_.pchEnd = "#ifndef __clang__\n#pragma cmakeplus instantiate\n#endif\n";
     }
@@ -41,6 +42,8 @@ public:
         return std::format("{} {} ({})", install_.family == Family::Clang ? "Clang" : "GCC",
                            install_.version, install_.targetTriple);
     }
+
+    std::vector<std::string> systemIncludeDirs() const override { return install_.includeDirs; }
 
     PackageBuildInfo packageBuildInfo() const override {
         PackageBuildInfo p;
@@ -171,6 +174,7 @@ public:
             }
             // GCC and Clang look for <header>.gch first; -Winvalid-pch says why one is not used.
             a.insert(a.end(), {"-Winvalid-pch", "-include", o.pch->header});
+            if (!o.pch->defines.empty()) a.insert(a.end(), {"-include", o.pch->defines});
         }
         a.insert(a.end(), {"-MD", "-MF", r.depfile, "-c", r.source, "-o", r.object});
         return inv;

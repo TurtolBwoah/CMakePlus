@@ -1364,6 +1364,43 @@ def test_project_pch(cmakeplus, work):
     out = run(cmakeplus, root, "build", expect=1)
     check("missing" in out, f"no error for s4.cpp:\n{out}")
 
+    # Targets whose defines change nothing in the header share one. GCC would refuse it, since the
+    # header names EXPORTING in lines that it skips.
+    root = os.path.join(work, "project_pch_defines")
+    use = "#ifndef EXPORTING\n#error EXPORTING is not defined\n#endif\nstatic_assert(EXPORTING == 3 && VALUE(2) == 4);\n"
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "projectpchdefines"
+            [defaults]
+            std_pch = true
+            project_pch = true
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            defines = ["EXPORTING=3", "VALUE(x)=(x)*2"]
+            includes = ["."]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            includes = ["."]
+            deps = ["lib"]
+        """,
+        "big.h": big("big", "#ifdef _WIN32\n#ifdef EXPORTING\n#define API 1\n#endif\n#endif"),
+        **{f"lib/l{i}.cpp": f"#include \"big.h\"\n{use}int l{i}() {{ return big{i}(); }}\n" for i in range(6)},
+        **{f"src/s{i}.cpp": f"#include \"big.h\"\n#ifdef EXPORTING\n#error\n#endif\nint s{i}() {{ return big{i}(); }}\n" for i in range(6)},
+        "src/main.cpp": "#include \"big.h\"\nint l1();\nint main() { return l1() - 1; }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    check("not used because" not in out and "warning" not in out, f"PCH not used by both targets:\n{out}")
+    if not WINDOWS:
+        check(out.count("] PCH big.h") == 1, f"big.h is not precompiled once:\n{out}")
+    check("no work to do" in run(cmakeplus, root, "build"), "the build with defines after the PCH is not a no-op")
+    write(root, {"cmakeplus.toml": open(os.path.join(root, "cmakeplus.toml"), encoding="utf-8").read().replace("EXPORTING=3", "EXPORTING=4")})
+    out = run(cmakeplus, root, "build", expect=1)
+    check("static assertion failed" in out or "static_assert" in out or "C2338" in out, f"the changed define does not reach the sources:\n{out}")
+
     if re.search(r"with GCC ", first):
         check_gcc_pch_plugin(cmakeplus, os.path.join(work, "gcc_pch_plugin"))
 
