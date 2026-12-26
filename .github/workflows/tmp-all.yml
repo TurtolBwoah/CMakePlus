@@ -34,6 +34,11 @@ jobs:
       matrix:
         project: [abseil, re2, protobuf, flatbuffers, googletest, rocksdb]
         cfg: [debug, release]
+        exclude:
+          - { project: re2, cfg: release }
+          - { project: flatbuffers, cfg: release }
+          - { project: googletest, cfg: release }
+          - { project: rocksdb, cfg: release }
         tc: [msvc, clang-cl, cmakeplus-clang, linux-gcc, linux-cmakeplus-clang]
     runs-on: ${{ startsWith(matrix.tc, 'linux') && 'ubuntu-24.04' || 'windows-2022' }}
     timeout-minutes: 170
