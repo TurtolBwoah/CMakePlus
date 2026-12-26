@@ -1,3 +1,4 @@
+#include <cmakeplus/model/project_pch.hpp>
 #include <cmakeplus/model/std_headers.hpp>
 
 #include "catch_amalgamated.hpp"
@@ -43,15 +44,39 @@ TEST_CASE("projectIncludes lists the other includes", "[std_pch]") {
 }
 
 TEST_CASE("definesLibraryMacro finds macros the standard headers read", "[std_pch]") {
-    CHECK(definesLibraryMacro("#define _GLIBCXX_DEBUG\n", false));
-    CHECK(definesLibraryMacro("#  define _USE_MATH_DEFINES 1\n", false));
-    CHECK(definesLibraryMacro("#undef _FORTIFY_SOURCE\n", false));
-    CHECK(definesLibraryMacro("#define private public\n#include <sstream>\n", false));
-    CHECK_FALSE(definesLibraryMacro("#ifndef __MY_HEADER_H__\n#define __MY_HEADER_H__\n#define NOMINMAX\n#endif\n", false));
-    CHECK_FALSE(definesLibraryMacro("// #define _GLIBCXX_DEBUG\n#define privateer 1\n", false));
+    const ScanTarget linux{};
+    ScanTarget windows;
+    windows.windows = windows.msvc = true;
+    CHECK(definesLibraryMacro("#define _GLIBCXX_DEBUG\n", linux));
+    CHECK(definesLibraryMacro("#  define _USE_MATH_DEFINES 1\n", linux));
+    CHECK(definesLibraryMacro("#undef _FORTIFY_SOURCE\n", linux));
+    CHECK(definesLibraryMacro("#define private public\n#include <sstream>\n", linux));
+    CHECK_FALSE(definesLibraryMacro("#ifndef __MY_HEADER_H__\n#define __MY_HEADER_H__\n#define NOMINMAX\n#endif\n", linux));
+    CHECK_FALSE(definesLibraryMacro("// #define _GLIBCXX_DEBUG\n#define privateer 1\n", linux));
     // Of Microsoft's library: read by no other.
-    CHECK(definesLibraryMacro("#define _CRT_SECURE_NO_WARNINGS\n", true));
-    CHECK_FALSE(definesLibraryMacro("#define _CRT_SECURE_NO_WARNINGS\n", false));
+    CHECK(definesLibraryMacro("#define _CRTDBG_MAP_ALLOC\n", windows));
+    CHECK_FALSE(definesLibraryMacro("#define _CRTDBG_MAP_ALLOC\n", linux));
+    // Lines that are not read here.
+    CHECK_FALSE(definesLibraryMacro("#ifdef _WIN32\n#define _USE_MATH_DEFINES\n#endif\n", linux));
+    const std::string_view leaks = "#if defined(LEAKS) && defined(_DEBUG)\n#define _CRTDBG_MAP_ALLOC\n#endif\n";
+    CHECK(definesLibraryMacro(leaks, windows));
+    windows.debugRuntime = false;
+    CHECK_FALSE(definesLibraryMacro(leaks, windows));
+    windows.debugRuntime = true;
+    std::set<std::uint64_t> macros;
+    windows.macros = &macros;
+    CHECK_FALSE(definesLibraryMacro(leaks, windows));
+    macros.insert(macroId("LEAKS"));
+    CHECK(definesLibraryMacro(leaks, windows));
+    CHECK(definesLibraryMacro("#ifdef _SOME_LIBRARY\n#define _CRTDBG_MAP_ALLOC\n#endif\n", windows));
+}
+
+TEST_CASE("quietMacros: macros that only turn off warnings", "[std_pch]") {
+    const std::string_view text = "#define _CRT_SECURE_NO_WARNINGS\n#ifdef X\n#  define _SILENCE_ALL_CXX17_DEPRECATION_WARNINGS 1\n#endif\n#define _CRT_RAND_S\n";
+    CHECK(quietMacros(text) == std::vector<std::string>{"_CRT_SECURE_NO_WARNINGS", "_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS"});
+    ScanTarget windows;
+    windows.windows = windows.msvc = true;
+    CHECK_FALSE(definesLibraryMacro("#define _CRT_SECURE_NO_WARNINGS\n", windows));
 }
 
 TEST_CASE("stdPchHazards finds defines before the last standard include", "[std_pch]") {

@@ -1,5 +1,7 @@
 #include <cmakeplus/model/std_headers.hpp>
 
+#include <cmakeplus/model/project_pch.hpp>
+
 #include <algorithm>
 #include <array>
 
@@ -112,25 +114,59 @@ std::vector<IncludeLine> projectIncludes(std::string_view text) {
     return out;
 }
 
-bool definesLibraryMacro(std::string_view text, bool msvc) {
+namespace {
+std::string_view defineOf(std::string_view directive) {
+    if (!directive.starts_with("define")) return {};
+    const auto name = trim(directive.substr(6));
+    return name.substr(0, name.find_first_of(" \t(/"));
+}
+bool isQuietMacro(std::string_view name) {
+    static constexpr std::array<std::string_view, 6> kNames{
+        "_CRT_SECURE_NO_WARNINGS", "_CRT_SECURE_NO_DEPRECATE", "_CRT_NONSTDC_NO_WARNINGS",
+        "_CRT_NONSTDC_NO_DEPRECATE", "_SCL_SECURE_NO_WARNINGS", "_SCL_SECURE_NO_DEPRECATE"};
+    return name.starts_with("_SILENCE_") || std::ranges::find(kNames, name) != kNames.end();
+}
+}  // namespace
+
+bool definesLibraryMacro(std::string_view text, const ScanTarget& target) {
     static constexpr std::array<std::string_view, 10> kPrefixes{
         "_GLIBCXX_", "_LIBCPP_", "_USE_MATH_DEFINES", "_FILE_OFFSET_BITS", "_LARGEFILE", "_TIME_BITS",
         "_POSIX_", "_XOPEN_", "__STDC_WANT_", "_FORTIFY_SOURCE"};
     // Only Microsoft's library reads these; portable code defines them everywhere.
-    static constexpr std::array<std::string_view, 8> kMsvcPrefixes{
-        "_ITERATOR_DEBUG_LEVEL", "_SILENCE_", "_SCL_", "_CRT", "_SECURE_", "_ALLOW_", "_ENABLE_", "_DISABLE_"};
+    static constexpr std::array<std::string_view, 7> kMsvcPrefixes{
+        "_ITERATOR_DEBUG_LEVEL", "_SCL_", "_CRT", "_SECURE_", "_ALLOW_", "_ENABLE_", "_DISABLE_"};
     static constexpr std::array<std::string_view, 4> kKeywords{"private", "protected", "class", "struct"};
-    for (const auto& d : directives(text)) {
-        const std::size_t skip = d.text.starts_with("define") ? 6 : d.text.starts_with("undef") ? 5 : 0;
-        if (!skip) continue;
-        std::string_view name = trim(d.text.substr(skip));
-        name = name.substr(0, name.find_first_of(" \t(/"));
+    const auto affects = [&](std::string_view name) {
         const auto matches = [&](std::string_view p) { return name.starts_with(p); };
-        if (std::ranges::any_of(kPrefixes, matches) || (msvc && std::ranges::any_of(kMsvcPrefixes, matches)) ||
-            std::ranges::find(kKeywords, name) != kKeywords.end())
-            return true;
-    }
-    return false;
+        return !isQuietMacro(name) &&
+               (std::ranges::any_of(kPrefixes, matches) || (target.msvc && std::ranges::any_of(kMsvcPrefixes, matches)) ||
+                std::ranges::find(kKeywords, name) != kKeywords.end());
+    };
+    const auto lines = directives(text);
+    if (std::ranges::none_of(lines, [&](const Directive& d) {
+            if (d.text.starts_with("define")) return affects(defineOf(d.text));
+            const auto name = d.text.starts_with("undef") ? trim(d.text.substr(5)) : std::string_view();
+            return affects(name.substr(0, name.find_first_of(" \t/")));
+        }))
+        return false;
+    const auto scan = scanHeader(text, target);
+    return std::ranges::any_of(scan.items, [&](const HeaderScan::Item& i) {
+        return (i.kind == HeaderScan::Kind::Define || i.kind == HeaderScan::Kind::Undef) && affects(i.name);
+    });
+}
+
+std::vector<std::uint64_t> definedMacros(std::string_view text) {
+    std::vector<std::uint64_t> out;
+    for (const auto& d : directives(text))
+        if (const auto name = defineOf(d.text); !name.empty()) out.push_back(macroId(name));
+    return out;
+}
+
+std::vector<std::string> quietMacros(std::string_view text) {
+    std::vector<std::string> out;
+    for (const auto& d : directives(text))
+        if (const auto name = defineOf(d.text); isQuietMacro(name)) out.emplace_back(name);
+    return out;
 }
 
 std::vector<StdPchHazard> stdPchHazards(std::string_view text) {

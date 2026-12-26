@@ -24,7 +24,7 @@ struct HeaderScan {
     struct Item {
         Kind kind = Kind::Include;
         bool quoted = false;  // Include: "name", not <name>
-        // Include: always reached when the file is read, and not inside braces
+        // Always reached when the file is read; Include: and not inside braces
         // (`extern "C" { #include ... }`).
         bool sure = false;
         bool nested = false;  // inside braces
@@ -39,6 +39,12 @@ struct HeaderScan {
 struct ScanTarget {
     bool windows = false, apple = false, msvc = false, clang = false;
     std::string arch;  // as vcpkg names it ("x64", "arm64"); empty: not known
+    std::optional<bool> debugRuntime{};  // Windows: whether the compiler defines _DEBUG; empty: not known
+    // All macros that the project defines (macroId), if that is known: then
+    // others count as undefined, except for names a library or compiler may use.
+    const std::set<std::uint64_t>* macros = nullptr;
+    const std::set<std::uint64_t>* defined = nullptr;  // and those that are always defined
+    bool baseline = false;  // no flag turns on more than the oldest x64 processor has
 };
 [[nodiscard]] HeaderScan scanHeader(std::string_view text, const ScanTarget& target);
 [[nodiscard]] std::uint64_t macroId(std::string_view name) noexcept;
@@ -70,7 +76,7 @@ struct ProjectPchState {
 void chooseProjectPchs(ProjectModel& pm, const toolchain::Toolchain& tc, const std::set<std::string>& unsafe,
                        ProjectPchState& state);
 
-[[nodiscard]] ScanTarget scanTargetOf(const toolchain::Toolchain& tc);
+[[nodiscard]] ScanTarget scanTargetOf(const toolchain::Toolchain& tc, std::optional<bool> debugRuntime = {});
 
 // The compile settings that a precompiled header of standard headers depends
 // on: without include folders and without defines that they cannot test.

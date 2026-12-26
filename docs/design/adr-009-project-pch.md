@@ -22,8 +22,10 @@ project. `import cmake` has to produce something fast that is also safe without 
    until the next one would save too little.
 3. A source uses one only if that cannot change its meaning: it includes every header of it for
    certain, and each header sees the same macros in both orders. Where the scanner cannot tell,
-   the source stays out. Headers written by build steps, and system headers on Windows, count as
-   defining anything.
+   the source stays out. Headers written by build steps count as defining anything.
+   On Windows, `<windows.h>` and other system headers define thousands of macros, so they are
+   scanned too. Each counts as one file that may define and read whatever any file does that it
+   could include. One that costs enough can be precompiled itself.
 4. The choice is kept in `out/<config>/project-pch.txt`. Later plans only repair it. An edit that
    changes an `#include` or a macro line of a scanned file plans again before the build.
 5. If a precompiled header, or a source that uses one, fails on its first compile, the vendored
@@ -42,6 +44,8 @@ project. `import cmake` has to produce something fast that is also safe without 
 - **Asking the compiler for the includes (`-M`, or the dependency log of the last build).** Exact,
   but the first build would not gain, and dependency lists do not say in which order or under
   which macros a header was read.
+- **Treating system headers on Windows as unknown.** That was the first version: one `<windows.h>` in a
+  common header (rocksdb's `port.h`) kept most sources out.
 - **Clang modules or header units.** They isolate macros by design, but most existing headers do
   not build as modules unchanged, and support differs between the three compilers.
 
@@ -49,6 +53,8 @@ project. `import cmake` has to produce something fast that is also safe without 
 
 - The scan costs about 0.1 s for 400 files and 0.4 s for 900, on plans only, not on no-op builds or
   ordinary edits.
+- On Windows the scan also reads the system headers: about 1 s for 400 files and 1.3 to
+  1.9 s for 900 on a 4-core machine, and 2 to 3 s more when their contents are not in memory yet. On plans only.
 - On Linux and macOS a header that tests a macro of a system header which it does not include itself
   can be read differently. The guide says so.
 - Comment-only edits still compile nothing. Clang checks the size of a precompiled header's
