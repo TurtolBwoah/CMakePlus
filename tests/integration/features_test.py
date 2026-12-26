@@ -18,6 +18,7 @@
 import argparse
 import glob
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -1407,23 +1408,51 @@ def test_project_pch(cmakeplus, work):
     print("ok: project_pch")
 
 
+def has_cmakeplus_clang():
+    base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else \
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.isdir(os.path.join(base or "", "cmakeplus", "clang"))
+
+
+def import_std_toolchains():
+    """(prefer, compile_options) of the compilers here that have a std module."""
+    if os.name == "nt":
+        yield "msvc", []
+        if shutil.which("clang-cl"):
+            yield "clang-cl", []
+        if has_cmakeplus_clang():
+            yield "cmakeplus-clang", []
+        return
+    for family, exe, flags, name in (("clang", "clang++", ["-stdlib=libc++"], "libc++.modules.json"),
+                                     ("clang", "clang++", [], "libstdc++.modules.json"),
+                                     ("gcc", os.environ.get("CXX", "g++"), [], "libstdc++.modules.json")):
+        exe = shutil.which(exe)
+        if not exe or (family == "gcc") == ("clang" in os.path.basename(exe)):
+            continue
+        p = subprocess.run([exe, *flags, "-print-file-name=" + name], capture_output=True, text=True)
+        if p.returncode == 0 and os.path.isabs(p.stdout.strip()) and os.path.exists(p.stdout.strip()):
+            yield family, flags
+
+
 def test_import_std(cmakeplus, work):
     """import_std = true (Doc 18 L7): the std module is built once per flag set
-    and `import std;` works. Linux: Clang with libc++ 17+; Windows: MSVC."""
-    if os.name == "nt":
-        toolchain, flags, link = '["msvc"]', "[]", "[]"
-    else:
-        clang = shutil.which("clang++")
-        if not clang:
-            print("import_std: skipped (no clang++)")
-            return
-        p = subprocess.run([clang, "-stdlib=libc++", "-print-file-name=libc++.modules.json"],
-                           capture_output=True, text=True)
-        if p.returncode != 0 or not os.path.isabs(p.stdout.strip()):
-            print("import_std: skipped (no libc++ std module)")
-            return
-        toolchain, flags, link = '["clang"]', '["-stdlib=libc++"]', '["-stdlib=libc++"]'
-    root = os.path.join(work, "import_std")
+    and `import std;` works, with every compiler here that has the module."""
+    found = list(import_std_toolchains())
+    if not found:
+        print("import_std: skipped (no std module: needs GCC 15, libc++ 17 or MSVC)")
+    for i, (toolchain, flags) in enumerate(found):
+        print(f"import_std: {toolchain} {flags}")
+        try:
+            check_import_std(cmakeplus, os.path.join(work, f"import_std{i}"), toolchain, flags)
+        except Failure as e:
+            if "is too old for it" not in str(e):
+                raise
+            print("import_std: skipped, the compiler is too old")
+
+
+def check_import_std(cmakeplus, root, toolchain, options):
+    toolchain, flags = json.dumps([toolchain]), json.dumps(options)
+    link = flags
     write(root, {
         "cmakeplus.toml": f"""
             format = 1
@@ -1458,7 +1487,9 @@ def test_import_std(cmakeplus, work):
         "src/main.cpp": "import std;\nstd::string greet(int);\nint biggest(const std::vector<int>&);\n"
                         "int main() { std::vector<int> v{1, 5, 3}; std::println(\"{} {}\", greet(int(v.size())), biggest(v)); }\n",
     })
-    env = {k: v for k, v in os.environ.items() if k != "CMAKEPLUS_TOOLCHAIN"}  # [toolchain] prefer decides
+    # [toolchain] prefer decides
+    drop = {"CMAKEPLUS_TOOLCHAIN"} if "gcc" in toolchain else {"CMAKEPLUS_TOOLCHAIN", "CXX", "CC"}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     out = run(cmakeplus, root, "build", env=env)
     std_steps = [l for l in out.splitlines() if "] STD module" in l]
     # util and util2 share one module; app has its own only if its flags differ (-fPIC on Linux).
@@ -1471,6 +1502,115 @@ def test_import_std(cmakeplus, work):
     check("STD module" not in out and "CXX lib2/v.cpp" in out, f"an edit rebuilt the std module:\n{out}")
     got = program(root, "debug", "app")
     check(got == "hi 3 6", f"after the edit the app printed {got!r}; the build said:\n{out}")
+
+
+def test_modules(cmakeplus, work):
+    """C++20 modules of the project itself: partitions, implementation units and
+    imports across targets, with edges that follow the sources."""
+    names = ["msvc", "clang-cl"] if os.name == "nt" else ["clang", "gcc"]
+    found = [n for n in names if n == "msvc" or shutil.which({"clang": "clang++"}.get(n, n))]
+    if has_cmakeplus_clang():
+        found.append("cmakeplus-clang")
+    if "gcc" in found:
+        out = subprocess.run([os.environ.get("CXX", "g++"), "--version"], capture_output=True, text=True).stdout
+        version = re.search(r"\) (\d+)\.", out)
+        if "clang" in out or not version or int(version.group(1)) < 14:
+            found.remove("gcc")
+    for toolchain in found:
+        print(f"modules: {toolchain}")
+        check_modules(cmakeplus, os.path.join(work, "modules_" + toolchain), toolchain)
+
+
+def check_modules(cmakeplus, root, toolchain):
+    write(root, {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "modules"
+            cxx_std = "c++20"
+            [toolchain]
+            prefer = ["{toolchain}"]
+            [defaults]
+            warnings = "high"
+            warnings_as_errors = true
+            std_pch = true
+            [configs.debug]
+            [configs.release]
+            unity = {{ enabled = true }}
+            [target.math]
+            type = "static"
+            sources = ["math/*.cppm", "math/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["math"]
+        """,
+        "math/math.cppm": "module;\n#include <string>\nexport module math;\nexport import :types;\n"
+                          "export int area(Size s);\nexport std::string text(Size s);\nexport inline int twice(int x) { return 2 * x; }\n",
+        "math/types.cppm": "export module math:types;\nexport struct Size { int w, h; };\n",
+        "math/table.cppm": "module math:table;\nint factor() { return 1; }\n",
+        "math/area.cpp": "module;\n#include <string>\nmodule math;\nimport :table;\n"
+                         "int area(Size s) { return s.w * s.h * factor(); }\nstd::string text(Size s) { return std::to_string(area(s)); }\n",
+        "math/plain.cpp": "#include <vector>\nint plain() { return int(std::vector<int>(3).size()); }\n",
+        "src/main.cpp": "#include <cstdio>\n#include <string>\nimport math;\nint plain();\n"
+                        "int main() { std::printf(\"%s %d %d\\n\", text(Size{2, 3}).c_str(), twice(4), plain()); }\n",
+    })
+    drop = {"CMAKEPLUS_TOOLCHAIN"} if toolchain == "gcc" else {"CMAKEPLUS_TOOLCHAIN", "CXX", "CC"}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+
+    def build(*args, expect=0):
+        time.sleep(0.05)
+        return run(cmakeplus, root, "build", *args, expect=expect, env=env)
+
+    def app(config="debug"):
+        return program(root, config, "app")
+
+    build()
+    check(app() == "6 8 3", f"app printed {app()!r}")
+    check("no work to do" in build(), "second build is not a no-op")
+    build("--config", "release")  # unity: module units stay on their own
+    check(app("release") == "6 8 3", f"release app printed {app('release')!r}")
+
+    # Only what imports a unit follows it.
+    write(root, {"math/table.cppm": "module math:table;\nint factor() { return 10; }\n"})
+    out = build()
+    check(app() == "60 8 3", f"after an edit in a partition: {app()!r}")
+    check("main.cpp" not in out and "math.cppm" not in out, f"units that don't import :table were compiled:\n{out}")
+
+    # A comment in an interface.
+    with open(os.path.join(root, "math", "math.cppm"), "a", newline="\n") as f:
+        f.write("// a comment\n")
+    out = build()
+    if toolchain in ("msvc", "clang-cl"):  # importers hold the interface's checksum in their debug info
+        with open(os.path.join(root, "math", "math.cppm"), "rb") as f:
+            now = hashlib.sha256(f.read()).digest()
+        objects = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(root, "out", "debug", "obj", "app")) for n in names if n.endswith(".obj")]
+        check(any(now in open(o, "rb").read() for o in objects) or ("clang-cl" in out and not steps_of(out)), f"the importer has an old checksum of math.cppm:\n{out}")
+    elif toolchain != "clang":  # Clang before 21 writes checksums that force a compile
+        check(not steps_of(out), f"a comment in an interface compiled something:\n{out}")
+
+    # A new module and a new import, then both gone again.
+    main = open(os.path.join(root, "src", "main.cpp")).read()
+    write(root, {"math/extra.cppm": "export module extra;\nexport inline int extra() { return 5; }\n",
+                 "src/main.cpp": main.replace("import math;", "import math;\nimport extra;").replace("plain())", "plain() + extra())")})
+    build()
+    check(app() == "60 8 8", f"with a new module: {app()!r}")
+    write(root, {"math/extra.cppm": "export module extra;\nexport inline int extra() { return 6; }\n"})
+    build()
+    check(app() == "60 8 9", f"after an edit in the new module: {app()!r}")
+    os.remove(os.path.join(root, "math", "extra.cppm"))
+    build(expect=1)  # main.cpp still imports it
+    write(root, {"src/main.cpp": main})
+    build()
+    check(app() == "60 8 3", f"without the new module: {app()!r}")
+
+    # Mistakes are reported before anything is compiled.
+    write(root, {"math/again.cppm": "export module math;\n"})
+    out = build(expect=2)
+    check("E0427" in out and "again.cppm" in out and "math.cppm" in out, f"two units of one name:\n{out}")
+    write(root, {"math/again.cppm": "export module again;\nimport again2;\n", "math/again2.cppm": "export module again2;\nimport again;\n"})
+    out = build(expect=2)
+    check("again.cppm" in out and "cycle" in out, f"modules that import each other:\n{out}")
 
 
 def test_shared_msvc(cmakeplus, work):

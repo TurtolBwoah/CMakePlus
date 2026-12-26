@@ -152,6 +152,8 @@ ArtifactId GraphBuilder::artifact(std::string_view path, ArtifactKind kind) {
     return ArtifactId{it->second};
 }
 
+bool exportsModule(const Action& a) { return a.kind == ActionKind::Compile && a.outputs.size() == 2; }
+
 bool isThinArchive(const Action& a) {
     return a.kind == ActionKind::Archive &&
            std::ranges::any_of(a.argv, [](std::string_view x) { return x == "qcsDT" || x == "--thin"; });
@@ -166,6 +168,7 @@ ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts)
     auto hasArg = [&](std::string_view x) { return std::ranges::find(a.argv, x) != a.argv.end(); };
     switch (a.kind) {
         case ActionKind::Compile:
+            if (hasArg("/ifcOutput")) return ActionCache::None;
             if (hasArg("/Zi") || hasArg("/ZI") || hasArg("-Zi") || hasArg("-ZI")) return ActionCache::None;
             return ActionCache::Direct;
         // Thin archives (Doc 19 P12) are made faster than looked up.

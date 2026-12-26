@@ -540,7 +540,7 @@ tc::CompileOptions stdPchOptions(const tc::CompileOptions& c) {
         return !(name.starts_with('_') || name == "NDEBUG" || name.starts_with("WINAPI_FAMILY"));
     });
     o.pch.reset();
-    o.stdModule.reset();
+    o.modules.reset();
     return o;
 }
 

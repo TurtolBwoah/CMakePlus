@@ -605,3 +605,51 @@ machines differ, so compare within a cell.
   0.9 s for rocksdb on Linux.
 - Every build was checked: two clean builds, a cached build against the one that filled the cache, and clean builds
   against incremental ones after lines moved in headers gave the same objects. An `#error` in a header failed.
+
+## C++20 modules, 2026-12-26
+
+A generated project of 40 units and a program, Debug, against CMake 4.5.1 with its Ninja generator.
+Seconds, CMake / CMake+. Edits are medians of 5 runs, and of 3 for the code edit in an interface;
+full builds are single runs (CMake's include configure) and vary by 10% and more.
+
+"Modules" gives every unit an interface; about half the project imports the edited one, directly
+or not. "import std" replaces the standard headers of the same
+units.
+
+Linux container, 4 cores:
+
+| Scenario | Modules, Clang 23 | Modules, GCC 16 | import std, Clang 23 | import std, GCC 16 |
+|---|---|---|---|---|
+| Full build | 37.7 / 32.9 | 42.1 / 44.4 | 10.7 / 13.3 | 17.7 / 18.5 |
+| No change | 0.13 / 0.004 | 0.10 / 0.005 | 0.09 / 0.005 | 0.09 / 0.003 |
+| Code in a source | 1.88 / 1.28 | 1.75 / 1.54 | 1.11 / 0.84 | 1.79 / 1.25 |
+| Comment in a source | 1.95 / 0.008 | 1.63 / 0.007 | 1.18 / 0.007 | 2.01 / 0.006 |
+| Comment in an interface | 23.8 / 0.007 | 25.1 / 0.007 | | |
+| Code in an interface | 25.0 / 20.6 | 25.5 / 26.9 | | |
+
+- Repeated full builds, taking turns: modules with Clang 23 39.7 / 35.3 (best of 2), `import std` with
+  Clang 23 14.0 / 12.9.
+- **Full builds with GCC 16 take the same time as CMake's.** Medians of builds in turns, without CMake's
+  configure: modules 46.4 / 44.9 (4 each), `import std` 19.1 / 18.8 (6 each). Builds of the same tool differ by up to
+  15%, so the single runs in the table say nothing about which is faster.
+- `-gsplit-dwarf` costs GCC 4.5% per compile and `-pipe` 1% (`import std`, pinned to one core). Without
+  `-gsplit-dwarf` the program is 2.3 to 2.7 times as large, code edits here take the same time, and a full
+  Debug build of CMake+ itself was not faster (80 s against 76 s, single runs with GCC 14).
+- A full build from CMake+'s own cache takes 0.48 s (modules, Clang 23), 0.27 s (modules, GCC 16)
+  and 0.19 s (`import std`, Clang 23).
+- Without modules the same units take 18.9 s (CMake+, Clang 23): interfaces that include large
+  standard headers of their own cost more than they save in a full build.
+
+Windows, GitHub `windows-2022` runner, 4 cores, Visual Studio 2022 (cl 19.44, clang-cl 19.1.5):
+
+| Scenario | Modules, MSVC | Modules, clang-cl | import std, MSVC |
+|---|---|---|---|
+| Full build | 52.5 / 47.5 | 80.6 / 72.8 | 13.3 / 12.2 |
+| No change | 0.24 / 0.002 | 0.24 / 0.002 | 0.18 / 0.000 |
+| Code in a source | 2.34 / 2.09 | 1.98 / 1.75 | 1.17 / 1.04 |
+| Comment in a source | 2.38 / 0.10 | 2.13 / 0.06 | 1.17 / 0.03 |
+| Comment in an interface | 27.8 / 29.5 | 40.9 / 42.3 | |
+| Code in an interface | 27.6 / 29.4 | 41.3 / 41.2 | |
+
+- **Not faster than CMake:** edits in an interface with MSVC and clang-cl before 21, comments included.
+  The interface's checksum is in the debug info of every importer, so they compile again.

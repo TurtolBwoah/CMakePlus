@@ -446,6 +446,27 @@ TEST_CASE("full links carry no timestamp, so the cache can keep them") {
     }
 }
 
+TEST_CASE("C++20 modules: what each compiler is told") {
+    CompileOptions o = debugOpts();
+    ModuleOptions m{ModuleOptions::Unit::Interface, "a.b:p", "out/p", {{"c", "out/c"}, {"std", "out/std"}}, "p.map"};
+    o.modules = m;
+    const auto argv = [&](const Toolchain& tc) { return join(tc.compile(o, {"p.cppm", "p.o", "p.d"}).argv); };
+
+    CHECK(argv(*msvc()).contains(" /interface /ifcOutput out/p /reference c=out/c /reference std=out/std "));
+    CHECK(argv(*gcc()).contains(" -fmodule-mapper=p.map -Mno-modules -x c++ "));
+    CHECK(gcc()->moduleMap(m) == "a.b:p out/p\nc out/c\nstd out/std\n");
+    const std::string cl = argv(*clangCl(true));
+    // The sources go into the BMI, or importers get wrong line numbers after a comment edit.
+    CHECK(cl.contains(" -fmodule-output=out/p -Xclang -fmodules-embed-all-files -fmodule-file=c=out/c -fmodule-file=std=out/std -x c++-module "));
+    CHECK_FALSE(cl.contains("/TP"));
+
+    o.modules->unit = ModuleOptions::Unit::InternalPartition;
+    CHECK(argv(*msvc()).contains(" /internalPartition /ifcOutput out/p "));
+    o.modules = ModuleOptions{ModuleOptions::Unit::None, "", "", {{"c", "out/c"}}, "x.map"};
+    CHECK_FALSE(argv(*msvc()).contains("/ifcOutput"));
+    CHECK(argv(*clangCl(true)).contains(" -fmodule-file=c=out/c -x c++ "));
+}
+
 TEST_CASE("MSVC import std: environment names match in any case") {
     MsvcInstall mi;
     mi.env = {{"VCTOOLSINSTALLDIR", "C:/no-such-folder"}};

@@ -44,7 +44,7 @@ How it stays correct:
 - Failed steps are never stored, nor are compiles that use `__DATE__`, `__TIME__` or
   `__TIMESTAMP__`, or whose files changed while they ran.
 
-What is not cached: MSVC modules (`import_std`), compiles with `/Zi` (CMake+ uses `/Z7`, so
+What is not cached: module interfaces with MSVC (`import_std` too), compiles with `/Zi` (CMake+ uses `/Z7`, so
 this only matters for your own `compile_options`), and incremental MSVC links.
 Precompiled headers stay in the cache of the machine that built them; a shared cache does not
 get them. `cmakeplus explain --cache` lists every step's policy.

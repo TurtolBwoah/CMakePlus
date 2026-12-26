@@ -72,12 +72,14 @@ struct PchOptions {
     std::string base{};
 };
 
-// The standard library module (`import std;`, Doc 18 L7). Build compiles the
-// module source to an object and writes the BMI `bmi`; Use makes `import std`
-// read that BMI.
-struct StdModuleOptions {
-    enum class Mode : std::uint8_t { Build, Use } mode = Mode::Use;
-    std::string bmi;
+// C++20 modules in one compile, the standard library's (`import std;`, Doc 18
+// L7) included: what it exports, and the BMIs of what it may import.
+struct ModuleOptions {
+    enum class Unit : std::uint8_t { None, Interface, InternalPartition } unit = Unit::None;
+    std::string name{};  // of an Interface or InternalPartition: "std", "app.core:part"
+    std::string bmi{};   // the BMI this compile writes for it, next to the object
+    std::vector<std::pair<std::string, std::string>> imports{};  // module and BMI, indirect ones too
+    std::string mapFile{};  // GCC: the file with moduleMap()
 };
 
 struct CompileOptions {
@@ -100,7 +102,7 @@ struct CompileOptions {
     std::vector<IncludeDir> includes;  // final search order
     std::vector<std::string> extraFlags;  // compile_options, appended last
     std::optional<PchOptions> pch;        // C++ only
-    std::optional<StdModuleOptions> stdModule;  // C++ only
+    std::optional<ModuleOptions> modules;  // C++ only
     // Portable cache mode (Doc 7 §7.6): paths under this folder are written
     // relative to it in the outputs (debug info, __FILE__). Empty: off.
     std::string pathMapRoot;
@@ -232,8 +234,11 @@ public:
     // True when this compiler and a linker here can do link-time optimization
     // together. GCC and Clang probe it once, on the first call.
     [[nodiscard]] virtual bool supportsLto() const = 0;
-    // File suffix of a module interface (BMI): ".pcm" (Clang) or ".ifc" (MSVC).
+    // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }
+    // The text of ModuleOptions::mapFile, which tells GCC where the BMIs are.
+    // The other compilers take the paths as options.
+    [[nodiscard]] virtual std::optional<std::string> moduleMap(const ModuleOptions&) const { return std::nullopt; }
     [[nodiscard]] virtual RspInvocation link(const LinkOptions&, const LinkRequest&,
                                              const std::string& rspPath) const = 0;
     [[nodiscard]] virtual RspInvocation archive(const ArchiveRequest&, const std::string& rspPath) const = 0;

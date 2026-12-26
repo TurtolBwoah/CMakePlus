@@ -149,7 +149,7 @@ Target names may contain letters, digits, `_` and `-`.
 | Key | Type | Meaning |
 |---|---|---|
 | `type` | string | `"executable"`, `"static"`, `"shared"` or `"test"`. Required. |
-| `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files are compiled. |
+| `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files and [C++20 module files](faster-builds.md#c20-modules) such as `.cppm` and `.ixx` are compiled. |
 | `exclude` | list | Globs removed from `sources` |
 | `output_name` | string | File name of the output without prefix and suffix (default: the target name) |
 | `subsystem` | string | Windows programs: `"console"` (default) or `"windows"` |
@@ -206,7 +206,7 @@ See [faster builds](faster-builds.md) for when to use them.
 | `pch_reuse_from` | string | Use another target's precompiled header (the compile settings must match, E0424) |
 | `std_pch` | bool | Precompile the standard library headers the sources include |
 | `project_pch` | bool | Also precompile the project's own headers that many sources include (needs `std_pch`) |
-| `import_std` | bool | Sources may `import std;` (needs `cxx_std = "c++23"`; MSVC, or Clang with libc++) |
+| `import_std` | bool | Sources may `import std;` (needs `cxx_std = "c++23"` and a [recent compiler](faster-builds.md#import-std)) |
 | `unity_exclude` | list | Globs of sources that compile on their own in unity builds |
 
 ### Tests: `[target.<name>.test]`

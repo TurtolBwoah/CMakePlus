@@ -613,18 +613,26 @@ bool cutoffPath(const graph::Graph& g, std::string_view path) {
     const auto dot = name.find_last_of('.');
     if (dot == std::string_view::npos) return false;
     static const PathSet kExt{".c", ".cc", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp",
-                              ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".ixx", ".cppm"};
+                              ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".ixx", ".cppm", ".ccm", ".cxxm", ".c++m", ".mpp", ".mxx"};
     return kExt.contains(name.substr(dot));
 }
 
 // ... that only compiles and precompiled headers read.
 bool cutoffCandidate(const graph::Graph& g, const Input& in) {
     if (!cutoffPath(g, in.path)) return false;
-    // Not module interfaces: Clang checks their inputs' size and mtime.
+    // GCC's module interfaces hold line numbers, and Clang's the sources
+    // themselves, so that importers do not read a changed one.
+    // shortcut: with MSVC and clang-cl before 21, interfaces and importers' objects also hold the source's
+    // checksum; teach updateChecksums both when comment edits in interfaces need to be faster there.
+    const auto keepsLines = [&](const graph::Action& act) {
+        return !graph::exportsModule(act) || g.meta().family == toolchain::Family::Gcc ||
+               (std::ranges::contains(act.argv, "-fmodules-embed-all-files") &&
+                (g.meta().family == toolchain::Family::Clang || std::ranges::contains(act.argv, "-gsrc-hash=none")));
+    };
     return !in.readers.empty() && std::ranges::all_of(in.readers, [&](graph::ActionId a) {
         const auto& act = g.action(a);
         if (act.kind == graph::ActionKind::Pch) return true;
-        return act.kind == graph::ActionKind::Compile &&
+        return act.kind == graph::ActionKind::Compile && keepsLines(act) &&
                std::ranges::all_of(act.implicitOutputs, [&](graph::ArtifactId o) { return g.artifact(o).path.ends_with(".dwo"); });
     });
 }

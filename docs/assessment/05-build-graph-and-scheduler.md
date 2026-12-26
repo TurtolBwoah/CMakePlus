@@ -54,6 +54,8 @@ The same source compiled in two configurations, or into two targets with differe
 
 ## 5.3 Dyndep and modules (designed now, shipped later)
 
+> **As built:** modules shipped without scan steps and without dyndep. CMake+ reads module declarations and imports in-process while it plans, so the graph has its real edges from the start; see "C++20 modules" in `docs/design/m1-notes.md`. The dyndep design below stays an option for generated sources that declare modules, which are not supported yet.
+
 ```
 Scan(a.cpp) ─┐
 Scan(b.cpp) ─┼─> CollateDyndep(target T) ──> T.dd ──(dyndep)──> Compile(a.cpp), Compile(b.cpp)

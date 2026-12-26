@@ -56,9 +56,10 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0424 | `pch_reuse_from` between targets whose compile flags differ (the note lists what differs) |
 | E0425 | A target sets `std_pch = true` together with `pch` or `pch_reuse_from` |
 | E0426 | `import_std = true` with a C++ standard before C++23 |
+| E0427 | Two sources of a target declare the same C++20 module |
 | E3006 | `[cache] portable = true` with a toolchain that has no path mapping yet (MSVC, clang-cl) |
 | W0302 | A `[cache]` remote with MSVC or clang-cl: keys stay absolute, so only checkouts at the same path share entries |
-| E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC, clang-cl, Clang without libc++, no `std.ixx`) |
+| E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC or libstdc++ before 15, libc++ before 17, clang-cl before 20, no `std.ixx`) |
 | E2002 | Two actions produce the same file (for example two targets with the same `output_name`) |
 | E2101 | A compile read a generated file under `out/<cfg>/` that no step declares, or whose producer it is not ordered after (checked from the dependency log after the build) |
 | E3001–E3004 | Toolchain discovery failures |
@@ -398,12 +399,23 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 ### `import_std = true` (Doc 18 L7)
 
 - A target with `import_std = true` may `import std;` in its C++ sources. cmakeplus builds the standard library module itself and passes it to every C++ compile of the target. Needs `cxx_std = "c++23"` or later (E0426).
-- One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux, static libraries (`-fPIC`) and optimized executables get separate modules. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
-- Clang: libc++'s `std.cppm`, found through `clang++ -print-file-name=libc++.modules.json`. The target must use libc++ (`-stdlib=libc++` in `compile_options`; E3005 says so otherwise). One step writes object and BMI (`-fmodule-output=`); importers get `-fmodule-file=std=<bmi>`. Tested on Clang 18.
-- MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. **Not tried on Windows yet.** clang-cl and GCC (GCC 15's `bits/std.cc`) give E3005 for now.
+- One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux it is always position-independent, so libraries and programs share it. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
+- GCC 15+ and Clang with libstdc++ 15+: `bits/std.cc`; Clang with `-stdlib=libc++` in `compile_options`: libc++'s `std.cppm`. Both are found through `-print-file-name=libstdc++.modules.json` (or `libc++.modules.json`), run with the target's `compile_options`, which can choose another library. One step writes object and BMI (`-fmodule-output=`); importers get `-fmodule-file=std=<bmi>`. GCC reads and writes BMIs where a map file says (`-fmodule-mapper=`).
+- MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. clang-cl 20+ builds the same `std.ixx` with Clang's options.
 - The module step is a `Pch`-kind action: cached like a precompiled header with Clang, never with MSVC, not in `compile_commands.json`. Importers list the BMI as an input, so a rebuilt module recompiles them, and with the own cache its content is part of their key.
-- Deviation from Doc 18: per project build folder, not shared machine-wide. `std.compat` is not provided. No scan for `import` lines (a target either uses the module or not; user modules need the dyndep work of D7).
-- Tests: `features_test.py test_import_std` (shared module, program output, no-op, an edit does not rebuild the module; skipped without libc++'s module), conformance `valid/21` and `invalid/34`.
+- Deviation from Doc 18: per project build folder, not shared machine-wide. `std.compat` is not provided.
+- Tests: `features_test.py test_import_std` (shared module, program output, no-op, an edit does not rebuild the module; every compiler found that has the module), conformance `valid/21` and `invalid/34`.
+
+### C++20 modules (D7, Doc 5 §5.3)
+
+- **No scan steps, no dyndep.** `model/modules.cpp` reads the module declaration and the imports of each source in-process while planning. C++20 makes that possible without a preprocessor: both stand on lines of their own and cannot come from macros. `#if` is not evaluated, so the imports of all branches count. That can only add edges; a missed import fails to compile, because compilers get the modules by name, and never builds with an old BMI.
+- Only targets with module files, or that depend on a target with module files, are read, so other projects pay nothing. The scan of every such source is stored in the graph. When the pre-pass sees that one changed, `cmakeplus build` scans it again and replans if its module lines differ (`modulesOutdated`).
+- One step writes the object and the BMI, as two outputs that each keep their mtime when their bytes stay the same. An importer gets the BMIs of all its direct and indirect imports as options and as inputs.
+- **Comment edits** in an interface are cut off in the pre-pass with GCC and Clang. A Clang importer takes debug line numbers from the text of the interface's source, so with a kept BMI and a changed source they were silently wrong. `-Xclang -fmodules-embed-all-files` (Clang 17+) puts the text into the BMI: 10% larger, about 0.1 s more per interface. Not with MSVC and clang-cl before 21: there an interface's BMI and every importer's object hold the source's SHA-256, which would have to follow (`checksums.hpp`). In an `.ifc` it stands as 32 raw bytes, 28 bytes after the file's line count, also in the `.ifc` of a module that imports it; bytes 4 to 35 are the SHA-256 of everything after them.
+- GCC gets a map file per compile, next to the object. Clang and MSVC take the BMIs on the command line, which on Windows is too long from some 300 imported modules on (`shortcut:` in `detail/clang_modules.hpp`).
+- Not supported: header units, modules in generated sources, `std.compat`. Sources that take part in modules use no precompiled header and are not put into unity chunks.
+- GCC 13 loses some exported names, so the tests start at GCC 14.
+- Tests: `modules_test.cpp` (the scanner), `features_test.py test_modules`, and the rebuild oracle with `--modules` (`oracle.modules`, `oracle.modules.clang` or `.clang-cl`).
 
 ### Portable cache keys: `[cache] portable` (Doc 7 §7.6, spike S6 Linux part)
 

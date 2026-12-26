@@ -69,7 +69,7 @@ class Divergence(Exception):
 
 class Oracle:
     def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False, lto=False,
-                 project_pch=False):
+                 project_pch=False, modules=False):
         self.cmakeplus = cmakeplus
         self.cache = os.path.join(work, "cache") if cache else None
         self.work = work
@@ -82,6 +82,13 @@ class Oracle:
         self.counter = 0
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(corpus, self.root)
+        self.modules = modules
+        if modules:  # the small corpus with C++20 modules on top
+            shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "modules"), self.root, dirs_exist_ok=True)
+            with open(self.path("cmakeplus.toml"), encoding="utf-8") as f:
+                text = f.read()
+            with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(re.sub(r'"(\w+/src)/\*\.cpp"', r'"\1/*.cpp", "\1/*.cppm"', text))
         if cache:
             with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
                 f.write('\n[cache]\nbackend = "cmakeplus"\n')
@@ -200,7 +207,7 @@ class Oracle:
         return f"add {rel}"
 
     def op_remove_source(self, rng):
-        extras = sorted(f for f in os.listdir(self.path("core/src")) if f.startswith("extra_"))
+        extras = sorted(f for f in os.listdir(self.path("core/src")) if f.startswith("extra_") and f.endswith(".cpp"))
         if not extras:
             return None
         rel = "core/src/" + rng.choice(extras)
@@ -418,6 +425,76 @@ class Oracle:
                     files[os.path.relpath(full, self.root)] = f.read()
         return files
 
+    # ---- C++20 modules (--modules)
+    INTERFACES = ("core/src/shape.cppm", "core/src/detail.cppm", "core/src/table.cppm", "gfx/src/canvas.cppm")
+
+    def op_module_inline(self, rng):
+        # Importers compile this body: all of them must follow, direct or not.
+        n = self.uid()
+        with open(self.path("core/src/shape.cppm"), encoding="utf-8") as f:
+            text = f.read()
+        self.write("core/src/shape.cppm", re.sub(r"core_add\(w \* w, \d+\)", f"core_add(w * w, {n})", text))
+        return f"change Shape::area (+{n})"
+
+    def op_module_template(self, rng):
+        n = self.uid()
+        with open(self.path("core/src/detail.cppm"), encoding="utf-8") as f:
+            text = f.read()
+        self.write("core/src/detail.cppm", re.sub(r"return y \+ x.*;", f"return y + x + {n};", text))
+        return f"change the template of a partition (+{n})"
+
+    def op_module_internal(self, rng):
+        self.write("core/src/table.cppm", f"module core.shape:table;\nint table_entry(int i) {{ return i * {self.uid()}; }}\n")
+        return "change an internal partition"
+
+    def op_module_comment(self, rng):
+        # The BMI stays, so importers must still get the right line numbers.
+        rel = rng.choice(self.INTERFACES)
+        with open(self.path(rel), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        i = rng.randrange(len(lines))
+        lines[i] = lines[i].split("  //")[0] + f"  // note {'x' * rng.randrange(200)}"
+        self.write(rel, "\n".join(lines))
+        return f"comment edit in {rel}"
+
+    def op_module_move_token(self, rng):
+        rel = rng.choice(self.INTERFACES)
+        with open(self.path(rel), encoding="utf-8") as f:
+            text = f.read()
+        self.write(rel, rng.choice(["\n", " "]) + text)
+        return f"whitespace that moves tokens in {rel}"
+
+    def op_module_add(self, rng):
+        # New edges: a new module, imported by the interface everything else imports.
+        n = self.uid()
+        self.write(f"core/src/extra_{n}.cppm", f"export module core.extra_{n};\nexport constexpr int extra_{n} = {n};\n")
+        with open(self.path("core/src/shape.cppm"), encoding="utf-8") as f:
+            text = re.sub(r"(?m)^( *export import :detail;.*)$", rf"\1\nimport core.extra_{n};", f.read(), count=1)
+        self.write("core/src/shape.cppm", text + f"\nexport int shape_extra_{n}() {{ return extra_{n}; }}\n")
+        return f"add module core.extra_{n} and import it"
+
+    def op_module_remove(self, rng):
+        extras = sorted(f for f in os.listdir(self.path("core/src")) if f.startswith("extra_") and f.endswith(".cppm"))
+        if not extras:
+            return None
+        n = rng.choice(extras)[len("extra_"):-len(".cppm")]
+        os.remove(self.path(f"core/src/extra_{n}.cppm"))
+        with open(self.path("core/src/shape.cppm"), encoding="utf-8") as f:
+            text = "".join(line for line in f if not re.search(rf"\bextra_{n}\b", line))
+        self.write("core/src/shape.cppm", text)
+        return f"remove module core.extra_{n}"
+
+    def op_module_drop_import(self, rng):
+        # An edge goes away, or comes back.
+        now = "import :table;\nint shape_sum(int a) { return table_entry(a) + twice(a); }"
+        without = "int shape_sum(int a) { return twice(a); }"
+        if not self.replace_in("core/src/shape_impl.cpp", now, without):
+            self.replace_in("core/src/shape_impl.cpp", without, now)
+        return "drop or restore the import of :table"
+
+    MODULE_OPERATORS = ["op_module_inline", "op_module_template", "op_module_internal", "op_module_comment", "op_module_move_token",
+                        "op_module_add", "op_module_remove", "op_module_drop_import"]
+
     def op_go_back(self, rng):
         # With the cache only: a branch switch to an earlier state of the
         # sources, sometimes in a clean build folder. Its results are in the
@@ -520,9 +597,10 @@ class Oracle:
                                  f"{sorted(set(inc) - set(clean))}\n  only clean: {sorted(set(clean) - set(inc))}")
             # Precompiled headers are not byte-reproducible (GCC and MSVC embed
             # addresses and paths; Doc 6 §6.6), nor are PDBs even with /Brepro,
-            # so only their presence counts.
+            # so only their presence counts. A module's BMI differs in the
+            # comments of its source when it was kept.
             differing = [k for k in sorted(inc)
-                         if not k.endswith((".gch", ".pch", ".pdb")) and not filecmp.cmp(inc[k], clean[k], shallow=False)]
+                         if not k.endswith((".gch", ".pch", ".pdb", ".pcm", ".gcm", ".ifc")) and not filecmp.cmp(inc[k], clean[k], shallow=False)]
             if differing:
                 raise Divergence(f"stale outputs after '{desc}': {differing}\n  incremental steps: {incremental_steps}")
             if self.run_app(self.aside) != self.run_app(self.root):
@@ -559,6 +637,13 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_comment_edit", "op_go_back", "op_go_back", "op_edit_header", "op_go_back", "op_go_back"]
 
 
+DETERMINISTIC_MODULES = ["op_module_inline", "op_module_comment", "op_module_comment", "op_module_template", "op_module_comment",
+                         "op_module_add", "op_module_inline", "op_module_internal", "op_module_drop_import", "op_module_internal",
+                         "op_module_drop_import", "op_module_move_token", "op_module_comment", "op_module_remove", "op_edit_header",
+                         "op_generator_new_output", "op_kill_build", "op_module_add", "op_modify_during_build", "op_module_move_token",
+                         "op_delete_output", "op_module_template"]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
@@ -571,14 +656,17 @@ def main():
     ap.add_argument("--component", action="store_true", help='debug uses link_mode = "component"')
     ap.add_argument("--lto", action="store_true", help='debug uses lto = "thin"')
     ap.add_argument("--project-pch", action="store_true", help="the unity corpus with project_pch instead of unity builds")
+    ap.add_argument("--modules", action="store_true", help="the small corpus with C++20 modules")
     a = ap.parse_args()
     rng = random.Random(a.seed if a.seed is not None else 0)
     pool = Oracle.OPERATORS + (Oracle.KNOWN_GAPS if a.known_gaps else [])
-    ops = DETERMINISTIC if a.seed is None else [rng.choice(pool) for _ in range(a.steps)]
+    if a.modules:
+        pool = pool + 2 * Oracle.MODULE_OPERATORS
+    ops = DETERMINISTIC + (DETERMINISTIC_MODULES if a.modules else []) if a.seed is None else [rng.choice(pool) for _ in range(a.steps)]
     if a.known_gaps and a.seed is None:
         ops = ops + Oracle.KNOWN_GAPS
     o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache,
-               component=a.component, lto=a.lto, project_pch=a.project_pch)
+               component=a.component, lto=a.lto, project_pch=a.project_pch, modules=a.modules)
     try:
         o.run(ops, rng)
     except Divergence as e:
