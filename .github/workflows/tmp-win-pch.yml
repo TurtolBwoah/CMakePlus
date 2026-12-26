@@ -26,15 +26,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tc: [msvc, clang-cl, cmakeplus-clang]
+        tc: [msvc, cmakeplus-clang]
         project: [rocksdb, protobuf, flatbuffers]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: bins, path: bins }
-      - run: python .github\tmp-win\measure.py ${{ matrix.project }} ${{ matrix.tc }} debug,release D:\w
+      - run: python .github\tmp-win\measure.py ${{ matrix.project }} ${{ matrix.tc }} debug D:\w
         env:
           PYTHONUNBUFFERED: "1"
+          BEFORE: "0"
           PYTHONIOENCODING: utf-8
       - uses: actions/upload-artifact@v4
         if: always()

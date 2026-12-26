@@ -42,10 +42,13 @@ POL = "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 url, tag, sub, opts = {
   "rocksdb": ("facebook/rocksdb", "v8.9.1", "", ["-DWITH_TESTS=OFF", "-DWITH_GFLAGS=OFF", "-DFAIL_ON_WARNINGS=OFF", "-DWITH_BENCHMARK_TOOLS=OFF", "-DPORTABLE=1"]),
   "protobuf": ("protocolbuffers/protobuf", "v21.12", "", ["-Dprotobuf_BUILD_TESTS=OFF"]),
-  "flatbuffers": ("google/flatbuffers", "v24.3.25", "", []),
+  "flatbuffers": ("google/flatbuffers", "v2.0.8", "", []),
   "bullet": ("bulletphysics/bullet3", "3.25", "", ["-DBUILD_BULLET2_DEMOS=OFF","-DBUILD_CPU_DEMOS=OFF","-DBUILD_OPENGL3_DEMOS=OFF","-DBUILD_EXTRAS=OFF","-DBUILD_UNIT_TESTS=OFF"]),
 }[name]
 r = os.path.join(work, name); subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", tag, "https://github.com/" + url, r], check=True)
+if name == "protobuf":  # CMake+ does not compile .rc files yet
+    for f in ("protoc", "libprotobuf-lite", "libprotobuf", "libprotoc"):
+        q = os.path.join(r, "cmake", f + ".cmake"); t = open(q).read(); open(q, "w").write(t.replace("${protobuf_version_rc_file}", ""))
 for cfg in cfgs.split(","):
     b = os.path.join(r, "b-" + cfg)
     sh(["cmake", "-S", os.path.join(r, sub), "-B", b, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}", "-DCMAKE_BUILD_TYPE=" + cfg.capitalize(), f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cc}", POL, *opts], ok=True)
@@ -53,11 +56,11 @@ for cfg in cfgs.split(","):
     sh([exe, "import", "cmake", b, "--force", "-o", man], cwd=r, show=True)
     base = open(man, encoding="utf-8").read(); shutil.copy(man, os.path.join(save, f"{cfg}.toml"))
     for rep in range(REPS):
-        if os.environ.get("CMAKE_TOO", "1") == "1":
+        if os.environ.get("CMAKE_TOO", "0") == "1":
             sh([ninja, "-C", b, "-t", "clean"]); lg = os.path.join(b, ".ninja_log")
             if os.path.exists(lg): os.remove(lg)
             t, p = sh([ninja, "-C", b, "-k", "0"], log=f"{cfg}-cmake.log"); summary(f"{name} {tc} {cfg} cmake rc {p.returncode}", t, lg, 6 if rep == 0 else 0)
-        for vn, on in (("before", False), ("now", True)):
+        for vn, on in (("now", True), ("before", False)) if os.environ.get("BEFORE", "1") == "1" else (("now", True),):
             t = base if on else re.sub(r"(?m)^project_pch = true", "project_pch = false", base)
             open(man, "w", encoding="utf-8", newline="\n").write(t)
             for d in ("out", ".cmakeplus"): shutil.rmtree(os.path.join(r, d, cfg), ignore_errors=True)
@@ -65,11 +68,12 @@ for cfg in cfgs.split(","):
             if p.returncode: print((p.stdout+p.stderr)[-3000:])
             try: summary(f"{name} {tc} {cfg} {vn} rc {p.returncode}", dt, os.path.join(r, "out", cfg, ".ninja_log"), 10 if rep == 0 else 0)
             except Exception as x: print("RESULT", vn, dt, p.returncode, x)
+            print("\n".join(l[:300] for l in (p.stdout + p.stderr).splitlines() if "may read" in l and " 0 files" not in l or "project PCHs:" in l or re.search(r"project PCH \w+: ", l) or "without it" in l or "failed with a project" in l))
             shutil.copy(os.path.join(r, "out", cfg, ".ninja_log"), os.path.join(save, f"{cfg}-{vn}.ninja_log"))
             if on:
                 for f in ("project-pch.txt", "pch-unsafe.txt", "build.ninja"):
                     q = os.path.join(r, "out", cfg, f)
                     if os.path.exists(q): shutil.copy(q, os.path.join(save, f"{cfg}-{f}"))
-    if tc != "msvc" and cfg == "debug":
+    if tc != "msvc" and cfg == "debug" and os.environ.get("TRACE"):
         sh([exe, "build", "-c", cfg, "--time-trace", "--keep-going"], cwd=r, ok=False)
         sh([exe, "report", "-c", cfg], cwd=r, ok=False, show=True)

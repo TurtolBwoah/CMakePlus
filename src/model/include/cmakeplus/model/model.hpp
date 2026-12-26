@@ -92,6 +92,7 @@ struct Target {
         // std_pch (Doc 18 L6): the standard headers the target's C++ sources
         // include, sorted; the precompiled header includes these instead.
         std::vector<std::string> stdHeaders;
+        std::vector<std::string> quietMacros{};  // sorted; see quietMacros()
     };
     std::optional<Pch> pch;
     bool projectPch = false;  // project_pch, on top of std_pch
@@ -119,6 +120,7 @@ struct ProjectPch {
     std::string name;                    // of its folder: a hash of what it is
     std::vector<std::string> stdHeaders;
     std::vector<std::string> roots;      // absolute, included in this order after them
+    std::vector<std::string> quietMacros;
     std::vector<std::string> genHeaderDeps;
     toolchain::CompileOptions compile;
 };

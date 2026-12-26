@@ -1,4 +1,5 @@
 #include <cmakeplus/model/model.hpp>
+#include <cmakeplus/model/project_pch.hpp>
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
@@ -174,10 +175,13 @@ private:
     struct FileIncludes {
         std::vector<std::string> standard;
         std::vector<IncludeLine> other;
+        std::vector<std::uint64_t> macros;  // it defines
+        std::vector<std::string> quietMacros;
         bool definesLibraryMacro = false;
     };
     struct StdHeaderScan {
         std::set<std::string> headers;
+        std::set<std::string> quietMacros;
         // Files that define a macro the standard headers read, or include one that does.
         std::set<std::string> needMacroFirst;
     };
@@ -632,7 +636,10 @@ const Builder::FileIncludes& Builder::includesOf(const std::string& path) {
             // libstdc++'s <execution> makes programs need TBB; <strstream> warns that it is deprecated.
             std::erase_if(it->second.standard, [](const std::string& h) { return h == "execution" || h == "strstream"; });
             it->second.other = projectIncludes(*text);
-            it->second.definesLibraryMacro = definesLibraryMacro(*text, tc_.naming().hasImportLibs);
+            it->second.macros = definedMacros(*text);
+            const ScanTarget target = scanTargetOf(tc_, debugRuntime_);
+            if (target.msvc) it->second.quietMacros = quietMacros(*text);
+            it->second.definesLibraryMacro = definesLibraryMacro(*text, target);
         }
     return it->second;
 }
@@ -659,7 +666,8 @@ Builder::StdHeaderScan Builder::scanStdHeaders(const Target& t) {
         todo.pop_back();
         const FileIncludes& f = includesOf(path);
         out.headers.insert(f.standard.begin(), f.standard.end());
-        if (f.definesLibraryMacro && out.needMacroFirst.insert(path).second) macroFiles.push_back(path);
+        out.quietMacros.insert(f.quietMacros.begin(), f.quietMacros.end());
+        if (f.definesLibraryMacro) macroFiles.push_back(path);
         for (const auto& inc : f.other) {
             std::string found;
             if (inc.quoted)
@@ -671,6 +679,20 @@ Builder::StdHeaderScan Builder::scanStdHeaders(const Target& t) {
             includers[found].push_back(path);
             if (seen.insert(found).second) todo.push_back(std::move(found));
         }
+    }
+    if (!macroFiles.empty()) {
+        // Again, now that all macros are known: the line may depend on an option
+        // that is off (#ifdef MYLIB_LEAK_CHECK).
+        std::set<std::uint64_t> macros;
+        for (const auto& path : seen) macros.insert(includesOf(path).macros.begin(), includesOf(path).macros.end());
+        for (const auto& d : t.compile.defines) macros.insert(macroId(std::string_view(d).substr(0, d.find('='))));
+        ScanTarget target = scanTargetOf(tc_, debugRuntime_);
+        target.macros = &macros;
+        std::erase_if(macroFiles, [&](const std::string& path) {
+            const auto text = platform::readFile(platform::fromUtf8(path));
+            return text && !definesLibraryMacro(*text, target);
+        });
+        out.needMacroFirst.insert(macroFiles.begin(), macroFiles.end());
     }
     while (!macroFiles.empty()) {
         const std::string path = std::move(macroFiles.back());
@@ -890,7 +912,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             // later without a replan is only a missed speedup: sources still
             // include what they use.
             const StdHeaderScan scan = scanStdHeaders(t);
-            if (!scan.headers.empty()) t.pch = Target::Pch{"", t.id, {scan.headers.begin(), scan.headers.end()}};
+            if (!scan.headers.empty()) t.pch = Target::Pch{"", t.id, {scan.headers.begin(), scan.headers.end()}, {scan.quietMacros.begin(), scan.quietMacros.end()}};
             if (t.pch && !mt.stdPch) {
                 for (auto& src : t.sources) src.pchExcluded = scan.needMacroFirst.contains(src.path);
                 defaultStdPch.push_back(k);
