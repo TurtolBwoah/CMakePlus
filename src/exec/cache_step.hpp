@@ -78,7 +78,8 @@ struct Hit {
                                               const RootMap& map, FileFacts& files);
 
 // Writes a hit's outputs; the depfile only `withDepfile`.
-[[nodiscard]] Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile);
+[[nodiscard]] Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile,
+                                   std::optional<std::int64_t> mtime = {});
 
 // How a step's own command runs: the wrapper inherits everything from Ninja;
 // inside cmakeplus the environment must be given.

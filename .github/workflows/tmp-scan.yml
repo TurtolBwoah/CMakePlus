@@ -40,4 +40,4 @@ jobs:
                   for i in range(4):
                       shutil.rmtree(d + r"\out", True); shutil.rmtree(d + "/.cmakeplus/" + cfg, True)
                       t = time.time(); p = sh([exe, "--log=debug", "build", "-c", cfg], d, CMAKEPLUS_TOOLCHAIN="msvc", CMAKEPLUS_CACHE_DIR="D:/cc", CMAKEPLUS_CACHE_VERIFY="0"); t = time.time() - t
-                      print("CACHED", name, cfg, i, round(t, 3), p.returncode, " ".join(l.replace("debug: ", "").replace("time: ", "").replace("project PCHs, ", "") for l in (p.stdout + p.stderr).splitlines() if "time: " in l or "planned" in l or "files read" in l), flush=True)
+                      print("CACHED", name, cfg, i, round(t, 3), p.returncode, " ".join(l.replace("debug: ", "").replace("time: ", "").replace("project PCHs, ", "") for l in (p.stdout + p.stderr).splitlines() if "time: " in l or "planned" in l or "files read" in l or "PROF" in l), flush=True)
