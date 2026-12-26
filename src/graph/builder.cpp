@@ -40,19 +40,15 @@ std::string quietIncludes(const std::vector<std::string>& macros, const auto& he
     return text;
 }
 
-// Microsoft's library: std::format, std::print and the like all end in one of
-// these function templates, and every source compiles them again with all they
-// use (600 functions, a third of a release compile of CMake+ itself). With a
-// precompiled header, sources only declare them (`prefix` is "extern ") and one
-// file next to it defines them. Too big to be inlined, so programs don't change.
+// Microsoft's library: std::format ends in this function template, and every
+// source compiles it again with all it uses (560 functions, a third of the code
+// of CMake+ itself). With a precompiled header, sources only declare it (`prefix`
+// is "extern ") and one file next to it defines it. Not std::vformat_to: callers
+// inline its few lines, and std::format_to took 5% longer without that.
 std::string formatTemplates(std::string_view prefix) {
-    // _MSC_VER: the versions known to have them as templates.
+    // _MSC_VER: the versions known to have it as a template.
     return std::format("#if defined(__cpp_lib_format) && _MSC_VER >= 1932 && _MSC_VER < 1960\n"
-                       "{0}template std::string std::vformat(std::string_view, std::format_args);\n"
-                       "{0}template std::back_insert_iterator<std::string> std::vformat_to(std::back_insert_iterator<std::string>, "
-                       "std::string_view, std::format_args);\n"
-                       "{0}template std::format_context::iterator std::vformat_to(std::format_context::iterator, std::string_view, "
-                       "std::format_args);\n#endif\n", prefix);
+                       "{}template std::string std::vformat(std::string_view, std::format_args);\n#endif\n", prefix);
 }
 bool usesFormat(const toolchain::CompileOptions& o, const auto& headers) {
     return o.cxxStd >= toolchain::CxxStd::Cxx20 &&
