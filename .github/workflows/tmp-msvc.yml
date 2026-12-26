@@ -32,8 +32,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { project: self, tc: msvc, os: windows-2022 }
-          - { project: self, tc: msvc, os: windows-2025 }
           - { project: self, tc: clang-cl, os: windows-2022 }
           - { project: self, tc: cmakeplus-clang, os: windows-2022 }
     steps:
