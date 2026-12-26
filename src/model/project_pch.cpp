@@ -64,6 +64,8 @@ std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t) {
     static constexpr std::array<std::string_view, 15> kExtensions{
         "__AVX__", "__AVX2__", "__AVX512F__", "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__", "__PCLMUL__",
         "__POPCNT__", "__BMI__", "__BMI2__", "__FMA__", "__F16C__", "__AES__", "__LZCNT__"};
+    // <winnt.h> reads it for a memcpy of its own; only a project sets it.
+    if (name == "_DBG_MEMCPY_INLINE_" && t.macros) return t.macros->contains(macroId(name)) ? std::nullopt : std::optional(false);
     if (t.macros && (ours || (t.baseline && std::ranges::find(kExtensions, name) != kExtensions.end())) && !t.macros->contains(macroId(name))) return false;
     return std::nullopt;
 }

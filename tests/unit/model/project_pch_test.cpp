@@ -349,6 +349,21 @@ TEST_CASE("chooseProjectPchs: macros that every target defines turn off those of
     }
 }
 
+TEST_CASE("chooseProjectPchs: <winnt.h> has a memcpy of its own only on demand", "[project_pch]") {
+    auto files = sources(12, "#include \"big.h\"\n");
+    files["sdk/windows.h"] = "#pragma once\n#ifdef _DBG_MEMCPY_INLINE_\n#define memcpy memcpy_inline\n#endif\n";
+    files["big.h"] = "#pragma once\n#include <windows.h>\n" + bigHeader("f");
+    files["copy.h"] = "#pragma once\ninline void copy(void* a, void* b) { memcpy(a, b, 1); }\n";
+    files["s0.cpp"] = "#include \"copy.h\"\n#include \"big.h\"\n";
+    for (const bool set : {false, true}) {
+        Project p("pch_windows_memcpy", files, true);
+        if (set) p.pm.targets[0].compile.defines = {"_DBG_MEMCPY_INLINE_"};
+        p.choose();
+        CHECK(p.rootsFor("s0.cpp") == (set ? Names{} : Names{"big.h"}));
+        CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
+    }
+}
+
 TEST_CASE("chooseProjectPchs: with Clang, one adds to another", "[project_pch]") {
     auto files = sources(8, "#include \"low.h\"\n#include \"high.h\"\n");
     for (int i = 0; i < 8; ++i) files["low" + std::to_string(i) + ".cpp"] = "#include \"low.h\"\n";
