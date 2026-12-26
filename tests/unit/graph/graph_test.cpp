@@ -176,6 +176,26 @@ TEST_CASE("plan: GCC uses depfiles and links the .so directly") {
     CHECK(find(*g, "LIB out/debug/lib/libmathlib.a").removeOutputFirst);
 }
 
+TEST_CASE("plan: incremental MSVC links get the object with the last function") {
+    auto tc = fakeMsvc();
+    auto pm = skeletonModel(*tc);
+    const auto links = [&](bool expected) {
+        auto g = plan(pm, *tc);
+        REQUIRE(g);
+        const std::string path = g->meta().buildDir + "/last_function.obj";
+        CHECK(std::ranges::count(g->meta().files, path, [](const auto& f) { return f.first; }) == (expected ? 1 : 0));
+        for (const char* link : {"LINK out/debug/bin/render", "LINK out/debug/bin/app"}) {
+            const auto& a = find(*g, link);
+            CHECK((a.rspContent.find("last_function.obj") != std::string::npos) == expected);
+            CHECK(std::ranges::any_of(a.inputs, [&](auto i) { return g->artifact(i).path == path; }) == expected);
+        }
+        CHECK(find(*g, "LIB ").rspContent.find("last_function.obj") == std::string::npos);
+    };
+    links(true);
+    for (auto& t : pm.targets) t.link.deterministic = true;  // full links
+    links(false);
+}
+
 TEST_CASE("identity changes when anything in the command changes") {
     auto tc = fakeMsvc();
     auto pm = skeletonModel(*tc);
@@ -528,7 +548,7 @@ TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is
     // The object goes through the helper that waits for link.exe's 1-second stamps.
     CHECK(pch->preserveIfEquivalent == pch->outputs);
     CHECK(pch->restat);
-    CHECK(g->meta().files.size() == 2);
+    CHECK(g->meta().files.size() == 3);
     const Action* cxx = findAction(*g, "CXX src/a.cpp");
     REQUIRE(cxx);
     CHECK(has(cxx->argv, "/Yu" + dir + "/cmakeplus_pch.hxx"));
