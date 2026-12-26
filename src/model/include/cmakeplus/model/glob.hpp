@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace cmakeplus::model {
@@ -32,10 +33,25 @@ struct GlobOptions {
     std::vector<std::string> skipDirs{"out", ".cmakeplus", ".git", ".hg", ".svn"};
 };
 
+// The folders listed so far, for a caller that expands many globs over the
+// same tree at one moment: each folder is then read once.
+class DirListings {
+public:
+    struct Entry {
+        std::string name;
+        bool isDirectory = false;  // else a regular file; nothing else is listed
+    };
+    // Empty when the folder cannot be read. Valid until the object goes away.
+    [[nodiscard]] const std::vector<Entry>& of(const std::filesystem::path& dir);
+
+private:
+    std::unordered_map<std::string, std::vector<Entry>> dirs_;
+};
+
 // Expands one pattern relative to `base`. Literal patterns (no glob
 // characters) yield the file if it exists. Hidden directories (".name") are
 // not descended into by `**`.
 [[nodiscard]] GlobResult expandGlob(const std::filesystem::path& base, std::string_view pattern,
-                                    const GlobOptions& opts);
+                                    const GlobOptions& opts, DirListings* listings = nullptr);
 
 }  // namespace cmakeplus::model
