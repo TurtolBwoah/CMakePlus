@@ -726,20 +726,29 @@ private:
             if (auto p = fp::joinPath(d, name); exists(p)) found.push_back(std::move(p));
         return found;
     }
-    const SystemFile& systemFile(const std::string& path) {
-        const auto [it, isNew] = systemFiles_.try_emplace(path);
-        if (isNew) {
-            const auto text = platform::readFile(platform::fromUtf8(path));
-            auto& f = it->second;
-            f.scan = scanHeader(text ? *text : std::string(), target_);
-            for (const auto& i : f.scan.items)
-                if (i.kind == HeaderScan::Kind::Define || i.kind == HeaderScan::Kind::Undef) f.macros.push_back(macroId(i.name));
-            sortUnique(f.macros);
-            for (const auto& i : f.scan.items)
+    // Several at a time: the first read of a file is slow on Windows.
+    void readSystemFiles(std::vector<std::string> paths) {
+        std::ranges::sort(paths);
+        const auto dup = std::ranges::unique(paths);
+        paths.erase(dup.begin(), dup.end());
+        std::erase_if(paths, [&](const auto& p) { return systemFiles_.contains(p); });
+        std::vector<SystemFile> read(paths.size());
+        platform::forEachRange(paths.size(), [&](std::size_t from, std::size_t to) {
+            for (std::size_t k = from; k < to; ++k) {
+                const auto text = platform::readFile(platform::fromUtf8(paths[k]));
+                auto& f = read[k];
+                f.scan = scanHeader(text ? *text : std::string(), target_);
+                for (const auto& i : f.scan.items)
+                    if (i.kind == HeaderScan::Kind::Define || i.kind == HeaderScan::Kind::Undef) f.macros.push_back(macroId(i.name));
+                sortUnique(f.macros);
+            }
+        }, 4);
+        for (std::size_t k = 0; k < paths.size(); ++k) {
+            for (const auto& i : read[k].scan.items)
                 if (i.kind == HeaderScan::Kind::Define)
-                    if (auto& by = systemDefiners_[macroId(i.name)]; by.empty() || by.back() != path) by.push_back(path);
+                    if (auto& by = systemDefiners_[macroId(i.name)]; by.empty() || by.back() != paths[k]) by.push_back(paths[k]);
+            systemFiles_.emplace(paths[k], std::move(read[k]));
         }
-        return it->second;
     }
     static void sortUnique(std::vector<std::uint64_t>& v) {
         std::ranges::sort(v);
@@ -756,13 +765,19 @@ private:
         auto merged = std::make_unique<HeaderScan>();
         std::vector<std::string> todo = findSystem(name);
         h.known = !todo.empty();
-        if (h.known) merged->guarded = systemFile(todo.front()).scan.guarded;
+        readSystemFiles(todo);
+        if (h.known) merged->guarded = systemFiles_.at(todo.front()).scan.guarded;
         std::size_t bytes = 0;
         while (!todo.empty()) {
             const std::string path = std::move(todo.back());
             todo.pop_back();
             if (!h.files.insert(path).second) continue;
-            const SystemFile& f = systemFile(path);
+            if (!systemFiles_.contains(path)) {
+                todo.push_back(path);
+                readSystemFiles(todo);
+                todo.pop_back();
+            }
+            const SystemFile& f = systemFiles_.at(path);
             bytes += f.scan.codeBytes;
             merged->identifiers.insert(merged->identifiers.end(), f.scan.identifiers.begin(), f.scan.identifiers.end());
             h.macros.insert(h.macros.end(), f.macros.begin(), f.macros.end());
@@ -876,6 +891,15 @@ private:
     // ---- sources by compile settings
     void collect() {
         for (const auto& t : pm_.targets) generated_.insert(t.genHeaderDeps.begin(), t.genHeaderDeps.end());
+        std::set<std::string> files;
+        for (const auto& t : pm_.targets)
+            if (t.projectPch && t.pch)
+                for (const auto& src : t.sources)
+                    if (src.language == tc::Language::Cxx && exists(src.path)) files.insert(src.path);
+        for (const auto& f : files) idOf(f);
+        platform::forEachRange(files.size(), [&](std::size_t from, std::size_t to) {
+            for (std::size_t f = from; f < to; ++f) scan(static_cast<FileId>(f));
+        }, 16);
         std::map<std::vector<std::string>, std::size_t> dirIds;
         for (std::size_t t = 0; t < pm_.targets.size(); ++t) {
             Target& target = pm_.targets[t];
