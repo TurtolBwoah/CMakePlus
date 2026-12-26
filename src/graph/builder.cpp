@@ -44,10 +44,13 @@ std::string quietIncludes(const std::vector<std::string>& macros, const auto& he
 // source compiles it again with all it uses (560 functions, a third of the code
 // of CMake+ itself). With a precompiled header, sources only declare it (`prefix`
 // is "extern ") and one file next to it defines it. Not std::vformat_to: callers
-// inline its few lines, and std::format_to took 5% longer without that.
+// inline its few lines, and std::format_to took 5% longer without that. Nor with
+// Clang when it optimizes: it inlines std::vformat too, and formatting an int took
+// 50 ns instead of 30 without that (MSVC: no difference).
 std::string formatTemplates(std::string_view prefix) {
     // _MSC_VER: the versions known to have it as a template.
-    return std::format("#if defined(__cpp_lib_format) && _MSC_VER >= 1932 && _MSC_VER < 1960\n"
+    return std::format("#if defined(__cpp_lib_format) && _MSC_VER >= 1932 && _MSC_VER < 1960 && "
+                       "!(defined(__clang__) && defined(__OPTIMIZE__))\n"
                        "{}template std::string std::vformat(std::string_view, std::format_args);\n#endif\n", prefix);
 }
 bool usesFormat(const toolchain::CompileOptions& o, const auto& headers) {

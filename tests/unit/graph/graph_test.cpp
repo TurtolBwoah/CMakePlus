@@ -582,6 +582,9 @@ TEST_CASE("plan: MSVC std_pch with <format>: its templates are compiled once, in
     };
     CHECK(text("/cmakeplus_pch.hxx").find("\nextern template std::string std::vformat(") != std::string::npos);
     CHECK(text("/cmakeplus_format.cxx").find("\ntemplate std::string std::vformat(") != std::string::npos);
+    // Optimized programs would be slower without Clang's inlining.
+    for (const char* name : {"/cmakeplus_pch.hxx", "/cmakeplus_format.cxx"})
+        CHECK(text(name).find("!(defined(__clang__) && defined(__OPTIMIZE__))") != std::string::npos);
     const auto defs = std::ranges::find_if(g->actions(), [](const Action& a) { return a.description.starts_with("CXX std::format"); });
     REQUIRE(defs != g->actions().end());
     CHECK(std::ranges::any_of(defs->argv, [](const std::string& x) { return x.starts_with("/Yu"); }));
