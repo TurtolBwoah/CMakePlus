@@ -795,7 +795,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                 ts.parallelCases = mt.test->parallelCases;
                 if (mt.test->inputs) {
                     ts.inputs.emplace();
-                    for (const auto& i : *mt.test->inputs) ts.inputs->push_back(absDir(mt, i.value));
+                    for (const auto& input : *mt.test->inputs) ts.inputs->push_back(absDir(mt, input.value));
                 }
             }
             t.test = std::move(ts);
