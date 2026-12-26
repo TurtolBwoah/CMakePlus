@@ -11,8 +11,6 @@
 #include <charconv>
 #include <format>
 #include <iterator>
-#include <chrono>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -657,10 +655,6 @@ struct Candidate {
     std::vector<std::uint64_t> reads;  // the macros that appear in them, sorted
 };
 
-std::map<std::string, std::pair<double, int>> gT;
-struct Tm { const char* n; std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
-  ~Tm() { auto& x = gT[n]; x.first += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); ++x.second; } };
-
 class Chooser {
 public:
     Chooser(ProjectModel& pm, const tc::Toolchain& tc, const std::set<std::string>& unsafe, ProjectPchState& state)
@@ -668,12 +662,11 @@ public:
           systemDirs_(tc.systemIncludeDirs()) {}
 
     void run() {
-        { Tm t{"1 collect"}; collect(); }
-        { Tm t{"2 findReads"}; findReads(); }
-        { Tm t{"3 walkSources"}; walkSources(); }
+        collect();
+        findReads();
+        walkSources();
         ProjectPchState next;
-        for (auto& [key, sources] : byKey_) { Tm t{"4 decide"}; decide(key, sources, next); }
-        for (const auto& [n, x] : gT) diag::debug("PHASE {}: {:.0f} ms, {} times", n, x.first, x.second);
+        for (auto& [key, sources] : byKey_) decide(key, sources, next);
         for (const auto& t : pm_.targets)
             if (const auto it = state_.stdHeaders.find(t.name); it != state_.stdHeaders.end()) next.stdHeaders.insert(*it);
         for (FileId f = 0; f < paths_.size(); ++f)
@@ -741,7 +734,7 @@ private:
         return found;
     }
     // Several at a time: the first read of a file is slow on Windows.
-    void readSystemFiles(std::vector<std::string> paths) { Tm tm{"1s readSystemFiles"};
+    void readSystemFiles(std::vector<std::string> paths) {
         std::ranges::sort(paths);
         const auto dup = std::ranges::unique(paths);
         paths.erase(dup.begin(), dup.end());
@@ -957,7 +950,7 @@ private:
     // Reads the files again with what is known now that all macros are:
     // <windows.h> often comes behind an #ifdef of an option of the project.
     // Elsewhere only the macros that every target defines are.
-    void readConditions() { Tm tm{"1c conditions"};
+    void readConditions() {
         const auto mayBeAnything = [&](FileId f) {
             return generated_.contains(paths_[f]) || (isSystem(f) && !neverRead(f) && !systemHeaders_.at(f).known);
         };
@@ -1443,7 +1436,7 @@ private:
             std::vector<FileId> headers;
             double weight = 0;
         };
-        const auto optionFor = [&](const Bits& users) { Tm t{"4a optionFor"};
+        const auto optionFor = [&](const Bits& users) {
             Option o{users, {}, 0};
             for (const auto& [h, b] : usersOf) {
                 bool all = true;
@@ -1464,7 +1457,6 @@ private:
         while (!options.empty()) {
             double best = 0;
             std::size_t at = 0;
-            auto ts = std::make_unique<Tm>("4e select");
             for (std::size_t k = 0; k < options.size(); ++k) {
                 double gain = -kPchFactor * options[k].weight - kPchBase;
                 for (std::size_t s = 0; s < sources.size(); ++s)
@@ -1474,7 +1466,6 @@ private:
                     at = k;
                 }
             }
-            ts.reset();
             if (best < kMinGain) break;
             const Option o = std::move(options[at]);
             options.erase(options.begin() + static_cast<std::ptrdiff_t>(at));
@@ -1482,18 +1473,16 @@ private:
             for (std::size_t s = 0; s < sources.size(); ++s)
                 if (o.users[s / 64] >> (s % 64) & 1) users.push_back(s);
             const Source& owner = sources[users.front()];
-            Candidate c = [&] { Tm t{"4b rootsOf"}; return makeCandidate(rootsOf(o.headers, owner), o.weight); }();
+            Candidate c = makeCandidate(rootsOf(o.headers, owner), o.weight);
             if (c.roots.empty()) continue;
             Bits ok(words), rest(words);
             std::size_t n = 0;
             std::vector<std::string> whys(users.size());
-            { Tm t{"4c walkOf"}; for (const auto s : users) walkOf(c, sources[s].dirs);
-            walkOf(c, owner.dirs); }
-            auto tu = std::make_unique<Tm>("4d unusable");
+            for (const auto s : users) walkOf(c, sources[s].dirs);  // not from several threads
+            walkOf(c, owner.dirs);
             platform::forEachRange(users.size(), [&](std::size_t from, std::size_t to) {
                 for (std::size_t i = from; i < to; ++i) whys[i] = unusable(c, owner, sources[users[i]]);
             }, 8);
-            tu.reset();
             // Only now, so that the reasons in the log don't depend on the threads.
             std::ranges::sort(newSuspects_);
             for (const auto m : newSuspects_) {
