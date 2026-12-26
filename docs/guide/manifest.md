@@ -23,6 +23,7 @@ General rules:
 | `[configs.<name>]` | table | Build configurations |
 | `[defaults]` | table | Compiler settings for every target |
 | `[toolchain]` | table | Which compiler to use |
+| `[platform.<name>]` | table | Another system to build for: `target`, `cc`, `cxx`, `sysroot`, `min_version`, `flags`, `link_options`, `runner`; see [other systems](platforms.md#settings-platformname) |
 | `[target.<name>]` | table | One per target |
 | `[workspace]` | table | Member folders with their own manifests |
 | `[tools.<name>]` | table | Programs used by generate steps |
@@ -123,11 +124,12 @@ Applies to every target of this manifest.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"cmakeplus-clang"` |
+| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"intel"`, `"cmakeplus-clang"`; see [compilers](platforms.md#compilers) |
+| `platform` | string | The [system to build for](platforms.md) without `--platform`, e.g. `"android-arm64"` |
 | `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"` or `"bfd"` |
 
 Without `prefer`, CMake+ uses CMake+ Clang, then GCC, then Clang on Linux, and CMake+ Clang, then MSVC
-on Windows. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
+on Windows (then GCC and Clang), and Xcode's Clang on macOS. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
 compiles faster and produces the same code; see `cmakeplus toolchain install`. It counts as `clang` in
 `[[when]] toolchain = "clang"` on Linux and as `clang-cl` on Windows, where it uses the MSVC headers,
 libraries and linker. Setting `prefer` (without `"cmakeplus-clang"`) opts out of it. The environment
@@ -149,7 +151,7 @@ Target names may contain letters, digits, `_` and `-`.
 | Key | Type | Meaning |
 |---|---|---|
 | `type` | string | `"executable"`, `"static"`, `"shared"`, `"object"` or `"test"`. Required. |
-| `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files and [C++20 module files](faster-builds.md#c20-modules) such as `.cppm` and `.ixx` are compiled. |
+| `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files files, Objective-C (`.m`, `.mm`), assembly (`.s`, and `.S` with the preprocessor; not with MSVC) and [C++20 module files](faster-builds.md#c20-modules) such as `.cppm` and `.ixx` are compiled. |
 | `exclude` | list | Globs removed from `sources` |
 | `output_name` | string | File name of the output without prefix and suffix (default: the target name) |
 | `subsystem` | string | Windows programs: `"console"` (default) or `"windows"` |
@@ -189,7 +191,7 @@ subtables:
 | `defines` | list | `NAME` or `NAME=value` |
 | `compile_options` | list | Raw compiler options, passed as written |
 | `link_options` | list | Raw linker options |
-| `link_libraries` | list | Raw link items, e.g. `"user32.lib"` or `"m"` |
+| `link_libraries` | list | Raw link items, e.g. `"user32.lib"`, `"m"` or, for Apple systems, `"Foundation.framework"` |
 
 ```toml
 [target.core]
@@ -369,10 +371,13 @@ The condition language:
 
 | Form | True when |
 |---|---|
-| `windows`, `linux`, `macos`, `unix` | The target platform is that system (`unix` is Linux or macOS) |
+| `windows`, `linux`, `macos`, `ios`, `android` | The target platform is that system |
+| `apple` | macOS, iOS, tvOS, watchOS or visionOS |
+| `wasm` | WebAssembly (Emscripten or WASI) |
+| `unix` | Any system but Windows, WASI and those without an operating system |
 | `debug_assertions` | The configuration uses a debug runtime |
-| `os = "windows"` | The same as `windows` |
-| `arch = "x86_64"` | The architecture is `x86_64` or `aarch64` |
+| `os = "windows"` | The same as `windows`; also `"tvos"`, `"watchos"`, `"visionos"`, `"freebsd"`, `"openbsd"`, `"netbsd"`, `"emscripten"`, `"wasi"` and `"none"` |
+| `arch = "x86_64"` | The architecture is this one: `x86_64`, `aarch64`, `x86`, `arm`, `riscv64`, `wasm32`, ... |
 | `config = "release"` | The configuration has this name |
 | `toolchain = "msvc"` | The compiler family is `msvc`, `clang-cl`, `gcc` or `clang` |
 | `all(a, b, ...)`, `any(a, b, ...)`, `not(a)` | Combinations |

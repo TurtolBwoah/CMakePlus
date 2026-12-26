@@ -141,7 +141,7 @@ packages = ["freetype", "x11"]
 
 CMake+ asks the `pkg-config` program for the flags (`PKG_CONFIG` names another one, and
 `PKG_CONFIG_PATH` adds folders with `.pc` files), so it must be installed.
-Cross builds (vcpkg triplets for another platform) should use vcpkg packages instead.
+For builds for [another system](platforms.md#packages), only that system's modules are used.
 
 ## Binary caching
 

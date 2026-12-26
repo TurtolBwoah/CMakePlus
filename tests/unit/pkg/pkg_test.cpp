@@ -170,6 +170,38 @@ TEST_CASE("triplets: content, name and determinism") {
     CHECK(tl.content.find("PLATFORM_TOOLSET") == std::string::npos);
 }
 
+TEST_CASE("triplets and toolchain files for other platforms") {
+    const auto has = [](const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; };
+    toolchain::PackageBuildInfo t;
+    CHECK(pkg::toolchainFile(t).empty());  // this machine
+    t.platform = toolchain::platformOfTriple("aarch64-linux-android24");
+    t.platform.name = "android-arm64";
+    t.arch = "arm64", t.system = "android", t.minVersion = "24", t.sdk = "/ndk";
+    const auto ndk = pkg::toolchainFile(t);
+    CHECK(has(ndk, "set(ANDROID_ABI \"arm64-v8a\")"));
+    CHECK(has(ndk, "include(\"/ndk/build/cmake/android.toolchain.cmake\")"));
+
+    pkg::TripletSpec s;
+    s.arch = "arm64", s.system = "android", s.minVersion = "24", s.toolchainFile = "/w/t.toolchain";
+    const auto android = pkg::makeTriplet(s);
+    CHECK(android.name.starts_with("arm64-cmakeplus-android-static-"));
+    CHECK(has(android.content, "set(VCPKG_CMAKE_SYSTEM_NAME Android)"));
+    CHECK(has(android.content, "set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE \"/w/t.toolchain\")"));
+    s.system = "ios", s.simulator = true, s.minVersion = "16.3";
+    const auto ios = pkg::makeTriplet(s);
+    CHECK(has(ios.content, "set(VCPKG_OSX_SYSROOT iphonesimulator)"));
+    CHECK(has(ios.content, "set(VCPKG_OSX_DEPLOYMENT_TARGET 16.3)"));
+
+    t = {};
+    t.platform = toolchain::platformOfTriple("x86_64-w64-mingw32");
+    t.platform.name = "windows-x86_64";
+    t.triple = "x86_64-w64-mingw32", t.system = "mingw", t.cxx = "/usr/bin/x86_64-w64-mingw32-g++";
+    const auto mingw = pkg::toolchainFile(t);
+    CHECK(has(mingw, "set(CMAKE_SYSTEM_NAME \"Windows\")"));
+    CHECK(has(mingw, "list(APPEND CMAKE_FIND_ROOT_PATH \"/usr/x86_64-w64-mingw32\")"));
+    CHECK(pkg::installRoot("/w", "ios-arm64").generic_string() == "/w/out/ios-arm64/vcpkg_installed");
+}
+
 TEST_CASE("toolchain triples map to vcpkg arch and system") {
     CHECK(toolchain::vcpkgArchAndSystem("x86_64-pc-windows-msvc") == std::pair<std::string, std::string>{"x64", "windows"});
     CHECK(toolchain::vcpkgArchAndSystem("aarch64-linux-gnu") == std::pair<std::string, std::string>{"arm64", "linux"});

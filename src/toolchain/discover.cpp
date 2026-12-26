@@ -588,6 +588,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverPlatform(const DiscoveryRequest
         gi.flags = splitLines(rec.field("flags"));
         gi.linkFlags = splitLines(rec.field("link-flags"));
         gi.sdk = rec.field("sdk"), gi.sdkVersion = rec.field("sdk-version"), gi.minVersion = rec.field("min-version");
+        gi.runtimeDllDirs = splitLines(rec.field("runtime-dirs"));
         gi.platform = platformOfTriple(gi.targetTriple);
         gi.platform.name = name;
         gi.platform.runner = splitLines(rec.field("runner"));
@@ -652,6 +653,16 @@ diag::Result<std::unique_ptr<Toolchain>> discoverPlatform(const DiscoveryRequest
               return probeLinker(tools->cxx, {""}, lto, probeDir, false);  // the SDK's own
           }();
     setRunner(p, *tools, req.settings);
+    std::vector<std::string> runtimeDirs;
+    if (p.format == ObjectFormat::Coff)
+        for (const char* dll : {"libstdc++-6.dll", "libgcc_s_seh-1.dll", "libgcc_s_dw2-1.dll", "libwinpthread-1.dll", "libc++.dll", "libunwind.dll"}) {
+            auto args = flags;
+            args.push_back(std::format("-print-file-name={}", dll));
+            // A name that comes back without a folder was not found.
+            const auto file = platform::fromUtf8(runCapture(tools->cxx, args).value_or("")).lexically_normal();
+            const std::string dir = platform::toUtf8(file.parent_path());
+            if (!dir.empty() && std::ranges::find(runtimeDirs, dir) == runtimeDirs.end()) runtimeDirs.push_back(dir);
+        }
 
     auto fph = fingerprintFiles({tools->cxx, tools->cc, tools->ar}, {{"version", *version}, {"target", triple}, {"sdk", tools->sdkVersion}});
     if (!fph) return std::unexpected(fph.error());
@@ -669,7 +680,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverPlatform(const DiscoveryRequest
                   {"version", *version}, {"target", triple}, {"fingerprint", fph->hex()}, {"linker", linker},
                   {"lto-linker", ltoLinker.value_or("none")}, {"clang-major", std::to_string(clangMajor)},
                   {"flags", joinLines(flags)}, {"link-flags", joinLines(tools->linkFlags)}, {"sdk", tools->sdk},
-                  {"sdk-version", tools->sdkVersion}, {"min-version", tools->minVersion}, {"runner", joinLines(p.runner)},
+                  {"sdk-version", tools->sdkVersion}, {"min-version", tools->minVersion}, {"runner", joinLines(p.runner)}, {"runtime-dirs", joinLines(runtimeDirs)},
                   {"runnable", p.runnable ? "1" : "0"}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
     if (shared)

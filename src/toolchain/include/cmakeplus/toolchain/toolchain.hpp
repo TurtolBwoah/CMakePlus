@@ -226,6 +226,8 @@ public:
     [[nodiscard]] virtual Platform platform() const { return platformOfTriple(fingerprint().targetTriple); }
     // Options that every compile and link needs, for checks that run the C compiler themselves.
     [[nodiscard]] virtual std::vector<std::string> platformFlags() const { return {}; }
+    // Folders with DLLs of the compiler's own that programs load (MinGW).
+    [[nodiscard]] virtual std::vector<std::string> runtimeDllDirs() const { return {}; }
     [[nodiscard]] virtual RspEncoding rspEncoding() const noexcept = 0;
 
     // The complete environment compile and link processes must run with
@@ -337,6 +339,7 @@ struct GccInstall {
     std::vector<std::string> flags{}, linkFlags{};
     int clangMajor = 0;  // where `version` is not Clang's own (Apple, Emscripten); 0: take it from there
     std::string sdk{}, sdkVersion{}, minVersion{};
+    std::vector<std::string> runtimeDllDirs{};  // MinGW: of libstdc++-6.dll and the like
     Platform platform{};  // os empty: from targetTriple
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);

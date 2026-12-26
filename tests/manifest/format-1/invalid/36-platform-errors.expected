@@ -1,0 +1,17 @@
+error[E0102]: [platform.board].target must be a string, found integer
+ --> 36-platform-errors.toml:7:10
+  |
+7 | target = 7
+  |          ^
+error[E0101]: unknown key 'sysrot' in [platform.board]
+ --> 36-platform-errors.toml:8:1
+  |
+8 | sysrot = "x"
+  | ^^^^^^
+  = help: did you mean 'sysroot'?
+error[E0102]: [platform.board].flags must be an array of strings, found string
+ --> 36-platform-errors.toml:9:9
+  |
+9 | flags = "-O2"
+  |         ^^^^^
+  = help: flags = ["-O2"]

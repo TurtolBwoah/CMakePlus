@@ -43,6 +43,7 @@ public:
 
     Family family() const noexcept override { return install_.family; }
     Platform platform() const override { return install_.platform; }
+    std::vector<std::string> runtimeDllDirs() const override { return install_.runtimeDllDirs; }
     std::vector<std::string> platformFlags() const override {
         auto f = install_.flags;
         f.insert(f.end(), install_.linkFlags.begin(), install_.linkFlags.end());
@@ -156,8 +157,9 @@ public:
             // No checksums of the sources in debug info, so that an edit to a
             // comment leaves the object as it is and need not compile at all
             // (Doc 19 P3); GCC writes none either. A compile option can turn
-            // them on again. Clang accepts "none" since version 21.
-            if (clangMajor() >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
+            // them on again. Clang accepts "none" since version 21, but Emscripten
+            // and Apple ship snapshots from before the release.
+            if (clangMajor() >= (install_.clangMajor ? 22 : 21)) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
         }
         // Split DWARF: the .dwo goes next to the object (same stem). Not for
         // precompiled headers, which have no object.

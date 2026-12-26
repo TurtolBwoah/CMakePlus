@@ -281,6 +281,91 @@ TEST_CASE("GCC compile, link and archive") {
     CHECK(gcc("mold")->link(lo, r, "x.rsp").rspContent.starts_with("-shared\n-Wl,-soname,libr.so\n-fuse-ld=mold\n"));
 }
 
+TEST_CASE("platforms: names and target triples") {
+    const std::vector<std::string> custom{"board", "android-arm64"};
+    CHECK(platformName("ios", {}).value() == "ios-arm64");
+    CHECK(platformName("ios-simulator-x86_64", {}).value() == "ios-simulator-x86_64");
+    CHECK(platformName("android-aarch64", {}).value() == "android-arm64");
+    CHECK(platformName("emscripten", {}).value() == "emscripten");
+    CHECK(platformName("board", custom).value() == "board");
+    CHECK(platformName("arm-none-eabi", {}).value() == "arm-none-eabi");
+    CHECK(platformName("native", {}).value().empty());
+    const auto unknown = platformName("androd-arm64", {});
+    REQUIRE_FALSE(unknown);
+    CHECK(unknown.error().code == "E3010");
+    CHECK(unknown.error().help.front() == "did you mean 'android'?");
+    CHECK_FALSE(platformName("../evil-x", {}));  // it becomes a folder
+
+    struct Case {
+        const char *triple, *os, *arch;
+        ObjectFormat format;
+        bool simulator = false;
+    };
+    for (const auto& c : {Case{"aarch64-linux-android24", "android", "aarch64", ObjectFormat::Elf},
+                          Case{"x86_64-linux-gnu", "linux", "x86_64", ObjectFormat::Elf},
+                          Case{"i686-w64-mingw32", "windows", "x86", ObjectFormat::Coff},
+                          Case{"arm64-apple-darwin24.6.0", "macos", "aarch64", ObjectFormat::MachO},
+                          Case{"arm64-apple-ios16.3-simulator", "ios", "aarch64", ObjectFormat::MachO, true},
+                          Case{"wasm32-unknown-emscripten", "emscripten", "wasm32", ObjectFormat::Wasm},
+                          Case{"wasm32-wasip1", "wasi", "wasm32", ObjectFormat::Wasm},
+                          Case{"arm-none-eabi", "none", "arm", ObjectFormat::Elf}}) {
+        INFO(c.triple);
+        const Platform p = platformOfTriple(c.triple);
+        CHECK(p.os == c.os);
+        CHECK(p.arch == c.arch);
+        CHECK(p.format == c.format);
+        CHECK(p.simulator == c.simulator);
+    }
+    CHECK_FALSE(platformOfTriple("wasm32-wasip1").sharedLibraries());
+}
+
+TEST_CASE("GCC and Clang link for each object format") {
+    const auto tool = [](const char* triple, std::vector<std::string> flags = {}) {
+        GccInstall gi;
+        gi.family = Family::Clang;
+        gi.cc = "cc", gi.cxx = "c++", gi.ar = "ar";
+        gi.version = "18.1.0";
+        gi.targetTriple = triple;
+        gi.flags = std::move(flags);
+        return makeGcc(gi);
+    };
+    CompileOptions o;
+    o.positionIndependent = true;
+    LinkOptions shared;
+    shared.kind = BinaryKind::SharedLibrary;
+    LinkRequest r;
+    r.objects = {"a.o"};
+    r.soname = "libr";
+    r.libraries = {"Foundation.framework", "z"};
+    const auto has = [](const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; };
+
+    const auto mac = tool("arm64-apple-macosx13.3", {"-isysroot", "/sdk"});
+    CHECK(mac->naming().sharedSuffix == ".dylib");
+    CHECK(has(join(mac->compile(o, {"a.mm", "a.o", "a.d"}).argv), "c++ -isysroot /sdk "));
+    r.output = "bin/libr.dylib";
+    const auto dylib = mac->link(shared, r, "x.rsp");
+    CHECK(has(dylib.rspContent, "-dynamiclib\n"));
+    CHECK(has(dylib.rspContent, "-install_name\n@rpath/libr"));
+    CHECK(has(dylib.rspContent, "-framework\nFoundation\n"));
+    CHECK(has(dylib.rspContent, "-lz\n"));
+    CHECK_FALSE(has(dylib.rspContent, "$ORIGIN"));
+
+    const auto mingw = tool("x86_64-w64-mingw32");
+    CHECK(mingw->naming().executableSuffix == ".exe");
+    CHECK_FALSE(has(join(mingw->compile(o, {"a.cpp", "a.o", "a.d"}).argv), "-fPIC"));
+    r.output = "bin/r.dll";
+    r.importLib = "lib/libr.dll.a";
+    r.libraries.clear();
+    CHECK(has(mingw->link(shared, r, "x.rsp").rspContent, "--out-implib\n-Xlinker\nlib/libr.dll.a"));
+
+    r.importLib.clear();
+    r.output = "bin/app.js";
+    const auto js = tool("wasm32-unknown-emscripten")->link({}, r, "x.rsp");
+    CHECK(has(js.rspContent, "-fwasm-exceptions\n"));
+    CHECK(js.implicitOutputs == std::vector<std::string>{"bin/app.wasm"});
+    CHECK(has(join(tool("wasm32-wasip1")->compile(o, {"a.cpp", "a.o", "a.d"}).argv), "-fno-exceptions"));
+}
+
 TEST_CASE("response file encoding") {
     CHECK(encodeRsp("ab", RspEncoding::Utf8) == "ab");
     CHECK(encodeRsp("ab", RspEncoding::Utf16LeBom) == std::string("\xFF\xFE" "a\0b\0", 6));

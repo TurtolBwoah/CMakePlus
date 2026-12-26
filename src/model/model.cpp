@@ -935,7 +935,10 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             t.linkDeps = std::move(ids);
             dedup(libs, false);
             t.linkLibraries = std::move(libs);
-            if (tc_.naming().hasImportLibs) t.runtimeSearchDirs = binDirs_;
+            if (tc_.naming().hasImportLibs) {
+                t.runtimeSearchDirs = binDirs_;
+                for (auto& dir : tc_.runtimeDllDirs()) t.runtimeSearchDirs.push_back(std::move(dir));
+            }
         }
         if (mt.pch) {
             const std::string header = absDir(mt, mt.pch->value);

@@ -101,13 +101,14 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKEPLUS_WERROR=ON
       - name: Build
+        id: build
         run: cmake --build build
       - name: Doctor
         run: build/bin/cmakeplus -C examples/skeleton doctor
       - name: Test
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow
       - name: iOS, tvOS, watchOS and visionOS simulators
-        if: "!cancelled()"
+        if: "!cancelled() && steps.build.conclusion == 'success'"
         run: |
           tested=
           for system in ios:iPhone tvos:Apple.TV watchos:Apple.Watch visionos:Apple.Vision; do
@@ -123,7 +124,7 @@ jobs:
           echo "tested:$tested"
           [[ "$tested" == *ios* ]]
       - name: Self-host
-        if: "!cancelled()"
+        if: "!cancelled() && steps.build.conclusion == 'success'"
         run: ctest --test-dir build --output-on-failure --timeout 1800 -L slow
 
   # Programs for other systems, built and started here (integration.platforms
