@@ -1515,6 +1515,68 @@ def test_shared_msvc(cmakeplus, work):
     print(f"ok: shared MSVC environment (first project {first:.1f} s, next {second:.1f} s)")
 
 
+def test_shared_toolchain(cmakeplus, work):
+    """What the probes found out about GCC or Clang is shared between projects
+    (Doc 8 §8.1), until one of the files changes or a linker is added."""
+    real = shutil.which(os.environ.get("CXX", "g++"))
+    if WINDOWS or not real:
+        print("shared toolchain cache: skipped (needs GCC or Clang)")
+        return
+    clang = "clang" in os.path.basename(real)
+    bindir = os.path.join(work, "shared_tc_bin")
+    os.makedirs(bindir)
+    cxx = os.path.join(bindir, "clang++" if clang else "g++")
+    log = os.path.join(work, "shared_tc_log")
+
+    def compiler(note=""):
+        with open(cxx, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\n# {note}\necho "$@" >> {log}\nexec {real} "$@"\n')
+        os.chmod(cxx, 0o755)
+
+    compiler()
+    env = dict(os.environ, CXX=cxx, CMAKEPLUS_TOOLCHAIN="clang" if clang else "gcc", XDG_CACHE_HOME=os.path.join(work, "shared_tc_cache"),
+               PATH=bindir + os.pathsep + os.environ["PATH"])
+
+    def probes(name):
+        root = os.path.join(work, "shared_tc_" + name)
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "shared"
+                [target.app]
+                type = "executable"
+                sources = ["main.cpp"]
+            """,
+            "main.cpp": "int main() {}\n",
+        })
+        open(log, "w").close()
+        run(cmakeplus, root, "graph", env=env)
+        with open(log, encoding="utf-8") as f:
+            return len(f.readlines())
+
+    def plugin(name):
+        d = os.path.join(work, "shared_tc_" + name, ".cmakeplus", "toolchains")
+        return [f for f in os.listdir(d) if f.endswith(".so")]
+
+    check(probes("a") > 0, "the first project probes the compiler")
+    if not clang and not plugin("a"):
+        print("shared toolchain cache: skipped (GCC's plugin for precompiled headers does not work)")
+        return
+    # GCC only tries its plugin for precompiled headers in the new place.
+    again = 0 if clang else 1
+    check(probes("b") == again, "the second project does not")
+    check(plugin("a") == plugin("b"), "the second project has the plugin too")
+    compiler("another version")
+    check(probes("c") > 0, "a changed compiler is probed again")
+    check(probes("d") == again, "once")
+    with open(os.path.join(bindir, "ld.gold"), "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\nexit 1\n")
+    os.chmod(os.path.join(bindir, "ld.gold"), 0o755)
+    check(probes("e") > 0, "a new linker is noticed")
+    print("ok: shared toolchain cache")
+
+
 def test_lto(cmakeplus, work):
     """[configs] lto: a function from a static library is inlined into the
     program, every compiler here links it, and builds repeat byte for byte."""

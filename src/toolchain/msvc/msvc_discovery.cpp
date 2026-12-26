@@ -69,7 +69,9 @@ std::vector<std::pair<std::string, std::string>> minimalEnvironment() {
         if (auto v = platform::getEnv(k)) env.emplace_back(k, *v);
     }
     const std::string root = platform::getEnv("SystemRoot").value_or("C:\\Windows");
-    env.emplace_back("PATH", std::format("{0}\\System32;{0};{0}\\System32\\Wbem;{0}\\System32\\WindowsPowerShell\\v1.0", root));
+    // Without PowerShell: vcvarsall runs it only to set up Visual Studio's vcpkg, which takes up
+    // to 20 s and leaves nothing that filterEnv keeps. captureVcvars puts the folder back.
+    env.emplace_back("PATH", std::format("{0}\\System32;{0};{0}\\System32\\Wbem", root));
     return env;
 }
 
@@ -100,8 +102,11 @@ diag::Result<std::vector<std::pair<std::string, std::string>>> captureVcvars(con
     // we run a small batch file. `cmd /u` makes `set` print UTF-16LE, which
     // preserves non-ASCII paths regardless of the console code page.
     const fs::path bat = workDir / "capture-vcvars.bat";
-    const std::string script = std::format("@call \"{}\" x64 >nul 2>&1\r\n@if errorlevel 1 exit /b 1\r\n@set\r\n",
-                                           platform::toUtf8(vcvarsall.lexically_normal().make_preferred()));
+    const std::string script = std::format(
+        "@call \"{}\" x64 >nul 2>&1\r\n@if errorlevel 1 exit /b 1\r\n"
+        "@set \"PATH=%PATH:\\System32\\Wbem=\\System32\\Wbem;{}\\System32\\WindowsPowerShell\\v1.0%\"\r\n@set\r\n",
+        platform::toUtf8(vcvarsall.lexically_normal().make_preferred()),
+        platform::getEnv("SystemRoot").value_or("C:\\Windows"));
     if (auto w = platform::atomicWrite(bat, script); !w) return std::unexpected(w.error());
     platform::ProcessSpec spec;
     spec.exe = platform::fromUtf8(platform::getEnv("ComSpec").value_or("C:\\Windows\\System32\\cmd.exe"));
@@ -353,6 +358,10 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
     ci.archiverPath = fs::exists(llvmLib) ? platform::toUtf8(llvmLib.lexically_normal().make_preferred()) : msvc->libPath;
 
     const fs::path cacheFile = req.stateDir / "toolchains" / (tunedBin ? "cmakeplus-clang.txt" : "clang-cl.txt");
+    const auto sharedFile = [&] {
+        return sharedCacheFile(cacheFile, {ci.clangClPath, ci.linkerPath, ci.archiverPath, msvc->fingerprint.hex()});
+    };
+    if (!req.refresh && !fs::exists(cacheFile)) copyShared(sharedFile(), cacheFile);
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("clang-cl") == ci.clangClPath &&
                                              rec->field("msvc") == msvc->fingerprint.hex()) {
@@ -384,6 +393,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
     rec.fields = {{"clang-cl", ci.clangClPath}, {"msvc", msvc->fingerprint.hex()}, {"version", ci.version},
                   {"fingerprint", fph->hex()}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+    if (const auto file = sharedFile())
+        if (auto w = storeCache(*file, rec); !w) diag::debug("shared toolchain cache not written: {}", w.error().message);
     ci.msvc = std::move(*msvc);
     return makeClangCl(std::move(ci));
 #endif

@@ -109,6 +109,34 @@ diag::Result<void> storeCache(const std::filesystem::path& file, const CacheReco
     return platform::atomicWrite(file, out);
 }
 
+std::optional<std::filesystem::path> sharedCacheFile(const std::filesystem::path& cacheFile, const std::vector<std::string>& key) {
+    const auto dir = platform::userCacheDir();
+    if (!dir) return std::nullopt;
+    fp::Hasher h;
+    for (const auto& k : key) h.field("key", k);
+    return *dir / "toolchains" / std::format("{}-{}.txt", cacheFile.stem().string(), h.finish().hexPrefix(16));
+}
+
+diag::Result<void> copyRecord(CacheRecord rec, const std::filesystem::path& from, const std::filesystem::path& to) {
+    if (const auto plugin = rec.field("pch-plugin"); !plugin.empty()) {
+        const auto source = platform::toUtf8(from.parent_path() / plugin);
+        const auto target = to.parent_path() / plugin;
+        auto bytes = platform::readFile(from.parent_path() / plugin);
+        if (!bytes) return std::unexpected(bytes.error());
+        if (auto w = platform::atomicWrite(target, *bytes); !w) return w;
+        for (auto& s : rec.stamps)
+            if (s.path == source) s = stamp(target).value_or(s);
+    }
+    return storeCache(to, rec);
+}
+
+void copyShared(const std::optional<std::filesystem::path>& shared, const std::filesystem::path& cacheFile) {
+    const auto rec = shared ? loadCache(*shared) : std::nullopt;
+    if (!rec || !stampsValid(*rec)) return;
+    diag::debug("using the shared toolchain cache {}", platform::toUtf8(*shared));
+    if (auto w = copyRecord(*rec, *shared, cacheFile); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+}
+
 std::optional<FileStamp> stamp(const std::filesystem::path& p) {
     const auto st = platform::statFile(p);
     if (!st.exists) return std::nullopt;
@@ -125,13 +153,18 @@ bool stampsValid(const CacheRecord& rec) {
 
 diag::Result<fp::Hash256> fingerprintFiles(const std::vector<std::string>& files,
                                            const std::vector<std::pair<std::string, std::string>>& extra) {
+    // Compilers are 100 MB and more; the first read also waits for the disk and
+    // a virus scanner.
+    std::vector<diag::Result<fp::Hash256>> hashes(files.size());
+    platform::forEachRange(files.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) hashes[i] = fp::hashFile(platform::fromUtf8(files[i]));
+    }, 1);
     fp::Hasher h;
     h.field("kind", "toolchain-fingerprint-v1");
-    for (const auto& f : files) {
-        auto fh = fp::hashFile(platform::fromUtf8(f));
-        if (!fh) return std::unexpected(fh.error());
-        h.field("file", std::filesystem::path(platform::fromUtf8(f)).filename().string());
-        h.field("content", *fh);
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (!hashes[i]) return std::unexpected(hashes[i].error());
+        h.field("file", std::filesystem::path(platform::fromUtf8(files[i])).filename().string());
+        h.field("content", *hashes[i]);
     }
     for (const auto& [k, v] : extra) h.field(k, v);
     return h.finish();
@@ -397,6 +430,23 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     const auto probeDir = req.stateDir / "toolchains" /
                           std::format("probe-{}", std::chrono::steady_clock::now().time_since_epoch().count());
 
+    // The probes choose among the linkers on PATH: a new one is noticed.
+    const auto sharedFile = [&] {
+        std::vector<std::string> key{*cxx, *cc, *ar, wantLinker};
+        for (const char* ld : {"ld.mold", "ld.lld", "ld.gold"}) key.push_back(resolveTool(nullptr, ld).value_or(""));
+        return sharedCacheFile(cacheFile, key);
+    };
+    if (!req.refresh && !platform::statFile(cacheFile).exists) {
+        copyShared(sharedFile(), cacheFile);
+        // GCC cannot load a plugin from a noexec folder: then this project needs a record of its own.
+        if (const auto rec = loadCache(cacheFile); rec && !rec->field("pch-plugin").empty() &&
+            !runCapture(*cxx, {"-fplugin=" + platform::toUtf8(cacheFile.parent_path() / rec->field("pch-plugin")),
+                               "-fsyntax-only", "-x", "c++", "/dev/null"})) {
+            std::error_code ec;
+            std::filesystem::remove(cacheFile, ec);
+        }
+    }
+
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
@@ -451,6 +501,9 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
                   {"linker", linker}, {"linker-request", wantLinker},
                   {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+    // Without the plugin, GCC's record may only fit this project's folder.
+    if (const auto file = clang || !pchPlugin.empty() ? sharedFile() : std::nullopt)
+        if (auto w = copyRecord(rec, cacheFile, *file); !w) diag::debug("shared toolchain cache not written: {}", w.error().message);
 
     GccInstall gi;
     gi.family = family;

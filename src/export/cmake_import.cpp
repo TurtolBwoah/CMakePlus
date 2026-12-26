@@ -290,6 +290,7 @@ private:
     std::set<std::string> optimized_, max_, debugInfo_;      // configurations compiled with -O.., -O3, -g
     std::map<std::string, TargetData> first_;                // per target, from the first configuration
     std::set<std::string> ports_;
+    model::DirListings listings_;                            // of the source tree, for the globs of all targets
     mutable std::optional<std::set<std::string>> exportsNames_;
 };
 
@@ -601,7 +602,7 @@ std::map<std::string, Lists> Importer::resolveConfig(const fa::Configuration& c)
         Lists& l = out[n];
         const bool lib = d.type != "EXECUTABLE";
         const bool iface = d.type == "INTERFACE_LIBRARY";
-        l["sources"] = collapseToGlobs(root_, d.sources);
+        l["sources"] = collapseToGlobs(root_, d.sources, &listings_);
         for (const auto& [kind, values] : d.own)
             for (const auto& v : values) {
                 const bool isPublic = pub.contains(n) && pub[n].contains(kind) && std::ranges::contains(pub[n][kind], v);
@@ -1084,7 +1085,7 @@ std::string cmakeplusTargetName(std::string_view cmakeName) {
     return out;
 }
 
-std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::string> files) {
+std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::string> files, model::DirListings* listings) {
     std::ranges::sort(files);
     files.erase(std::unique(files.begin(), files.end()), files.end());
     std::set<std::string> remaining(files.begin(), files.end());
@@ -1094,11 +1095,21 @@ std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::
     opts.caseInsensitive = true;
 #endif
     // Candidate patterns, shallowest folder first: "dir/**/*.ext", then "dir/*.ext".
-    auto tryPattern = [&](const std::string& pattern) {
-        const auto r = model::expandGlob(root, pattern, opts);
+    auto tryPattern = [&](const std::string& pattern, bool acrossFolders) {
+        // A glob must stand for two files or more, all of this target: look
+        // at the folders only if enough of its files match.
+        if (std::ranges::count_if(remaining, [&](const std::string& f) {
+                return model::globMatch(pattern, f, opts.caseInsensitive);
+            }) < 2)
+            return;
+        const auto r = model::expandGlob(root, pattern, opts, listings);
         if (r.files.size() < 2) return;
-        for (const auto& f : r.files)
+        std::set<std::string> dirs;
+        for (const auto& f : r.files) {
             if (!remaining.contains(f)) return;
+            dirs.insert(f.substr(0, f.rfind('/') == std::string::npos ? 0 : f.rfind('/')));
+        }
+        if (acrossFolders && dirs.size() < 2) return;  // "**" only pays off when it spans more than one folder
         for (const auto& f : r.files) remaining.erase(f);
         out.push_back(pattern);
     };
@@ -1125,14 +1136,8 @@ std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::
     }
     std::ranges::sort(recursive);
     std::ranges::sort(flat);
-    for (const auto& [depth, p] : recursive) {
-        // "**" only pays off when it spans more than one folder.
-        const auto r = model::expandGlob(root, p, opts);
-        std::set<std::string> dirs;
-        for (const auto& f : r.files) dirs.insert(f.substr(0, f.rfind('/') == std::string::npos ? 0 : f.rfind('/')));
-        if (dirs.size() > 1) tryPattern(p);
-    }
-    for (const auto& [depth, p] : flat) tryPattern(p);
+    for (const auto& [depth, p] : recursive) tryPattern(p, true);
+    for (const auto& [depth, p] : flat) tryPattern(p, false);
     out.insert(out.end(), remaining.begin(), remaining.end());
     // Globs first (in the order found), then the files no glob covers.
     return out;

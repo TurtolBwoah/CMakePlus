@@ -2,6 +2,7 @@
 // cmakeplus.toml from the CMake File API reply of a configured build tree.
 #pragma once
 
+#include <cmakeplus/model/glob.hpp>
 #include <cmakeplus/pkg/fileapi.hpp>
 
 #include <filesystem>
@@ -41,6 +42,7 @@ struct CmakeImport {
 // Collapses a sorted list of '/'-separated source paths (relative to `root`)
 // into globs where a glob matches exactly those files (Doc 10 §10.12).
 [[nodiscard]] std::vector<std::string> collapseToGlobs(const std::filesystem::path& root,
-                                                       std::vector<std::string> files);
+                                                       std::vector<std::string> files,
+                                                       model::DirListings* listings = nullptr);
 
 }  // namespace cmakeplus::exporter

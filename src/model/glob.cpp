@@ -81,7 +81,22 @@ bool isDefaultExcluded(std::string_view n) noexcept {
     return false;
 }
 
-GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPattern, const GlobOptions& opts) {
+const std::vector<DirListings::Entry>& DirListings::of(const std::filesystem::path& dir) {
+    auto [it, fresh] = dirs_.try_emplace(platform::toUtf8(dir));
+    if (!fresh) return it->second;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator d(dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+         !ec && d != end; d.increment(ec)) {
+        std::error_code ec2;
+        const bool isDirectory = d->is_directory(ec2);
+        if (isDirectory || d->is_regular_file(ec2))
+            it->second.push_back({platform::toUtf8(d->path().filename()), isDirectory});
+    }
+    return it->second;
+}
+
+GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPattern, const GlobOptions& opts,
+                      DirListings* listings) {
     GlobResult result;
     const std::string pattern = fp::normalizePath(rawPattern);
     if (!hasGlobChars(pattern)) {
@@ -104,35 +119,37 @@ GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPat
     std::error_code ec;
     if (!std::filesystem::is_directory(root, ec)) return result;
 
+    DirListings own;
+    DirListings& listed = listings ? *listings : own;
     std::set<std::string> files;
     std::vector<std::string> dirs;
-    // Iterative DFS so we can prune directories.
-    std::vector<std::filesystem::path> stack{root};
+    // Iterative DFS so we can prune directories. `rel` is relative to `base`.
+    struct Dir {
+        std::filesystem::path path;
+        std::string rel;
+    };
+    std::vector<Dir> stack{{root, fp::relativeTo(platform::toUtf8(root), platform::toUtf8(base), opts.caseInsensitive)}};
     while (!stack.empty()) {
-        const std::filesystem::path dir = std::move(stack.back());
+        const Dir dir = std::move(stack.back());
         stack.pop_back();
-        dirs.push_back(fp::relativeTo(platform::toUtf8(dir), platform::toUtf8(base), opts.caseInsensitive));
-        std::filesystem::directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec);
-        if (ec) continue;
-        for (const auto& entry : it) {
-            const std::string name = platform::toUtf8(entry.path().filename());
-            const std::string rel =
-                fp::relativeTo(platform::toUtf8(entry.path()), platform::toUtf8(base), opts.caseInsensitive);
-            std::error_code ec2;
-            if (entry.is_directory(ec2)) {
-                if (!recursive) {
-                    // Non-recursive patterns may still have literal/glob dir segments
-                    // after the first glob (src/*/x.cpp); descend while depth allows.
-                    const auto depth = split(rel).size();
-                    if (depth >= segs.size()) continue;
-                }
+        dirs.push_back(dir.rel);
+        const std::string prefixRel = dir.rel == "." ? "" : dir.rel + '/';
+        const auto depth = static_cast<std::size_t>(std::ranges::count(prefixRel, '/')) + 1;  // of the entries
+        for (const auto& entry : listed.of(dir.path)) {
+            const std::string& name = entry.name;
+            if (entry.isDirectory) {
+                // Non-recursive patterns may still have literal/glob dir segments
+                // after the first glob (src/*/x.cpp); descend while depth allows.
+                if (!recursive && depth >= segs.size()) continue;
                 if (name.starts_with('.')) continue;
-                const bool topLevel = rel.find('/') == std::string::npos;
-                if (topLevel && std::ranges::find(opts.skipDirs, name) != opts.skipDirs.end()) continue;
-                stack.push_back(entry.path());
-            } else if (entry.is_regular_file(ec2)) {
+                if (prefixRel.empty() && std::ranges::find(opts.skipDirs, name) != opts.skipDirs.end()) continue;
+                stack.push_back({dir.path / platform::fromUtf8(name), prefixRel + name});
+            } else {
+                // The name alone rules out most files.
+                if (segs.back() != "**" && !matchSegment(segs.back(), name, opts.caseInsensitive)) continue;
                 if (isDefaultExcluded(name)) continue;
-                if (globMatch(pattern, rel, opts.caseInsensitive)) files.insert(rel);
+                std::string rel = prefixRel + name;
+                if (matchSegments(segs, split(rel), opts.caseInsensitive)) files.insert(std::move(rel));
             }
         }
     }
