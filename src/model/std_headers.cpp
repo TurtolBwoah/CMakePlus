@@ -129,17 +129,20 @@ bool isQuietMacro(std::string_view name) {
 }  // namespace
 
 bool definesLibraryMacro(std::string_view text, const ScanTarget& target) {
-    static constexpr std::array<std::string_view, 10> kPrefixes{
-        "_GLIBCXX_", "_LIBCPP_", "_USE_MATH_DEFINES", "_FILE_OFFSET_BITS", "_LARGEFILE", "_TIME_BITS",
+    static constexpr std::array<std::string_view, 8> kPrefixes{
+        "_USE_MATH_DEFINES", "_FILE_OFFSET_BITS", "_LARGEFILE", "_TIME_BITS",
         "_POSIX_", "_XOPEN_", "__STDC_WANT_", "_FORTIFY_SOURCE"};
+    static constexpr std::array<std::string_view, 2> kOtherPrefixes{"_GLIBCXX_", "_LIBCPP_"};  // not in Microsoft's
     // Only Microsoft's library reads these; portable code defines them everywhere.
     static constexpr std::array<std::string_view, 7> kMsvcPrefixes{
         "_ITERATOR_DEBUG_LEVEL", "_SCL_", "_CRT", "_SECURE_", "_ALLOW_", "_ENABLE_", "_DISABLE_"};
     static constexpr std::array<std::string_view, 4> kKeywords{"private", "protected", "class", "struct"};
     const auto affects = [&](std::string_view name) {
         const auto matches = [&](std::string_view p) { return name.starts_with(p); };
-        return !isQuietMacro(name) &&
-               (std::ranges::any_of(kPrefixes, matches) || (target.msvc && std::ranges::any_of(kMsvcPrefixes, matches)) ||
+        // fmt defines this one: it only keeps libc++ from including headers that nobody asked for.
+        return !isQuietMacro(name) && name != "_LIBCPP_REMOVE_TRANSITIVE_INCLUDES" &&
+               (std::ranges::any_of(kPrefixes, matches) ||
+                (target.msvc ? std::ranges::any_of(kMsvcPrefixes, matches) : std::ranges::any_of(kOtherPrefixes, matches)) ||
                 std::ranges::find(kKeywords, name) != kKeywords.end());
     };
     const auto lines = directives(text);
