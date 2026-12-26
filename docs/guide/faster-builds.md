@@ -144,6 +144,13 @@ builds of rocksdb, protobuf, abseil and bullet took 11 to 22% less time. CMake+ 
 `.cmakeplus/toolchains` and tries it out once. Where it does not work (GCC 14.0 to 14.2, or a GCC without
 plugins), builds go on as usual; `cmakeplus doctor` shows it under `pch plugin`.
 
+On Windows, C++20 projects whose sources use `std::format` or `std::print` gain more. Microsoft's library makes
+each source that formats anything compile some 560 functions behind it again. With `std_pch`, one generated file
+compiles them (`cmakeplus_format.cxx`, next to the precompiled header), and all programs and libraries link it.
+CMake+'s own release build took 18% less time with it with MSVC. Programs format as fast as before. With Clang only
+builds without optimization do this (9% less time), since Clang makes faster programs when it sees that code in every source.
+`std::format_to`, `std::wstring` formatting and formatting with a `std::locale` still compile in every source that uses them.
+
 ### Your own headers
 
 ```toml

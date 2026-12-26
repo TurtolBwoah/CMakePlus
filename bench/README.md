@@ -406,6 +406,37 @@ Only the LTO links, seconds for 1, 2, 3 and 4 at once: 235, 168, 167, 166 with t
 Tried without a gain worth its price: `-fpch-debuginfo`, `/Zo-`, `/Zc:throwingNew`, `/CGTHREADS`,
 and fewer ThinLTO jobs per link.
 
+### The code behind `std::format`, 2026-12-26
+
+MSVC spends 85% of the compile time of CMake+'s own release build in its optimizer (806 of 955 s), and 57% of the
+code it makes there is a copy of what another source has too. Half of that was `std::format`: 564 functions, 84 KB, in
+each of 58 sources. With `std_pch`, CMake+ now compiles it in one file per precompiled header. "Before" is PR #30; clean
+builds that take turns on one GitHub runner per row (4 cores), means of 2; each runner has its own speed.
+
+| CMake+'s own build | Release: before | now | Debug: before | now |
+|---|---|---|---|---|
+| MSVC, Visual Studio 2022 | 252.9 s | 206.6 s | 62.8 s | 56.7 s |
+| MSVC, Visual Studio 2026 | 227.2 s | 177.0 s | 55.1 s | 49.5 s |
+| clang-cl 19 | 124.0 s | 124.8 s | 61.7 s | 56.6 s |
+| CMake+ Clang | 107.0 s | 108.2 s | 55.3 s | 50.2 s |
+
+Clang does this only without optimization. A release build would take 26% less time with it too (clang-cl 119.7 -> 87.9 s,
+CMake+ Clang 98.1 -> 72.2 s), but Clang inlines `std::vformat`: formatting an int took 50 ns instead of 30 without that.
+MSVC calls it in any case. With Visual Studio 2026, over 24 random orders of the functions in the program (order alone moves
+the times by up to 17%), medians are the same: `std::format` 215.6 -> 215.1 ns, an int 50.8 -> 50.9 ns, `std::format_to` 86.8 -> 86.7 ns.
+With Visual Studio 2022 they are 394.9 -> 396.5, 63.5 -> 63.1 and 147.9 -> 147.9 ns.
+
+`std_pch` also left out every source that includes a header of fmt, because of a macro that only libc++ reads
+(`_LIBCPP_REMOVE_TRANSITIVE_INCLUDES`). fmt 11.2 with its tests, medians of 3, first run of each left out where it
+found the compiler: MSVC release 61.1 -> 56.8 s, CMake+ Clang release 34.7 -> 30.8 s; on Linux with GCC 13 (means of 2)
+debug 30.0 -> 27.5 s, release 56.3 -> 53.6 s. spdlog (8 sources): no difference beyond noise. protobuf, which uses neither: unchanged.
+
+What is left is spread thin: strings, paths and containers of the standard library, a few KB per source each, all
+functions that the compiler has to see to inline them. Only a unity build shares those.
+Tried on abseil, protobuf, fmt and flatbuffers without a gain (within 1% of CPU time where the machine was steady): `/cgthreads1` and
+`/cgthreads8`, `/Zc:inline`, `/Zo-`, no `/Z7`, no `/Gw`, `/W3`, no `/showIncludes`, temporary files on another drive,
+5 or 6 jobs. Starting `cl` with a precompiled header takes 28 to 35 ms per source.
+
 ## Small edits and no-change builds, 2026-12-25
 
 1,001 near-empty translation units (`--size 20,50,10 --empty`), Debug, medians of 5 runs in

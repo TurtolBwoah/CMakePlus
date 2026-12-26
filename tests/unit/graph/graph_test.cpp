@@ -567,6 +567,40 @@ TEST_CASE("plan: MSVC std_pch targets with the same settings share one precompil
     CHECK(std::ranges::count_if(g->actions(), [](const Action& a) { return a.kind == ActionKind::Pch; }) == 2);
 }
 
+TEST_CASE("plan: MSVC std_pch with <format>: its templates are compiled once, in a step of their own") {
+    auto tc = fakeMsvc();
+    auto pm = pchUnityModel(*tc, false);
+    for (auto& t : pm.targets) t.compile.cxxStd = toolchain::CxxStd::Cxx20;
+    pm.targets.at(0).pch = model::Target::Pch{"", pm.targets.at(0).id, {"format"}};
+    pm.targets.at(1).pch = model::Target::Pch{"", pm.targets.at(1).id, {"map"}};
+    auto g = plan(pm, *tc);
+    REQUIRE(g);
+    const auto text = [&](std::string_view name) {
+        for (const auto& [path, content] : g->meta().files)
+            if (path.ends_with(name)) return content;
+        return std::string();
+    };
+    CHECK(text("/cmakeplus_pch.hxx").find("\nextern template std::string std::vformat(") != std::string::npos);
+    CHECK(text("/cmakeplus_format.cxx").find("\ntemplate std::string std::vformat(") != std::string::npos);
+    // Optimized programs would be slower without Clang's inlining.
+    for (const char* name : {"/cmakeplus_pch.hxx", "/cmakeplus_format.cxx"})
+        CHECK(text(name).find("!(defined(__clang__) && defined(__OPTIMIZE__))") != std::string::npos);
+    const auto defs = std::ranges::find_if(g->actions(), [](const Action& a) { return a.description.starts_with("CXX std::format"); });
+    REQUIRE(defs != g->actions().end());
+    CHECK(std::ranges::any_of(defs->argv, [](const std::string& x) { return x.starts_with("/Yu"); }));
+    // Every program and library that shares the header links it.
+    for (const char* link : {"LINK out/debug/bin/core.exe", "LINK out/debug/bin/tool.exe"}) {
+        const Action* l = findAction(*g, link);
+        REQUIRE(l);
+        CHECK(std::ranges::count(l->inputs, defs->outputs[0]) == 1);
+    }
+    // Before C++20 the header is empty.
+    for (auto& t : pm.targets) t.compile.cxxStd = toolchain::CxxStd::Cxx17;
+    g = plan(pm, *tc);
+    REQUIRE(g);
+    CHECK(text("/cmakeplus_format.cxx").empty());
+}
+
 TEST_CASE("plan: unity chunks C++ sources, keeps excluded and C files separate") {
     auto tc = fakeGcc();
     const auto pm = pchUnityModel(*tc, true);

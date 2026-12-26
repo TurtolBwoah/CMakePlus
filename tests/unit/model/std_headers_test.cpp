@@ -56,6 +56,11 @@ TEST_CASE("definesLibraryMacro finds macros the standard headers read", "[std_pc
     // Of Microsoft's library: read by no other.
     CHECK(definesLibraryMacro("#define _CRTDBG_MAP_ALLOC\n", windows));
     CHECK_FALSE(definesLibraryMacro("#define _CRTDBG_MAP_ALLOC\n", linux));
+    // Of the other two: not read by Microsoft's.
+    CHECK_FALSE(definesLibraryMacro("#define _GLIBCXX_DEBUG\n#define _LIBCPP_NO_EXCEPTIONS\n", windows));
+    CHECK(definesLibraryMacro("#define _USE_MATH_DEFINES\n", windows));
+    // Only changes what libc++'s headers include (fmt).
+    CHECK_FALSE(definesLibraryMacro("#define _LIBCPP_REMOVE_TRANSITIVE_INCLUDES\n", linux));
     // Lines that are not read here.
     CHECK_FALSE(definesLibraryMacro("#ifdef _WIN32\n#define _USE_MATH_DEFINES\n#endif\n", linux));
     const std::string_view leaks = "#if defined(LEAKS) && defined(_DEBUG)\n#define _CRTDBG_MAP_ALLOC\n#endif\n";
