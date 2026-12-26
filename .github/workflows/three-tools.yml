@@ -7,29 +7,13 @@ on:
     paths: [".github/workflows/three-tools.yml", "bench/three-tools/**"]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: three-tools-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
-  tool:
-    strategy:
-      matrix:
-        os: [windows-2022]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - shell: bash
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release --parallel --target cmakeplus
-          mkdir dist && cp $(find build/bin -type f \( -name 'cmakeplus*' -o -name 'ninja*' \) ! -name '*.pdb') dist/ && ls -l dist
-      - uses: actions/upload-artifact@v4
-        with: { name: "tool-${{ matrix.os }}", path: dist }
-
   bench:
-    needs: tool
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +32,7 @@ jobs:
         with: { python-version: "3.13" }
       - run: pip install meson==1.13.1
       - uses: actions/download-artifact@v4
-        with: { name: "tool-${{ matrix.os }}", path: tool }
+        with: { name: "tool-${{ matrix.os }}", path: tool, run-id: 51983492040, github-token: "${{ github.token }}" }
       - name: Linux
         if: runner.os == 'Linux'
         run: |

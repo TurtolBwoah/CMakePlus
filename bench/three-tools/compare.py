@@ -73,7 +73,7 @@ def fetch(name, work):
             text = f.read_text().replace("dependency('gflags', include_type: 'system')", "disabler()")
             if WIN:  # there is no libdl, and Arrow's meson.build does not name the socket library
                 text = text.replace("dl_dep = dependency('dl')", "dl_dep = dependency('dl', required: false)")
-                p["meson"] += ["-Dcpp_link_args=ws2_32.lib", "-Dcpp_args=/bigobj,-I" + BOOST]  # Arrow's CMake files set /bigobj too
+                p["meson"] += ["-Dcpp_link_args=ws2_32.lib", f"-Dcpp_args=['/bigobj', '-I{BOOST}']"]  # Arrow's CMake files set /bigobj too
                 boost = work / "boost"  # MSVC has no __int128: Arrow uses Boost's headers instead
                 boost.mkdir()
                 (boost / "BoostConfigVersion.cmake").write_text("set(PACKAGE_VERSION 1.86)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
@@ -156,7 +156,7 @@ class Tool:
         remove(self.dir())
 
     def build(self):
-        return ["ninja", "-C", str(self.dir())]
+        return ["ninja", "-C", str(self.dir()), "-k", "0"]
 
 
 class CMake(Tool):
