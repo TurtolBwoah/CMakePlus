@@ -239,8 +239,9 @@ deps = ["math"]  # its sources can `import` the modules of math
   directly or not. Module names must be unique within a target (E0427).
 - CMake+ reads the `import` and `module` lines itself while it plans, so there are no scanning
   steps. It does not evaluate `#if`: an import in any branch counts.
-- After a comment edit in an interface nothing is compiled on Linux. On Windows the files that
-  import it are compiled again.
+- After a comment edit in an interface nothing is compiled with GCC, CMake+ Clang and other
+  Clangs from version 21 on. With MSVC and older clang-cl the files that import it are compiled
+  again.
 - It works with GCC 14 or later, Clang 16 or later (17 for the comment edits), clang-cl 19 or
   later, and MSVC.
 

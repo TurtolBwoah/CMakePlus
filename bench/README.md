@@ -559,3 +559,34 @@ before / after / Meson. clang-cl is the one the runner ships.
 - Ninja writes static libraries itself, which took 12 ms with `lib.exe` and `llvm-lib` and takes 2 ms.
 - **A little slower than before:** a comment in a header every TU includes with clang-cl, because
   the Ninja that was started early is stopped again.
+
+## C++20 modules, 2026-12-26
+
+A generated project of 40 units and a program, Debug, against CMake 4.5.1 with its Ninja generator.
+Seconds, CMake / CMake+. Edits are medians of 5 runs, and of 3 for the code edit in an interface;
+full builds are single runs (CMake's include configure) and vary by 10% and more.
+
+"Modules" gives every unit an interface; about half the project imports the edited one, directly
+or not. "import std" replaces the standard headers of the same
+units.
+
+Linux container, 4 cores:
+
+| Scenario | Modules, Clang 23 | Modules, GCC 16 | import std, Clang 23 | import std, GCC 16 |
+|---|---|---|---|---|
+| Full build | 37.7 / 32.9 | 42.1 / 44.4 | 10.7 / 13.3 | 17.7 / 18.5 |
+| No change | 0.13 / 0.004 | 0.10 / 0.005 | 0.09 / 0.005 | 0.09 / 0.003 |
+| Code in a source | 1.88 / 1.28 | 1.75 / 1.54 | 1.11 / 0.84 | 1.79 / 1.25 |
+| Comment in a source | 1.95 / 0.008 | 1.63 / 0.007 | 1.18 / 0.007 | 2.01 / 0.006 |
+| Comment in an interface | 23.8 / 0.007 | 25.1 / 0.007 | | |
+| Code in an interface | 25.0 / 20.6 | 25.5 / 26.9 | | |
+
+- Repeated full builds: modules with Clang 23, the best of two in turns, 39.7 / 35.3. `import std`
+  with Clang 23 14.0 / 12.9, and with GCC 16 17.7 / 19.3.
+- **Slower than CMake:** full builds with GCC. Tests of single compiles point to `-gsplit-dwarf` and
+  `-pipe`, about 0.05 s per compile each, which make links and small edits faster.
+- A full build from CMake+'s own cache takes 0.48 s (modules, Clang 23), 0.27 s (modules, GCC 16)
+  and 0.19 s (`import std`, Clang 23).
+- Without modules the same units take 18.9 s (CMake+, Clang 23): interfaces that include large
+  standard headers of their own cost more than they save in a full build.
+
