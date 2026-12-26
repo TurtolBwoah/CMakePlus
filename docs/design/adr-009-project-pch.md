@@ -58,15 +58,15 @@ project. `import cmake` has to produce something fast that is also safe without 
 
 ## Consequences
 
-- The scan costs about 0.1 s for 400 files and 0.4 s for 900, on plans only, not on no-op builds or
-  ordinary edits.
-- On Windows the scan also reads the system headers: about 1 s for 400 files and 1.3 to
-  1.9 s for 900 on a 4-core machine, and 2 to 3 s more when their contents are not in memory yet. On plans only.
+- The scan costs @LINUX@, on plans only, not on no-op builds or
+  ordinary edits. A clean build from the cache plans again, so there it counts.
+- On Windows the scan also reads the system headers. What it read there is kept for all projects in `scans` in the
+  user cache folder (`src/model/scan_cache.cpp`), with the macros that each header asked about. @WIN@
 - On Linux and macOS a header that tests a macro of a system header which it does not include itself
   can be read differently. The guide says so.
 - Comment-only edits still compile nothing. Clang checks the size of a precompiled header's
   inputs and GCC their content, so CMake+ remakes that header before the next compile and
-  keeps its modification time. MSVC's checksums inside precompiled headers are not patched: there, users
-  compile again in debug builds.
+  keeps its modification time. MSVC does not look at the headers again, but takes their checksums for debug info from
+  the precompiled header, so CMake+ writes the new ones there as it does in objects (`src/exec/checksums.cpp`).
 - Revisit when: the greedy choice is clearly worse than a hand-picked `pch` on a real project, or
   header units work across the three compilers.

@@ -1329,7 +1329,7 @@ def test_project_pch(cmakeplus, work):
         if "with MSVC" in first:  # s2.cpp got it from the precompiled header, the others from CMake+
             with open(os.path.join(root, "src", "big.h"), "rb") as f:
                 now = hashlib.sha256(f.read()).digest()
-            objs = glob.glob(os.path.join(root, "out", "debug", "obj", "**", "s[0-9]*.obj"), recursive=True)
+            objs = [o for o in glob.glob(os.path.join(root, "out", "debug", "obj", "**", "*.obj"), recursive=True) if re.search(r"s\d+(\.cpp)?\.obj$", o)]
             old = [o for o in objs if now not in open(o, "rb").read()]
             check(len(objs) == n and not old, f"objects without the new checksum of big.h: {old} of {objs}")
         check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")

@@ -203,7 +203,7 @@ private:
     bool failed_ = false;
 };
 
-// The C++ standard forbids macros of these names. Some headers of Microsoft
+// The C++ standard forbids macros of these names (keywords and attributes). Some headers of Microsoft
 // define them only to say so, or for C.
 bool isKeyword(std::string_view name) {
     static const std::unordered_set<std::string_view> kKeywords{
@@ -213,7 +213,8 @@ bool isKeyword(std::string_view name) {
         "int", "long", "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "override", "private", "protected", "public", "register",
         "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast", "struct", "switch", "template",
         "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile",
-        "wchar_t", "while"};
+        "wchar_t", "while",
+        "assume", "carries_dependency", "deprecated", "fallthrough", "likely", "maybe_unused", "no_unique_address", "nodiscard", "noreturn", "unlikely"};
     return kKeywords.contains(name);
 }
 
@@ -799,9 +800,12 @@ private:
     static bool isSystemName(const std::string& path) { return path.starts_with('<'); }
     [[nodiscard]] bool isSystem(FileId f) const { return isSystemName(paths_[f]); }
     std::vector<std::string> findSystem(const std::string& name) {
-        std::vector<std::string> found;  // all: clang's go on to Microsoft's of the same name
+        std::vector<std::string> found;
         for (const auto& d : systemDirs_)
-            if (auto p = fp::joinPath(d, name); exists(p)) found.push_back(std::move(p));
+            if (auto p = fp::joinPath(d, name); exists(p)) {
+                found.push_back(std::move(p));
+                if (!d.contains("/lib/clang/")) break;  // Clang's own go on to Microsoft's of the same name
+            }
         return found;
     }
     // Opening a file is slow on Windows, so each is read once, and several at a time.
@@ -1627,12 +1631,7 @@ private:
         std::set<std::string> stdHeaders;
         for (const auto t : targets) stdHeaders.insert(pm_.targets[t].pch->stdHeaders.begin(), pm_.targets[t].pch->stdHeaders.end());
         const std::string root = fp::normalizePath(platform::toUtf8(pm_.root));
-        // One without users stays as long as another one adds to it.
-        std::vector<char> needed(chosen.size());
-        for (std::size_t k = chosen.size(); k-- > 0;) {
-            needed[k] = needed[k] || !chosen[k].users.empty();
-            if (needed[k] && chosen[k].base != kNone) needed[chosen[k].base] = true;
-        }
+        const auto needed = neededOf(chosen);
         std::vector<std::size_t> pchOf(chosen.size()), groupOf(chosen.size());
         for (std::size_t k = 0; k < chosen.size(); ++k) {
             if (!needed[k]) continue;
@@ -1671,6 +1670,16 @@ private:
             next.groups.push_back(std::move(g));
             pm_.projectPchs.push_back(std::move(out));
         }
+    }
+
+    // One without users stays as long as another one adds to it.
+    static std::vector<char> neededOf(const std::vector<Chosen>& chosen) {
+        std::vector<char> needed(chosen.size());
+        for (std::size_t k = chosen.size(); k-- > 0;) {
+            needed[k] = needed[k] || !chosen[k].users.empty();
+            if (needed[k] && chosen[k].base != kNone) needed[chosen[k].base] = true;
+        }
+        return needed;
     }
 
     // The earlier choice, without the sources it no longer fits; the others join where they can.
@@ -1866,6 +1875,16 @@ private:
                 of[s] = to;
                 if (to) chosen[*to].users.push_back(s);
             }
+        }
+        // As reuse() would on the next plan.
+        const auto needed = neededOf(chosen);
+        for (std::size_t s = 0; s < sources.size(); ++s) {
+            if (of[s]) continue;
+            for (std::size_t k = 0; k < chosen.size(); ++k)
+                if (needed[k] && (!of[s] || chosen[k].c.weight > chosen[*of[s]].c.weight) &&
+                    unusable(chosen[k].c, sources[chosen[k].owner], sources[s]).empty())
+                    of[s] = k;
+            if (of[s]) chosen[*of[s]].users.push_back(s);
         }
         for (auto& ch : chosen) std::ranges::sort(ch.users);
     }
