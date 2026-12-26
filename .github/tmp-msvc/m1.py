@@ -82,14 +82,24 @@ def split(root, label, cc):  # front end / back end
         open(os.path.join(save, f"{label}-{n}-front.txt"), "w", encoding="utf-8").write(o)
 add = lambda f: (lambda c: c.replace(" /c ", f" {f} /c "))
 rm = lambda *fs: (lambda c: __import__("functools").reduce(lambda s, f: s.replace(" " + f, ""), fs, c))
-def variants(root, label, cc, reps):
-    tmpd = os.path.join(work, "tmp"); os.makedirs(tmpd, exist_ok=True); D = {**E, "TMP": tmpd, "TEMP": tmpd}
-    V = [("base",), ("cgthreads1", add("/cgthreads1")), ("cgthreads8", add("/cgthreads8")), ("Zc:inline", add("/Zc:inline")), ("TMP on D", lambda c: c, D),
-         ("W3", lambda c: c.replace(" /W4", " /W3")), ("no showIncludes FC caret", rm("/showIncludes", "/FC", "/diagnostics:caret")), ("no Z7", rm("/Z7")),
-         ("no Gw", rm("/Gw")), ("Zo-", add("/Zo-")), ("jobs 5", lambda c: c, None, 5), ("jobs 6", lambda c: c, None, 6), ("inline+TMP+cg1", add("/Zc:inline /cgthreads1"), D),
-         ("FuncCache big", add("/d2:-FuncCache65535")), ("Ob1 (info)", lambda c: c.replace(" /Ob2", " /Ob1")), ("GS- (info)", add("/GS-"))]
-    for rep in range(reps):
-        for v in V[::1 if rep % 2 == 0 else -1]: passes(root, f"{label} {v[0]}", cc, *v[1:])
+def total(root, label, cc):  # front end time by header, class and function, over all compiles
+    us = [c for c in cc if "/Yc" not in c]
+    with ThreadPoolExecutor(4) as ex: rs = list(ex.map(lambda c: sh(c.replace(" /c ", " /d1reportTime /c ").replace(" /showIncludes", ""), cwd=root, ok=False), us))
+    with open(os.path.join(save, label + "-front-all.txt"), "w", encoding="utf-8") as f:
+        for c, r in zip(us, rs): f.write("=== " + obj(c) + "\n" + r[3].replace("\r", "") + "\n")
+    with ThreadPoolExecutor(4) as ex: rs = list(ex.map(lambda c: sh(c.replace(" /c ", " /d2cgsummary /Bt+ /c ").replace(" /showIncludes", ""), cwd=root, ok=False), us))
+    with open(os.path.join(save, label + "-cg-all.txt"), "w", encoding="utf-8") as f:
+        for c, r in zip(us, rs): f.write("=== " + obj(c) + "\n" + r[3].replace("\r", "") + "\n")
+    open(os.path.join(save, label + "-commands.txt"), "w", encoding="utf-8").write("\n".join(cc))
+    shutil.make_archive(os.path.join(save, label + "-objs"), "zip", os.path.join(root, "out", "release", "obj"))
+def startup(root, cc):
+    c = next(c for c in cc if "/Yu" in c); s = re.search(r" /c (\S+)", c)[1]
+    e = os.path.join(root, "empty.cpp"); open(e, "w").write("int f() { return 1; }\n")
+    c = c.replace(" /c " + s, " /c empty.cpp").replace(obj(c), "empty.obj")
+    nopch = re.sub(r" /(Yu|Fp|FI)\S+", "", c)
+    for n, x in (("pch", c), ("no pch", nopch), ("no pch Zs", nopch.replace(" /c ", " /Zs /c ")), ("pch no showIncludes", c.replace(" /showIncludes", "")), ("pch Bt+", c.replace(" /c ", " /Bt+ /c ")), ("cl alone", c.split('"')[1])):
+        r = [sh(x, cwd=root, ok=False) for _ in range(9)]
+        print(f"STARTUP {n}: wall {sorted(y[0] for y in r)[4]*1000:.0f}ms cpu {sorted(y[1] for y in r)[4]*1000:.0f}ms", r[0][3][-500:] if "Bt" in n else "", flush=True)
 print("defender", sh(["powershell", "-c", "(Get-MpPreference).DisableRealtimeMonitoring; Get-Process | sort CPU -desc | select -first 8 | ft Name,CPU; (Get-CimInstance Win32_Processor).Name"], ok=False)[3])
 warm()
 if part == "self":
@@ -98,8 +108,6 @@ if part == "self":
         s, d = os.path.join(src, r), os.path.join(root, r)
         if os.path.isdir(s): shutil.copytree(s, d)
         else: os.makedirs(os.path.dirname(d), exist_ok=True); shutil.copy2(s, d)
-    e = os.path.join(root, "empty.cpp"); open(e, "w").write("int f() { return 1; }\n")
-    for x in ("", "/Bt+"): print("startup", [f"{sh(['cl', '/nologo', '/c', e, '/Fo' + e + '.obj'] + ([x] if x else []))[0]*1000:.0f}ms" for _ in range(6)])
     name = "self"
 else:
     url, tag, opts = {"rocksdb": ("facebook/rocksdb", "v8.9.1", ["-DWITH_TESTS=OFF", "-DWITH_GFLAGS=OFF", "-DFAIL_ON_WARNINGS=OFF", "-DWITH_BENCHMARK_TOOLS=OFF", "-DPORTABLE=1"]),
@@ -115,4 +123,4 @@ else:
 for rep in range(2):
     clean(root); r = sh([exe, "build", "-c", "release", "--keep-going"], cwd=root); timeline(f"{name} build{rep}", r[0], os.path.join(root, "out/release/.ninja_log"))
 cc = commands(root); print(len(cc), "compiles;", cc[-1][:1500]); split(root, name, cc)
-variants(root, name, cc, 1 if name == "rocksdb" else 2)
+startup(root, cc); total(root, name, cc)
