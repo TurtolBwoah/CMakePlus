@@ -50,6 +50,8 @@ std::string_view tag(testrun::Status st) {
 int cmdTest(Session& s, const TestOptions& o) {
     const auto names = model::configNames(*s.manifest);
     const std::string config = o.build.config.value_or(names.front());
+    if (!o.noBuild && !o.list)
+        if (const int rc = buildHostTools(s, config, o.build); rc != kOk) return rc;
     auto p = prepare(s, config);
     if (!p) return kUsage;
     const graph::Graph& g = *p->graph;
@@ -99,6 +101,17 @@ int cmdTest(Session& s, const TestOptions& o) {
         if (const int rc = buildOutputs(s, *p, config, o.build, std::move(outputs)); rc != kOk) return rc;
     }
 
+    if (const auto platform = p->toolchain->platform(); !platform.runnable) {
+        diag::Error e = diag::makeError("E3012", std::format("the tests are built, but nothing here runs programs for {}", platform.name));
+        e.help.push_back(std::format("install an emulator, or set runner in [platform.{}]", platform.name));
+        s.report(e);
+        return kTestsFailed;
+    } else if (!platform.runner.empty()) {
+        auto runner = platform.runner;
+        if (runner.front().starts_with("__"))  // an internal command of this program
+            if (auto self = platform::executablePath()) runner.insert(runner.begin(), platform::toUtf8(*self));
+        for (auto& t : tests) t.runner = runner;
+    }
     testrun::RunOptions ro;
     ro.jobs = o.build.jobs;
     ro.env = testrun::testEnvironment(platform::currentEnvironment(), g.meta().buildDir + "/bin");

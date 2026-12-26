@@ -13,14 +13,9 @@ int majorVersion(std::string_view version) {
 }
 
 std::pair<std::string, std::string> vcpkgArchAndSystem(std::string_view triple) {
-    std::string arch = "x64";
-    if (triple.starts_with("aarch64") || triple.starts_with("arm64")) arch = "arm64";
-    else if (triple.starts_with("i386") || triple.starts_with("i686") || triple.starts_with("x86-")) arch = "x86";
-    std::string system = "linux";
-    if (triple.find("windows") != std::string_view::npos || triple.find("mingw") != std::string_view::npos)
-        system = "windows";
-    else if (triple.find("apple") != std::string_view::npos || triple.find("darwin") != std::string_view::npos)
-        system = "osx";
+    const Platform p = platformOfTriple(triple);
+    std::string arch = p.arch == "aarch64" ? "arm64" : p.arch == "x86_64" ? "x64" : p.arch;
+    std::string system = p.os == "macos" ? "osx" : p.os == "windows" && triple.find("mingw") != std::string_view::npos ? "mingw" : p.os;
     return {arch, system};
 }
 

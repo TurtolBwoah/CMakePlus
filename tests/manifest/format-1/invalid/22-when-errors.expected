@@ -12,7 +12,7 @@ error[E0402]: invalid cfg expression: unknown cfg key 'winodws'
    |        ^^^^^^^
    = note: in 'winodws'
    = help: did you mean 'windows'?
-   = help: known keys: os, arch, config, toolchain, windows, linux, macos, unix, debug_assertions
+   = help: known keys: os, arch, config, toolchain, windows, linux, macos, ios, android, apple, wasm, unix, debug_assertions
 error[E0108]: a [[when]] block of [target.lib] is missing the required key 'cfg'
   --> 22-when-errors.toml:16:1
    |

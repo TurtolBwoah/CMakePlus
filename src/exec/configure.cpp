@@ -61,7 +61,8 @@ struct Checker {
         if (auto w = platform::atomicWrite(dir / "check.c", source); !w) return std::unexpected(w.error());
         platform::ProcessSpec spec;
         spec.exe = platform::fromUtf8(req.cc);
-        spec.args = std::move(args);
+        spec.args = req.flags;
+        spec.args.insert(spec.args.end(), args.begin(), args.end());
         spec.cwd = dir;
         spec.captureOutput = true;
         return platform::runProcess(spec);

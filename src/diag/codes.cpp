@@ -101,7 +101,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "windows, linux, or config = \"release\"; strings are quoted."},
     {"E0402", "Unknown cfg key",
      "The cfg expression uses a key cmakeplus does not know. Known keys: os, arch, config, toolchain, and\n"
-     "the flags windows, linux, macos, unix, debug_assertions."},
+     "the flags windows, linux, macos, ios, android, apple, wasm, unix, debug_assertions."},
     {"E0411", "'type' in a conditional block",
      "A target's type is the same for every configuration and platform, so it cannot be set in a [[when]]\n"
      "block or a config override. Set it once, at the top of the target."},
@@ -227,6 +227,18 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E3006", "Portable cache keys not supported by this toolchain",
      "[cache] portable = true needs reliable path mapping in the compiler (-ffile-prefix-map on GCC and\n"
      "Clang). It is refused for toolchains without it rather than silently falling back."},
+    {"E3010", "Unknown platform",
+     "--platform, [toolchain] platform or CMAKEPLUS_PLATFORM names a system that CMake+ does not know. Use a\n"
+     "system and an architecture (android-arm64, ios-simulator, linux-riscv64, emscripten), a target triple\n"
+     "(aarch64-linux-gnu), or describe the platform in [platform.<name>]."},
+    {"E3011", "No compiler for the platform",
+     "Building for another system needs its compiler or SDK: the Android NDK (ANDROID_NDK_HOME), Xcode on a\n"
+     "Mac, the Emscripten SDK (EMSDK), the WASI SDK (WASI_SDK_PATH), or a GCC or Clang for its target triple.\n"
+     "[platform.<name>] can name a compiler and sysroot."},
+    {"E3012", "Tests cannot run here",
+     "The tests are built for another system, and no emulator or device to run them on was found. Install one\n"
+     "(qemu-user for Linux, wine for Windows, adb for Android, node for Emscripten, wasmtime for WASI), or set\n"
+     "runner in [platform.<name>] to the command that starts a program."},
     {"E3100", "vcpkg not found",
      "Dependencies are installed with vcpkg. Set VCPKG_ROOT, or [vcpkg] root, to a vcpkg checkout."},
     {"E3101", "vcpkg install failed",

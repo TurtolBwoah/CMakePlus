@@ -51,6 +51,12 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-vcpkg)
   set_tests_properties(integration.vcpkg PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # `--platform`: every system whose compiler is installed; skipped (77) without one.
+  add_test(NAME integration.platforms
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/platform_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-platforms)
+  set_tests_properties(integration.platforms PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
   # `cmakeplus import cmake` on a configured CMake project; skipped (77) without cmake.
   add_test(NAME integration.import
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/import_test.py

@@ -25,8 +25,8 @@ struct CfgExpr {
 };
 
 struct CfgContext {
-    std::string os;         // "windows", "linux", "macos"
-    std::string arch;       // "x86_64", "aarch64"
+    std::string os;         // "windows", "linux", "macos", "ios", "android", ... (toolchain::Platform::os)
+    std::string arch;       // "x86_64", "aarch64", "arm", "wasm32", ...
     std::string config;     // "debug", "release", ...
     std::string toolchain;  // "msvc", "clang-cl", "clang", "gcc"
     bool debugAssertions = false;

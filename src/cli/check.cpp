@@ -48,12 +48,7 @@ std::string excerpt(const std::string& text, std::size_t maxLines) {
 
 int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) {
     const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
-    toolchain::DiscoveryRequest req;
-    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
-    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
-    req.stateDir = s.root / ".cmakeplus";
-    req.refresh = s.global.refreshToolchain;
-    auto tc = toolchain::discover(req);
+    auto tc = toolchain::discover(discoveryRequest(s, model::configPlatform(cfg)));
     if (!tc) {
         s.report(tc.error());
         return kUsage;
@@ -192,12 +187,7 @@ namespace cmakeplus::cli {
 // standard includes would no longer take effect there.
 int cmdCheckStdPch(Session& s, std::optional<std::string> config) {
     const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
-    toolchain::DiscoveryRequest req;
-    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
-    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
-    req.stateDir = s.root / ".cmakeplus";
-    req.refresh = s.global.refreshToolchain;
-    auto tc = toolchain::discover(req);
+    auto tc = toolchain::discover(discoveryRequest(s, model::configPlatform(cfg)));
     if (!tc) {
         s.report(tc.error());
         return kUsage;

@@ -600,7 +600,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             Action a;
             a.kind = ActionKind::Compile;
             a.target = t.id.v;
-            const char* lang = src.language == toolchain::Language::C ? "CC" : "CXX";
+            const char* lang = toolchain::label(src.language);
             if (src.members.empty())
                 a.description = std::format("{} {}", lang, fp::relativeTo(src.path, meta.root, kCaseInsensitive));
             else
@@ -720,7 +720,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         req.output = out;
         req.ltoCache = bd + "/lto-cache";
         if (shared && nm.hasImportLibs)
-            req.importLib = std::format("{}/lib/{}{}", bd, t.outputName, nm.importSuffix);
+            req.importLib = std::format("{}/lib/{}{}{}", bd, nm.importPrefix, t.outputName, nm.importSuffix);
         if (defFile.valid()) req.defFile = b.artifactPath(defFile);
         if (shared && !nm.hasImportLibs) req.soname = std::format("{}{}{}", nm.sharedPrefix, t.outputName, nm.sharedSuffix);
         if ((tc.family() == toolchain::Family::Msvc || tc.family() == toolchain::Family::ClangCl) &&
@@ -738,7 +738,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             if (depT.kind == model::TargetKind::StaticLibrary)
                 req.libraries.push_back(std::format("{}/lib/{}{}{}", bd, nm.staticPrefix, depT.outputName, nm.staticSuffix));
             else if (nm.hasImportLibs)
-                req.libraries.push_back(std::format("{}/lib/{}{}", bd, depT.outputName, nm.importSuffix));
+                req.libraries.push_back(std::format("{}/lib/{}{}{}", bd, nm.importPrefix, depT.outputName, nm.importSuffix));
             else
                 req.libraries.push_back(std::format("{}/bin/{}{}{}", bd, nm.sharedPrefix, depT.outputName, nm.sharedSuffix));
         }

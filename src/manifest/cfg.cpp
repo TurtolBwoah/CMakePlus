@@ -7,11 +7,11 @@ namespace cmakeplus::manifest {
 
 namespace {
 
-constexpr std::array<std::string_view, 9> kKeys{"os",    "arch",  "config", "toolchain", "windows",
-                                                "linux", "macos", "unix",   "debug_assertions"};
+constexpr std::array<std::string_view, 13> kKeys{"os",  "arch",    "config", "toolchain", "windows", "linux", "macos",
+                                                 "ios", "android", "apple",  "wasm",      "unix",    "debug_assertions"};
 constexpr std::array<std::string_view, 3> kFutureKeys{"env", "feature", "compiler_version"};
 // Keys that are boolean flags (no `= "value"`).
-constexpr std::array<std::string_view, 5> kFlagKeys{"windows", "linux", "macos", "unix", "debug_assertions"};
+constexpr std::array<std::string_view, 9> kFlagKeys{"windows", "linux", "macos", "ios", "android", "apple", "wasm", "unix", "debug_assertions"};
 
 bool contains(auto& arr, std::string_view k) {
     for (auto x : arr)
@@ -105,7 +105,7 @@ private:
             e.error().help.clear();
             if (auto d = diag::didYouMean(id, std::vector<std::string>(kKeys.begin(), kKeys.end())))
                 e.error().help.push_back(std::format("did you mean '{}'?", *d));
-            e.error().help.push_back("known keys: os, arch, config, toolchain, windows, linux, macos, unix, debug_assertions");
+            e.error().help.push_back("known keys: os, arch, config, toolchain, windows, linux, macos, ios, android, apple, wasm, unix, debug_assertions");
             return e;
         }
         CfgExpr e;
@@ -154,10 +154,11 @@ bool evalCfg(const CfgExpr& e, const CfgContext& ctx) {
             return false;
         case CfgExpr::Kind::Not: return !evalCfg(e.children.at(0), ctx);
         case CfgExpr::Kind::Flag:
-            if (e.key == "windows" || e.key == "linux" || e.key == "macos") return ctx.os == e.key;
-            if (e.key == "unix") return ctx.os == "linux" || ctx.os == "macos";
+            if (e.key == "apple") return ctx.os == "macos" || ctx.os == "ios" || ctx.os == "tvos" || ctx.os == "watchos" || ctx.os == "visionos";
+            if (e.key == "wasm") return ctx.arch == "wasm32" || ctx.arch == "wasm64";
+            if (e.key == "unix") return !ctx.os.empty() && ctx.os != "windows" && ctx.os != "wasi" && ctx.os != "none";
             if (e.key == "debug_assertions") return ctx.debugAssertions;
-            return false;
+            return ctx.os == e.key;
         case CfgExpr::Kind::Equals:
             if (e.key == "os") return ctx.os == e.value;
             if (e.key == "arch") return ctx.arch == e.value;

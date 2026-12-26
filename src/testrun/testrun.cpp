@@ -147,6 +147,11 @@ TestResult runPart(const TestCase& tc, const TestState& st, unsigned index, cons
     platform::ProcessSpec spec;
     spec.exe = platform::fromUtf8(tc.exe);
     spec.args = tc.args;
+    if (!tc.runner.empty()) {
+        spec.exe = platform::fromUtf8(tc.runner.front());
+        spec.args.insert(spec.args.begin(), tc.exe);
+        spec.args.insert(spec.args.begin(), tc.runner.begin() + 1, tc.runner.end());
+    }
     spec.cwd = platform::fromUtf8(tc.workingDir);
     spec.env = env;
     spec.captureOutput = true;
@@ -214,7 +219,7 @@ std::vector<TestResult> run(std::span<const TestCase> tests, const RunOptions& o
         const TestCase& tc = tests[i];
         TestState& st = states[i];
         const milliseconds expected = tc.lastDuration.value_or(milliseconds(0));
-        if (tc.parallelCases && jobs > 1 && (!tc.lastDuration || expected >= 2 * kPart) && mayBeSplit(tc, env)) {
+        if (tc.parallelCases && tc.runner.empty() && jobs > 1 && (!tc.lastDuration || expected >= 2 * kPart) && mayBeSplit(tc, env)) {
             st.framework = frameworkOf(tc.exe);
             if (st.framework != Framework::Other)
                 st.parts = tc.lastDuration ? static_cast<unsigned>(std::min<std::int64_t>(expected / kPart, 2LL * jobs)) : jobs;

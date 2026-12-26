@@ -174,7 +174,7 @@ TEST_CASE("toolchain triples map to vcpkg arch and system") {
     CHECK(toolchain::vcpkgArchAndSystem("x86_64-pc-windows-msvc") == std::pair<std::string, std::string>{"x64", "windows"});
     CHECK(toolchain::vcpkgArchAndSystem("aarch64-linux-gnu") == std::pair<std::string, std::string>{"arm64", "linux"});
     CHECK(toolchain::vcpkgArchAndSystem("arm64-apple-darwin23") == std::pair<std::string, std::string>{"arm64", "osx"});
-    CHECK(toolchain::vcpkgArchAndSystem("i686-w64-mingw32") == std::pair<std::string, std::string>{"x86", "windows"});
+    CHECK(toolchain::vcpkgArchAndSystem("i686-w64-mingw32") == std::pair<std::string, std::string>{"x86", "mingw"});
 }
 
 TEST_CASE("install command line") {

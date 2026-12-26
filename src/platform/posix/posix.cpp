@@ -1,4 +1,4 @@
-// POSIX implementation of the platform layer (Linux; macOS later).
+// POSIX implementation of the platform layer (Linux, macOS, the BSDs).
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <climits>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -22,9 +23,13 @@
 #include <spawn.h>
 #if defined(__linux__)
 #include <sys/personality.h>
-#include <sys/resource.h>
 #include <sys/syscall.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#include <sys/sysctl.h>
 #endif
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -125,9 +130,24 @@ FileStat statFile(const fs::path& p) noexcept {
 
 Result<fs::path> executablePath() {
     std::error_code ec;
+#if defined(__APPLE__)
+    std::uint32_t size = 0;
+    ::_NSGetExecutablePath(nullptr, &size);
+    std::string buf(size, '\0');
+    if (::_NSGetExecutablePath(buf.data(), &size) == 0)
+        if (auto p = fs::canonical(buf.c_str(), ec); !ec) return p;
+    return diag::fail("", "cannot determine the executable path");
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+    const int query[] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    char buf[PATH_MAX];
+    std::size_t size = sizeof buf;
+    if (::sysctl(query, 4, buf, &size, nullptr, 0) == 0) return fs::path(buf);
+    return diag::fail("", "cannot determine the executable path");
+#else
     auto p = fs::read_symlink("/proc/self/exe", ec);
     if (ec) return diag::fail("", "cannot determine the executable path");
     return p;
+#endif
 }
 
 Result<fs::path> executableDir() {
@@ -254,7 +274,7 @@ Result<Spawned> spawnChild(const ProcessSpec& spec, bool capture, bool ownGroup,
     // On the same number dup2 only clears close-on-exec, in the child alone.
     if (keepFd >= 0) posix_spawn_file_actions_adddup2(&actions, keepFd, keepFd);
     if (!spec.cwd.empty()) {
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
+#if defined(__APPLE__) || defined(__FreeBSD__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29)))
         posix_spawn_file_actions_addchdir_np(&actions, spec.cwd.c_str());
 #else
         return diag::fail("", "changing the working directory of a child is not supported here");

@@ -21,6 +21,7 @@ struct TestCase {
     std::string name;  // target name
     std::string exe;   // absolute path
     std::vector<std::string> args;
+    std::vector<std::string> runner{};  // the command that starts it (an emulator); empty: directly
     std::string workingDir;  // absolute
     std::chrono::seconds timeout{model::TestSpec::kDefaultTimeoutSeconds};
     std::vector<std::string> labels;

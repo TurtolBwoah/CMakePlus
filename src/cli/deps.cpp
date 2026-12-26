@@ -47,8 +47,8 @@ std::optional<manifest::Linkage> crtLinkage(Session& s) {
 manifest::CfgContext cfgContext(const toolchain::Toolchain& tc) {
     const auto tool = tc.packageBuildInfo();
     manifest::CfgContext ctx;
-    ctx.os = tool.system == "osx" ? "macos" : tool.system;
-    ctx.arch = tool.arch == "arm64" ? "aarch64" : "x86_64";
+    ctx.os = tool.platform.os;
+    ctx.arch = tool.platform.arch;
     return ctx;
 }
 
@@ -74,6 +74,8 @@ static std::optional<pkg::PackageSet> resolveVcpkg(Session& s, const toolchain::
     req.triplet.library = m.vcpkg && m.vcpkg->linkage ? m.vcpkg->linkage->value : manifest::Linkage::Static;
     req.triplet.releaseOnly = m.vcpkg && m.vcpkg->releaseInDebug && m.vcpkg->releaseInDebug->value;
     req.triplet.msvcToolsetVersion = req.tool.msvcToolsetVersion;
+    req.triplet.minVersion = req.tool.minVersion;
+    req.triplet.simulator = req.tool.platform.simulator;
     req.verbose = diag::enabled(diag::Level::Verbose);
     req.force = force;
     const auto t0 = std::chrono::steady_clock::now();
@@ -114,7 +116,7 @@ static std::optional<pkg::PackageSet> resolveVcpkg(Session& s, const toolchain::
 std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc, bool force) {
     auto set = resolveVcpkg(s, tc, force);
     if (!set) return std::nullopt;
-    auto system = pkg::resolvePkgConfig(*s.manifest, pkg::referencedPackages(*s.manifest), cfgContext(tc));
+    auto system = pkg::resolvePkgConfig(*s.manifest, pkg::referencedPackages(*s.manifest), cfgContext(tc), tc.packageBuildInfo());
     if (!system) {
         s.report(system.error());
         return std::nullopt;
@@ -132,12 +134,7 @@ std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::
 }
 
 int cmdDeps(Session& s, const std::string& action) {
-    toolchain::DiscoveryRequest req;
-    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
-    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
-    req.stateDir = s.root / ".cmakeplus";
-    req.refresh = s.global.refreshToolchain;
-    auto tc = toolchain::discover(req);
+    auto tc = toolchain::discover(discoveryRequest(s, s.platform));
     if (!tc) {
         s.report(tc.error());
         return kUsage;

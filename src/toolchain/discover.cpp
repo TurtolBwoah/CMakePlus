@@ -6,6 +6,7 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include "detail/cache.hpp"
+#include "detail/platform.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <format>
 #include <future>
+#include <map>
 #include <set>
 
 namespace cmakeplus::toolchain {
@@ -307,40 +309,96 @@ std::optional<std::string> resolveTool(const char* envVar, std::string_view fall
 // that links and runs a probe program, or `want` itself; "" keeps the
 // compiler default (GNU ld). Probing costs a few compiles once per toolchain
 // cache refresh.
-std::string pickLinker(const std::string& cxx, const std::string& want, const std::filesystem::path& dir) {
-#if defined(_WIN32) || defined(__APPLE__)
-    (void)cxx; (void)want; (void)dir;
-    return {};  // ELF linkers only
-#else
+// Only for ELF. `run`: whether the probe can run here (not when cross-compiling).
+std::string pickLinker(const std::string& cxx, const std::string& want, const std::filesystem::path& dir,
+                       const std::vector<std::string>& flags, bool run) {
     if (want == "bfd") return {};
     const bool pinned = !want.empty() && want != "auto";
-    const auto ld = probeLinker(cxx, pinned ? std::vector{want} : std::vector<std::string>{"mold", "lld", "gold"}, {}, dir);
+    const auto ld = probeLinker(cxx, pinned ? std::vector{want} : std::vector<std::string>{"mold", "lld", "gold"}, flags, dir, run);
     if (!ld && pinned)
         diag::warn("[toolchain].linker = \"{}\" does not work with {}; using the compiler's default linker", want, cxx);
     return ld.value_or("");
-#endif
 }
 
 // The first linker that reads this compiler's LTO objects; nullopt if none does.
 std::optional<std::string> pickLtoLinker(const std::string& cxx, bool clang, const std::string& version,
-                                         const std::string& linker, const std::filesystem::path& dir) {
+                                         const std::string& linker, const std::filesystem::path& dir,
+                                         std::vector<std::string> flags, bool run) {
     std::vector<std::string> candidates{linker, ""};
     // lld first, the only one with a ThinLTO cache CMake+ knows. An older lld may
     // read the probe's objects and still fail on real code, so its version counts.
     if (clang) {
         candidates.insert(candidates.begin(), "lld");
-        const auto out = runCapture(cxx, {"-fuse-ld=lld", "-Wl,--version"});
+        auto args = flags;
+        args.insert(args.end(), {"-fuse-ld=lld", "-Wl,--version"});
+        const auto out = runCapture(cxx, args);
         const auto at = out ? out->find("LLD ") : std::string::npos;
         if (at == std::string::npos || std::atoi(out->c_str() + at + 4) < std::atoi(version.c_str()))
             std::erase(candidates, "lld");
     }
-    return probeLinker(cxx, candidates, {clang ? "-flto=thin" : "-flto=auto", "-O2"}, dir);
+    flags.insert(flags.end(), {clang ? "-flto=thin" : "-flto=auto", "-O2"});
+    return probeLinker(cxx, candidates, flags, dir, run);
+}
+
+// The compiler's own archiver (gcc-ar for GCC, llvm-ar for Clang, version suffix
+// and target prefix kept), else the triple's or the plain ar.
+std::optional<std::string> findArchiver(const std::string& cxx, bool clang, const std::string& prefix = {}) {
+    const auto file = platform::fromUtf8(cxx);
+    const std::string base = platform::toUtf8(file.filename());
+    const std::string_view driver = clang ? "clang++" : "g++";
+#ifdef __APPLE__
+    // The system's ar takes no response files and lets no two runs give the same bytes.
+    if (!clang || !platform::statFile(file.parent_path() / "llvm-ar").exists) return "/usr/bin/libtool";
+#endif
+    if (const auto at = base.find(driver); at != std::string::npos) {
+        const std::string name = base.substr(0, at) + (clang ? "llvm-ar" : "gcc-ar") + base.substr(at + driver.size());
+        if (const auto sibling = file.parent_path() / platform::fromUtf8(name); platform::statFile(sibling).exists) return platform::toUtf8(sibling);
+        if (auto found = resolveTool(nullptr, name)) return found;
+    }
+    if (clang) {
+        // Intel's compilers keep their LLVM tools in a folder of their own.
+        if (const auto own = file.parent_path() / "compiler" / "llvm-ar"; platform::statFile(own).exists) return platform::toUtf8(own);
+        if (auto found = resolveTool(nullptr, "llvm-ar")) return found;
+    }
+    if (!prefix.empty())
+        if (auto found = resolveTool(nullptr, prefix + "-ar")) return found;
+    return resolveTool(nullptr, "ar");
+}
+
+std::string joinLines(const std::vector<std::string>& v) {
+    std::string out;
+    for (const auto& x : v) out += x + "\n";
+    return out;
+}
+
+std::vector<std::string> splitLines(std::string_view s) {
+    std::vector<std::string> out;
+    for (std::size_t nl; (nl = s.find('\n')) != std::string_view::npos; s.remove_prefix(nl + 1)) out.emplace_back(s.substr(0, nl));
+    return out;
+}
+
+// What the compiler defines, by name.
+diag::Result<std::map<std::string, std::string>> predefinedMacros(const std::string& cxx, std::vector<std::string> flags,
+                                                                  const std::filesystem::path& dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (auto w = platform::atomicWrite(dir / "macros.cpp", ""); !w) return std::unexpected(w.error());
+    flags.insert(flags.end(), {"-dM", "-E", platform::toUtf8(dir / "macros.cpp")});
+    auto text = runCapture(cxx, flags);
+    if (!text) return std::unexpected(text.error());
+    std::map<std::string, std::string> out;
+    for (const auto& line : splitLines(*text + "\n")) {
+        if (!line.starts_with("#define ")) continue;
+        const auto space = line.find(' ', 8);
+        out[line.substr(8, space - 8)] = space == std::string::npos ? "" : line.substr(space + 1);
+    }
+    return out;
 }
 
 }  // namespace
 
 std::optional<std::string> probeLinker(const std::string& cxx, const std::vector<std::string>& candidates,
-                                       const std::vector<std::string>& flags, const std::filesystem::path& dir) {
+                                       const std::vector<std::string>& flags, const std::filesystem::path& dir, bool runs) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     const auto src = dir / "probe.cpp";
@@ -354,8 +412,8 @@ std::optional<std::string> probeLinker(const std::string& cxx, const std::vector
         spec.args.insert(spec.args.end(), {platform::toUtf8(src), "-o", platform::toUtf8(exe)});
         spec.captureOutput = true;
         auto r = platform::runProcess(spec);
-        bool works = false;
-        if (r && r->exitCode == 0) {
+        bool works = r && r->exitCode == 0;
+        if (works && runs) {
             platform::ProcessSpec run;
             run.exe = exe;
             run.captureOutput = true;
@@ -370,10 +428,10 @@ std::optional<std::string> probeLinker(const std::string& cxx, const std::vector
 }
 
 diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
-                                                     const std::filesystem::path* binDir) {
+                                                     const std::filesystem::path* binDir, bool intel) {
     const bool clang = family == Family::Clang;
     const std::filesystem::path cacheFile =
-        req.stateDir / "toolchains" / (binDir ? "cmakeplus-clang.txt" : clang ? "clang.txt" : "gcc.txt");
+        req.stateDir / "toolchains" / (binDir ? "cmakeplus-clang.txt" : intel ? "intel.txt" : clang ? "clang.txt" : "gcc.txt");
 
     // Relative to the project folder, where compiles run: the same command in every checkout.
     const auto pluginArg = [&](const std::string& name) {
@@ -386,21 +444,21 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (!platform::statFile(p).exists) return std::nullopt;
         return platform::toUtf8(p);
     };
-    auto cxx = binDir ? inBin("clang++") : resolveTool(nullptr, clang ? "clang++" : "g++");
-    auto cc = binDir ? inBin("clang") : resolveTool(nullptr, clang ? "clang" : "gcc");
+    auto cxx = binDir ? inBin("clang++") : resolveTool(nullptr, intel ? "icpx" : clang ? "clang++" : "g++");
+    auto cc = binDir ? inBin("clang") : resolveTool(nullptr, intel ? "icx" : clang ? "clang" : "gcc");
     if (binDir && (!cxx || !cc))
         return diag::fail("E3001", std::format("CMake+ Clang is not installed in {} (run `cmakeplus toolchain install`)",
                                                platform::toUtf8(binDir->parent_path())));
-    if (auto envCxx = platform::getEnv("CXX"); !binDir && envCxx && !envCxx->empty()) {
-        const bool envIsClang = envCxx->find("clang") != std::string::npos;
-        if (envIsClang == clang) cxx = resolveTool("CXX", "");
-    }
-    if (auto envCc = platform::getEnv("CC"); !binDir && envCc && !envCc->empty()) {
-        const bool envIsClang = envCc->find("clang") != std::string::npos;
-        if (envIsClang == clang) cc = resolveTool("CC", "");
-    }
+    // CC and CXX count when they name a compiler of this kind.
+    const auto named = [&](const std::string& compiler) {
+        const bool isIntel = platform::toUtf8(platform::fromUtf8(compiler).stem()).starts_with("ic");  // icx, icpx
+        return isIntel ? intel : !intel && (compiler.find("clang") != std::string::npos) == clang;
+    };
+    if (auto env = platform::getEnv("CXX"); !binDir && env && !env->empty() && named(*env)) cxx = resolveTool("CXX", "");
+    if (auto env = platform::getEnv("CC"); !binDir && env && !env->empty() && named(*env)) cc = resolveTool("CC", "");
     if (!cxx || !cc)
-        return diag::fail("E3001", std::format("{} was not found on PATH", clang ? "clang/clang++" : "gcc/g++"));
+        return diag::fail("E3001", std::format("{} was not found on PATH{}", intel ? "icx/icpx" : clang ? "clang/clang++" : "gcc/g++",
+                                               intel ? " (run oneAPI's setvars.sh first)" : ""));
     // The archiver: $AR if set, else the compiler's own (gcc-ar for GCC,
     // llvm-ar for Clang, version suffix and target prefix kept), else ar.
     // Plain binutils ar loads every plugin in bfd-plugins on each run (with
@@ -409,19 +467,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     std::optional<std::string> ar;
     if (binDir) ar = inBin("llvm-ar");
     if (auto envAr = platform::getEnv("AR"); !ar && envAr && !envAr->empty()) ar = resolveTool("AR", "");
-    if (!ar) {
-        const std::string base = std::filesystem::path(platform::fromUtf8(*cxx)).filename().string();
-        const std::string_view driver = clang ? "clang++" : "g++";
-        if (const auto at = base.find(driver); at != std::string::npos) {
-            const std::string name =
-                base.substr(0, at) + (clang ? "llvm-ar" : "gcc-ar") + base.substr(at + driver.size());
-            const auto sibling = std::filesystem::path(platform::fromUtf8(*cxx)).parent_path() / name;
-            if (platform::statFile(sibling).exists) ar = platform::toUtf8(sibling);
-            else ar = resolveTool(nullptr, name);
-        }
-    }
-    if (!ar && clang) ar = resolveTool(nullptr, "llvm-ar");
-    if (!ar) ar = resolveTool(nullptr, "ar");
+    if (!ar) ar = findArchiver(*cxx, clang);
     if (!ar) return diag::fail("E3001", "'ar' was not found on PATH");
     std::string wantLinker = req.linker;
     if (auto env = platform::getEnv("CMAKEPLUS_LINKER"); env && !env->empty()) wantLinker = *env;
@@ -480,8 +526,9 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     auto plugin = std::async(std::launch::async, [&] {
         return clang ? std::string() : buildPchPlugin(*cxx, *fph, cacheFile.parent_path(), probeDir / "plugin");
     });
-    const std::string linker = pickLinker(*cxx, wantLinker, probeDir);
-    const auto ltoLinker = pickLtoLinker(*cxx, clang, *version, linker, probeDir);
+    const bool elf = platformOfTriple(*target).format == ObjectFormat::Elf;
+    const std::string linker = elf ? pickLinker(*cxx, wantLinker, probeDir, {}, true) : std::string();
+    const auto ltoLinker = pickLtoLinker(*cxx, clang, *version, linker, probeDir, {}, true);
     const std::string pchPlugin = plugin.get();
     std::error_code ec;
     std::filesystem::remove_all(probeDir, ec);
@@ -517,6 +564,117 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.pchPlugin = pluginArg(pchPlugin);
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
+}
+
+diag::Result<std::unique_ptr<Toolchain>> discoverPlatform(const DiscoveryRequest& req) {
+    const std::string& name = req.platform;  // empty: this Mac
+    const std::filesystem::path cacheFile = req.stateDir / "toolchains" / std::format("platform-{}.txt", name.empty() ? "native" : name);
+    const std::string wantLinker = platform::getEnv("CMAKEPLUS_LINKER").value_or(req.linker);
+    const std::string request = platformRequest(name, req.settings, req.prefer) + "\n" + wantLinker +
+                                "\n" + (name.empty() ? platform::getEnv("MACOSX_DEPLOYMENT_TARGET").value_or("") : "");
+    const auto shared = sharedCacheFile(cacheFile, {request});
+
+    const auto install = [&](const CacheRecord& rec) -> std::unique_ptr<Toolchain> {
+        const auto hash = fp::Hash256::fromHex(rec.field("fingerprint"));
+        if (rec.field("request") != request || !hash) return nullptr;
+        GccInstall gi;
+        gi.family = rec.field("family") == "clang" ? Family::Clang : Family::Gcc;
+        gi.cc = rec.field("cc"), gi.cxx = rec.field("cxx"), gi.ar = rec.field("ar");
+        gi.version = rec.field("version");
+        gi.targetTriple = rec.field("target");
+        gi.linker = rec.field("linker");
+        if (const auto lto = rec.field("lto-linker"); lto != "none") gi.ltoLinker = lto;
+        gi.clangMajor = majorVersion(rec.field("clang-major"));
+        gi.flags = splitLines(rec.field("flags"));
+        gi.linkFlags = splitLines(rec.field("link-flags"));
+        gi.sdk = rec.field("sdk"), gi.sdkVersion = rec.field("sdk-version"), gi.minVersion = rec.field("min-version");
+        gi.platform = platformOfTriple(gi.targetTriple);
+        gi.platform.name = name;
+        gi.platform.runner = splitLines(rec.field("runner"));
+        gi.platform.runnable = rec.field("runnable") == "1";
+        gi.fingerprint = *hash;
+        return makeGcc(std::move(gi));
+    };
+    if (!req.refresh) {
+        if (!platform::statFile(cacheFile).exists) copyShared(shared, cacheFile);
+        if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec))
+            if (auto tc = install(*rec)) return tc;
+    }
+
+    auto tools = name.empty() ? findNativeAppleTools() : findPlatformTools(name, req.settings, req.prefer);
+    if (!tools) return std::unexpected(tools.error());
+    auto flags = tools->flags;
+    const auto probeDir = req.stateDir / "toolchains" /
+                          std::format("probe-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    struct Cleanup {
+        const std::filesystem::path& dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{probeDir};
+    auto macros = predefinedMacros(tools->cxx, flags, probeDir);
+    if (!macros) return std::unexpected(macros.error().withNote(std::format("while looking at the compiler for {}", name)));
+    const bool clang = macros->contains("__clang__");
+    const auto ask = [&](const char* what) {
+        auto args = flags;
+        args.emplace_back(what);
+        auto r = runCapture(tools->cxx, args);
+        // Emscripten talks before it answers.
+        if (r) r->erase(0, r->find_last_of('\n') + 1);
+        return r;
+    };
+    auto version = ask(clang ? "-dumpversion" : "-dumpfullversion");
+    if (!version) return std::unexpected(version.error());
+    auto target = ask("-dumpmachine");
+    if (!target) return std::unexpected(target.error());
+    // GCC's -dumpmachine does not know of -m32; Apple's clang leaves out the simulator.
+    const std::string triple = !tools->triple.empty() ? tools->triple : *target;
+    if (tools->ar.empty()) {
+        auto ar = findArchiver(tools->cxx, clang, triple);
+        if (!ar) return diag::fail("E3011", std::format("no archiver (ar) for {} was found", name));
+        tools->ar = *ar;
+    }
+    Platform p = platformOfTriple(triple);
+    const auto link = [&] {
+        auto all = flags;
+        all.insert(all.end(), tools->linkFlags.begin(), tools->linkFlags.end());
+        return all;
+    }();
+    // Only ELF systems have several linkers, and Android's comes with the NDK.
+    const bool choose = p.format == ObjectFormat::Elf && p.os != "android" && p.os != "none";
+    const std::string linker = choose ? pickLinker(tools->cxx, wantLinker, probeDir, link, false) : std::string();
+    const auto ltoLinker = p.os == "none" ? std::nullopt : choose || !clang
+        ? pickLtoLinker(tools->cxx, clang, *version, linker, probeDir, link, false)
+        : [&] {
+              auto lto = link;
+              lto.insert(lto.end(), {"-flto=thin", "-O2"});
+              return probeLinker(tools->cxx, {""}, lto, probeDir, false);  // the SDK's own
+          }();
+    setRunner(p, *tools, req.settings);
+
+    auto fph = fingerprintFiles({tools->cxx, tools->cc, tools->ar}, {{"version", *version}, {"target", triple}, {"sdk", tools->sdkVersion}});
+    if (!fph) return std::unexpected(fph.error());
+    int clangMajor = clang ? std::atoi((*macros)["__clang_major__"].c_str()) : 0;
+    // Until 21, Apple counted differently: 17 is LLVM 19, 16 is LLVM 17.
+    if (macros->contains("__apple_build_version__") && clangMajor < 21) clangMajor += clangMajor >= 17 ? 2 : 1;
+    CacheRecord rec;
+    std::vector<std::string> files{tools->cxx, tools->cc, tools->ar};
+    files.insert(files.end(), tools->stamps.begin(), tools->stamps.end());
+    for (const auto& ld : std::set<std::string>{linker, ltoLinker.value_or("")})
+        if (auto path = ld.empty() ? std::nullopt : resolveTool(nullptr, "ld." + ld)) files.push_back(*path);
+    for (const auto& f : files)
+        if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
+    rec.fields = {{"request", request}, {"family", clang ? "clang" : "gcc"}, {"cxx", tools->cxx}, {"cc", tools->cc}, {"ar", tools->ar},
+                  {"version", *version}, {"target", triple}, {"fingerprint", fph->hex()}, {"linker", linker},
+                  {"lto-linker", ltoLinker.value_or("none")}, {"clang-major", std::to_string(clangMajor)},
+                  {"flags", joinLines(flags)}, {"link-flags", joinLines(tools->linkFlags)}, {"sdk", tools->sdk},
+                  {"sdk-version", tools->sdkVersion}, {"min-version", tools->minVersion}, {"runner", joinLines(p.runner)},
+                  {"runnable", p.runnable ? "1" : "0"}};
+    if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+    if (shared)
+        if (auto w = copyRecord(rec, cacheFile, *shared); !w) diag::debug("shared toolchain cache not written: {}", w.error().message);
+    return install(rec);
 }
 
 }  // namespace detail
@@ -560,7 +718,9 @@ std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) 
     }
     if (order.empty()) {
 #ifdef _WIN32
-        order = {"msvc"};
+        order = {"msvc", "gcc", "clang"};
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
+        order = {"clang", "gcc"};  // on a Mac, /usr/bin/g++ is Clang too
 #else
         order = {"gcc", "clang"};
 #endif
@@ -570,6 +730,7 @@ std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) 
 }
 
 Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
+    if (!req.platform.empty()) return detail::discoverPlatform(req);
     const std::vector<std::string> order = discoveryOrder(req.prefer);
     std::vector<std::string> failures;
     for (const auto& name : order) {
@@ -584,7 +745,15 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
         } else if (name == "gcc") {
             r = detail::discoverGcc(Family::Gcc, req);
         } else if (name == "clang") {
+#ifdef __APPLE__
+            // Xcode's, unless CXX names another one. /usr/bin/clang++ only passes on to it.
+            if (const auto cxx = platform::getEnv("CXX").value_or(""); cxx.empty() || cxx == "c++" || cxx == "clang++" || cxx.starts_with("/usr/bin/")) {
+                r = detail::discoverPlatform(req);
+            } else
+#endif
             r = detail::discoverGcc(Family::Clang, req);
+        } else if (name == "intel") {
+            r = detail::discoverGcc(Family::Clang, req, nullptr, true);
         } else if (name == "cmakeplus-clang") {
             const auto dir = tunedClangDir();
             if (!dir) {
@@ -612,7 +781,11 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
     e.help.push_back("install Visual Studio 2022 (17.10 or newer) or the Build Tools with the "
                      "\"Desktop development with C++\" workload");
 #else
+#ifdef __APPLE__
+    e.help.push_back("install the command line tools: xcode-select --install");
+#else
     e.help.push_back("install g++ or clang++");
+#endif
 #endif
     return std::unexpected(std::move(e));
 }

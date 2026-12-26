@@ -98,7 +98,7 @@ cmakeplus_module(manifest
   PRIVATE_DEPS cmakeplus_third_party_tomlplusplus)
 
 cmakeplus_module(toolchain
-  SOURCES toolchain.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
+  SOURCES toolchain.cpp platform.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg

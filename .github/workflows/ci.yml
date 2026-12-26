@@ -89,6 +89,90 @@ jobs:
         if: matrix.compiler == 'cmakeplus-clang'
         run: ctest --test-dir build --output-on-failure --timeout 1800 -L slow
 
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKEPLUS_WERROR=ON
+      - name: Build
+        run: cmake --build build
+      - name: Doctor
+        run: build/bin/cmakeplus -C examples/skeleton doctor
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow
+      - name: iOS, tvOS, watchOS and visionOS simulators
+        if: "!cancelled()"
+        run: |
+          tested=
+          for system in ios:iPhone tvos:Apple.TV watchos:Apple.Watch visionos:Apple.Vision; do
+            # One simulator at a time: "booted" must mean the right one.
+            device=$(xcrun simctl list devices available | grep -E "^ +${system#*:}" | grep -oE "[0-9A-F-]{36}" | head -1 || true)
+            [ -n "$device" ] || { echo "no simulator for ${system%%:*}"; continue; }
+            xcrun simctl bootstatus "$device" -b
+            python3 tests/integration/platform_test.py --cmakeplus build/bin/cmakeplus --work "$RUNNER_TEMP/simulators" \
+              --require-run "${system%%:*}-simulator"
+            xcrun simctl shutdown "$device"
+            tested="$tested ${system%%:*}"
+          done
+          echo "tested:$tested"
+          [[ "$tested" == *ios* ]]
+      - name: Self-host
+        if: "!cancelled()"
+        run: ctest --test-dir build --output-on-failure --timeout 1800 -L slow
+
+  # Programs for other systems, built and started here (integration.platforms
+  # in the other jobs builds for whatever their runners have).
+  cross:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compilers and emulators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build qemu-user g++-aarch64-linux-gnu g++-arm-linux-gnueabihf g++-riscv64-linux-gnu \
+            g++-powerpc64le-linux-gnu g++-s390x-linux-gnu g++-mingw-w64-x86-64 wine wine64
+          mkdir tools-cross && cd tools-cross
+          curl -fsSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz | tar xz
+          curl -fsSL https://github.com/bytecodealliance/wasmtime/releases/download/v29.0.0/wasmtime-v29.0.0-x86_64-linux.tar.xz | tar xJ
+          git clone --depth 1 https://github.com/emscripten-core/emsdk && emsdk/emsdk install 4.0.10 && emsdk/emsdk activate 4.0.10
+          echo "WASI_SDK_PATH=$PWD/wasi-sdk-25.0-x86_64-linux" >> "$GITHUB_ENV"
+          echo "EMSDK=$PWD/emsdk" >> "$GITHUB_ENV"
+          echo "$PWD/wasmtime-v29.0.0-x86_64-linux" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          CC=gcc-14 CXX=g++-14 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target cmakeplus
+      - name: Linux on other processors, Windows and WebAssembly
+        run: |
+          WINEDEBUG=-all wineboot -i
+          python3 tests/integration/platform_test.py --cmakeplus build/bin/cmakeplus --work "$RUNNER_TEMP/platforms" --require-run \
+            linux-arm64 linux-arm linux-riscv64 linux-ppc64le linux-s390x windows-x86_64 emscripten wasi
+      - name: vcpkg packages
+        if: "!cancelled()"
+        run: |
+          VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT" python3 tests/integration/vcpkg_test.py --cmakeplus build/bin/cmakeplus \
+            --work "$RUNNER_TEMP/vcpkg" linux-arm64 android-arm64 windows-x86_64 emscripten wasi
+      - name: Android emulator
+        if: "!cancelled()"
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-30;default;x86_64"
+          (yes || true) | "$sdk/sdkmanager" --install "$image" emulator platform-tools > /dev/null
+          echo no | "$sdk/avdmanager" create avd -n test -k "$image" --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          adb="$ANDROID_HOME/platform-tools/adb"
+          timeout 300 "$adb" wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done' || { cat emulator.log; exit 1; }
+          python3 tests/integration/platform_test.py --cmakeplus build/bin/cmakeplus --work "$RUNNER_TEMP/android" --require-run android-x86_64
+
   # Doc 11 §11.2 stage B2: the B0 binary builds CMake+ from cmakeplus.toml,
   # that binary builds it again, and the two must be bitwise identical.
   self-host:

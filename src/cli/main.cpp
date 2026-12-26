@@ -7,6 +7,7 @@
 #include <cmakeplus/exec/configure.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/fp/tokens.hpp>
+#include <cmakeplus/model/model.hpp>
 #include <cmakeplus/platform/fs.hpp>
 #include <cmakeplus/platform/process.hpp>
 
@@ -112,6 +113,9 @@ commands:
 
 global options:
   -C <dir>             run as if started in <dir>
+  -p, --platform <name>  build for another system, e.g. android-arm64, ios,
+                       ios-simulator, linux-riscv64, emscripten, or a target
+                       triple; outputs go to out/<platform>/<config>
   -v, --verbose        print commands and more detail
   --log=debug          debug logging
   --refresh-toolchain  re-run toolchain discovery instead of using the cache
@@ -121,6 +125,7 @@ environment:
   CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
                        the default is cmakeplus-clang,gcc,clang on Linux,
                        cmakeplus-clang,msvc on Windows
+  CMAKEPLUS_PLATFORM   the system to build for when --platform is not given
   CMAKEPLUS_CLANG_DIR  where CMake+ Clang is installed
   CMAKEPLUS_CLANG_AUTO_INSTALL=1  install CMake+ Clang without asking when it is missing
   CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)
@@ -135,6 +140,33 @@ environment:
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
 )";
+
+// Works out the platform (--platform, CMAKEPLUS_PLATFORM, [toolchain] platform) and
+// puts it in front of the config's name: "debug" -> "android-arm64/debug".
+bool selectPlatform(Session& s, const manifest::Manifest* m, std::optional<std::string>& config) {
+    std::string name;
+    if (config && config->contains('/')) {
+        name = model::configPlatform(*config);
+        config = std::string(model::configBase(*config));
+    } else if (s.global.platform) {
+        name = *s.global.platform;
+    } else if (auto env = platform::getEnv("CMAKEPLUS_PLATFORM"); env && !env->empty()) {
+        name = *env;
+    } else if (m && m->toolchain.platform) {
+        name = m->toolchain.platform->value;
+    }
+    std::vector<std::string> custom;
+    if (m)
+        for (const auto& p : m->platforms) custom.push_back(p.name.value);
+    auto full = toolchain::platformName(name, custom);
+    if (!full) {
+        s.report(full.error());
+        return false;
+    }
+    s.platform = *full;
+    if (!s.platform.empty()) config = s.platform + "/" + config.value_or(m ? model::configNames(*m).front() : "debug");
+    return true;
+}
 
 struct Args {
     std::vector<std::string> v;
@@ -252,6 +284,45 @@ int run(std::vector<std::string> argv) {
         }
         return kOk;
     }
+    // Runs a test on the connected Android device or emulator, in a folder of its own.
+    // shortcut: the test's environment and data files stay here, push them when a project needs it.
+    if (a.more() && a.peek() == "__adb-run") {
+        a.next();
+        std::vector<std::string> f;
+        while (a.more()) f.push_back(a.next());
+        if (f.size() < 2) return usageError("usage: __adb-run <adb> <program> [args...]");
+        const auto program = platform::fromUtf8(f[1]);
+        const auto adb = [&](std::vector<std::string> args, bool capture) {
+            platform::ProcessSpec spec;
+            spec.exe = platform::fromUtf8(f[0]);
+            spec.args = std::move(args);
+            spec.captureOutput = capture;
+            return platform::runProcess(spec);
+        };
+        const std::string dir = std::format("/data/local/tmp/cmakeplus-{}", std::chrono::system_clock::now().time_since_epoch().count());
+        std::vector<std::string> push{"push", f[1]};
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(program.parent_path(), ec))
+            if (e.path().extension() == ".so") push.push_back(platform::toUtf8(e.path()));
+        push.push_back(dir + "/");
+        for (const auto& step : {std::vector<std::string>{"shell", "mkdir -p " + dir}, push}) {
+            const auto r = adb(step, true);
+            if (r && r->exitCode == 0) continue;
+            s.report(diag::makeError("", std::format("adb {} failed: {}", step.front(), r ? r->output : r.error().message)));
+            return kInternal;
+        }
+        // adb passes one string to the device's shell.
+        std::string command = std::format("cd {0} && chmod 755 '{1}' && LD_LIBRARY_PATH=. './{1}'", dir, platform::toUtf8(program.filename()));
+        for (std::size_t i = 2; i < f.size(); ++i) {
+            command += " '";
+            for (const char c : f[i]) command += c == '\'' ? std::string("'\\''") : std::string(1, c);
+            command += "'";
+        }
+        const auto r = adb({"shell", command}, false);
+        (void)adb({"shell", "rm -rf " + dir}, true);
+        return r ? r->exitCode : kInternal;
+    }
+
     if (a.more() && a.peek() == "__copy") {
         a.next();
         std::vector<std::string> f;
@@ -271,14 +342,15 @@ int run(std::vector<std::string> argv) {
         a.next();
         std::vector<std::string> f;
         while (a.more()) f.push_back(a.next());
-        if (f.size() < 4) return usageError("usage: __configure <template> <output> <cc> <toolchain id> [-D|-H|-F|-L<value>]...");
-        exec::ConfigureRequest req{f[0], f[1], f[2], {}, {}, {}, {}};
+        if (f.size() < 4) return usageError("usage: __configure <template> <output> <cc> <toolchain id> [-D|-H|-F|-L|-X<value>]...");
+        exec::ConfigureRequest req{f[0], f[1], f[2], {}, {}, {}, {}, {}};
         for (std::size_t i = 4; i < f.size(); ++i) {
             const std::string v = f[i].substr(std::min<std::size_t>(2, f[i].size()));
             if (f[i].starts_with("-D")) req.defines.push_back(v);
             else if (f[i].starts_with("-H")) req.headers.push_back(v);
             else if (f[i].starts_with("-F")) req.functions.push_back(v);
             else if (f[i].starts_with("-L")) req.libraries.push_back(v);
+            else if (f[i].starts_with("-X")) req.flags.push_back(v);
             else return usageError("__configure: unexpected argument '" + f[i] + "'");
         }
         if (auto r = exec::runConfigure(req); !r) {
@@ -324,6 +396,11 @@ int run(std::vector<std::string> argv) {
         } else if (x == "--refresh-toolchain") {
             a.next();
             s.global.refreshToolchain = true;
+        } else if (x == "-p" || x == "--platform" || x.starts_with("--platform=")) {
+            const std::string option = a.next();
+            if (option.starts_with("--platform=")) s.global.platform = option.substr(11);
+            else if (!a.more()) return usageError(option + " needs a platform, such as android-arm64");
+            else s.global.platform = a.next();
         } else if (x == "-h" || x == "--help") {
             diag::write(diag::Stream::Out, kUsageText);
             return kOk;
@@ -369,6 +446,12 @@ int run(std::vector<std::string> argv) {
             bo.config = *v;
         } else if (x.starts_with("--config=")) {
             bo.config = x.substr(9);
+        } else if (x == "-p" || x == "--platform") {
+            auto v = value("platform");
+            if (!v) return usageError(x + " needs a platform, such as android-arm64");
+            s.global.platform = *v;
+        } else if (x.starts_with("--platform=")) {
+            s.global.platform = x.substr(11);
         } else if (x == "-j" || x == "--jobs" || (x.starts_with("-j") && x.size() > 2)) {
             std::string n = x.size() > 2 && x[1] == 'j' ? x.substr(2) : value("jobs").value_or("");
             unsigned j = 0;
@@ -459,6 +542,10 @@ int run(std::vector<std::string> argv) {
     if (command == "clean") {
         // Cleaning must work even when the manifest is broken.
         if (!findRoot(s)) return kUsage;
+        diag::Diagnostics ignored;
+        const auto text = platform::readFile(s.root / manifest::kManifestName);
+        const auto m = text ? manifest::parse(*text, "cmakeplus.toml", ignored, {.checkReferences = false}) : std::nullopt;
+        if (!selectPlatform(s, m ? &*m : nullptr, bo.config)) return kUsage;
         return cmdClean(s, bo.config, all);
     }
     // The error index needs no project.
@@ -474,7 +561,7 @@ int run(std::vector<std::string> argv) {
     // --flamegraph needs the Flamegrapher viewer: offer to install it before building.
     if (bo.flamegraph && (command == "build" || command == "report"))
         if (const int rc = ensureFlamegrapher(bo.installFlamegrapher); rc != kOk) return rc;
-    if (!loadProject(s)) return kUsage;
+    if (!loadProject(s) || !selectPlatform(s, &*s.manifest, bo.config)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
     if (command == "watch") return cmdWatch(s, bo);
     if (command == "test") {

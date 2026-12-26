@@ -259,6 +259,7 @@ private:
                          When* when);
     void parseWorkspace(const toml::key& key, const toml::node& node, Manifest& m);
     void parseTools(const toml::key& key, const toml::node& node, Manifest& m);
+    void parsePlatforms(const toml::key& key, const toml::node& node, Manifest& m);
     void parseGenerates(const toml::node& node, const std::string& where, Target& target);
     void parseConfigures(const toml::node& node, const std::string& where, Target& target);
     void parseDependencies(const toml::key& key, const toml::node& node, Manifest& m);
@@ -345,7 +346,7 @@ std::optional<Manifest> Parser::run(std::string_view text) {
     }
 
     static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
-                                                    "toolchain", "target", "workspace", "tools",
+                                                    "toolchain", "target", "workspace", "tools", "platform",
                                                     "dependencies", "vcpkg", "cache"};
     bool haveProject = false;
     for (auto [kp, np] : ordered(root)) {
@@ -368,6 +369,8 @@ std::optional<Manifest> Parser::run(std::string_view text) {
             parseWorkspace(k, n, m);
         } else if (name == "tools") {
             parseTools(k, n, m);
+        } else if (name == "platform") {
+            parsePlatforms(k, n, m);
         } else if (name == "dependencies") {
             parseDependencies(k, n, m);
         } else if (name == "vcpkg") {
@@ -435,6 +438,33 @@ void Parser::parseTools(const toml::key& key, const toml::node& node, Manifest& 
             error("E0108", std::format("{} is missing the required key 'find'", where), d.name.loc,
                   "find = [\"python3\", \"python\"]");
         m.tools.push_back(std::move(d));
+    }
+}
+
+void Parser::parsePlatforms(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"target", "cc", "cxx", "sysroot", "min_version", "flags", "link_options", "runner"};
+    for (auto [kp, np] : ordered(*t)) {
+        const std::string where = std::format("[platform.{}]", kp->str());
+        const toml::table* tt = asTable(*kp, *np, "[platform]");
+        if (!tt) continue;
+        PlatformDecl d;
+        d.name = {std::string(kp->str()), keyLoc(*kp)};
+        if (!validName(d.name.value, true))
+            error("E0104", std::format("platform name '{}' is not valid; use letters, digits, '_' and '-'", d.name.value), d.name.loc);
+        for (auto [k2, n2] : ordered(*tt)) {
+            if (k2->str() == "target") d.target = getString(*k2, *n2, where);
+            else if (k2->str() == "cc") d.cc = getString(*k2, *n2, where);
+            else if (k2->str() == "cxx") d.cxx = getString(*k2, *n2, where);
+            else if (k2->str() == "sysroot") d.sysroot = getString(*k2, *n2, where);
+            else if (k2->str() == "min_version") d.minVersion = getString(*k2, *n2, where);
+            else if (k2->str() == "flags") getStringList(*k2, *n2, where, d.flags);
+            else if (k2->str() == "link_options") getStringList(*k2, *n2, where, d.linkOptions);
+            else if (k2->str() == "runner") getStringList(*k2, *n2, where, d.runner);
+            else unknownKey(*k2, where, kKeys, {});
+        }
+        m.platforms.push_back(std::move(d));
     }
 }
 
@@ -982,7 +1012,7 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
 void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manifest& m) {
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
-    static const std::vector<std::string> kKeys{"prefer", "linker"};
+    static const std::vector<std::string> kKeys{"prefer", "linker", "platform"};
     for (auto [kp, np] : ordered(*t)) {
         if (kp->str() == "linker") {
             m.toolchain.linker = getString(*kp, *np, "[toolchain]");
@@ -991,14 +1021,16 @@ void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manife
                       std::format("[toolchain].linker is \"{}\"; expected one of: auto, bfd, gold, lld, mold",
                                   m.toolchain.linker->value),
                       m.toolchain.linker->loc);
+        } else if (kp->str() == "platform") {
+            m.toolchain.platform = getString(*kp, *np, "[toolchain]");
         } else if (kp->str() == "prefer") {
             if (getStringList(*kp, *np, "[toolchain]", m.toolchain.prefer)) {
                 for (const auto& p : m.toolchain.prefer) {
                     if (p.value != "msvc" && p.value != "clang-cl" && p.value != "clang" &&
-                        p.value != "gcc" && p.value != "cmakeplus-clang")
+                        p.value != "gcc" && p.value != "intel" && p.value != "cmakeplus-clang")
                         error("E0103",
                               std::format("[toolchain].prefer contains \"{}\"; expected one of: msvc, "
-                                          "clang-cl, clang, gcc, cmakeplus-clang",
+                                          "clang-cl, clang, gcc, intel, cmakeplus-clang",
                                           p.value),
                               p.loc);
                 }

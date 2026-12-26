@@ -220,6 +220,7 @@ std::string passKey(const TestCase& tc, const platform::Environment& env) {
     fp::Hasher h;
     h.field("version", 1);
     h.field("exe", tc.exe);
+    for (const auto& a : tc.runner) h.field("runner", a);
     for (const auto& a : tc.args) h.field("arg", a);
     h.field("cwd", tc.workingDir);
     for (const auto& [k, v] : env) {

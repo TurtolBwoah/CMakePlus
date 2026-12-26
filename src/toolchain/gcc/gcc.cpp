@@ -24,12 +24,30 @@ public:
         fp_.hash = install_.fingerprint;
         fp_.version = install_.version;
         fp_.targetTriple = install_.targetTriple;
+        if (install_.platform.os.empty()) install_.platform = platformOfTriple(install_.targetTriple);
         naming_ = Naming{".o", "", "lib", ".a", "lib", ".so", false, "", ".gch", false, install_.family == Family::Clang};
+        if (format() == ObjectFormat::MachO) {
+            naming_.sharedSuffix = ".dylib";
+        } else if (format() == ObjectFormat::Coff) {  // MinGW
+            naming_.executableSuffix = ".exe";
+            naming_.sharedSuffix = ".dll";
+            naming_.hasImportLibs = true;
+            naming_.importSuffix = ".dll.a";
+            naming_.importPrefix = "lib";
+        } else if (format() == ObjectFormat::Wasm) {
+            naming_.executableSuffix = emscripten() ? ".js" : ".wasm";
+        }
         // Clang tools that read the header as text do not know the pragma.
         if (!install_.pchPlugin.empty()) naming_.pchEnd = "#ifndef __clang__\n#pragma cmakeplus instantiate\n#endif\n";
     }
 
     Family family() const noexcept override { return install_.family; }
+    Platform platform() const override { return install_.platform; }
+    std::vector<std::string> platformFlags() const override {
+        auto f = install_.flags;
+        f.insert(f.end(), install_.linkFlags.begin(), install_.linkFlags.end());
+        return f;
+    }
     const ToolFingerprint& fingerprint() const noexcept override { return fp_; }
     const Naming& naming() const noexcept override { return naming_; }
     RspEncoding rspEncoding() const noexcept override { return RspEncoding::Utf8; }
@@ -38,7 +56,7 @@ public:
     }
 
     std::string describe() const override {
-        return std::format("{} {} ({})", install_.family == Family::Clang ? "Clang" : "GCC",
+        return std::format("{} {} ({})", emscripten() ? "Emscripten" : intel() ? "Intel" : install_.family == Family::Clang ? "Clang" : "GCC",
                            install_.version, install_.targetTriple);
     }
 
@@ -47,27 +65,50 @@ public:
         p.cc = install_.cc;
         p.cxx = install_.cxx;
         std::tie(p.arch, p.system) = vcpkgArchAndSystem(install_.targetTriple);
+        p.platform = install_.platform;
+        p.triple = install_.targetTriple;
+        p.sdk = install_.sdk;
+        p.minVersion = install_.minVersion;
+        p.flags = install_.flags;
+        p.linkFlags = install_.linkFlags;
         return p;
     }
 
     std::vector<std::pair<std::string, std::string>> details() const override {
-        return {{"c compiler", install_.cc},
-                {"c++ compiler", install_.cxx},
-                {"archiver", install_.ar},
-                {"linker", install_.linker.empty() ? "default (bfd)" : install_.linker},
-                {"lto linker", !install_.ltoLinker ? "none" : install_.ltoLinker->empty() ? "default (bfd)" : *install_.ltoLinker},
-                {"version", install_.version},
-                {"target", install_.targetTriple},
-                {"pch plugin", install_.pchPlugin.empty() ? "none" : install_.pchPlugin},
-                {"fingerprint", fp_.hash.hexPrefix(16)}};
+        const std::string standard = format() == ObjectFormat::Elf && install_.sdk.empty() ? "default (bfd)" : "default";
+        std::vector<std::pair<std::string, std::string>> d{
+            {"c compiler", install_.cc},
+            {"c++ compiler", install_.cxx},
+            {"archiver", install_.ar},
+            {"linker", install_.linker.empty() ? standard : install_.linker},
+            {"lto linker", !install_.ltoLinker ? "none" : install_.ltoLinker->empty() ? standard : *install_.ltoLinker},
+            {"version", install_.version},
+            {"target", install_.targetTriple},
+            {"pch plugin", install_.pchPlugin.empty() ? "none" : install_.pchPlugin},
+            {"fingerprint", fp_.hash.hexPrefix(16)}};
+        if (!install_.platform.name.empty()) {
+            const auto join = [](const std::vector<std::string>& v) {
+                std::string out;
+                for (const auto& x : v) out += (out.empty() ? "" : " ") + x;
+                return out;
+            };
+            d.insert(d.begin(), {"platform", install_.platform.name});
+            if (!install_.sdk.empty()) d.emplace_back("sdk", install_.sdk);
+            d.emplace_back("flags", join(install_.flags));
+            d.emplace_back("link flags", join(install_.linkFlags));
+            d.emplace_back("runs programs with", !install_.platform.runnable ? "nothing (set runner)" : install_.platform.runner.empty() ? "itself" : join(install_.platform.runner));
+        }
+        return d;
     }
 
     CompileInvocation compile(const CompileOptions& o, const CompileRequest& r) const override {
         CompileInvocation inv;
         inv.depsStyle = DepsStyle::GccDepfile;
         auto& a = inv.argv;
-        if (o.language == Language::Cxx) {
+        if (o.language == Language::Asm) return assemble(o, r);
+        if (o.language == Language::Cxx || o.language == Language::ObjCxx) {
             a.push_back(install_.cxx);
+            a.insert(a.end(), install_.flags.begin(), install_.flags.end());
             switch (o.cxxStd) {
                 case CxxStd::Cxx11: a.push_back("-std=c++11"); break;
                 case CxxStd::Cxx14: a.push_back("-std=c++14"); break;
@@ -76,10 +117,12 @@ public:
                 case CxxStd::Cxx23: a.push_back("-std=c++23"); break;
                 case CxxStd::Cxx26: a.push_back("-std=c++2c"); break;
             }
-            if (!o.exceptions) a.push_back("-fno-exceptions");
+            // The WASI SDK's C++ library has no exceptions.
+            if (!o.exceptions || install_.platform.os == "wasi") a.push_back("-fno-exceptions");
             if (!o.rtti) a.push_back("-fno-rtti");
         } else {
             a.push_back(install_.cc);
+            a.insert(a.end(), install_.flags.begin(), install_.flags.end());
             if (o.cStd) {
                 switch (*o.cStd) {
                     case CStd::C11: a.push_back("-std=c11"); break;
@@ -88,6 +131,8 @@ public:
                 }
             }
         }
+        // Without it, Emscripten ends the program at the first throw. C too: longjmp works the same way.
+        if (o.exceptions && emscripten()) a.push_back("-fwasm-exceptions");
         switch (o.warnings) {
             case Warnings::Off: a.push_back("-w"); break;
             case Warnings::Default: break;
@@ -112,11 +157,11 @@ public:
             // comment leaves the object as it is and need not compile at all
             // (Doc 19 P3); GCC writes none either. A compile option can turn
             // them on again. Clang accepts "none" since version 21.
-            if (install_.family == Family::Clang && majorVersion(install_.version) >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
+            if (clangMajor() >= 21) a.insert(a.end(), {"-Xclang", "-gsrc-hash=none"});
         }
         // Split DWARF: the .dwo goes next to the object (same stem). Not for
         // precompiled headers, which have no object.
-        const bool split = o.debugInfo == DebugInfo::Split && !(o.pch && o.pch->mode == PchOptions::Mode::Create);
+        const bool split = o.debugInfo == DebugInfo::Split && format() == ObjectFormat::Elf && !(o.pch && o.pch->mode == PchOptions::Mode::Create);
         if (split) {
             a.push_back("-gsplit-dwarf");
             inv.implicitOutputs.push_back(std::filesystem::path(r.object).replace_extension(".dwo").generic_string());
@@ -125,7 +170,7 @@ public:
         // between. Clang assembles by itself.
         if (install_.family == Family::Gcc) a.push_back("-pipe");
         if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
-        if (o.positionIndependent) a.push_back("-fPIC");
+        if (o.positionIndependent && format() != ObjectFormat::Coff && format() != ObjectFormat::Wasm) a.push_back("-fPIC");
         if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
         if (o.timeTrace && install_.family == Family::Clang) a.push_back("-ftime-trace");
         for (const auto& d : o.defines) a.push_back("-D" + d);
@@ -149,7 +194,7 @@ public:
                 // Everything waits for the std module: 7% sooner with less garbage collection, for 40 MB more memory.
                 if (exports && m.name == "std") a.insert(a.end() - 2, "--param=ggc-min-heapsize=524288");
             } else {
-                appendClangModuleFlags(a, m, majorVersion(install_.version));
+                appendClangModuleFlags(a, m, clangMajor());
                 a.insert(a.end(), {"-x", exports ? "c++-module" : "c++"});
             }
         }
@@ -157,7 +202,7 @@ public:
             if (o.pch->mode == PchOptions::Mode::Create) {
                 // Templates the headers use are instantiated once here, not in every
                 // source (MSVC always does this, and CMake asks for it too).
-                if (install_.family == Family::Clang && majorVersion(install_.version) >= 11)
+                if (clangMajor() >= 11)
                     a.push_back("-fpch-instantiate-templates");
                 // Clang records each header's mtime in the PCH and refuses it when
                 // one differs, although CMake+ rebuilds or restores PCHs by
@@ -185,7 +230,8 @@ public:
         if (isNew) {
             platform::ProcessSpec spec;
             spec.exe = platform::fromUtf8(install_.cxx);
-            spec.args = o.extraFlags;
+            spec.args = install_.flags;
+            spec.args.insert(spec.args.end(), o.extraFlags.begin(), o.extraFlags.end());
             spec.args.push_back("-print-file-name=" + name);
             spec.captureOutput = true;
             if (auto r = platform::runProcess(spec); r && r->exitCode == 0) {
@@ -235,9 +281,15 @@ public:
         inv.argv = {install_.cxx, "@" + rspPath};
         std::vector<std::string> args;
         if (o.kind == BinaryKind::SharedLibrary) {
-            args.push_back("-shared");
-            if (!r.soname.empty()) args.push_back("-Wl,-soname," + r.soname);
+            args.push_back(format() == ObjectFormat::MachO ? "-dynamiclib" : "-shared");
+            if (!r.soname.empty()) {
+                if (format() == ObjectFormat::MachO) args.insert(args.end(), {"-install_name", "@rpath/" + r.soname});
+                else args.push_back("-Wl,-soname," + r.soname);
+            }
+            if (!r.importLib.empty()) args.insert(args.end(), {"-Xlinker", "--out-implib", "-Xlinker", r.importLib});
         }
+        args.insert(args.end(), install_.flags.begin(), install_.flags.end());
+        args.insert(args.end(), install_.linkFlags.begin(), install_.linkFlags.end());
         const bool lto = o.lto != Lto::Off && supportsLto();
         const std::string& linker = lto ? *install_.ltoLinker : install_.linker;
         if (!linker.empty()) args.push_back("-fuse-ld=" + linker);
@@ -249,17 +301,36 @@ public:
             if (o.lto == Lto::Thin && install_.family == Family::Clang && linker == "lld" && !r.ltoCache.empty())
                 // Not -Wl, which splits paths at commas.
                 args.insert(args.end(), {"-Xlinker", "--thinlto-cache-dir=" + r.ltoCache});
+            else if (o.lto == Lto::Thin && format() == ObjectFormat::MachO && !r.ltoCache.empty())
+                args.insert(args.end(), {"-Xlinker", "-cache_path_lto", "-Xlinker", r.ltoCache});
         }
         // Executables and shared libraries find sibling shared libraries.
-        args.push_back("-Wl,-rpath,$ORIGIN");
-        if (o.debugInfo != DebugInfo::None) args.push_back("-g");
+        if (format() == ObjectFormat::Elf && install_.platform.os != "none") args.push_back("-Wl,-rpath,$ORIGIN");
+        if (format() == ObjectFormat::MachO) args.push_back("-Wl,-rpath,@loader_path");
+        if (format() == ObjectFormat::Coff) {
+            if (o.kind == BinaryKind::Executable) args.push_back(o.subsystem == Subsystem::Windows ? "-mwindows" : "-mconsole");
+            if (o.runtime == Runtime::Static || o.runtime == Runtime::StaticDebug) args.push_back("-static");
+            args.push_back("-Wl,--no-insert-timestamp");  // the same input gives the same file
+        }
+        if (emscripten()) {
+            args.push_back("-fwasm-exceptions");
+            if (!lto) args.push_back(optimizeFlag(o.optimize));  // its links optimize the JavaScript and the module
+            inv.implicitOutputs.push_back(std::filesystem::path(r.output).replace_extension(".wasm").generic_string());
+        }
+        if (o.debugInfo != DebugInfo::None && !intel()) args.push_back("-g");  // icpx remarks on -g without -O
         // A GDB index: debuggers then need not open every .dwo to start.
-        if (o.debugInfo == DebugInfo::Split && !linker.empty()) args.push_back("-Wl,--gdb-index");
+        if (o.debugInfo == DebugInfo::Split && !linker.empty() && format() == ObjectFormat::Elf) args.push_back("-Wl,--gdb-index");
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.push_back("-o");
         args.push_back(r.output);
         args.insert(args.end(), r.objects.begin(), r.objects.end());
         for (const auto& lib : r.libraries) {
+            // "Foundation.framework", or CMake's "-framework Foundation".
+            const bool framework = lib.ends_with(".framework") && lib.find('/') == std::string::npos;
+            if (framework || lib.starts_with("-framework ")) {
+                args.insert(args.end(), {"-framework", framework ? lib.substr(0, lib.size() - 10) : lib.substr(11)});
+                continue;
+            }
             // Bare names ("m", "pthread") become -l flags; paths are passed as is.
             if (lib.find('/') == std::string::npos && lib.find('.') == std::string::npos && !lib.starts_with("-"))
                 args.push_back("-l" + lib);
@@ -276,7 +347,17 @@ public:
         // executor deletes the old archive first.
         // T/--thin (Doc 19 P12): the archive lists member paths instead of
         // copying them. CMake+ never installs archives, so every one is internal.
-        const bool llvm = std::filesystem::path(install_.ar).filename().string().find("llvm-ar") != std::string::npos;
+        const std::string ar = std::filesystem::path(install_.ar).filename().string();
+        const bool llvm = ar.find("llvm-ar") != std::string::npos || ar.starts_with("emar");
+        if (ar == "libtool") {  // Apple's: one plain path per line
+            inv.argv = {install_.ar, "-static", "-D", "-no_warning_for_no_symbols", "-o", r.output, "-filelist", rspPath};
+            inv.removeOutputFirst = true;
+            for (const auto& obj : r.objects) inv.rspContent += obj + "\n";
+            return inv;
+        }
+        if (format() == ObjectFormat::MachO) {  // Apple's linker does not read thin archives
+            inv.argv = {install_.ar, "qcsD", r.output, "@" + rspPath};
+        } else
         inv.argv = llvm ? std::vector<std::string>{install_.ar, "qcsD", "--thin", r.output, "@" + rspPath}
                         : std::vector<std::string>{install_.ar, "qcsDT", r.output, "@" + rspPath};
         inv.removeOutputFirst = true;
@@ -285,6 +366,31 @@ public:
     }
 
 private:
+    ObjectFormat format() const noexcept { return install_.platform.format; }
+    bool emscripten() const noexcept { return install_.platform.os == "emscripten"; }
+    // Clang's own version; 0 for GCC.
+    bool intel() const { return platform::toUtf8(platform::fromUtf8(install_.cxx).stem()).starts_with("ic"); }  // icpx
+
+    int clangMajor() const {
+        if (install_.family != Family::Clang) return 0;
+        return install_.clangMajor ? install_.clangMajor : majorVersion(install_.version);
+    }
+
+    CompileInvocation assemble(const CompileOptions& o, const CompileRequest& r) const {
+        CompileInvocation inv;
+        auto& a = inv.argv;
+        a.push_back(install_.cc);
+        a.insert(a.end(), install_.flags.begin(), install_.flags.end());
+        if (o.debugInfo != DebugInfo::None && !intel()) a.push_back("-g");
+        if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
+        if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
+        for (const auto& d : o.defines) a.push_back("-D" + d);
+        for (const auto& inc : o.includes) a.push_back("-I" + inc.path);
+        a.insert(a.end(), o.extraFlags.begin(), o.extraFlags.end());
+        a.insert(a.end(), {"-x", "assembler-with-cpp", "-MD", "-MF", r.depfile, "-c", r.source, "-o", r.object});
+        return inv;
+    }
+
     static std::string optimizeFlag(Optimize o) {
         switch (o) {
             case Optimize::None: return "-O0";

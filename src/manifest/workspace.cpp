@@ -212,6 +212,9 @@ std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& d
                                           rootDisplay),
                               mm->toolchain.linker ? mm->toolchain.linker->loc : mm->toolchain.prefer.front().loc));
 
+        if (!mm->platforms.empty())
+            diags.add(errorAt("E0502", std::format("[platform] in a workspace member; describe platforms once, in {}", rootDisplay),
+                              mm->platforms.front().name.loc));
         if (!mm->tools.empty())
             diags.add(errorAt("E0502",
                               std::format("[tools] in a workspace member; declare tools once, in {}", rootDisplay),
