@@ -25,6 +25,7 @@ jobs:
           for tc in ("msvc", "clang-cl", "cmakeplus-clang"):
               p = sh([sys.executable, "tests/integration/features_test.py", "--cmakeplus", exe, "--only", "project_pch", "--work", "D:/ft-" + tc], None, CMAKEPLUS_TOOLCHAIN=tc)
               print("TEST", tc, p.returncode, (p.stdout + p.stderr)[-1500:] if p.returncode else "", flush=True)
+              if tc == "msvc": print(sh([sys.executable, ".github/tmp-all/probe.py", "D:/ft-msvc/project_pch"]).stdout)
           if 'only tests' in os.environ['MSG']: sys.exit()
           for name, url, tag, o in (("abseil", "abseil/abseil-cpp", "20240722.0", ["-DCMAKE_CXX_STANDARD=17"]), ("re2", "google/re2", "2022-12-01", ["-DRE2_BUILD_TESTING=ON"]), ("protobuf", "protocolbuffers/protobuf", "v21.12", ["-Dprotobuf_BUILD_TESTS=OFF"]), ("rocksdb", "facebook/rocksdb", "v8.9.1", ["-DWITH_GFLAGS=OFF", "-DWITH_TESTS=OFF", "-DPORTABLE=1"])):
               d = "D:\\p\\" + name
