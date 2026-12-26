@@ -84,7 +84,8 @@ cmakeplus_module(platform
 if(WIN32)
   target_link_libraries(cmakeplus_platform PRIVATE winhttp)
 else()
-  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS})
+  find_package(Threads REQUIRED)
+  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
 cmakeplus_module(fp

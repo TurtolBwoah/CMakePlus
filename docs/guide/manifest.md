@@ -151,7 +151,7 @@ Target names may contain letters, digits, `_` and `-`.
 | Key | Type | Meaning |
 |---|---|---|
 | `type` | string | `"executable"`, `"static"`, `"shared"`, `"object"` or `"test"`. Required. |
-| `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files files, Objective-C (`.m`, `.mm`), assembly (`.s`, and `.S` with the preprocessor; not with MSVC) and [C++20 module files](faster-builds.md#c20-modules) such as `.cppm` and `.ixx` are compiled. |
+| `sources` | list | Source globs. Headers may be listed (IDEs show them); only `.c`, `.cpp`, `.cc`, `.cxx` and `.c++` files, Objective-C (`.m`, `.mm`), assembly (`.s`, and `.S` with the preprocessor; not with MSVC) and [C++20 module files](faster-builds.md#c20-modules) such as `.cppm` and `.ixx` are compiled. |
 | `exclude` | list | Globs removed from `sources` |
 | `output_name` | string | File name of the output without prefix and suffix (default: the target name) |
 | `subsystem` | string | Windows programs: `"console"` (default) or `"windows"` |

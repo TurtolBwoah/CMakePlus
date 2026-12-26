@@ -92,7 +92,8 @@ An item that ends in `.framework` links an Apple framework. The [manifest refere
 ## What differs between systems
 
 - **Generators** (`host_tool = true`) are built for this machine first, in `out/<config>/`, and
-  then run as in any other build.
+  then run as in any other build. The whole project must therefore load for this machine too:
+  put files, packages and libraries that exist only for the other system in a `[[when]]` block.
 - **Shared libraries** become static ones for WebAssembly and for systems without an operating
   system, as in CMake.
 - **Android** programs contain the C++ library (`-static-libstdc++`).

@@ -110,19 +110,19 @@ jobs:
       - name: iOS, tvOS, watchOS and visionOS simulators
         if: "!cancelled() && steps.build.conclusion == 'success'"
         run: |
-          tested=
+          tested= failed=
           for system in ios:iPhone tvos:Apple.TV watchos:Apple.Watch visionos:Apple.Vision; do
             # One simulator at a time: "booted" must mean the right one.
             device=$(xcrun simctl list devices available | grep -E "^ +${system#*:}" | grep -oE "[0-9A-F-]{36}" | head -1 || true)
             [ -n "$device" ] || { echo "no simulator for ${system%%:*}"; continue; }
             xcrun simctl bootstatus "$device" -b
             python3 tests/integration/platform_test.py --cmakeplus build/bin/cmakeplus --work "$RUNNER_TEMP/simulators" \
-              --require-run "${system%%:*}-simulator"
+              --require-run "${system%%:*}-simulator" || failed="$failed ${system%%:*}"
             xcrun simctl shutdown "$device"
             tested="$tested ${system%%:*}"
           done
-          echo "tested:$tested"
-          [[ "$tested" == *ios* ]]
+          echo "tested:$tested failed:$failed"
+          [[ "$tested" == *ios* && -z "$failed" ]]
       - name: Self-host
         if: "!cancelled() && steps.build.conclusion == 'success'"
         run: ctest --test-dir build --output-on-failure --timeout 1800 -L slow
@@ -168,6 +168,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-30;default;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
           (yes || true) | "$sdk/sdkmanager" --install "$image" emulator platform-tools > /dev/null
           echo no | "$sdk/avdmanager" create avd -n test -k "$image" --force
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &

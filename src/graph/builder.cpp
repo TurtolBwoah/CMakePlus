@@ -454,6 +454,13 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             const std::string obj = objectPath(rel);
             return obj.substr(0, obj.size() - nm.objectSuffix.size()) + tc.bmiSuffix();
         };
+        if (!tc.supportsModules())
+            if (const auto it = std::ranges::find_if(t.sources, [](const auto& s) { return s.module && s.module->importable(); }); it != t.sources.end()) {
+                diag::Error e = diag::makeError("E0428", std::format("[target.{}]: '{}' is a C++20 module, which {} cannot compile", t.name, it->relPath, tc.describe()));
+                e.loc = t.loc;
+                e.help.push_back("install another Clang (brew install llvm) and point the CXX environment variable at its clang++");
+                return std::unexpected(std::move(e));
+            }
         auto& modules = ownModules[t.id.v];
         {
             std::map<std::string, std::string> declaredIn;

@@ -128,6 +128,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0427", "A module declared twice",
      "Two sources of one target declare the same C++20 module or partition (`export module name;`). A name\n"
      "stands for one interface; rename one of them, or keep one out of the target with `exclude`."},
+    {"E0428", "C++20 modules with Apple's Clang",
+     "The Clang in Xcode is built without C++20 modules. Upstream Clang has them: `brew install llvm`."},
 
     // ---- E05xx: workspaces
     {"E0501", "Duplicate target name in a workspace",

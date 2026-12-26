@@ -534,7 +534,7 @@ def test_own_cache(cmakeplus, work):
             out = build()
             check("no work to do" in out, f"own cache: a build after a restored one should have nothing to do:\n{out}")
         # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
-        if os.name != "nt":
+        if os.name != "nt" and not MAC:
             objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")) for f in fs]
             check(all(os.path.exists(o[:-2] + ".dwo") for o in objs if o.endswith(".o")), f"own cache: .dwo not restored: {objs}")
             if shutil.which("gdb"):
@@ -1386,7 +1386,7 @@ def test_project_pch(cmakeplus, work):
             """,
             "src/low.h": big("low"),
             "src/high.h": big("high"),
-            **{f"src/s{i}.cpp": "#include <signal.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
+            **{f"src/s{i}.cpp": "#include <fenv.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
                                 f"int s{i}() {{ return low{i}(); }}\n" for i in range(n)},
             "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n",
         })
@@ -1399,7 +1399,7 @@ def test_project_pch(cmakeplus, work):
             check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
             check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
         run(cmakeplus, root, "clean")
-        append("src/low.h", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }\n")
+        append("src/low.h", "inline int env(int) { return FE_TONEAREST + int(sizeof(fenv_t)); }\n")
         out = run(cmakeplus, root, "build")
         check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
         unsafe = open(os.path.join(root, "out", "debug", "pch-unsafe.txt"), encoding="utf-8").read()

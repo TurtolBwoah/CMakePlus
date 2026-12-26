@@ -57,6 +57,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0425 | A target sets `std_pch = true` together with `pch` or `pch_reuse_from` |
 | E0426 | `import_std = true` with a C++ standard before C++23 |
 | E0427 | Two sources of a target declare the same C++20 module |
+| E0428 | A C++20 module, and a compiler without them (Xcode's Clang) |
 | E3006 | `[cache] portable = true` with a toolchain that has no path mapping yet (MSVC, clang-cl) |
 | W0302 | A `[cache]` remote with MSVC or clang-cl: keys stay absolute, so only checkouts at the same path share entries |
 | E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC or libstdc++ before 15, libc++ before 17, clang-cl before 20, no `std.ixx`) |

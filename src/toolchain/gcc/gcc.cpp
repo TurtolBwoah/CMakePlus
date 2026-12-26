@@ -278,6 +278,11 @@ public:
         return install_.ltoLinker.has_value();
     }
 
+    // Apple builds its Clang without C++20 modules; Homebrew's has them.
+    bool supportsModules() const override {
+        return install_.cxx.find(".xctoolchain/") == std::string::npos && install_.cxx.find("/CommandLineTools/") == std::string::npos;
+    }
+
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
         RspInvocation inv;
         inv.argv = {install_.cxx, "@" + rspPath};
@@ -308,7 +313,10 @@ public:
         }
         // Executables and shared libraries find sibling shared libraries.
         if (format() == ObjectFormat::Elf && install_.platform.os != "none") args.push_back("-Wl,-rpath,$ORIGIN");
-        if (format() == ObjectFormat::MachO) args.push_back("-Wl,-rpath,@loader_path");
+        if (format() == ObjectFormat::MachO) {
+            args.push_back("-Wl,-rpath,@loader_path");
+            if (o.deterministic) args.push_back("-Wl,-reproducible");  // else the objects' times are in the program (Xcode 14 or later)
+        }
         if (format() == ObjectFormat::Coff) {
             if (o.kind == BinaryKind::Executable) args.push_back(o.subsystem == Subsystem::Windows ? "-mwindows" : "-mconsole");
             if (o.runtime == Runtime::Static || o.runtime == Runtime::StaticDebug) args.push_back("-static");

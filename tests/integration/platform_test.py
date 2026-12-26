@@ -71,7 +71,7 @@ deps = ["shapes", "text"]
 test.args = ["seven", "7"]
 
 [[target.check.when]]
-cfg = 'any(arch = "aarch64", arch = "x86_64")'
+cfg = 'all(any(arch = "aarch64", arch = "x86_64"), any(toolchain = "gcc", toolchain = "clang"))'
 sources = ["check/*.S"]
 defines = ["WITH_ASM"]
 """
@@ -263,7 +263,7 @@ def main():
                 here = [root / "out" / config]
             check(len(here) == 1, f"expected one build folder, found {here}")
             files = {p.name: p for p in (here[0] / "bin").iterdir()}
-            app = next((p for n, p in files.items() if n in ("app", "app.exe", "app.js", "app.wasm")), None)
+            app = next((files[n] for n in ("app", "app.exe", "app.js", "app.wasm") if n in files), None)
             if check(app is not None, f"no program in {sorted(files)}"):
                 arch = here[0].parent.name.split("-")[-1]
                 system = platform.split("-")[0]

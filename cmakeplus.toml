@@ -167,6 +167,10 @@ sources = ["src/platform/win32/*.cpp"]
 cfg = "unix"
 sources = ["src/platform/posix/*.cpp"]
 
+[[target.platform.when]]
+cfg = 'any(os = "freebsd", os = "openbsd", os = "netbsd")'
+link_libraries = ["pthread"]
+
 [target.fp]
 type = "static"
 sources = ["src/fp/*.cpp"]

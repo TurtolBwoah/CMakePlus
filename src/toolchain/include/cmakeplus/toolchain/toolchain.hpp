@@ -257,6 +257,7 @@ public:
     // True when this compiler and a linker here can do link-time optimization
     // together. GCC and Clang probe it once, on the first call.
     [[nodiscard]] virtual bool supportsLto() const = 0;
+    [[nodiscard]] virtual bool supportsModules() const { return true; }
     // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }
     // The text of ModuleOptions::mapFile, which tells GCC where the BMIs are.
