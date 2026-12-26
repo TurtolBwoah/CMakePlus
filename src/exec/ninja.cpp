@@ -467,19 +467,26 @@ bool responseFilesPresent(const graph::Graph& g) {
 }
 
 Result<EmitResult> writeBuildFiles(const graph::Graph& g, const Tools& tools) {
-    for (const auto& a : g.actions()) {
-        if (a.rspPath.empty()) continue;
-        // The file name contains the content hash, so an existing file is current.
-        const fs::path p = platform::fromUtf8(a.rspPath);
-        if (platform::statFile(p).exists) continue;
-        if (auto w = platform::atomicWrite(p, toolchain::encodeRsp(a.rspContent, g.meta().rspEncoding)); !w)
-            return std::unexpected(w.error());
-    }
-    for (const auto& a : g.actions()) {
-        if (a.cache != graph::ActionCache::Declared) continue;
-        if (auto w = platform::writeIfChanged(platform::fromUtf8(cacheSpecPath(g, a)), cacheSpecText(g, a)); !w)
-            return std::unexpected(w.error());
-    }
+    // A first plan writes hundreds of small files, and each one waits for the
+    // disk: several at a time.
+    std::mutex failedMutex;
+    std::optional<diag::Error> failed;
+    platform::forEachRange(g.actions().size(), [&](std::size_t from, std::size_t to) {
+        const auto check = [&](const auto& written) {
+            if (written) return;
+            const std::lock_guard lock(failedMutex);
+            if (!failed) failed = written.error();
+        };
+        for (std::size_t i = from; i < to; ++i) {
+            const auto& a = g.actions()[i];
+            // The file name contains the content hash, so an existing file is current.
+            if (const fs::path p = platform::fromUtf8(a.rspPath); !p.empty() && !platform::statFile(p).exists)
+                check(platform::atomicWrite(p, toolchain::encodeRsp(a.rspContent, g.meta().rspEncoding)));
+            if (a.cache == graph::ActionCache::Declared)
+                check(platform::writeIfChanged(platform::fromUtf8(cacheSpecPath(g, a)), cacheSpecText(g, a)));
+        }
+    }, 16);
+    if (failed) return std::unexpected(std::move(*failed));
     // PCH wrappers and unity sources: write-if-changed, so an unchanged file
     // keeps its mtime and does not rebuild what includes it (Doc 6 §6.6).
     for (const auto& [path, content] : g.meta().files) {

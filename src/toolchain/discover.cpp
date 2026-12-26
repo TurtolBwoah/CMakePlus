@@ -139,13 +139,18 @@ bool stampsValid(const CacheRecord& rec) {
 
 diag::Result<fp::Hash256> fingerprintFiles(const std::vector<std::string>& files,
                                            const std::vector<std::pair<std::string, std::string>>& extra) {
+    // Compilers are 100 MB and more; the first read also waits for the disk and
+    // a virus scanner.
+    std::vector<diag::Result<fp::Hash256>> hashes(files.size());
+    platform::forEachRange(files.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) hashes[i] = fp::hashFile(platform::fromUtf8(files[i]));
+    }, 1);
     fp::Hasher h;
     h.field("kind", "toolchain-fingerprint-v1");
-    for (const auto& f : files) {
-        auto fh = fp::hashFile(platform::fromUtf8(f));
-        if (!fh) return std::unexpected(fh.error());
-        h.field("file", std::filesystem::path(platform::fromUtf8(f)).filename().string());
-        h.field("content", *fh);
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (!hashes[i]) return std::unexpected(hashes[i].error());
+        h.field("file", std::filesystem::path(platform::fromUtf8(files[i])).filename().string());
+        h.field("content", *hashes[i]);
     }
     for (const auto& [k, v] : extra) h.field(k, v);
     return h.finish();

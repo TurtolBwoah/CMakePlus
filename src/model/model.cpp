@@ -12,6 +12,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 namespace cmakeplus::model {
 
@@ -255,6 +256,9 @@ private:
     bool debugRuntime_ = false;
     std::map<std::string, FileIncludes> fileIncludes_;
     std::map<std::string, bool> isFile_;
+    // By include folders, then the including file's folder (of "x.h") and name: the header, or "".
+    // Most targets share both.
+    std::map<std::string, std::unordered_map<std::string, std::string>> resolved_;
     std::vector<std::string> binDirs_;  // package bin folders linked by the current target
 };
 
@@ -654,6 +658,10 @@ Builder::StdHeaderScan Builder::scanStdHeaders(const Target& t) {
         }
         return it->second;
     };
+    std::string dirs;
+    for (const auto& dir : t.compile.includes)
+        if (!dir.external) dirs += dir.path + '\n';
+    auto& resolved = resolved_[dirs];
     while (!todo.empty()) {
         const std::string path = std::move(todo.back());
         todo.pop_back();
@@ -661,15 +669,16 @@ Builder::StdHeaderScan Builder::scanStdHeaders(const Target& t) {
         out.headers.insert(f.standard.begin(), f.standard.end());
         if (f.definesLibraryMacro && out.needMacroFirst.insert(path).second) macroFiles.push_back(path);
         for (const auto& inc : f.other) {
-            std::string found;
-            if (inc.quoted)
+            const auto [known, isNew] = resolved.try_emplace((inc.quoted ? path.substr(0, path.find_last_of('/')) : "") + '\n' + inc.name);
+            std::string& found = known->second;
+            if (isNew && inc.quoted)
                 if (auto p = fp::joinPath(path.substr(0, path.find_last_of('/')), inc.name); exists(p)) found = std::move(p);
-            for (std::size_t i = 0; found.empty() && i < t.compile.includes.size(); ++i)
+            for (std::size_t i = 0; isNew && found.empty() && i < t.compile.includes.size(); ++i)
                 if (const auto& dir = t.compile.includes[i]; !dir.external)
                     if (auto p = fp::joinPath(dir.path, inc.name); exists(p)) found = std::move(p);
             if (found.empty()) continue;
             includers[found].push_back(path);
-            if (seen.insert(found).second) todo.push_back(std::move(found));
+            if (seen.insert(found).second) todo.push_back(found);
         }
     }
     while (!macroFiles.empty()) {
