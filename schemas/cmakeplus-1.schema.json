@@ -781,6 +781,17 @@
             "type": "string"
           },
           "description": "Labels for cmakeplus test -L"
+        },
+        "parallel_cases": {
+          "type": "boolean",
+          "description": "GoogleTest or Catch2 3: the test cases may run in several processes at the same time"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every file and folder the test reads or starts, relative to this manifest; its last pass then stands until one of them, the program, its libraries, arguments or environment change"
         }
       },
       "additionalProperties": false,

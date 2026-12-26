@@ -770,6 +770,11 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                 for (const auto& l : mt.test->labels) ts.labels.push_back(l.value);
                 if (mt.test->timeout) ts.timeoutSeconds = mt.test->timeout->value;
                 if (mt.test->workingDir) ts.workingDir = absDir(mt, mt.test->workingDir->value);
+                ts.parallelCases = mt.test->parallelCases;
+                if (mt.test->inputs) {
+                    ts.inputs.emplace();
+                    for (const auto& i : *mt.test->inputs) ts.inputs->push_back(absDir(mt, i.value));
+                }
             }
             t.test = std::move(ts);
         }

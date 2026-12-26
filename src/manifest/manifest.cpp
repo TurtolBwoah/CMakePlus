@@ -1182,7 +1182,7 @@ void Parser::parseTestTable(const toml::key& key, const toml::node& node, const 
                             Target& target) {
     const toml::table* t = asTable(key, node, where);
     if (!t) return;
-    static const std::vector<std::string> kKeys{"args", "timeout", "working_dir", "labels"};
+    static const std::vector<std::string> kKeys{"args", "timeout", "working_dir", "labels", "parallel_cases", "inputs"};
     const std::string sub = std::format("[target.{}.test]", target.name.value);
     TestSettings ts;
     ts.loc = keyLoc(key);
@@ -1203,6 +1203,11 @@ void Parser::parseTestTable(const toml::key& key, const toml::node& node, const 
             }
         } else if (s == "working_dir") {
             ts.workingDir = getString(k, n, sub);
+        } else if (s == "parallel_cases") {
+            if (const auto v = getBool(k, n, sub)) ts.parallelCases = v->value;
+        } else if (s == "inputs") {
+            StringList paths;
+            if (getStringList(k, n, sub, paths)) ts.inputs = std::move(paths);
         } else {
             unknownKey(k, sub, kKeys, {});
         }

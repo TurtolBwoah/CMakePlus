@@ -123,8 +123,8 @@ cmakeplus_module(export
   DEPS cmakeplus::graph)
 
 cmakeplus_module(testrun
-  SOURCES testrun.cpp
-  DEPS cmakeplus::graph)
+  SOURCES testrun.cpp history.cpp
+  DEPS cmakeplus::graph cmakeplus::exec)
 
 cmakeplus_module(profile
   SOURCES profile.cpp templates.cpp

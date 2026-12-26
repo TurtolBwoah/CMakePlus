@@ -350,3 +350,24 @@ CMake+'s own source:
 - **Not better than Meson:** a code edit in a near-empty source, by up to 15 ms.
 - MSVC and clang-cl before 21 take longer than CMake+ Clang after a comment edit, because CMake+
   writes the new source checksum into every object, library and PDB that holds the old one.
+
+## Test runs (December 2026)
+
+`cmakeplus test --no-build` against `ctest -j4`, on a Linux container with 4 cores, GCC 13, Debug.
+Seconds of wall time.
+
+| Tests | CMake+ before | CMake+ now | ctest | meson test |
+|---|---|---|---|---|
+| 400 empty programs (median of 5 to 7 runs) | 0.39 | 0.21 | 0.84 | 1.70 |
+| abseil 20220623, 182 programs (one run each) | 240.6 | 124.2 | 180.5 | not measured |
+
+- **Empty programs:** the runner polled every 2 ms for a program that had closed its output but
+  not exited yet. It now waits on a process descriptor.
+- **abseil:** two programs take about 170 to 220 s each, so they decide how long a run takes.
+  "Now" has `test.parallel_cases = true` on the 24 programs that take over 2 s, and uses the
+  times of the run before (129.1 s without them). ctest had the times of an earlier run too. The
+  CMake+ and ctest programs come from separate builds of the same sources.
+- **After an edit** (`cmakeplus test`, build included), with `test.inputs = []` on all abseil
+  tests and the program that does not compile here (memory_test) left out: 0.6 s when nothing
+  changed, 2.9 s after adding a case to `ascii_test`, 11.0 s after a new function in the library
+  behind `pow10_helper_test`, which 3 test programs link. Without the key all 181 run again.

@@ -14,7 +14,7 @@ namespace cmakeplus::graph {
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 9;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable
+constexpr std::uint32_t kVersion = 11;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable, 10: project PCHs, 11: test cases and inputs
 
 class Writer {
 public:
@@ -182,6 +182,9 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
             w.str(std::to_string(t.test->timeoutSeconds));
             w.str(t.test->workingDir);
             w.strs(t.test->labels);
+            w.u8(t.test->parallelCases ? 1 : 0);
+            w.u8(t.test->inputs ? 1 : 0);
+            if (t.test->inputs) w.strs(*t.test->inputs);
         }
     }
     w.hash(fp::hashBytes(w.data()));
@@ -290,6 +293,8 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
             if (ec != std::errc{} || ptr != timeout.data() + timeout.size()) return bad();
             ts.workingDir = r.str();
             ts.labels = r.strs();
+            ts.parallelCases = r.u8() != 0;
+            if (r.u8() != 0) ts.inputs = r.strs();
             t.test = std::move(ts);
         }
         if (t.primaryOutput.v >= nart) return bad();

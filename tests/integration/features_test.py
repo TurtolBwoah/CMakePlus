@@ -181,6 +181,81 @@ def test_tests(cmakeplus, work):
     print("ok: cmakeplus test")
 
 
+def test_test_reuse(cmakeplus, work):
+    """[target.X.test] inputs (a pass stands until something changes) and parallel_cases."""
+    root = os.path.join(work, "test-reuse")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "reuse"
+            [target.lib]
+            type = "shared"
+            sources = ["lib.cpp"]
+            [target.reads]
+            type = "test"
+            sources = ["reads.cpp"]
+            deps = ["lib"]
+            test.inputs = ["data"]
+            [target.always]
+            type = "test"
+            sources = ["always.cpp"]
+            [target.cases]
+            type = "test"
+            sources = ["cases.cpp"]
+            test.parallel_cases = true
+        """,
+        "lib.cpp": """
+            #ifdef _WIN32
+            __declspec(dllexport)
+            #endif
+            int limit() { return 1; }
+        """,
+        "data/value.txt": "1\n",
+        "reads.cpp": """
+            #include <fstream>
+            #ifdef _WIN32
+            __declspec(dllimport)
+            #endif
+            int limit();
+            int main() { int v = 9; std::ifstream("data/value.txt") >> v; return v <= limit() ? 0 : 1; }
+        """,
+        "always.cpp": "int main() { return 0; }\n",
+        # Speaks GoogleTest's protocol for splitting a run.
+        "cases.cpp": """
+            #include <cstdio>
+            #include <cstdlib>
+            int main() {
+                const char* n = std::getenv("GTEST_TOTAL_SHARDS");
+                const char* i = std::getenv("GTEST_SHARD_INDEX");
+                std::printf("shard %s/%s\\n", i ? i : "-", n ? n : "-");
+            }
+        """,
+    })
+    out = run(cmakeplus, root, "test", "-v", "-j", "3")
+    check("3 passed, 0 failed (3 total)" in out, f"first run:\n{out}")
+    check(all(f"shard {i}/3" in out for i in range(3)), f"parallel_cases did not split the run:\n{out}")
+    out = run(cmakeplus, root, "test")
+    check("3 passed (1 unchanged, not run), 0 failed (3 total)" in out, f"second run:\n{out}")
+    check("reads" not in out and "always" in out, f"second run:\n{out}")
+    junit = os.path.join(root, "report.xml")
+    run(cmakeplus, root, "test", "--junit", junit)
+    check(ET.parse(junit).getroot().get("tests") == "3", "junit leaves out the reused test")
+    check("not run" not in run(cmakeplus, root, "test", "--rerun"), "--rerun")
+    check("not run" not in run(cmakeplus, root, "test", "reads"), "a named test must run")
+
+    write(root, {"data/value.txt": "2\n"})
+    check("1 failed" in run(cmakeplus, root, "test", expect=4), "changed input: the failure must show")
+    check("1 failed" in run(cmakeplus, root, "test", expect=4), "a failed test must run again")
+    write(root, {"data/value.txt": "1\n"})
+    check("not run" not in run(cmakeplus, root, "test"), "fixed input: must run")
+    check("1 unchanged" in run(cmakeplus, root, "test"), "fixed input: the new pass stands")
+    # Only the shared library changes; the test program itself is not relinked.
+    write(root, {"lib.cpp": open(os.path.join(root, "lib.cpp")).read().replace("return 1", "return 0")})
+    check("1 failed" in run(cmakeplus, root, "test", expect=4), "changed shared library: the failure must show")
+    print("ok: test inputs and parallel_cases")
+
+
 def test_workspace(cmakeplus, work):
     root = os.path.join(work, "ws")
     write(root, {
