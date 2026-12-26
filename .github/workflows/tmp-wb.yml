@@ -1,0 +1,21 @@
+name: tmp-wb
+on:
+  push:
+    branches: [claude/project-thread-uln961]
+permissions:
+  contents: read
+jobs:
+  wb:
+    if: contains(github.event.head_commit.message, '[wb]')
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul
+          (for %%h in (algorithm any array atomic bitset charconv chrono codecvt complex condition_variable deque exception filesystem forward_list fstream functional future initializer_list iomanip iostream istream iterator limits list locale map memory mutex numeric optional ostream queue random regex set shared_mutex sstream stack string string_view thread tuple type_traits unordered_map unordered_set utility variant vector) do @echo #include ^<%%h^>) > p.h
+          echo #include "p.h"> p.cpp
+          cl /nologo /std:c++17 /EHsc /Z7 /MDd /Od /Yc"p.h" /Fpp.pch /c p.cpp
+          cl /nologo /std:c++17 /EHsc /O2 .github\tmp-wb.cpp /Fewb.exe
+          wb.exe p.pch
