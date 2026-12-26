@@ -1755,7 +1755,7 @@ private:
                 b[s / 64] |= std::uint64_t{1} << (s % 64);
             }
         const bool extends = tc_.naming().pchExtends;
-        const double startCost = extends ? kPchStart : kPchBase, minGain = extends ? kMinGainExtending : kMinGain;
+        const double startCost = extends ? kPchStart : kPchBase, minGain = std::getenv("PROF_GAIN") ? std::atof(std::getenv("PROF_GAIN")) : extends ? kMinGainExtending : kMinGain;
         struct Option {
             Bits users;
             std::vector<FileId> headers;
@@ -1858,6 +1858,7 @@ private:
                     of[s] = chosen.size();
                     mine.push_back(s);
                 }
+            diag::debug("PROF chosen {} users {} weight {} gain {}", paths_[c.roots.front()], mine.size(), static_cast<long>(o.weight), static_cast<long>(best));
             chosen.push_back({std::move(c), std::move(mine), users.front(), o.base, o.headers});
             for (auto& other : options) {
                 findBase(other, chosen.size() - 1);
