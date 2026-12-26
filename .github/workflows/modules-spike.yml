@@ -1,0 +1,30 @@
+# Temporary: measures C++20 module builds on Windows.
+name: modules-spike
+on:
+  push:
+    branches: [claude/project-thread-pqvwd8]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release --parallel --target cmakeplus
+          pip install --target D:\pt cmake==4.5.1 ninja
+      - name: Measure
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl 2>&1 | findstr Version
+          clang-cl --version
+          set PYTHONPATH=D:\pt
+          set BENCH_RUN=D:/run
+          set BENCH_BIN=D:\pt\bin;%CD%\build\bin\Release
+          for %%k in (textual importstd named) do python spikes\modules\gen.py D:/src/%%k %%k 40
+          for %%k in (textual importstd named) do for %%c in (msvc clang-cl) do for %%t in (cmake cmp) do python spikes\modules\bench.py D:/src/%%k %%c %%t
+          exit /b 0
