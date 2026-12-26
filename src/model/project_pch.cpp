@@ -632,6 +632,9 @@ constexpr double kSystemShare = 0.1;
 // minimum made abseil and re2 no faster, a higher one slower.
 constexpr double kPchStart = 60'000;
 constexpr double kMinGainExtending = 60'000;
+// On Windows a second copy of Microsoft's standard headers costs more than elsewhere: with smaller
+// ones (170 to 200 KB) abseil and protobuf built 1 to 4% slower than without them.
+constexpr double kMinWeightWindows = 250'000;
 constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
 using FileId = std::uint32_t;
@@ -1783,11 +1786,11 @@ private:
         std::set<Bits> tried;
         std::vector<Option> options;
         const auto add = [&](const Bits& users) {
-            if (tried.insert(users).second) options.push_back(optionFor(users));
+            if (!tried.insert(users).second) return;
+            if (auto o = optionFor(users); !target_.windows || o.weight >= kMinWeightWindows) options.push_back(std::move(o));
         };
         for (const auto& [h, b] : usersOf) add(b);
         std::vector<double> saved(sources.size(), 0);
-        if (std::getenv("PROF_MINW")) std::erase_if(options, [&](const Option& o) { return target_.windows && o.weight < std::atof(std::getenv("PROF_MINW")); });
         while (!options.empty()) {
             double best = 0;
             std::size_t at = 0;
@@ -1859,7 +1862,6 @@ private:
                     of[s] = chosen.size();
                     mine.push_back(s);
                 }
-            diag::debug("PROF chosen {} users {} weight {} gain {}", paths_[c.roots.front()], mine.size(), static_cast<long>(o.weight), static_cast<long>(best));
             chosen.push_back({std::move(c), std::move(mine), users.front(), o.base, o.headers});
             for (auto& other : options) {
                 findBase(other, chosen.size() - 1);
