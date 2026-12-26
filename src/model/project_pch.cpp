@@ -1,5 +1,7 @@
 #include <cmakeplus/model/project_pch.hpp>
 
+#include "scan_cache.hpp"
+
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/hash.hpp>
 #include <cmakeplus/fp/path.hpp>
@@ -50,7 +52,8 @@ std::string_view identAt(std::string_view s) {
 }
 
 // Whether a macro of the platform or compiler is defined; nullopt: not known here.
-std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t) {
+// `asked`: gets the macro if the answer depends on what the project defines.
+std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t, std::vector<std::uint64_t>* asked) {
     if (name == "__cplusplus") return true;
     // Tools that read headers and are not the compiler, and targets CMake+ does not build for.
     for (const auto n : {"SWIG", "RC_INVOKED", "Q_MOC_RUN", "DOXYGEN_SHOULD_SKIP_THIS", "__CUDACC__", "__EMSCRIPTEN__", "__ANDROID__",
@@ -70,6 +73,7 @@ std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t) {
     if (name == "__clang__") return t.clang;
     if (name == "__GNUC__") return !t.msvc;
     if (name == "_DEBUG" && t.windows) return t.debugRuntime;
+    if (asked) asked->push_back(macroId(name));
     if (t.defined && t.defined->contains(macroId(name))) return true;
     const bool ours = !name.starts_with('_') && name != "linux" && name != "unix" && name != "WIN32" && name != "WIN64";
     static constexpr std::array<std::string_view, 15> kExtensions{
@@ -86,7 +90,7 @@ std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t) {
 class Condition {
 public:
     using Value = std::optional<long long>;
-    Condition(std::string_view text, const ScanTarget& t) : s_(text), t_(t) {}
+    Condition(std::string_view text, const ScanTarget& t, std::vector<std::uint64_t>* asked) : s_(text), t_(t), asked_(asked) {}
     std::optional<bool> eval() {
         const Value v = orExpr();
         skip();
@@ -161,7 +165,7 @@ private:
                 const auto of = identAt(s_);
                 s_.remove_prefix(of.size());
                 if (of.empty() || (paren && !take(")"))) failed_ = true;
-                const auto known = knownMacro(of, t_);
+                const auto known = knownMacro(of, t_, asked_);
                 return known ? Value(*known) : std::nullopt;
             }
             skip();
@@ -176,7 +180,7 @@ private:
                 s_.remove_prefix(n);
                 return std::nullopt;
             }
-            return knownMacro(name, t_) == false ? Value(0) : std::nullopt;  // undefined names count as 0
+            return knownMacro(name, t_, asked_) == false ? Value(0) : std::nullopt;  // undefined names count as 0
         }
         long long n = 0;
         const auto [end, ec] = std::from_chars(s_.data(), s_.data() + s_.size(), n);
@@ -195,13 +199,30 @@ private:
 
     std::string_view s_;
     const ScanTarget& t_;
+    std::vector<std::uint64_t>* asked_;
     bool failed_ = false;
 };
 
+// The C++ standard forbids macros of these names. Some headers of Microsoft
+// define them only to say so, or for C.
+bool isKeyword(std::string_view name) {
+    static const std::unordered_set<std::string_view> kKeywords{
+        "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "concept", "const",
+        "consteval", "constexpr", "constinit", "const_cast", "continue", "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do",
+        "double", "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "final", "float", "for", "friend", "goto", "if", "inline",
+        "int", "long", "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "override", "private", "protected", "public", "register",
+        "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast", "struct", "switch", "template",
+        "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile",
+        "wchar_t", "while"};
+    return kKeywords.contains(name);
+}
+
+// When its results change, so must the version in scan_cache.cpp.
 class Scanner {
 public:
-    // Without `identifiers`, HeaderScan::identifiers stays empty.
-    Scanner(std::string_view text, const ScanTarget& target, bool identifiers = true) : s_(text), target_(target), identifiers_(identifiers) {}
+    // Without `identifiers`, HeaderScan::identifiers stays empty. `asked`: see knownMacro().
+    Scanner(std::string_view text, const ScanTarget& target, bool identifiers = true, std::vector<std::uint64_t>* asked = nullptr)
+        : s_(text), target_(target), identifiers_(identifiers), asked_(asked) {}
 
     HeaderScan run() {
         bool lineStart = true;
@@ -319,9 +340,9 @@ private:
             if (f.now == true) f.taken = true;
             if (!f.now) f.unknown = true;
             std::optional<bool> v = true;
-            if (word == "elif") v = Condition(d, target_).eval();
+            if (word == "elif") v = Condition(d, target_, asked_).eval();
             else if (word != "else") {
-                v = knownMacro(identAt(d), target_);
+                v = knownMacro(identAt(d), target_, asked_);
                 if (v && word == "elifndef") v = !*v;
             }
             if (word != "else" && f.outer != false && !f.taken) read(d);
@@ -366,7 +387,7 @@ private:
     void noGuard() {
         guard_ = Guard::No;
         frames_.back().guard = false;
-        frames_.back().now = knownMacro(guardName_, target_);
+        frames_.back().now = knownMacro(guardName_, target_, asked_);
         if (auto& now = frames_.back().now) now = !*now;
         read(guardName_);
     }
@@ -400,7 +421,7 @@ private:
         std::optional<bool> v;
         std::string_view guard;
         if (word == "if") {
-            v = Condition(d, target_).eval();
+            v = Condition(d, target_, asked_).eval();
             // #if !defined(NAME)
             std::string_view g = d;
             if (g.starts_with('!')) {
@@ -415,7 +436,7 @@ private:
                 }
             }
         } else {
-            v = knownMacro(identAt(d), target_);
+            v = knownMacro(identAt(d), target_, asked_);
             if (v && word == "ifndef") v = !*v;
             if (word == "ifndef") guard = identAt(d);
         }
@@ -472,6 +493,7 @@ private:
     std::string_view s_;
     const ScanTarget& target_;
     bool identifiers_;
+    std::vector<std::uint64_t>* asked_;
     std::size_t i_ = 0;
     HeaderScan out_;
     std::vector<Frame> frames_;
@@ -685,9 +707,15 @@ struct Candidate {
 
 class Chooser {
 public:
-    Chooser(ProjectModel& pm, const tc::Toolchain& tc, const std::set<std::string>& unsafe, ProjectPchState& state)
+    Chooser(ProjectModel& pm, const tc::Toolchain& tc, const std::set<std::string>& unsafe, ProjectPchState& state,
+            const std::filesystem::path& scanCache)
         : pm_(pm), tc_(tc), unsafe_(unsafe), state_(state), target_(scanTargetOf(tc)),
-          systemDirs_(tc.systemIncludeDirs()) {}
+          systemDirs_(tc.systemIncludeDirs()) {
+        if (scanCache.empty() || !target_.windows || systemDirs_.empty()) return;
+        std::string key = std::format("{} {} {}", target_.msvc, target_.clang, target_.arch);
+        for (const auto& d : systemDirs_) key += "\n" + d;
+        cache_.emplace(scanCache / (fp::hashBytes(key).hexPrefix(16) + ".bin"));
+    }
 
     void run() {
         auto last = std::chrono::steady_clock::now();
@@ -778,22 +806,38 @@ private:
     }
     // Opening a file is slow on Windows, so each is read once, and several at a time.
     std::vector<HeaderScan> scanSystemFiles(const std::vector<std::string>& paths, bool identifiers) { PROF("scanSystemFiles");
-        std::vector<std::string*> texts;
-        std::vector<char> isNew;
-        for (const auto& p : paths) {
-            const auto [it, added] = systemTexts_.try_emplace(p);
-            texts.push_back(&it->second);
-            isNew.push_back(added);
-        }
+        std::vector<std::optional<std::string>*> texts;
+        for (const auto& p : paths) texts.push_back(&systemTexts_[p]);
+        // What a scan depends on besides the text and the name of the cache.
+        const auto mode = static_cast<std::uint8_t>((identifiers ? 1 : 0) | (target_.baseline ? 2 : 0) | (target_.debugRuntime ? 4 : 0) |
+                                                    (target_.debugRuntime == true ? 8 : 0));
+        const auto answer = [this](std::uint64_t m) {
+            return static_cast<std::uint8_t>((target_.defined && target_.defined->contains(m) ? 1 : 0) |
+                                             (!target_.macros ? 4 : target_.macros->contains(m) ? 2 : 0));
+        };
         std::vector<HeaderScan> scans(paths.size());
+        std::vector<std::string> fresh(cache_ ? paths.size() : 0);
         std::atomic<std::size_t> next = 0;  // some are a hundred times larger than others
         platform::forEachRange(paths.size(), [&](std::size_t, std::size_t) {
             for (std::size_t k = 0; (k = next++) < paths.size();) {
-                if (isNew[k])
-                    if (auto text = platform::readFile(platform::fromUtf8(paths[k]))) *texts[k] = std::move(*text);
-                scans[k] = Scanner(*texts[k], target_, identifiers).run();
+                const auto path = platform::fromUtf8(paths[k]);
+                const auto st = cache_ ? platform::statFile(path) : platform::FileStat{};
+                if (cache_)
+                    if (auto known = cache_->find(paths[k], st, mode, answer)) {
+                        scans[k] = std::move(*known);
+                        continue;
+                    }
+                auto& text = *texts[k];
+                if (!text) text = platform::readFile(path).value_or(std::string());
+                ScanCache::Asked asked{mode};
+                scans[k] = Scanner(*text, target_, identifiers, &asked.macros).run();
+                std::erase_if(scans[k].items, [](const auto& i) { return i.kind != HeaderScan::Kind::Include && isKeyword(i.name); });
+                sortUnique(asked.macros);
+                if (st.exists) fresh[k] = ScanCache::encode(st, asked, answer, scans[k]);
             }
         }, 2);
+        for (std::size_t k = 0; k < fresh.size(); ++k)
+            if (!fresh[k].empty()) cache_->put(paths[k], mode, std::move(fresh[k]));
         return scans;
     }
     void readSystemFiles(std::vector<std::string> paths) { PROF("readSystemFiles");
@@ -1071,6 +1115,7 @@ private:
         readConditions();
         if (!systemIdentifiers_) readSystemFilesAgain(target_);
         systemTexts_.clear();
+        if (cache_) cache_->store();
     }
     // Reads the files again with what is known now that all macros are:
     // <windows.h> often comes behind an #ifdef of an option of the project.
@@ -1441,6 +1486,7 @@ private:
             for (const auto& s : scans_)
                 if (s) add(*s, "");
             for (const auto& [path, f] : systemFiles_) add(f.scan, std::format(" ({})", path));
+            for (const auto& [m, by] : systemDefiners_) if (by.size() > 1 && std::getenv("CMP_PROF")) { std::string t; for (auto* q : by) t += " " + *q; names_[m] += t.substr(0, 700); }
         });
         const auto it = names_.find(macro);
         return it == names_.end() ? "a macro" : it->second;
@@ -1859,7 +1905,8 @@ private:
     std::set<std::pair<FileId, std::size_t>> discovered_;  // files that may be read, and the include folders
     std::unordered_map<std::string, bool> isFile_;
     std::vector<std::string> systemDirs_;
-    std::unordered_map<std::string, std::string> systemTexts_;  // while collect() runs
+    std::unordered_map<std::string, std::optional<std::string>> systemTexts_;  // while collect() runs
+    std::optional<ScanCache> cache_;
     std::unordered_map<std::string, SystemFile> systemFiles_;
     bool systemIdentifiers_ = false;       // whether their identifiers are read as well
     std::unordered_map<std::uint64_t, std::vector<const std::string*>> systemDefiners_;  // macro -> files (of systemFiles_)
@@ -1887,8 +1934,9 @@ private:
 
 }  // namespace
 
-void chooseProjectPchs(ProjectModel& pm, const tc::Toolchain& tc, const std::set<std::string>& unsafe, ProjectPchState& state) {
-    Chooser(pm, tc, unsafe, state).run();
+void chooseProjectPchs(ProjectModel& pm, const tc::Toolchain& tc, const std::set<std::string>& unsafe, ProjectPchState& state,
+                       const std::filesystem::path& scanCache) {
+    Chooser(pm, tc, unsafe, state, scanCache).run();
     for (auto& x : profSlots()) if (std::getenv("CMP_PROF")) std::fputs(std::format("PROF {} {} us in {}\n", x.name, x.ns / 1000, x.n.load()).c_str(), stderr);
 }
 

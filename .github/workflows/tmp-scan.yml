@@ -32,7 +32,7 @@ jobs:
               for tc in ("msvc", "cmakeplus-clang"):
                   for i in range(2):
                       shutil.rmtree(d + r"\out", True); shutil.rmtree(d + r"\.cmakeplus\debug", True)
-                      t = time.time(); p = sh([exe, "--log=debug", "graph", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc); t = time.time() - t
+                      t = time.time(); p = sh([exe, "--log=debug", "graph", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc, CMP_PROF="1"); t = time.time() - t
                       shutil.rmtree(d + r"\out", True); shutil.rmtree(d + r"\.cmakeplus\debug", True)
                       t2 = time.time(); q = sh([exe, "graph", "-c", "debug"], d, CMAKEPLUS_TOOLCHAIN=tc, CMP_PROF="1"); t2 = time.time() - t2
                       print("SCAN", name, tc, i, "quiet", round(t2, 3), round(t, 3), " ".join(l.replace("debug: time: project PCHs, ", "") for l in (p.stdout + p.stderr).splitlines() if "time: project PCHs" in l or "planned" in l or "files read" in l), flush=True)

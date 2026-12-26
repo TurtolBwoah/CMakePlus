@@ -167,9 +167,12 @@ def clean_same(v, what, **k):  # incremental result against a clean build with t
     if p.returncode != failed[v]: log("UNEXPECTED rc of clean build", what, p.returncode, err(p))
     return compare(a, outputs(v), what)
 man = os.path.join(W["new"], "cmakeplus.toml"); plain = {v: open(os.path.join(W[v], "cmakeplus.toml"), encoding="utf-8").read() for v in V}
+def strict(m):  # MSVC stamps objects otherwise
+    if not WIN: return m
+    return re.sub(rf"(?m)^\[configs\.{cfg}\]\n", f'[configs.{cfg}]\ndeterminism = "strict"\n', m) if f"[configs.{cfg}]" in m else m + f'\n[configs.{cfg}]\ndeterminism = "strict"\n'
 def manifest(v, t): open(os.path.join(W[v], "cmakeplus.toml"), "w", encoding="utf-8", newline="\n").write(t)
 if "cache" in PARTS:
-    for v in V: manifest(v, plain[v] + '\n[cache]\nbackend = "cmakeplus"\n')
+    for v in V: manifest(v, strict(plain[v]) + '\n[cache]\nbackend = "cmakeplus"\n')
     ce = {v: dict(CMAKEPLUS_CACHE_DIR=os.path.join(work, "cache-" + v), CMAKEPLUS_CACHE_VERIFY="0") for v in V}
     for v in V: wipe(v); t, p = build(v, ok=False, **ce[v]); rec("full build that fills the cache", v, t)
     show("full build that fills the cache"); ref = {v: outputs(v) for v in V}
@@ -200,9 +203,7 @@ if "test" in PARTS:
     show("test run")
 if "check" in PARTS:
     v = "new"; m = plain[v]
-    if tc in ("msvc", "clang-cl") or WIN:  # MSVC stamps objects otherwise
-        m = re.sub(rf"(?m)^\[configs\.{cfg}\]\n", f'[configs.{cfg}]\ndeterminism = "strict"\n', m) if f"[configs.{cfg}]" in m else m + f'\n[configs.{cfg}]\ndeterminism = "strict"\n'
-        manifest(v, m)
+    manifest(v, strict(m))
     wipe(v); _, p = build(v, ok=False); a = outputs(v)
     if not a: log("no outputs", (p.stdout + p.stderr)[-2000:])
     clean_same(v, "two clean builds")
