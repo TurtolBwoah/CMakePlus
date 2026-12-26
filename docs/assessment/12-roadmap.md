@@ -113,7 +113,7 @@ gantt
 | Native executor | Gate G1; Ninja suffices (Doc 1) |
 | Persistent daemon / file watcher | Doc 2, assumption 3 |
 | USN-journal stat acceleration | Optimization with correctness risk; no measured need |
-| C++20 named modules support (build, BMIs) | The graph is designed for it (Doc 5 §5.3); shipping waits for user demand and tool maturity. *In the 3-FTE case: pull into v1.0 for MSVC + Clang.* |
+| C++20 named modules support (build, BMIs) | **Pulled forward and built, see `docs/design/m1-notes.md`.** The original plan: the graph is designed for it (Doc 5 §5.3); shipping waits for user demand and tool maturity. *In the 3-FTE case: pull into v1.0 for MSVC + Clang.* |
 | Header units | Toolchain support is uneven |
 | macOS, ARM64 host builds | Platform breadth vs 1 developer |
 | Remote execution / distributed compilation | IncrediBuild, FASTBuild and sccache-dist exist |

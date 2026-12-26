@@ -59,10 +59,12 @@ What works today:
   target's C++ files (`pch_reuse_from` shares one between targets with the same flags);
   `std_pch = true` does the same for the standard headers the sources include, with no
   header to write, and `project_pch = true` for the project's own headers that many sources
-  include; `import_std = true` lets sources `import std;` (C++23; MSVC, or Clang
-  with libc++), with the std module built once per set of flags; and
+  include; `import_std = true` lets sources `import std;` (C++23), with the std module
+  built once per set of flags; and
   `unity = { enabled = true }` in a config compiles C++ sources in stable chunks
   (`unity_exclude` opts a file out). `compile_commands.json` still lists every source.
+- C++20 modules: list the `.cppm` or `.ixx` files as sources. There are no scanning steps, and
+  with GCC and Clang a comment in an interface recompiles nothing.
 - `cmakeplus test` builds and runs test targets in parallel, with timeouts, labels and a
   JUnit report.
 - MSVC discovery without a developer prompt (vswhere + a cached `vcvarsall` capture), or

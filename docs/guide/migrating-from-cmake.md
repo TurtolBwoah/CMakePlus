@@ -110,8 +110,8 @@ Five things to know:
 - Install rules and packaging (`install()`, CPack), and exporting targets for other CMake
   projects.
 - Languages other than C and C++, such as CUDA, Fortran or assembly files.
-- C++20 named modules of your own (the standard library module works, see
-  [`import std`](faster-builds.md#import-std)).
+- C++20 header units (`import <vector>;`). [Modules](faster-builds.md#c20-modules) and
+  [`import std`](faster-builds.md#import-std) work.
 - macOS and cross-compiling.
 
 If your build depends on one of these, keep CMake for that part for now.
