@@ -59,4 +59,14 @@ TEST_CASE("expandGlob walks, sorts and prunes") {
     CHECK(literal.files == std::vector<std::string>{"src/a.cpp"});
     CHECK(expandGlob(root, "src/missing.cpp", opts).files.empty());
     CHECK(expandGlob(root, "nowhere/*.cpp", opts).files.empty());
+
+    // Shared listings: the same answers, from one reading of each folder.
+    DirListings listings;
+    for (int i = 0; i < 2; ++i) {
+        const auto again = expandGlob(root, "src/**/*.cpp", opts, &listings);
+        CHECK(again.files == r.files);
+        CHECK(again.directories == r.directories);
+        fs::remove(root / "src/sub/c.cpp");
+    }
+    CHECK(expandGlob(root, "src/*/*.cpp", opts).files.empty());
 }
