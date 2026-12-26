@@ -280,7 +280,7 @@ public:
 
     // Apple builds its Clang without C++20 modules; Homebrew's has them.
     bool supportsModules() const override {
-        return install_.cxx.find(".xctoolchain/") == std::string::npos && install_.cxx.find("/CommandLineTools/") == std::string::npos;
+        return !appleClang();
     }
 
     RspInvocation link(const LinkOptions& o, const LinkRequest& r, const std::string& rspPath) const override {
@@ -315,7 +315,8 @@ public:
         if (format() == ObjectFormat::Elf && install_.platform.os != "none") args.push_back("-Wl,-rpath,$ORIGIN");
         if (format() == ObjectFormat::MachO) {
             args.push_back("-Wl,-rpath,@loader_path");
-            if (o.deterministic) args.push_back("-Wl,-reproducible");  // else the objects' times are in the program (Xcode 14 or later)
+            // Else the objects' times are in the program, and a cached one differs. Not in Xcode 13.
+            if (!appleClang() || majorVersion(install_.version) >= 14) args.push_back("-Wl,-reproducible");
         }
         if (format() == ObjectFormat::Coff) {
             if (o.kind == BinaryKind::Executable) args.push_back(o.subsystem == Subsystem::Windows ? "-mwindows" : "-mconsole");
@@ -378,9 +379,12 @@ public:
 private:
     ObjectFormat format() const noexcept { return install_.platform.format; }
     bool emscripten() const noexcept { return install_.platform.os == "emscripten"; }
-    // Clang's own version; 0 for GCC.
+    bool appleClang() const {
+        return install_.cxx.find(".xctoolchain/") != std::string::npos || install_.cxx.find("/CommandLineTools/") != std::string::npos;
+    }
     bool intel() const { return platform::toUtf8(platform::fromUtf8(install_.cxx).stem()).starts_with("ic"); }  // icpx
 
+    // Clang's own version; 0 for GCC.
     int clangMajor() const {
         if (install_.family != Family::Clang) return 0;
         return install_.clangMajor ? install_.clangMajor : majorVersion(install_.version);

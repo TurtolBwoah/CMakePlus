@@ -346,10 +346,7 @@ TEST_CASE("GCC and Clang link for each object format") {
     const auto dylib = mac->link(shared, r, "x.rsp");
     CHECK(has(dylib.rspContent, "-dynamiclib\n"));
     CHECK(has(dylib.rspContent, "-install_name\n@rpath/libr"));
-    CHECK_FALSE(has(dylib.rspContent, "-reproducible"));
-    shared.deterministic = true;
-    CHECK(has(mac->link(shared, r, "x.rsp").rspContent, "-Wl,-reproducible\n"));
-    shared.deterministic = false;
+    CHECK(has(dylib.rspContent, "-Wl,-reproducible\n"));
     CHECK(has(dylib.rspContent, "-framework\nFoundation\n"));
     CHECK(has(dylib.rspContent, "-lz\n"));
     CHECK_FALSE(has(dylib.rspContent, "$ORIGIN"));

@@ -51,6 +51,7 @@ public_headers = true
 type = "shared"
 sources = ["shapes/*.cpp"]
 public.includes = ["shapes"]
+private.defines = ["shapes_EXPORTS"]
 deps = ["text"]
 
 [target.app]

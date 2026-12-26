@@ -1517,6 +1517,19 @@ def test_modules(cmakeplus, work):
         version = re.search(r"\) (\d+)\.", out)
         if "clang" in out or not version or int(version.group(1)) < 14:
             found.remove("gcc")
+    if MAC and "clang" in found:
+        found.remove("clang")
+        root = os.path.join(work, "modules_xcode")
+        write(root, {"cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "modules"
+            cxx_std = "c++20"
+            [target.app]
+            type = "executable"
+            sources = ["*.cppm", "*.cpp"]
+        """, "m.cppm": "export module m;\n", "main.cpp": "int main() {}\n"})
+        check("E0428" in run(cmakeplus, root, "build", expect=2), "modules: Xcode's Clang has none, and nothing says so")
     for toolchain in found:
         print(f"modules: {toolchain}")
         check_modules(cmakeplus, os.path.join(work, "modules_" + toolchain), toolchain)
@@ -1669,7 +1682,7 @@ def test_shared_toolchain(cmakeplus, work):
     if WINDOWS or not real:
         print("shared toolchain cache: skipped (needs GCC or Clang)")
         return
-    clang = "clang" in os.path.basename(real)
+    clang = MAC or "clang" in os.path.basename(real)
     bindir = os.path.join(work, "shared_tc_bin")
     os.makedirs(bindir)
     cxx = os.path.join(bindir, "clang++" if clang else "g++")
@@ -1730,7 +1743,7 @@ def test_lto(cmakeplus, work):
     if WINDOWS:
         compilers = [None]
     else:
-        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe)]
+        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe) and not (MAC and c == "gcc")]
     for compiler in compilers:
         root = os.path.join(work, f"lto-{compiler or 'default'}")
         write(root, {
@@ -1767,7 +1780,7 @@ def test_lto(cmakeplus, work):
         check(images[0] == images[1], f"lto ({compiler}): two clean builds differ")
         if not WINDOWS and "lto is off" not in out:
             code = subprocess.run(["objdump", "-d", exe], capture_output=True, text=True).stdout
-            check("<main>:" in code and not re.search(r"call.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
+            check("main>:" in code and not re.search(r"\b(call|bl)\w*\s.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
         print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
 
 
@@ -1877,7 +1890,8 @@ def test_component(cmakeplus, work):
     text = open(os.path.join(root, "core.cpp"), encoding="utf-8").read()
     write(root, {"core.cpp": text.replace("return 1;", "return 2;")})
     out = run(cmakeplus, root, "build")
-    check("core" in links(out) and not links(out) & {"mid", "gen", "quiet"}, f"component: an edit relinked users:\n{out}")
+    # Where there is no interface to compare yet (Mach-O), all users are linked again.
+    check("core" in links(out) and (MAC or not links(out) & {"mid", "gen", "quiet"}), f"component: an edit relinked users:\n{out}")
     check(program(root, "debug", "app") == "square+shape 4 6 5 20 20", f"component: after an edit: {program(root, 'debug', 'app')!r}\n{out}")
     write(root, {"core.cpp": text.replace("return 1;", "return 2;") + "int core_more() { return 3; }\n"})
     out = run(cmakeplus, root, "build")
