@@ -424,6 +424,7 @@ Clang does this only without optimization. A release build would take 26% less t
 CMake+ Clang 98.1 -> 72.2 s), but Clang inlines `std::vformat`: formatting an int took 50 ns instead of 30 without that.
 MSVC calls it in any case. With Visual Studio 2026, over 24 random orders of the functions in the program (order alone moves
 the times by up to 17%), medians are the same: `std::format` 215.6 -> 215.1 ns, an int 50.8 -> 50.9 ns, `std::format_to` 86.8 -> 86.7 ns.
+With Visual Studio 2022 they are 394.9 -> 396.5, 63.5 -> 63.1 and 147.9 -> 147.9 ns.
 
 `std_pch` also left out every source that includes a header of fmt, because of a macro that only libc++ reads
 (`_LIBCPP_REMOVE_TRANSITIVE_INCLUDES`). fmt 11.2 with its tests, medians of 3, first run of each left out where it
