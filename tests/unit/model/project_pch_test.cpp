@@ -25,7 +25,7 @@ std::vector<std::string> includes(const HeaderScan& s, bool sureOnly = false) {
 using Names = std::vector<std::string>;
 
 // A header worth precompiling: `bytes` of code behind an include guard.
-std::string bigHeader(const std::string& name, std::size_t bytes = 400'000) {
+std::string bigHeader(const std::string& name, std::size_t bytes = 1'000'000) {
     std::string s = "#pragma once\n";
     for (std::size_t i = 0; s.size() < bytes; ++i) s += "inline int " + name + std::to_string(i) + "(){return 1;}\n";
     return s;
