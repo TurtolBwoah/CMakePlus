@@ -31,6 +31,7 @@ struct SourceFile {
     std::string relPath;  // relative to the project root (for object naming)
     toolchain::Language language = toolchain::Language::Cxx;
     bool unityExcluded = false;  // listed in unity_exclude: always compiled on its own
+    std::optional<std::size_t> projectPch{};  // uses this one of ProjectModel::projectPchs instead of the target's
     bool pchExcluded = false;    // [defaults] std_pch: a macro must come before its standard headers
 };
 
@@ -93,8 +94,10 @@ struct Target {
         // std_pch (Doc 18 L6): the standard headers the target's C++ sources
         // include, sorted; the precompiled header includes these instead.
         std::vector<std::string> stdHeaders;
+        std::vector<std::string> quietMacros{};  // sorted; see quietMacros()
     };
     std::optional<Pch> pch;
+    bool projectPch = false;  // project_pch, on top of std_pch
     bool importStd = false;  // import_std: compiles may `import std;` (Doc 18 L7)
 };
 
@@ -113,11 +116,24 @@ struct ResolvedConfig {
     manifest::Lto lto = manifest::Lto::Off;
 };
 
+// A precompiled header of project headers (chooseProjectPchs), shared by the
+// sources that name it, of any target.
+struct ProjectPch {
+    std::string name;                    // of its folder: a hash of what it is
+    std::vector<std::string> stdHeaders;
+    std::vector<std::string> roots;      // absolute, included in this order after them
+    std::vector<std::string> quietMacros;
+    std::vector<std::string> genHeaderDeps;
+    toolchain::CompileOptions compile;
+    std::optional<std::size_t> base{};   // adds to that one of ProjectModel::projectPchs, before it
+};
+
 struct ProjectModel {
     std::string projectName;
     std::filesystem::path root;  // directory containing cmakeplus.toml
     ResolvedConfig config;
     std::vector<Target> targets;  // dependencies before dependents (stable)
+    std::vector<ProjectPch> projectPchs;
     std::vector<std::string> globDirs;  // absolute directories listed while globbing
     fp::Hash256 packagesKey;            // PackageSet::key of the packages used (zero if none)
     std::string compilerLauncher;       // [cache] backend program (absolute), or empty

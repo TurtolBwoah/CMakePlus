@@ -120,7 +120,9 @@ same compiler. `cmakeplus import cmake` writes it for you.
 A target can say `std_pch = false`, or be the only one with `std_pch = true`. The project-wide
 setting leaves out targets that have a `pch`, and sources that define a macro the standard
 headers read (such as `_USE_MATH_DEFINES` or `_GLIBCXX_DEBUG`), themselves or in a header of yours. It also does nothing for
-fewer than four source files.
+fewer than four source files. Macros that only silence warnings of Microsoft's headers, such as
+`_CRT_SECURE_NO_WARNINGS`, are fine: once one file of a target defines one, it holds for the
+standard headers in the whole target.
 
 With it, every source sees the standard headers of all of them. Rarely, that breaks code: a
 global function or variable of yours has the name of one in the standard library (`y1`, `count`
@@ -135,6 +137,49 @@ a full debug build from 69 s to 51 s with Clang on Linux, and from 61 s to 41 s 
 With `std_pch = true` in a target itself, check first that no source defines macros that should affect standard headers (such as
 `_USE_MATH_DEFINES` or `NOMINMAX`) before including them: `cmakeplus check --std-pch` lists
 them.
+
+With GCC, CMake+ also has the compiler instantiate the templates that the precompiled headers use while it
+makes them (Clang does so by itself). Plain GCC repeats that in every source file: with this, full debug
+builds of rocksdb, protobuf, abseil and bullet took 11 to 22% less time. CMake+ builds a small GCC plugin for this in
+`.cmakeplus/toolchains` and tries it out once. Where it does not work (GCC 14.0 to 14.2, or a GCC without
+plugins), builds go on as usual; `cmakeplus doctor` shows it under `pch plugin`.
+
+### Your own headers
+
+```toml
+[defaults]
+std_pch = true
+project_pch = true
+```
+
+also precompiles headers of the project itself, with nothing to write or maintain. CMake+ reads the
+sources, finds the headers that many of them include, and precompiles up to a few sets of those when
+that clearly saves more than it costs. Targets with the same compile settings share them. Full debug
+builds took 54% less time with it than with `std_pch` alone for rocksdb, and 40% less for protobuf. On
+Windows it was 58% and 47% with MSVC, and 25% and 18% or more with Clang.
+With Clang on Linux and macOS, each one adds to the precompiled standard headers instead of repeating them, so
+small headers pay off too: about 10% less time for abseil, re2 and CMake+ itself. With other compilers CMake+
+precompiles none in such projects.
+`cmakeplus import cmake` writes it for you. It needs `std_pch`, and a target can say
+`project_pch = false`.
+
+Unlike with `pch`, sources see nothing new:
+
+- A source only uses a precompiled header if it includes every header in it anyway. So editing a
+  header rebuilds the files that include it, and no others.
+- A source is left out when it defines a macro that one of those headers reads, or includes them in
+  another order where that matters, inside braces, or after a header that a build step writes. On Windows
+  that includes the macros of `<windows.h>` and other system headers.
+- A header that does not compile on its own is found during the build: CMake+ goes on without
+  precompiling it, and remembers that in `out/<config>/pch-unsafe.txt` until `cmakeplus clean`.
+
+What it does not notice: a header of yours that behaves differently after a system header that it does not
+include itself (on Linux and macOS), for example with `#ifdef PATH_MAX`. Set `project_pch = false` for
+such a target.
+
+The choice stays the same from build to build (`out/<config>/project-pch.txt`), so that editing does not
+recompile files for a slightly better one. Sources join and leave as their includes change. `cmakeplus clean`
+starts over. Unity builds and targets with `import_std` don't use it.
 
 ## Sources used by several targets
 
@@ -209,8 +254,7 @@ compiles that read the file: fixing a doc comment in a header everything include
 milliseconds instead of a full rebuild. An edit that moves code (a new line above it, a
 re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
 
-This applies to the project's own C and C++ files read only by ordinary compiles (not by
-precompiled headers or module interfaces), with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
+This applies to the project's own C and C++ files, but not to module interfaces, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
 later (CMake+ Clang is 23). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0`
 to always recompile.
 
@@ -227,6 +271,10 @@ change the objects:
 
 `cmakeplus explain` describes what Ninja alone would do, so after a comment edit it can show
 steps that `cmakeplus build` then skips.
+
+After a comment edit in a precompiled header, the next build that compiles something first
+precompiles that header again. The files that use it stay as they are. With MSVC and older clang-cl,
+debug builds do compile those files again.
 
 ## No-op builds
 

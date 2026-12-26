@@ -81,6 +81,8 @@ std::string cachePolicyText(const graph::Graph& g, const graph::Action& a) {
         case ActionKind::Compile:
             return has("/zi") || has("-zi") ? "not cached: /Zi writes a shared PDB (use debug_info = \"embedded\")"
                                             : "not cached";
+        case ActionKind::Archive:
+            return "not cached: writing a thin archive takes less than looking it up";
         case ActionKind::Link:
             for (auto o : a.implicitOutputs)
                 if (g.artifact(o).path.ends_with(".ilk")) return "not cached: incremental link (.ilk history)";

@@ -247,7 +247,7 @@ TEST_CASE("GCC compile, link and archive") {
     auto inv = tc->compile(o, {"/p/a.cpp", "/p/a.o", "/p/a.o.d"});
     CHECK(inv.depsStyle == DepsStyle::GccDepfile);
     CHECK(join(inv.argv) ==
-          "/usr/bin/g++ -std=c++20 -O0 -g -fPIC -DA -DB=2 -IC:/p/inc -isystem C:/vcpkg/include -MD -MF /p/a.o.d "
+          "/usr/bin/g++ -std=c++20 -O0 -g -pipe -fPIC -DA -DB=2 -IC:/p/inc -isystem C:/vcpkg/include -MD -MF /p/a.o.d "
           "-c /p/a.cpp -o /p/a.o");
 
     LinkOptions lo;
@@ -264,6 +264,18 @@ TEST_CASE("GCC compile, link and archive") {
     auto ar = tc->archive({{"a.o"}, "lib/libx.a"}, "y.rsp");
     CHECK(join(ar.argv) == "/usr/bin/ar qcsDT lib/libx.a @y.rsp");
     CHECK(ar.removeOutputFirst);
+
+    // Precompiled headers instantiate their templates, where the plugin for it works.
+    CHECK(tc->naming().pchEnd.empty());
+    GccInstall withPlugin;
+    withPlugin.cxx = "/usr/bin/g++";
+    withPlugin.pchPlugin = ".cmakeplus/toolchains/p.so";
+    const auto plugin = makeGcc(withPlugin);
+    CHECK(plugin->naming().pchEnd.find("#pragma cmakeplus instantiate\n") != std::string::npos);
+    o.pch = PchOptions{PchOptions::Mode::Create, "h.hxx", "h.hxx.gch"};
+    CHECK(join(plugin->compile(o, {"h.hxx", "h.hxx.gch", "h.d"}).argv).find(" -fplugin=.cmakeplus/toolchains/p.so ") != std::string::npos);
+    o.pch->mode = PchOptions::Mode::Use;
+    CHECK(join(plugin->compile(o, {"a.cpp", "a.o", "a.d"}).argv).find("-fplugin") == std::string::npos);
 
     // A discovered fast linker (Doc 19 P1) goes first in the link arguments.
     CHECK(gcc("mold")->link(lo, r, "x.rsp").rspContent.starts_with("-shared\n-Wl,-soname,libr.so\n-fuse-ld=mold\n"));

@@ -62,6 +62,7 @@ struct RunOptions {
 // `wholeChunks`), or because a link failed on the chunk.
 struct UnityFailures {
     std::set<std::string> sources;  // absolute paths
+    std::set<std::string> pchSources;  // what to compile without its project PCH
     bool fromLinks = false;
     std::string otherErrors;  // of links that name no chunk: not shown yet
 };
@@ -100,6 +101,7 @@ struct CachedRun {
     fp::Hash256 identity;  // graph::Action::identity
     bool direct = false;   // two-level key: K1 over inputs, K2 over discovered headers
     std::vector<std::string> inputs;    // declared inputs (hashed into K1)
+    std::vector<std::string> made;      // identities of steps that say all about their output, once its inputs are known
     std::vector<std::string> outputs;   // stored and restored (the depfile included)
     std::vector<std::string> preserve;  // keep their mtime when the new content is equivalent
     std::string depfile;
@@ -115,6 +117,7 @@ struct CachedRun {
     // folders or the remote (it names files by absolute path). Steps that use it are keyed by
     // what it was built from (`<pch>.key`), not by its bytes.
     bool pch = false;
+    bool dwoLink = false;    // the object holds its split debug information: .dwo outputs are the same file
 };
 // Looks the action up; on a hit restores its outputs and replays its output,
 // otherwise runs it and stores the result. Returns the exit code.
@@ -146,6 +149,7 @@ struct RestoreStats {
     std::size_t fetched = 0;     // hits downloaded from the remote
     std::uint64_t bytes = 0;     // downloaded
     bool remoteFailed = false;
+    bool wroteLogs = false;      // Ninja's logs grew
 };
 [[nodiscard]] RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const RestoreOptions& o);
 
@@ -157,7 +161,7 @@ struct RestoreStats {
 [[nodiscard]] bool isVendoredNinja(const Tools& tools);
 // The environment and address-space settings Ninja (so every step) runs with.
 [[nodiscard]] platform::ProcessSpec stepEnvironment(const graph::Graph& g);
-// Reads `<k> <path>` lines (in/out/preserve) of a cache spec file into `run`.
+// Reads `<k> <path>` lines (in/made/out/preserve) of a cache spec file into `run`.
 [[nodiscard]] Result<void> readCacheSpec(std::string_view text, CachedRun& run);
 // The spec file of a Declared action (its inputs and outputs), or "" for others.
 [[nodiscard]] std::string cacheSpecPath(const graph::Graph& g, const graph::Action& a);

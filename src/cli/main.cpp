@@ -11,6 +11,8 @@
 #include <cmakeplus/platform/process.hpp>
 
 #include <charconv>
+#include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <exception>
 #include <format>
@@ -540,7 +542,9 @@ int main(int argc, char** argv) {
         if (const auto& code = cmakeplus::cli::firstIndexedCode(); !code.empty())
             cmakeplus::diag::write(cmakeplus::diag::Stream::Err,
                                    std::format("\nFor more about this error, run `cmakeplus explain {}`.\n", code));
-        return rc;
+        // Without the destructors of what is left: the system frees it faster.
+        std::fflush(nullptr);
+        std::_Exit(rc);
     } catch (const std::exception& e) {
         cmakeplus::cli::writeCrashReport(e.what());
     } catch (...) {

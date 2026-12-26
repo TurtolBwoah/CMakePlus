@@ -68,7 +68,8 @@ class Divergence(Exception):
 
 
 class Oracle:
-    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False, lto=False):
+    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False, lto=False,
+                 project_pch=False):
         self.cmakeplus = cmakeplus
         self.cache = os.path.join(work, "cache") if cache else None
         self.work = work
@@ -91,6 +92,27 @@ class Oracle:
             text = text.replace("[configs.debug]\n", "[configs.debug]\n" + extra, 1)
             with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
+        if project_pch:
+            # The unity corpus with precompiled headers that CMake+ picks:
+            # math.hpp is made large enough to be worth one.
+            text = open(self.path("cmakeplus.toml"), encoding="utf-8").read()
+            text = re.sub(r"(?m)^(pch|unity|unity_exclude) = .*\n", "", text)
+            with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text + "\n[defaults]\nstd_pch = true\nproject_pch = true\n")
+            with open(self.path("core/include/core/math.hpp"), "a", encoding="utf-8", newline="\n") as f:
+                f.write("#include <string>\n#include <vector>\n")
+                f.writelines(f"inline int core_filler_{i}(int a) {{ return a + {i}; }}\n" for i in range(2000))
+            # And one that half of its users include too: with Clang, its
+            # precompiled header adds to the one of math.hpp.
+            with open(self.path("core/include/core/more.hpp"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("#pragma once\n#include \"core/math.hpp\"\n")
+                f.writelines(f"inline int core_more_{i}(int a) {{ return a - {i}; }}\n" for i in range(2000))
+            for i in range(18):
+                rel = f"core/src/u{i:02}.cpp"
+                text = open(self.path(rel), encoding="utf-8").read()
+                with open(self.path(rel), "w", encoding="utf-8", newline="\n") as f:
+                    f.write('#include "core/more.hpp"\n' + text)
+        self.project_pch = project_pch
         self.hits = 0
 
     # ---- helpers
@@ -475,12 +497,13 @@ class Oracle:
             if os.path.isdir(os.path.join(self.aside, found)):
                 shutil.copytree(os.path.join(self.aside, found), os.path.join(self.root, found))
             # Unity edit isolation is build state: the clean build uses the
-            # same isolation set (Doc 18 L5).
+            # same isolation set (Doc 18 L5). So is the choice of project PCHs.
             for cfg in ("debug", "release"):
-                iso = os.path.join(self.aside, "out", cfg, "unity-isolated.txt")
-                if os.path.exists(iso):
-                    os.makedirs(os.path.join(self.root, "out", cfg), exist_ok=True)
-                    shutil.copy2(iso, os.path.join(self.root, "out", cfg, "unity-isolated.txt"))
+                for state in ("unity-isolated.txt", "project-pch.txt"):
+                    iso = os.path.join(self.aside, "out", cfg, state)
+                    if os.path.exists(iso):
+                        os.makedirs(os.path.join(self.root, "out", cfg), exist_ok=True)
+                        shutil.copy2(iso, os.path.join(self.root, "out", cfg, state))
             fresh = os.path.join(self.work, "cache-reference") if self.cache else None
             if fresh:
                 shutil.rmtree(fresh, ignore_errors=True)
@@ -514,6 +537,8 @@ class Oracle:
         code, out, _ = self.build(self.root)
         if code != 0:
             raise Divergence(f"initial build failed:\n{out}")
+        if self.project_pch and "PCH core/include/core/math.hpp" not in out:
+            raise Divergence(f"math.hpp is not precompiled, so this tests nothing:\n{out}")
         for name in ops:
             desc = getattr(self, name)(rng)
             if desc is None:
@@ -545,6 +570,7 @@ def main():
     ap.add_argument("--cache", action="store_true", help="incremental builds use the cmakeplus cache")
     ap.add_argument("--component", action="store_true", help='debug uses link_mode = "component"')
     ap.add_argument("--lto", action="store_true", help='debug uses lto = "thin"')
+    ap.add_argument("--project-pch", action="store_true", help="the unity corpus with project_pch instead of unity builds")
     a = ap.parse_args()
     rng = random.Random(a.seed if a.seed is not None else 0)
     pool = Oracle.OPERATORS + (Oracle.KNOWN_GAPS if a.known_gaps else [])
@@ -552,7 +578,7 @@ def main():
     if a.known_gaps and a.seed is None:
         ops = ops + Oracle.KNOWN_GAPS
     o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache,
-               component=a.component, lto=a.lto)
+               component=a.component, lto=a.lto, project_pch=a.project_pch)
     try:
         o.run(ops, rng)
     except Divergence as e:

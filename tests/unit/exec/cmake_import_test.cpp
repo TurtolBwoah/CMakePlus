@@ -239,6 +239,7 @@ TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tes
     INFO(toml);
     CHECK(toml.find("cxx_std = \"c++11\"") != std::string::npos);  // 98 is older than 11
     CHECK(toml.find("[defaults]\nstd_pch = true") != std::string::npos);
+    CHECK(toml.find("\nproject_pch = true") != std::string::npos);
     CHECK(toml.find("c_std =") == std::string::npos);
     CHECK(toml.find("c_std is left out") != std::string::npos);
     CHECK(toml.find("output_name = \"suite.cbc\"") != std::string::npos);

@@ -1,6 +1,7 @@
 // Doc 19 P5: resolves a build against CMake+'s own cache before Ninja starts.
 // A build whose results are all cached then starts no process per step.
 #include "cache_step.hpp"
+#include "../../third_party/ninja/src/thin_archive.h"
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/prepass.hpp>
@@ -205,6 +206,15 @@ private:
         return it != overrides_.end() && it->second.first == t ? it->second.second : t;
     }
 
+    // Most compiles read the same headers. Too old an answer (a header that
+    // this phase writes later) is for Ninja to notice, see outOfDate.
+    std::int64_t depMtime(std::uint32_t node) {
+        auto& known = depMtimes_[node];
+        std::int64_t t = known.load(std::memory_order_relaxed);
+        if (t < 0) known.store(t = mtimeOf(depsLog_.nodes[node]), std::memory_order_relaxed);
+        return t;
+    }
+
     bool loadLogs() {
         const fs::path dir = platform::fromUtf8(g_.meta().buildDir);
         const auto log = platform::readFile(dir / ".ninja_log");
@@ -216,6 +226,8 @@ private:
             depsLog_ = parseNinjaDepsLog(*d);
             if (!depsLog_.complete) return false;  // Ninja repairs it: nothing may follow a damaged record
             haveDepsLog_ = true;
+            depMtimes_ = std::vector<std::atomic<std::int64_t>>(depsLog_.nodes.size());
+            for (auto& t : depMtimes_) t = -1;
             for (std::uint32_t i = 0; i < depsLog_.nodes.size(); ++i)
                 if (depsLog_.deps.contains(i)) depsOf_.emplace(depsLog_.nodes[i], i);
         }
@@ -325,7 +337,7 @@ private:
             const auto it = depsOf_.find(outs.front());
             if (it == depsOf_.end()) return true;
             for (auto n : depsLog_.deps.at(it->second))
-                if (const auto t = mtimeOf(depsLog_.nodes[n]); t == 0 || t > limit) return true;
+                if (const auto t = depMtime(n); t == 0 || t > limit) return true;
         }
         if (o_.commandsChanged) {
             const auto hash = ninjaCommandHash(ninjaCommand(g_, a, tools_));
@@ -345,6 +357,7 @@ private:
             for (auto out : *list) outs.push_back(rel(pathOf(out)));
         if (outs.empty()) return State::Blocked;
         if (!step.inputsChanged && !outOfDate(a, outs)) return State::Current;
+        if (graph::isThinArchive(a)) return makeArchive(a, outs);
         if (a.cache == graph::ActionCache::None) return State::Blocked;
 
         const auto argv = commandArgv(g_, a, tools_);
@@ -417,6 +430,24 @@ private:
         return record(a, run, outs, hit->stdoutText, depfile, hit->remote ? 'R' : 'H');
     }
 
+    // Thin archives are not cached; one of cached objects is written here, so
+    // that the links behind it can be looked up.
+    State makeArchive(const graph::Action& a, const std::vector<std::string>& outs) {
+        if (o_.fetchOnly) return State::Changed;
+        const fs::path out = platform::fromUtf8(outs.front());
+        std::error_code ec;
+        fs::remove(out, ec);
+        fs::create_directories(out.parent_path(), ec);
+        std::vector<std::string> members;
+        for (auto id : a.inputs) members.push_back(rel(pathOf(id)));
+        if (!WriteThinArchive(outs.front(), members)) {
+            Slot slot(cores_);
+            const auto ran = runCommand({}, commandArgv(g_, a, tools_), ctx_);
+            if (!ran || ran->exitCode != 0) return State::Blocked;  // Ninja runs it again and reports it
+        }
+        return record(a, {}, outs, {}, std::nullopt, 0);
+    }
+
     // The outputs' content, known without reading them back (a preserved file
     // may be the old, equivalent one).
     void setFacts(const Hit& hit, const CachedRun& run) {
@@ -460,7 +491,7 @@ private:
             newLog_ += std::format("0\t0\t{}\t{}\t{:x}\n", stamp, outs[i], hash);
         }
         if (run.deps != CachedRun::Deps::None) newDeps_.push_back({outs.front(), mtimes.front(), std::move(said.deps)});
-        cacheLog_ += std::format("{} {}\n", code, run.outputs.empty() ? std::string("-") : run.outputs.front());
+        if (code) cacheLog_ += std::format("{} {}\n", code, run.outputs.empty() ? std::string("-") : run.outputs.front());
         if (!said.shown.empty()) diag::write(diag::Stream::Out, said.shown);
         return State::Current;
     }
@@ -480,6 +511,7 @@ private:
             f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
             return static_cast<bool>(f.flush());
         };
+        stats_.wroteLogs = true;
         append("cache.log", cacheLog_);
         // The deps first: an output in the log whose deps are missing would
         // be rebuilt, one whose deps are old would not.
@@ -521,6 +553,7 @@ private:
     std::unordered_map<std::string, LoggedCommand> log_;
     NinjaDepsLog depsLog_;
     bool haveDepsLog_ = false;
+    std::vector<std::atomic<std::int64_t>> depMtimes_;  // per node; -1: not asked yet
     std::unordered_map<std::string, std::uint32_t> depsOf_;  // output -> node
     std::unordered_map<std::string, std::pair<std::int64_t, std::int64_t>> overrides_;
 

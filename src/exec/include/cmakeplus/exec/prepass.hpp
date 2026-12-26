@@ -10,11 +10,13 @@
 
 #include <cstdint>
 #include <cmakeplus/diag/error.hpp>
+#include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/graph/graph.hpp>
 
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +48,7 @@ struct NinjaDepsLog {
 struct PrepassStats {
     std::size_t inputs = 0;       // signatures compared
     std::size_t changed = 0;      // inputs whose signature changed
+    std::vector<std::string> changedFiles;  // the files among them
     std::size_t invalidated = 0;  // outputs deleted
     bool haveSignatures = false;  // a previous build recorded signatures to compare with
     std::size_t cutoff = 0;       // inputs whose edit only touched comments (Doc 19 P3)
@@ -64,23 +67,34 @@ struct UndeclaredInput {
 [[nodiscard]] std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g,
                                                                      const std::vector<graph::ActionId>* only = nullptr);
 
+// The recorded signatures of a build folder next to the files as they are now.
+// Needs no graph, so it can run while the graph loads.
+struct InputScan;
+[[nodiscard]] std::shared_ptr<const InputScan> scanInputs(const std::string& buildDir);
+
 // Before running Ninja. `onChange` is called when a changed input means
-// that something has to run, before anything is deleted or written.
-[[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange = {});
+// that something has to run, before anything is deleted or written. `scan`:
+// a scan made just before; without one it is made here.
+[[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange = {},
+                                                           std::shared_ptr<const InputScan> scan = {});
+
+// Before Ninja runs: makes the precompiled headers again of which the pre-pass
+// found only comments changed, without Ninja noticing. False: there were none.
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools);
 
 // Skipping Ninja on a proven no-op (Doc 19 P4a). After a successful build of
-// `outputs` (empty: everything), recordUpToDate notes the graph, Ninja's files
+// `outputs` (empty: everything), upToDateNote describes the graph, Ninja's files
 // and the signature of every output. provenUpToDate then holds while the
 // pre-pass found no changed input (`pre`), the graph and Ninja's files are the
 // same, `outputs` were part of that build, and no output changed or vanished.
 // forgetUpToDate drops the note before Ninja runs and returns it: with it and
-// the actions that ran, recordUpToDate only looks at the outputs of those.
+// the actions that ran, upToDateNote only looks at the outputs of those.
 [[nodiscard]] bool provenUpToDate(const graph::Graph& g, const PrepassStats& pre,
                                   const std::vector<std::string>& outputs);
 std::string forgetUpToDate(const graph::Graph& g);
-[[nodiscard]] Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs,
-                                          std::string_view previous = {},
-                                          const std::vector<graph::ActionId>* ranActions = nullptr);
+[[nodiscard]] std::string upToDateNote(const graph::Graph& g, const std::vector<std::string>& outputs, std::string_view previous = {},
+                                       const std::vector<graph::ActionId>* ranActions = nullptr);
+[[nodiscard]] Result<void> recordUpToDate(const graph::Graph& g, const std::string& note);
 // Just before running Ninja: a file-system timestamp for "now" (the mtime of
 // a marker file, so it has the file system's clock and granularity).
 [[nodiscard]] std::int64_t buildStartStamp(const graph::Graph& g);

@@ -53,6 +53,28 @@ public:
                            install_.vcToolsVersion, install_.windowsSdkVersion);
     }
 
+    std::vector<std::string> systemIncludeDirs() const override {
+        std::vector<std::string> dirs;
+        if (clang_) {
+            const auto bin = fp::normalizePath(clang_->clangClPath);
+            const auto root = bin.substr(0, bin.rfind("/bin/"));
+            for (const auto& v : {std::to_string(majorVersion(clang_->version)), clang_->version})
+                if (dirs.empty())
+                    if (auto d = std::format("{}/lib/clang/{}/include", root, v); platform::statFile(platform::fromUtf8(d)).exists)
+                        dirs.push_back(std::move(d));
+            if (dirs.empty()) return {};
+        }
+        for (const auto& [k, v] : install_.env) {
+            if (fp::asciiLower(k) != "include") continue;
+            for (std::string_view rest = v; !rest.empty();) {
+                const auto end = rest.find(';');
+                if (end != 0) dirs.push_back(fp::normalizePath(rest.substr(0, end)));
+                rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+            }
+        }
+        return dirs;
+    }
+
     PackageBuildInfo packageBuildInfo() const override {
         PackageBuildInfo p;
         p.cc = p.cxx = install_.clPath;

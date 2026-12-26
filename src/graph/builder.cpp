@@ -2,6 +2,7 @@
 #include <cmakeplus/graph/graph.hpp>
 
 #include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/model/project_pch.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
@@ -24,38 +25,19 @@ constexpr bool kCaseInsensitive = true;
 constexpr bool kCaseInsensitive = false;
 #endif
 
-// std_pch sharing (Doc 18 L6): the compile settings a standard-library PCH
-// depends on. Include folders are left out (the standard headers do not come
-// from them; see shadowsStdHeader), and so are defines that a standard
-// library cannot test: it reads only reserved names (_X, __x), NDEBUG and
-// (Windows C runtime) WINAPI_FAMILY.
-toolchain::CompileOptions stdPchOptions(const toolchain::CompileOptions& c) {
-    toolchain::CompileOptions o = c;
-    o.language = toolchain::Language::Cxx;
-    o.includes.clear();
-    std::erase_if(o.defines, [](const std::string& d) {
-        const std::string_view name = std::string_view(d).substr(0, d.find('='));
-        return !(name.starts_with('_') || name == "NDEBUG" || name.starts_with("WINAPI_FAMILY"));
-    });
-    o.pch.reset();
-    o.stdModule.reset();
-    return o;
-}
-
-// True when one of the target's include folders holds a file named like one
-// of the standard headers its PCH would include: then <name> may resolve to
-// that file for this target, and it keeps a PCH of its own.
-bool shadowsStdHeader(const toolchain::CompileOptions& c, const std::vector<std::string>& headers) {
-    for (const auto& dir : c.includes)
-        for (const auto& h : headers)
-            if (isRegularFile(fp::joinPath(dir.path, h))) return true;
-    return false;
-}
-
 // A line of a std_pch wrapper. The sources may include the header only under a
 // condition, so it need not exist for this compiler.
 std::string guardedInclude(const std::string& header) {
     return std::format("#if __has_include(<{0}>)\n#include <{0}>\n#endif\n", header);
+}
+// With macros that turn off warnings of the library, for sources that define
+// them. Not defined afterwards: the sources still do that, in their own words.
+std::string quietIncludes(const std::vector<std::string>& macros, const auto& headers) {
+    std::string text;
+    for (const auto& m : macros) text += std::format("#ifndef {0}\n#define {0}\n#define CMAKEPLUS{0}\n#endif\n", m);
+    for (const auto& h : headers) text += guardedInclude(h);
+    for (const auto& m : macros) text += std::format("#ifdef CMAKEPLUS{0}\n#undef {0}\n#undef CMAKEPLUS{0}\n#endif\n", m);
+    return text;
 }
 
 std::string stemOf(std::string_view path) {
@@ -123,12 +105,13 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     std::vector<std::string> stdPchKey(pm.targets.size());  // by target id; empty: not shared
     for (const auto& t : pm.targets) {
         if (!t.pch || !t.pch->header.empty() || t.pch->owner.v != t.id.v) continue;
-        if (shadowsStdHeader(t.compile, t.pch->stdHeaders)) continue;
-        toolchain::CompileOptions o = stdPchOptions(t.compile);
+        if (model::shadowsStdHeader(t.compile, t.pch->stdHeaders)) continue;
+        toolchain::CompileOptions o = model::stdPchOptions(t.compile);
         o.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, "HDR", "PCH"};
         std::string keyText;
         for (const auto& x : tc.compile(o, toolchain::CompileRequest{"HDR", "PCH", "PCH.d"}).argv)
             keyText += fp::mapRoot(x, meta.root, "$SRC") + "\n";  // the same folder name in every checkout
+        for (const auto& m : t.pch->quietMacros) keyText += "quiet " + m + "\n";
         const std::string key = fp::hashBytes(keyText).hexPrefix(12);
         auto& s = sharedStd[key];
         s.headers.insert(t.pch->stdHeaders.begin(), t.pch->stdHeaders.end());
@@ -150,6 +133,65 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     // boundaries when a project grows past a step.
     const unsigned unityBatch = pm.config.unityBatch ? *pm.config.unityBatch
                                                      : sourceUses.size() < 64 ? 4 : sourceUses.size() < 128 ? 8 : 16;
+
+    // ---- precompiled headers (Doc 8 §8.6, Doc 6 §6.6)
+    struct PlannedPch {
+        std::string dir;
+        toolchain::PchOptions use;
+        ArtifactId file, object;  // object: MSVC only
+    };
+    const auto pchIn = [&](std::string dir, std::string_view name) {
+        PlannedPch p;
+        const std::string wrapper = dir + "/cmakeplus_pch.hxx";
+        const std::string file = nm.pchHasObject ? std::format("{}/{}.pch", dir, name) : wrapper + nm.pchSuffix;
+        p.file = b.artifact(file, ArtifactKind::Aux);
+        if (nm.pchHasObject) p.object = b.artifact(dir + "/cmakeplus_pch" + nm.objectSuffix, ArtifactKind::Object);
+        p.use = toolchain::PchOptions{toolchain::PchOptions::Mode::Use, wrapper, file};
+        p.dir = std::move(dir);
+        return p;
+    };
+    const auto buildPch = [&](const PlannedPch& p, std::uint32_t target, const std::string& text, const std::string& users,
+                              std::string description, toolchain::CompileOptions opts, bool codegen,
+                              const std::vector<ArtifactId>& headers, const std::vector<ArtifactId>& orderOnly, bool project) {
+        Action a;
+        a.kind = ActionKind::Pch;
+        a.target = target;
+        a.description = std::move(description);
+        a.projectPch = project;
+        a.orderOnly = orderOnly;
+        b.addFile(p.use.header, text);
+        std::string source = p.use.header;
+        if (nm.pchHasObject) {
+            source = p.dir + "/cmakeplus_pch.cxx";
+            b.addFile(source, std::format("// Generated by cmakeplus: builds the precompiled header of {} (/Yc with /FI).\n", users));
+        }
+        opts.language = toolchain::Language::Cxx;
+        opts.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, p.use.header, p.use.file, codegen, p.use.base};
+        const std::string out = nm.pchHasObject ? b.artifactPath(p.object) : p.use.file;
+        toolchain::CompileRequest req{source, out, out + ".d"};
+        auto inv = tc.compile(opts, req);
+        a.argv = std::move(inv.argv);
+        a.depsStyle = inv.depsStyle;
+        for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
+        a.hasDeps = true;
+        if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
+        a.inputs.push_back(b.artifact(source, ArtifactKind::Source));
+        a.implicitInputs = headers;
+        if (nm.pchHasObject) {
+            a.implicitInputs.push_back(b.artifact(p.use.header, ArtifactKind::Source));
+            a.outputs.push_back(p.object);
+            a.implicitOutputs.push_back(p.file);
+            // As for compiles below. The step then also waits when the object
+            // was written this second: link.exe tells archive members apart by
+            // whole seconds, and fails (LNK1236) when this one changed in place.
+            a.preserveIfEquivalent.push_back(p.object);
+            a.restat = true;
+        } else {
+            a.outputs.push_back(p.file);
+        }
+        b.addAction(std::move(a));
+    };
+    std::vector<std::optional<PlannedPch>> projectPchs(pm.projectPchs.size());
 
     for (const auto& t : pm.targets) {
         TargetInfo info;
@@ -218,81 +260,75 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         const bool anyCxx = std::ranges::any_of(t.sources, [](const model::SourceFile& f) {
             return f.language == toolchain::Language::Cxx;
         });
-        const bool msvcPch = nm.pchHasObject;
-        std::optional<toolchain::PchOptions> pchUse;
-        ArtifactId pchFile, pchObject;
-        if (t.pch && anyCxx) {
+        const bool needsPch = std::ranges::any_of(t.sources, [](const model::SourceFile& f) {
+            return f.language == toolchain::Language::Cxx && !f.pchExcluded && !f.projectPch;
+        });
+        std::optional<PlannedPch> pchUse;
+        std::set<ArtifactId> pchObjects;  // MSVC: of all precompiled headers its sources use
+        const auto targetPch = [&] {
             const auto& owner = pm.targets[t.pch->owner.v];
             SharedStdPch* shared = stdPchKey[owner.id.v].empty() ? nullptr : &sharedStd.at(stdPchKey[owner.id.v]);
             const std::string dir = shared ? shared->dir : std::format("{}/obj/{}/pch", bd, owner.name);
-            const std::string wrapper = dir + "/cmakeplus_pch.hxx";
-            const std::string file = msvcPch ? std::format("{}/{}.pch", dir, shared ? "std" : owner.name) : wrapper + nm.pchSuffix;
-            const std::string object = dir + "/cmakeplus_pch" + nm.objectSuffix;
-            pchFile = b.artifact(file, ArtifactKind::Aux);
-            if (msvcPch) pchObject = b.artifact(object, ArtifactKind::Object);
-            pchUse = toolchain::PchOptions{toolchain::PchOptions::Mode::Use, wrapper, file};
+            auto planned = pchIn(dir, shared ? "std" : owner.name);
             if (shared ? !shared->planned : owner.id == t.id) {
-                std::string text, users = t.name;
-                Action a;
+                std::string text, users = t.name, description;
+                std::vector<ArtifactId> orderOnly, headers;
                 if (shared) {
                     shared->planned = true;
                     users.clear();
                     for (const auto& u : shared->users) users += (users.empty() ? "" : ", ") + u;
                     text = std::format("// Generated by cmakeplus: the std_pch of targets {}.\n", users);
-                    for (const auto& h : shared->headers) text += guardedInclude(h);
-                    a.description = shared->users.size() == 1
-                                        ? std::format("PCH std ({})", shared->users.front())
-                                        : std::format("PCH std ({} +{})", shared->users.front(), shared->users.size() - 1);
+                    text += quietIncludes(t.pch->quietMacros, shared->headers);
+                    description = shared->users.size() == 1
+                                      ? std::format("PCH std ({})", shared->users.front())
+                                      : std::format("PCH std ({} +{})", shared->users.front(), shared->users.size() - 1);
                 } else {
                     text = std::format("// Generated by cmakeplus: the precompiled header of target {}.\n", t.name);
                     if (t.pch->header.empty()) {
                         text += "// std_pch: the standard headers its sources include.\n";
-                        for (const auto& h : t.pch->stdHeaders) text += guardedInclude(h);
+                        text += quietIncludes(t.pch->quietMacros, t.pch->stdHeaders);
                     } else {
                         text += std::format("#include \"{}\"\n", t.pch->header);
+                        headers.push_back(b.artifact(t.pch->header, ArtifactKind::Source));
                     }
-                    a.description = t.pch->header.empty()
-                                        ? std::format("PCH std ({})", t.name)
-                                        : std::format("PCH {}", fp::relativeTo(t.pch->header, meta.root, kCaseInsensitive));
-                    a.orderOnly = genHeaders;
+                    description = t.pch->header.empty()
+                                      ? std::format("PCH std ({})", t.name)
+                                      : std::format("PCH {}", fp::relativeTo(t.pch->header, meta.root, kCaseInsensitive));
+                    orderOnly = genHeaders;
                 }
-                b.addFile(wrapper, text);
-                std::string source = wrapper;
-                if (msvcPch) {
-                    source = dir + "/cmakeplus_pch.cxx";
-                    b.addFile(source, std::format("// Generated by cmakeplus: builds the precompiled header of "
-                                                  "{} {} (/Yc with /FI).\n", shared ? "targets" : "target", users));
-                }
-                toolchain::CompileOptions opts = shared ? stdPchOptions(t.compile) : t.compile;
-                opts.language = toolchain::Language::Cxx;
-                opts.pch = toolchain::PchOptions{toolchain::PchOptions::Mode::Create, wrapper, file, t.pch->header.empty()};
-                const std::string out = msvcPch ? object : file;
-                toolchain::CompileRequest req{source, out, out + ".d"};
-                auto inv = tc.compile(opts, req);
-                a.kind = ActionKind::Pch;
-                a.target = t.id.v;
-                a.argv = std::move(inv.argv);
-                a.depsStyle = inv.depsStyle;
-                for (const auto& x : inv.implicitOutputs) a.implicitOutputs.push_back(b.artifact(x, ArtifactKind::Aux));
-                a.hasDeps = true;
-                if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
-                a.inputs.push_back(b.artifact(source, ArtifactKind::Source));
-                if (!t.pch->header.empty()) a.implicitInputs.push_back(b.artifact(t.pch->header, ArtifactKind::Source));
-                if (msvcPch) {
-                    a.implicitInputs.push_back(b.artifact(wrapper, ArtifactKind::Source));
-                    a.outputs.push_back(pchObject);
-                    a.implicitOutputs.push_back(pchFile);
-                    // As for compiles below. The step then also waits when the object
-                    // was written this second: link.exe tells archive members apart by
-                    // whole seconds, and fails (LNK1236) when this one changed in place.
-                    a.preserveIfEquivalent.push_back(pchObject);
-                    a.restat = true;
-                } else {
-                    a.outputs.push_back(pchFile);
-                }
-                b.addAction(std::move(a));
+                if (t.pch->header.empty()) text += nm.pchEnd;
+                buildPch(planned, t.id.v, text, std::format("{} {}", shared ? "targets" : "target", users), std::move(description),
+                         shared ? model::stdPchOptions(t.compile) : t.compile, t.pch->header.empty(), headers, orderOnly, false);
             }
-        }
+            return planned;
+        };
+        if (t.pch && needsPch) pchUse = targetPch();
+        // project_pch: planned by the first target that uses it.
+        const auto projectPchOf = [&](auto&& self, std::size_t k) -> const PlannedPch& {
+            auto& planned = projectPchs[k];
+            if (!planned) {
+                const auto& pp = pm.projectPchs[k];
+                planned = pchIn(std::format("{}/pch/project-{}", bd, pp.name), "project");
+                std::string text = "// Generated by cmakeplus (project_pch): headers that all its sources include.\n";
+                std::vector<ArtifactId> inputs;
+                if (nm.pchExtends) {
+                    // On top of another one, which costs a fraction of a new one.
+                    const PlannedPch base = pp.base ? self(self, *pp.base) : targetPch();
+                    planned->use.base = base.use.header;
+                    inputs.push_back(base.file);
+                } else {
+                    text += quietIncludes(pp.quietMacros, pp.stdHeaders);
+                }
+                for (const auto& h : pp.roots) text += h.starts_with('<') ? std::format("#include {}\n", h) : std::format("#include \"{}\"\n", h);
+                text += nm.pchEnd;
+                std::string description = std::format("PCH {}", fp::relativeTo(pp.roots.front(), meta.root, kCaseInsensitive));
+                if (pp.roots.size() > 1) description += std::format(" (+{})", pp.roots.size() - 1);
+                toolchain::CompileOptions opts = pp.compile;
+                opts.timeTrace = t.compile.timeTrace;
+                buildPch(*planned, t.id.v, text, "this project", std::move(description), std::move(opts), false, inputs, genHeaders, true);
+            }
+            return *planned;
+        };
 
         // ---- the std module (import_std): built once per flag set and shared
         std::optional<toolchain::StdModuleOptions> stdUse;
@@ -352,6 +388,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             toolchain::Language language;
             std::vector<std::string> members;  // unity: the sources it includes
             bool pch = true;
+            std::optional<std::size_t> projectPch{};
             std::string content{};             // unity: the text of `path`
         };
         std::vector<Unit> units;
@@ -363,7 +400,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                     !(pchUse && src.pchExcluded))
                     pool.push_back(&src);
                 else
-                    units.push_back(Unit{src.path, src.relPath, src.language, {}, !src.pchExcluded});
+                    units.push_back(Unit{src.path, src.relPath, src.language, {}, !src.pchExcluded, src.projectPch});
             }
             std::vector<std::string> rels;
             for (const auto* p : pool) rels.push_back(p->relPath);
@@ -401,8 +438,12 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                                                 fp::hashBytes(rel).hexPrefix(8), stemOf(rel), nm.objectSuffix);
             toolchain::CompileOptions opts = t.compile;
             opts.language = src.language;
+            const PlannedPch* pch = nullptr;
             if (src.language == toolchain::Language::Cxx) {
-                if (src.pch) opts.pch = pchUse;
+                if (src.projectPch) pch = &projectPchOf(projectPchOf, *src.projectPch);
+                else if (src.pch && pchUse) pch = &*pchUse;
+                if (pch) opts.pch = pch->use;
+                if (pch && pch->object.valid()) pchObjects.insert(pch->object);
                 opts.stdModule = stdUse;
             }
             std::string sharedKey;
@@ -438,7 +479,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             if (inv.depsStyle == toolchain::DepsStyle::GccDepfile) a.depfile = req.depfile;
             a.inputs.push_back(b.artifact(src.path, ArtifactKind::Source));
             for (const auto& m : src.members) a.implicitInputs.push_back(b.artifact(m, ArtifactKind::Source));
-            if (opts.pch) a.implicitInputs.push_back(pchFile);
+            if (pch) a.implicitInputs.push_back(pch->file);
+            a.projectPch = src.projectPch.has_value();
             if (opts.stdModule) a.implicitInputs.push_back(stdBmi);
             a.orderOnly = genHeaders;
             const ArtifactId objId = b.artifact(obj, ArtifactKind::Object);
@@ -478,9 +520,9 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
             objPaths.push_back(b.artifactPath(stdObject));
         }
         // MSVC: the /Yc object carries the PCH's debug types; every user links it.
-        if (pchUse && pchObject.valid()) {
-            objects.push_back(pchObject);
-            objPaths.push_back(b.artifactPath(pchObject));
+        for (const auto object : pchObjects) {
+            objects.push_back(object);
+            objPaths.push_back(b.artifactPath(object));
         }
 
         if (t.kind == model::TargetKind::StaticLibrary) {

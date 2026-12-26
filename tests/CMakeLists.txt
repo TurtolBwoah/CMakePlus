@@ -18,7 +18,7 @@ cmakeplus_test(fp SOURCES fp_test.cpp tokens_test.cpp DEPS cmakeplus::fp)
 cmakeplus_test(manifest SOURCES manifest_test.cpp conformance_test.cpp cfg_test.cpp workspace_test.cpp DEPS cmakeplus::manifest)
 cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
-cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp std_headers_test.cpp DEPS cmakeplus::model)
+cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp std_headers_test.cpp project_pch_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
 cmakeplus_test(cache SOURCES cache_test.cpp DEPS cmakeplus::cache)
 cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp checksums_test.cpp component_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS cmakeplus::exec cmakeplus::export)
@@ -124,6 +124,11 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-unity)
+  add_test(NAME oracle.project_pch
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+            --cmakeplus $<TARGET_FILE:cmakeplus> --project-pch
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
+            --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-project-pch)
   # The benchmark harness (bench/harness, Doc 13) on a tiny project, so it keeps working.
   add_test(NAME bench.smoke
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/bench/harness/bench.py
@@ -144,12 +149,21 @@ if(Python3_FOUND)
               --cmakeplus $<TARGET_FILE:cmakeplus>
               --example ${PROJECT_SOURCE_DIR}/examples/skeleton
               --work ${CMAKE_CURRENT_BINARY_DIR}/integration-${_alt})
+    add_test(NAME integration.project_pch.${_alt}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/features_test.py
+              --cmakeplus $<TARGET_FILE:cmakeplus> --only project_pch
+              --work ${CMAKE_CURRENT_BINARY_DIR}/integration-project-pch-${_alt})
     add_test(NAME oracle.small.${_alt}
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
               --cmakeplus $<TARGET_FILE:cmakeplus>
               --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
               --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-small-${_alt})
-    set_tests_properties(integration.skeleton.${_alt} oracle.small.${_alt}
+    add_test(NAME oracle.project_pch.${_alt}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+              --cmakeplus $<TARGET_FILE:cmakeplus> --project-pch
+              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
+              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-project-pch-${_alt})
+    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt} oracle.project_pch.${_alt}
       PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
   endif()
 endif()

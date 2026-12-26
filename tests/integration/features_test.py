@@ -10,6 +10,7 @@
   explain  `cmakeplus explain` for targets, sources, headers and outputs
   report   the Chrome trace written by each build and `cmakeplus report`
   pch      precompiled headers (pch, pch_reuse_from) and unity builds
+  project_pch  precompiled headers picked from the project's own headers
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
   templates `cmakeplus templates <target> --apply` shares repeated instantiations
@@ -470,8 +471,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not incremental links (link.exe)."""
-    return 3 if WINDOWS and "with lld-link" not in out else 4
+    stores: not incremental links (link.exe), nor thin archives (elsewhere)."""
+    return 4 if WINDOWS and "with lld-link" in out else 3
 
 
 def test_own_cache(cmakeplus, work):
@@ -959,7 +960,7 @@ def test_pch_unity(cmakeplus, work):
     # Editing the PCH header rebuilds the PCH and every C++ compile, not the C file.
     time.sleep(0.05)
     with open(os.path.join(root, "src", "pch.h"), "a", encoding="utf-8") as f:
-        f.write("// edited\n")
+        f.write("#define EDITED 1\n")
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     check("PCH src/pch.h" in s and "CC src/cfile.c" not in s, f"after a pch.h edit: {s}")
     check(any("(unity, " in x for x in s), f"unity chunks did not rebuild: {s}")
@@ -1228,6 +1229,176 @@ def test_default_std_pch(cmakeplus, work):
                  "macro/m.cpp": "int m;\n"})
     out = run(cmakeplus, root, "build")
     check("] PCH" not in out, f"two sources do not pay for a PCH:\n{out}")
+
+
+def check_gcc_pch_plugin(cmakeplus, root):
+    """GCC instantiates the templates that a precompiled header uses while it makes
+    it: a source that uses none of them does not compile them again."""
+    doctor = run(cmakeplus, os.path.dirname(root) + "/project_pch", "doctor")
+    plugin = re.search(r"pch plugin +(\S+)", doctor)[1]
+    version = re.search(r"GCC (\d+\.\d+)", doctor)[1]
+    if plugin == "none":  # GCC 14.0 to 14.2 crash with it
+        check(version.startswith(("14.0", "14.1", "14.2")), f"the plugin does not work with GCC {version}")
+        return
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "gccpchplugin"
+            [defaults]
+            std_pch = true
+            warnings = "high"
+            warnings_as_errors = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/main.cpp": "#include <memory>\n#include <regex>\n#include <string>\n"
+                        "struct Base { virtual ~Base() {} int v = 3; };\n"
+                        "int main() { auto p = std::make_shared<Base>(); std::string s(\"12\");\n"
+                        "    return std::regex_match(s, std::regex(\"[0-9]+\")) ? p->v : 1; }\n",
+        **{f"src/s{i}.cpp": f"#include <vector>\nint s{i}() {{ return {i}; }}\n" for i in range(4)},
+    })
+    out = run(cmakeplus, root, "build")
+    check("warning" not in out, f"warnings:\n{out}")
+    check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app")]).returncode == 3, "app: wrong result")
+    # The plugin is a file of .cmakeplus: gone, it is made again.
+    os.remove(os.path.join(root, plugin))
+    out = run(cmakeplus, root, "build")
+    check(os.path.exists(os.path.join(root, plugin)) and "] CXX" not in out, f"the plugin is not made again:\n{out}")
+    # Another checkout runs the same commands, so that a cache can serve both.
+    copy = root + "_copy"
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns("out", ".cmakeplus"))
+    run(cmakeplus, copy, "build")
+    commands = [re.findall(r"^  cmd = .*c\+\+-header.*$", open(os.path.join(r, "out", "debug", "build.ninja"), encoding="utf-8").read(), re.M)
+                for r in (root, copy)]
+    check(commands[0] and "-fplugin=" in commands[0][0] and commands[0] == commands[1], f"commands differ:\n{commands}")
+
+
+def test_project_pch(cmakeplus, work):
+    """project_pch = true: headers of the project that many sources include are
+    precompiled, and nothing a source sees changes."""
+    root = os.path.join(work, "project_pch")
+
+    def big(name, extra=""):
+        lines = "".join(f"inline int {name}{i}() {{ return {i}; }}\n" for i in range(9000))
+        return f"#pragma once\n#include <vector>\n{lines}{extra}\n"
+
+    n = 12
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "projectpch"
+            [defaults]
+            std_pch = true
+            project_pch = true
+            warnings_as_errors = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/config.h": "#pragma once\n",
+        **{f"src/s{i}.cpp": f"#include \"big.h\"\nint s{i}() {{ return big{i}(); }}\n" for i in range(n)},
+        "src/main.cpp": "#include \"config.h\"\n#include \"big.h\"\n#include <cstdio>\nint s1();\n"
+                        "int main() { std::printf(\"%d %d\", s1(), mode()); }\n",
+    })
+    write(root, {"src/big.h": big("big", "#ifdef MODE\ninline int mode() { return MODE; }\n#else\n"
+                                         "inline int mode() { return 0; }\n#endif")})
+    out = first = run(cmakeplus, root, "build")
+    check(out.count("] PCH src/big.h") == 1, f"big.h is not precompiled once:\n{out}")
+    check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
+    check(program(root, "debug", "app") == "1 0", "wrong output")
+    check("no work to do" in run(cmakeplus, root, "build"), "second build is not a no-op")
+
+    # A comment in the precompiled header compiles nothing. The next source to
+    # compile still gets one that the compiler accepts.
+    def append(rel, text):
+        time.sleep(0.05)
+        with open(os.path.join(root, rel), "a", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    # Not on Windows, where checksums in the precompiled header have to follow,
+    # nor with Clang before 21, which cannot leave them out.
+    clang = re.search(r"with Clang (\d+)", out)
+    if not WINDOWS and not (clang and int(clang[1]) < 21):
+        append("src/big.h", "// a comment\n")
+        check("no work to do" in run(cmakeplus, root, "build"), "a comment edit in big.h compiles something")
+        append("src/s2.cpp", "int more() { return 1; }\n")
+        out = run(cmakeplus, root, "build")
+        check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
+        check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
+        run(cmakeplus, root, "build")
+
+    # A macro that big.h reads, defined before it in one source: that source
+    # may not use the precompiled header any more.
+    append("src/config.h", "#define MODE 7\n")
+    out = run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "1 7", f"main.cpp does not see MODE in big.h:\n{out}")
+    check("s3.cpp" not in out, f"sources without config.h compiled again:\n{out}")
+    append("src/big.h", "inline int late() { return 1; }\n")
+    out = run(cmakeplus, root, "build")
+    check(f"s{n - 1}.cpp" in out and "main.cpp" in out, f"an edit in big.h must reach every user:\n{out}")
+
+    # A header that only compiles after a system header its users include first:
+    # the build goes on without the precompiled header, now and next time.
+    os.remove(os.path.join(root, "src", "config.h"))
+    for i in range(n):
+        write(root, {f"src/s{i}.cpp": f"#include <signal.h>\n#include \"needs.h\"\nint s{i}() {{ return needs{i}(); }}\n"})
+    write(root, {"src/needs.h": big("needs", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }"),
+                 "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n"})
+    os.remove(os.path.join(root, "src", "big.h"))
+    run(cmakeplus, root, "clean")
+    out = run(cmakeplus, root, "build")
+    check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
+    check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 0, "app failed")
+    check("no work to do" in run(cmakeplus, root, "build"), "the build after the fallback is not a no-op")
+    # An error of the source's own is reported.
+    append("src/s4.cpp", "int broken() { return missing; }\n")
+    out = run(cmakeplus, root, "build", expect=1)
+    check("missing" in out, f"no error for s4.cpp:\n{out}")
+
+    if re.search(r"with GCC ", first):
+        check_gcc_pch_plugin(cmakeplus, os.path.join(work, "gcc_pch_plugin"))
+
+    # Clang: one precompiled header adds to another. A comment edit remakes
+    # both, in order, and when the lower one fails its users of any level go without.
+    if clang and not WINDOWS:
+        root = os.path.join(work, "project_pch_chain")
+        write(root, {
+            "cmakeplus.toml": """
+                format = 1
+                [project]
+                name = "projectpchchain"
+                [defaults]
+                std_pch = true
+                project_pch = true
+                [target.app]
+                type = "executable"
+                sources = ["src/*.cpp"]
+            """,
+            "src/low.h": big("low"),
+            "src/high.h": big("high"),
+            **{f"src/s{i}.cpp": "#include <signal.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
+                                f"int s{i}() {{ return low{i}(); }}\n" for i in range(n)},
+            "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n",
+        })
+        out = run(cmakeplus, root, "build")
+        check(out.count("] PCH") == 3, f"not one precompiled header each for std, low.h and high.h:\n{out}")
+        if int(clang[1]) >= 21:
+            append("src/low.h", "// a comment\n")
+            append("src/s2.cpp", "int more() { return 1; }\n")
+            out = run(cmakeplus, root, "build")
+            check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
+            check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
+        run(cmakeplus, root, "clean")
+        append("src/low.h", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }\n")
+        out = run(cmakeplus, root, "build")
+        check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
+        unsafe = open(os.path.join(root, "out", "debug", "pch-unsafe.txt"), encoding="utf-8").read()
+        check("s1.cpp" in unsafe and "s11.cpp" in unsafe, f"not all users go without:\n{unsafe}")
+        check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app")]).returncode == 0, "app failed")
+        check("no work to do" in run(cmakeplus, root, "build"), "the build after the fallback is not a no-op")
+    print("ok: project_pch")
 
 
 def test_import_std(cmakeplus, work):
@@ -1558,9 +1729,10 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    check("5 stored" in out, f"first checkout:\n{out}")
+    n = 5 if WINDOWS else 4  # thin archives are not stored
+    check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("cache: 5 hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
     with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
         check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -1573,7 +1745,7 @@ def test_own_cache_portable(cmakeplus, work):
     p = subprocess.run([apps[1]], capture_output=True, text=True)
     check(p.stdout.startswith("102 "), f"after the edit: {p.stdout!r}")
     out = go(roots[1], "explain", "--cache")
-    check("5 of 5 steps are cacheable" in out and "keys: portable" in out, out)
+    check(f"{n} of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
     check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
@@ -2100,6 +2272,122 @@ def test_nested_include_dirs(cmakeplus, work):
     out = run(cmakeplus, root, "build", env=env)
     check(program(root, "debug", "app") == "5" and "0 hits" not in out, f"nested include folders: first result not reused:\n{out}")
     print("ok: nested include folders")
+
+
+def test_thin_archive(cmakeplus, work):
+    """Linux: Ninja writes thin archives itself, byte for byte as ar does, and
+    leaves GCC's split debug information in the object."""
+    if not sys.platform.startswith("linux") or not shutil.which("g++") or not shutil.which("gcc-ar"):
+        return
+    root = os.path.join(work, "thin")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "thin"
+            [target.util]
+            type = "static"
+            sources = ["util/**/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["util"]
+        """,
+        # Weak, unique, common-looking and local symbols; an object without any.
+        "util/a.cpp": "template <class T> struct S { static inline T v = 1; };\nint b();\nstatic int l() { return 2; }\n"
+                      "int zero;\nint a() { return S<int>::v + l() + b() + zero; }\n",
+        "util/deep/b.cpp": "inline int w() { static int n = 3; return n; }\nint b() { return w(); }\n",
+        "util/empty.cpp": "static_assert(true);\n",
+        "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+    })
+    env = dict(os.environ, CMAKEPLUS_TOOLCHAIN="gcc")
+    archive = os.path.join(root, "out", "debug", "lib", "libutil.a")
+    for value, edit in (("6", None), ("7", "inline int w() { static int n = 4; return n; }\nint b() { return w(); }\nint c() { return 0; }\n")):
+        if edit:
+            write(root, {"util/deep/b.cpp": edit})
+        run(cmakeplus, root, "build", env=env)
+        check(program(root, "debug", "app") == value, "thin archive: wrong program")
+        with open(archive, "rb") as f:
+            ours = f.read()
+        members = subprocess.run(["ar", "t", archive], cwd=root, capture_output=True, text=True, check=True).stdout.split()
+        check(len(members) == 3, f"thin archive: members {members}")
+        os.remove(archive)
+        subprocess.run(["gcc-ar", "qcsDT", archive[len(root) + 1:], *(os.path.relpath(os.path.join(root, m), root) for m in members)],
+                       cwd=root, check=True)
+        with open(archive, "rb") as f:
+            check(f.read() == ours, "thin archive: not what ar writes")
+        for m in members:
+            check(os.path.samefile(os.path.join(root, m), os.path.join(root, m[:-2] + ".dwo")), f"{m}: its .dwo is another file")
+    print("ok: thin archives and split debug information")
+
+
+def library(data):
+    """The members of a Windows static library (name, date, content) and which one its index gives for each symbol."""
+    members, index, long_names, at = {}, {}, b"", 8
+    check(data[:8] == b"!<arch>\n", "not a library")
+    while at < len(data):
+        name, date, size = data[at:at + 16].rstrip(), data[at + 16:at + 28].strip(), int(data[at + 48:at + 58])
+        content = data[at + 60:at + 60 + size]
+        if name == b"/" and not index:
+            n = int.from_bytes(content[:4], "big")
+            for i, symbol in enumerate(content[4 + 4 * n:].split(b"\0")[:n]):
+                index.setdefault(symbol, int.from_bytes(content[4 + 4 * i:8 + 4 * i], "big"))
+        elif name == b"//":
+            long_names = content
+        elif name != b"/" and not name.startswith(b"/<"):  # /<...>/: tables of newer tools
+            if name.startswith(b"/"):
+                start = int(name[1:])
+                name = long_names[start:long_names.index(b"\0", start)]
+            members[at] = (name.rstrip(b"/").replace(b"\\", b"/"), date, content)  # lib.exe turns the slashes
+        at += 60 + size + size % 2
+    return [*members.values()], {symbol: members[offset][0] for symbol, offset in index.items()}
+
+
+def test_coff_library(cmakeplus, work):
+    """Windows: Ninja writes static libraries itself, as lib.exe does."""
+    if not WINDOWS:
+        return
+    root = os.path.join(work, "coff-library")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "cofflib"
+            [target.util]
+            type = "static"
+            sources = ["util/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            deps = ["util"]
+        """,
+        "util/shared.h": "#pragma once\ntemplate <class T> struct S { virtual ~S() {} static inline T v = 1; };\n"
+                         "struct D : S<int> {};\ninline int twice(int x) { static int n = 2; return x * n; }\n",
+        "util/a.cpp": '#include "shared.h"\nint b();\nint zero;\nextern "C" __declspec(selectany) int any = 0;\n'
+                      "D* make() { return new D[2]; }\nvoid drop(D* d) { delete[] d; }\n"
+                      "int a() { return S<int>::v + twice(b()) + zero; }\n",
+        "util/b.cpp": '#include "shared.h"\n#include <stdexcept>\nint b() { D d; if (twice(1) != 2) throw std::runtime_error("b"); return d.v; }\n',
+        "util/c.cpp": "static_assert(true);\n",
+        "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+    })
+    run(cmakeplus, root, "build")
+    check(program(root, "debug", "app") == "3", "library: wrong program")
+    with open(os.path.join(root, "out", "debug", "build.ninja"), encoding="utf-8") as f:
+        edge = next(e for e in f.read().split("\nbuild ") if e.startswith("out/debug/lib/util.lib:"))
+    check("coff_library = 1" in edge, f"library: {edge}")
+    objects = re.search(r": archive (.*)", edge)[1].split()
+    tool = re.search(r'  cmd = (?:"([^"]+)"|(\S+)) ', edge.replace("$ ", " ").replace("$:", ":"))
+    subprocess.run([tool[1] or tool[2], "/nologo", "/OUT:theirs.lib", *objects], cwd=root, check=True)
+    found = []
+    for name in ("theirs.lib", os.path.join("out", "debug", "lib", "util.lib")):
+        with open(os.path.join(root, name), "rb") as f:
+            found.append(library(f.read()))
+    (their_members, their_index), (members, index) = found
+    msvc = os.path.basename(tool[1] or tool[2]).lower() == "lib.exe"  # llvm-lib leaves the dates out
+    check([m if msvc else (m[0], m[2]) for m in their_members] == [m if msvc else (m[0], m[2]) for m in members],
+          f"library: members {[m[:2] for m in members]}, not {[m[:2] for m in their_members]}")
+    check(index == their_index, f"library: index differs: {set(index.items()) ^ set(their_index.items())}")
+    print("ok: static libraries without lib.exe")
 
 
 def test_watch(cmakeplus, work):

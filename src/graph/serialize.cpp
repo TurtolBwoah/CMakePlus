@@ -8,6 +8,7 @@
 
 #include <charconv>
 #include <cstring>
+#include <future>
 
 namespace cmakeplus::graph {
 
@@ -85,6 +86,7 @@ public:
     std::vector<std::string> strs() {
         const auto n = u32();
         std::vector<std::string> v;
+        if (n <= (d_.size() - pos_) / 4) v.reserve(n);  // each has a length
         for (std::uint32_t i = 0; i < n && ok_; ++i) v.push_back(str());
         return v;
     }
@@ -164,7 +166,7 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.strs(a.stagedOutputs);
         w.ids(a.implicitOutputs);
         w.str(a.pool);
-        w.u8(static_cast<std::uint8_t>((a.restat ? 1 : 0) | (a.removeOutputFirst ? 2 : 0) | (a.unity ? 4 : 0) |
+        w.u8(static_cast<std::uint8_t>((a.restat ? 1 : 0) | (a.removeOutputFirst ? 2 : 0) | (a.unity ? 4 : 0) | (a.projectPch ? 32 : 0) |
                                        (static_cast<unsigned>(a.cache) << 3)));
         w.ids(a.preserveIfEquivalent);
         w.hash(a.identity);
@@ -197,7 +199,8 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     const std::string_view body = bytes.substr(0, bytes.size() - 32);
     fp::Hash256 stored;
     std::memcpy(stored.bytes.data(), bytes.data() + body.size(), 32);
-    if (fp::hashBytes(body) != stored) return bad();
+    // Checked next to the parsing, which stays within `body` whatever it holds.
+    auto intact = std::async(std::launch::async, [&] { return fp::hashBytes(body) == stored; });
 
     Reader r(body.substr(kMagic.size()));
     if (r.u32() != kVersion) return bad();
@@ -247,7 +250,8 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
         g.artifacts_.push_back(std::move(a));
     }
     const auto nact = r.u32();
-    if (!r.ok() || nact > bytes.size()) return bad();
+    if (!r.ok() || nact > bytes.size() / 32) return bad();  // each has its identity
+    g.actions_.reserve(nact);
     for (std::uint32_t i = 0; i < nact && r.ok(); ++i) {
         Action a;
         a.kind = static_cast<ActionKind>(r.u8());
@@ -270,6 +274,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
         a.restat = (flags & 1) != 0;
         a.removeOutputFirst = (flags & 2) != 0;
         a.unity = (flags & 4) != 0;
+        a.projectPch = (flags & 32) != 0;
         if (((flags >> 3) & 3) > 2) return bad();
         a.cache = static_cast<ActionCache>((flags >> 3) & 3);
         a.preserveIfEquivalent = r.ids(nart);
@@ -302,6 +307,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     }
     if (!r.ok() || !r.atEnd()) return bad();
     g.index();
+    if (!intact.get()) return bad();
     return g;
 }
 
