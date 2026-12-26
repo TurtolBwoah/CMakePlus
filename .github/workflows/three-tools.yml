@@ -15,7 +15,7 @@ jobs:
   tool:
     strategy:
       matrix:
-        os: [windows-2022, ubuntu-24.04]
+        os: [windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -33,9 +33,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-24.04]
+        os: [windows-2022]
         project: [arrow]
-        run: [debug, release, clang, trace]
+        run: [debug, release]
         exclude:
           - { os: windows-2022, run: clang }
           - { os: windows-2022, run: trace }

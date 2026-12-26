@@ -73,7 +73,7 @@ def fetch(name, work):
             text = f.read_text().replace("dependency('gflags', include_type: 'system')", "disabler()")
             if WIN:  # there is no libdl, and Arrow's meson.build does not name the socket library
                 text = text.replace("dl_dep = dependency('dl')", "dl_dep = dependency('dl', required: false)")
-                p["meson"] += ["-Dcpp_link_args=ws2_32.lib", "-Dcpp_args=-I" + BOOST]
+                p["meson"] += ["-Dcpp_link_args=ws2_32.lib", "-Dcpp_args=/bigobj,-I" + BOOST]  # Arrow's CMake files set /bigobj too
                 boost = work / "boost"  # MSVC has no __int128: Arrow uses Boost's headers instead
                 boost.mkdir()
                 (boost / "BoostConfigVersion.cmake").write_text("set(PACKAGE_VERSION 1.86)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
@@ -287,9 +287,9 @@ def main():
 
     for rep in range(a.reps):
         # Rotate, so that no tool always runs first; the three main tools of the last round stay built.
-        k = rep % len(tools)
+        k = (rep + 1) % len(tools)
         extra = variants[len(tools):] if rep < 2 else []
-        for v in extra + variants[k:len(tools)] + variants[:k]:
+        for v in variants[k:len(tools)] + variants[:k] + extra:
             clean_build(*v, rep)
         manifest.write_text(original, encoding="utf-8")
         save(b, result)
