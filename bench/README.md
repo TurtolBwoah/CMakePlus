@@ -635,3 +635,17 @@ Linux container, 4 cores:
   and 0.19 s (`import std`, Clang 23).
 - Without modules the same units take 18.9 s (CMake+, Clang 23): interfaces that include large
   standard headers of their own cost more than they save in a full build.
+
+Windows, GitHub `windows-2022` runner, 4 cores, Visual Studio 2022 (cl 19.44, clang-cl 19.1.5):
+
+| Scenario | Modules, MSVC | Modules, clang-cl | import std, MSVC |
+|---|---|---|---|
+| Full build | 52.5 / 47.5 | 80.6 / 72.8 | 13.3 / 12.2 |
+| No change | 0.24 / 0.002 | 0.24 / 0.002 | 0.18 / 0.000 |
+| Code in a source | 2.34 / 2.09 | 1.98 / 1.75 | 1.17 / 1.04 |
+| Comment in a source | 2.38 / 0.10 | 2.13 / 0.06 | 1.17 / 0.03 |
+| Comment in an interface | 27.8 / 29.5 | 40.9 / 42.3 | |
+| Code in an interface | 27.6 / 29.4 | 41.3 / 41.2 | |
+
+- **Not faster than CMake:** edits in an interface with MSVC and clang-cl before 21, comments included.
+  The interface's checksum is in the debug info of every importer, so they compile again.
