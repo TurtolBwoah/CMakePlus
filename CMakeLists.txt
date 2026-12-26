@@ -22,6 +22,10 @@ option(CMAKEPLUS_BUILD_NINJA "Build the vendored Ninja next to cmakeplus" ON)
 option(CMAKEPLUS_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT WIN32)
+  # cmakeplus and ninja start faster without shared C++ libraries to load.
+  add_link_options(-static-libstdc++ -static-libgcc)
+endif()
 # ---------------------------------------------------------------- third party
 add_subdirectory(third_party)
 

@@ -85,6 +85,7 @@ public:
     std::vector<std::string> strs() {
         const auto n = u32();
         std::vector<std::string> v;
+        if (n <= (d_.size() - pos_) / 4) v.reserve(n);  // each has a length
         for (std::uint32_t i = 0; i < n && ok_; ++i) v.push_back(str());
         return v;
     }

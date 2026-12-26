@@ -443,9 +443,9 @@ std::optional<Prepared> prepare(Session& s, const std::string& config) {
 
 // Writes the Chrome trace of the steps this build ran, next to build.ninja
 // (Doc 4 §4.B.6), and returns those steps' actions (nullopt when the log
-// cannot tell which ran).
-std::optional<std::vector<graph::ActionId>> writeTrace(const graph::Graph& g, const fs::path& ninjaLog,
-                                                       std::uint64_t sizeBefore, const std::string& cacheLines) {
+// cannot tell which ran). `writing` is the trace being written meanwhile.
+std::optional<std::vector<graph::ActionId>> writeTrace(const graph::Graph& g, const fs::path& ninjaLog, std::uint64_t sizeBefore,
+                                                       const std::string& cacheLines, std::future<void>& writing) {
     const auto st = platform::statFile(ninjaLog);
     if (!st.exists || st.size <= sizeBefore) return std::nullopt;
     auto text = platform::readFile(ninjaLog);
@@ -457,14 +457,16 @@ std::optional<std::vector<graph::ActionId>> writeTrace(const graph::Graph& g, co
     const fs::path statusFile = platform::fromUtf8(g.meta().buildDir) / "cache-status.txt";
     std::error_code ec;
     if (cacheLines.empty()) fs::remove(statusFile, ec);
-    else (void)platform::atomicWrite(statusFile, cacheLines);
+    else (void)platform::atomicWriteUnflushed(statusFile, cacheLines);
     profile::applyCacheStatus(g, steps, cacheLines);
-    const fs::path trace = platform::fromUtf8(g.meta().buildDir) / "trace.json";
-    if (auto w = platform::atomicWrite(trace, profile::chromeTrace(g, steps)); !w) diag::debug("{}", w.error().message);
-    else diag::verbose("trace: {}", platform::toUtf8(trace));
     std::vector<graph::ActionId> ran;
     ran.reserve(steps.size());
     for (const auto& s : steps) ran.push_back(s.action);
+    const fs::path trace = platform::fromUtf8(g.meta().buildDir) / "trace.json";
+    diag::verbose("trace: {}", platform::toUtf8(trace));
+    writing = std::async(std::launch::async, [&g, trace, steps = std::move(steps)] {
+        if (auto w = platform::atomicWriteUnflushed(trace, profile::chromeTrace(g, steps)); !w) diag::debug("{}", w.error().message);
+    });
     return ran;
 }
 
@@ -608,7 +610,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const auto startEarly = [&] {
         if (!early && !p.graph->meta().ownCache) early = exec::startNinjaEarly(*p.graph, tools, ro);
     };
-    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly);
+    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly, p.inputs.valid() ? p.inputs.get() : nullptr);
     if (!pre) s.report(pre.error());
     phase("pre-pass");
     const fs::path ninjaLog = platform::fromUtf8(p.graph->meta().buildDir) / ".ninja_log";
@@ -639,7 +641,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     phase("ninja");
     exec::CacheLogCounts cacheLog;
     if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
-    const auto ranActions = writeTrace(*p.graph, ninjaLog, retry.logSize, cacheLog.lines);
+    std::future<void> traceWriting;  // waits for the end of the writing when it goes
+    const auto ranActions = writeTrace(*p.graph, ninjaLog, retry.logSize, cacheLog.lines, traceWriting);
     phase("trace");
     if (p.graph->meta().ownCache) reportCache(cacheLog);
     writeFlameGraph(*p.graph, o.flamegraph);
@@ -667,6 +670,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
             ++retry.round;
             auto again = prepare(s, config);
             if (!again) return kUsage;
+            if (traceWriting.valid()) traceWriting.get();  // it reads the old graph
             p = std::move(*again);
             return buildOutputs(s, p, config, o, std::move(ro.outputs), std::move(retry));
         }
@@ -693,6 +697,10 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         }
         return kBuildFailed;
     }
+    // Written at the end, once everything else is known to be right.
+    auto note = std::async(std::launch::async, [&] {
+        return exec::upToDateNote(*p.graph, ro.outputs, lastNote, ranActions ? &*ranActions : nullptr);
+    });
     // Nothing ran (the log did not grow): the recorded signatures still hold,
     // unless an input changed without anything to redo (a touch): then they
     // are refreshed so later no-op builds take the fast path again. The same
@@ -729,7 +737,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         }
         if (!bad.empty()) return kBuildFailed;
     }
-    if (auto w = exec::recordUpToDate(*p.graph, ro.outputs, lastNote, ranActions ? &*ranActions : nullptr); !w) diag::debug("{}", w.error().message);
+    if (auto w = exec::recordUpToDate(*p.graph, note.get()); !w) diag::debug("{}", w.error().message);
     phase("up-to-date note");
     return kOk;
 }
@@ -767,8 +775,11 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
 int cmdBuild(Session& s, const BuildOptions& o) {
     const auto names = model::configNames(*s.manifest);
     const std::string config = o.config.value_or(names.front());
+    // The inputs are looked at while the graph loads.
+    auto inputs = std::async(std::launch::async, exec::scanInputs, platform::toUtf8(s.root / "out" / config));
     auto p = prepare(s, config);
     if (!p) return kUsage;
+    if (!p->regenerated) p->inputs = std::move(inputs);  // planning can write files that steps read
 
     std::vector<std::string> outputs;
     const auto selected = o.targets.empty() ? defaultTargets(s) : o.targets;

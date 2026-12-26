@@ -363,8 +363,8 @@ struct SigFile {
     std::string_view lines;       // F and D lines
     std::string_view shadowHash;
 };
-std::optional<SigFile> readSigFile(const graph::Graph& g) {
-    auto text = platform::readFile(platform::fromUtf8(g.meta().buildDir) / kSigFile);
+std::optional<SigFile> readSigFile(const std::string& buildDir) {
+    auto text = platform::readFile(platform::fromUtf8(buildDir) / kSigFile);
     constexpr std::size_t kHex = 64, kTail = kHex + 3;  // "S\t" hash "\n"
     if (!text || !std::string_view(*text).starts_with(kSigHeader) || text->size() < kSigHeader.size() + kTail) return std::nullopt;
     const std::size_t tail = text->size() - kTail;
@@ -554,7 +554,7 @@ public:
         const auto dir = platform::fromUtf8(g.meta().buildDir);
         if (auto w = platform::writeIfChanged(dir / ".ninja_mtimes", mtimes); !w) return std::unexpected(w.error());
         if (out == text_) return {};
-        return platform::atomicWrite(dir / kTokensFile, out);
+        return platform::atomicWriteUnflushed(dir / kTokensFile, out);
     }
 
 private:
@@ -683,7 +683,7 @@ Result<void> rewriteSignatures(const graph::Graph& g, const SigFile& recorded,
         out += e == edits.end() ? line : std::string_view(e->second);
         out += '\n';
     });
-    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kSigFile, out);
+    return platform::atomicWriteUnflushed(platform::fromUtf8(g.meta().buildDir) / kSigFile, out);
 }
 
 // "F\t<path>\t<signature>" and "D\t..." lines.
@@ -709,28 +709,44 @@ std::optional<std::set<std::string>> listNames(const std::string& dir) {
 
 }  // namespace
 
-Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange) {
-    PrepassStats st;
-    const auto recorded = readSigFile(g);
-    if (!recorded) return st;  // first build: Ninja decides
-    st.haveSignatures = true;
-    std::vector<SigLine> lines;
-    std::string_view origin;
-    forEachLine(recorded->lines, [&](std::string_view line) {
+struct InputScan {
+    std::optional<SigFile> recorded;
+    std::string_view origin;             // its N line
+    std::vector<SigLine> lines;          // its F and D lines
+    std::vector<platform::FileSig> sigs;  // parallel to lines: the files now
+    std::vector<char> differs;            // not vector<bool>: written from several threads
+};
+
+std::shared_ptr<const InputScan> scanInputs(const std::string& buildDir) {
+    const auto scan = std::make_shared<InputScan>();
+    scan->recorded = readSigFile(buildDir);
+    if (!scan->recorded) return scan;
+    auto& lines = scan->lines;
+    forEachLine(scan->recorded->lines, [&](std::string_view line) {
         if (auto l = parseSigLine(line)) lines.push_back(*l);
-        else if (line.starts_with("N\t")) origin = line;
+        else if (line.starts_with("N\t")) scan->origin = line;
     });
     // Stat every recorded file and directory. Doc 19 P10: on several threads
     // (the kernel serves them in parallel; large trees spend most of a no-op
     // build here).
-    std::vector<platform::FileSig> sigs(lines.size());
-    std::vector<char> differs(lines.size());  // not vector<bool>: written from several threads
+    scan->sigs.resize(lines.size());
+    scan->differs.resize(lines.size());
     platform::forEachRange(lines.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to; ++i) {
-            sigs[i] = platform::fileSignature(platform::fromUtf8(lines[i].path));
-            differs[i] = sigText(sigs[i]) != lines[i].sig;
+            scan->sigs[i] = platform::fileSignature(platform::fromUtf8(lines[i].path));
+            scan->differs[i] = sigText(scan->sigs[i]) != lines[i].sig;
         }
     });
+    return scan;
+}
+
+Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange,
+                                             std::shared_ptr<const InputScan> scan) {
+    PrepassStats st;
+    if (!scan) scan = scanInputs(g.meta().buildDir);
+    const auto& [recorded, origin, lines, sigs, differs] = *scan;
+    if (!recorded) return st;  // first build: Ninja decides
+    st.haveSignatures = true;
     PathSet changedFiles;
     std::map<std::string_view, std::size_t> changedDirs;  // -> index of its line
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -954,12 +970,16 @@ std::string forgetUpToDate(const graph::Graph& g) {
     return text ? std::move(*text) : std::string();
 }
 
-Result<void> recordUpToDate(const graph::Graph& g, const std::vector<std::string>& outputs, std::string_view previous,
-                            const std::vector<graph::ActionId>* ranActions) {
+std::string upToDateNote(const graph::Graph& g, const std::vector<std::string>& outputs, std::string_view previous,
+                         const std::vector<graph::ActionId>* ranActions) {
     std::string s = upToDateState(g, previous, ranActions);
     if (outputs.empty()) s += "T\t*\n";
     for (const auto& o : outputs) s += std::format("T\t{}\n", o);
-    return platform::atomicWrite(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, s);
+    return s;
+}
+
+Result<void> recordUpToDate(const graph::Graph& g, const std::string& s) {
+    return platform::atomicWriteUnflushed(platform::fromUtf8(g.meta().buildDir) / kUpToDateFile, s);
 }
 
 std::int64_t buildStartStamp(const graph::Graph& g) {
@@ -1120,7 +1140,7 @@ Result<bool> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     // it changed, so those readers still rebuild next time.
     std::vector<bool> ran;
     PathMap<std::string_view> previous;  // path -> its F line
-    const auto old = readSigFile(g);
+    const auto old = readSigFile(g.meta().buildDir);
     std::optional<std::string> oldShadows;  // C lines
     if (ranActions) {
         ran.assign(g.actions().size(), false);
@@ -1230,10 +1250,10 @@ Result<bool> recordInputSignatures(const graph::Graph& g, std::int64_t startStam
     const auto dir = platform::fromUtf8(g.meta().buildDir);
     const std::string shadowHash = fp::hashBytes(shadowText).hex();
     if (!oldShadows || shadowHash != old->shadowHash)
-        if (auto w = platform::atomicWrite(dir / kShadowFile, shadowText); !w) return std::unexpected(w.error());
+        if (auto w = platform::atomicWriteUnflushed(dir / kShadowFile, shadowText); !w) return std::unexpected(w.error());
     out += originLine(g, loaded.sig) + "\n";
     out += std::format("S\t{}\n", shadowHash);
-    if (auto w = platform::atomicWrite(dir / kSigFile, out); !w) return std::unexpected(w.error());
+    if (auto w = platform::atomicWriteUnflushed(dir / kSigFile, out); !w) return std::unexpected(w.error());
     recorded();
 
     // Token records (Doc 19 P3) of the project sources and headers.

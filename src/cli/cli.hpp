@@ -4,6 +4,7 @@
 #include <cmakeplus/diag/codes.hpp>
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/diag/render.hpp>
+#include <cmakeplus/exec/prepass.hpp>
 #include <cmakeplus/graph/graph.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
 #include <cmakeplus/pkg/probe.hpp>
@@ -11,6 +12,7 @@
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -83,6 +85,7 @@ struct Prepared {
     std::unique_ptr<toolchain::Toolchain> toolchain;
     std::optional<graph::Graph> graph;
     bool regenerated = false;
+    std::future<std::shared_ptr<const exec::InputScan>> inputs;  // started by cmdBuild
 };
 
 // Resolve + plan, or reuse graph.bin when nothing changed (the no-op fast path).
