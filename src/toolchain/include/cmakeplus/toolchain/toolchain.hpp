@@ -320,6 +320,12 @@ struct GccInstall {
 // "23.1.7-3" -> 23.
 [[nodiscard]] int majorVersion(std::string_view version);
 
+// The object that every incremental link.exe link gets. link.exe books the free
+// space of .pdata on the function with the highest address. When that one's
+// object changes after another object did, it clears this space at the wrong
+// place and wipes the sections behind .pdata (LNK1136). This function never changes.
+[[nodiscard]] std::string msvcLastFunctionObject();
+
 [[nodiscard]] std::string encodeRsp(std::string_view utf8, RspEncoding enc);
 
 // Quotes one response-file argument (MSVC and GCC both use Windows-style

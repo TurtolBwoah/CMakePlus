@@ -114,6 +114,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     // links depend on the members themselves (for cache keys and Ninja).
     std::vector<std::vector<ArtifactId>> archiveMembers(pm.targets.size());
     std::vector<ArtifactId> primary(pm.targets.size());
+    ArtifactId lastFunction;  // the object of msvcLastFunctionObject(), once a link needs it
 
     auto rspPathFor = [&](std::string_view content, std::string_view salt) {
         // Named by content; portable mode leaves the root out, so the
@@ -732,6 +733,15 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         req.libraries.insert(req.libraries.end(), t.linkLibraries.begin(), t.linkLibraries.end());
 
         auto inv = tc.link(t.link, req, "");
+        const bool incremental = std::ranges::any_of(inv.implicitOutputs, [](const std::string& x) { return x.ends_with(".ilk"); });
+        if (incremental) {
+            if (!lastFunction.valid()) {
+                lastFunction = b.artifact(bd + "/last_function.obj", ArtifactKind::Source);
+                b.addFile(b.artifactPath(lastFunction), toolchain::msvcLastFunctionObject());
+            }
+            req.objects.push_back(b.artifactPath(lastFunction));
+            inv = tc.link(t.link, req, "");
+        }
         const std::string rsp = rspPathFor(inv.rspContent, out);
         inv = tc.link(t.link, req, rsp);
         Action a;
@@ -745,6 +755,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         a.pool = "link";
         a.inputs = objects;
         a.inputs.insert(a.inputs.end(), libInputs.begin(), libInputs.end());
+        if (incremental) a.inputs.push_back(lastFunction);
         if (defFile.valid()) a.implicitInputs.push_back(defFile);
         for (auto dep : t.linkDeps)
             a.implicitInputs.insert(a.implicitInputs.end(), archiveMembers[dep.v].begin(), archiveMembers[dep.v].end());
