@@ -907,8 +907,7 @@ private:
     // Elsewhere only the macros that every target defines are.
     void readConditions() {
         const auto mayBeAnything = [&](FileId f) {
-            return generated_.contains(paths_[f]) || (isSystem(f) && !neverRead(f) && !systemHeaders_.at(f).known) ||
-                   std::ranges::any_of(scans_[f]->items, [](const auto& i) { return i.kind == HeaderScan::Kind::Include && i.name.empty(); });
+            return generated_.contains(paths_[f]) || (isSystem(f) && !neverRead(f) && !systemHeaders_.at(f).known);
         };
         for (FileId f = 0; f < scans_.size(); ++f)
             if (scans_[f] && mayBeAnything(f)) return;
@@ -946,12 +945,25 @@ private:
                 return f.contains("arch") || f.starts_with("-m") || f.contains(":-m") || f == "-Xclang";
             });
         });
+        std::vector<std::unique_ptr<HeaderScan>> again(scans_.size());
         platform::forEachRange(scans_.size(), [&](std::size_t from, std::size_t to) {
             for (std::size_t f = from; f < to; ++f)
                 if (scans_[f] && !isSystem(static_cast<FileId>(f)) &&
                     (allKnown_ || std::ranges::any_of(defined, [&](std::uint64_t m) { return std::ranges::binary_search(scans_[f]->identifiers, m); })))
-                    if (const auto text = platform::readFile(platform::fromUtf8(paths_[f]))) *scans_[f] = scanHeader(*text, target);
+                    if (const auto text = platform::readFile(platform::fromUtf8(paths_[f]))) again[f] = std::make_unique<HeaderScan>(scanHeader(*text, target));
         }, 16);
+        // An #include of a macro may define anything, unless its own condition
+        // is false: then what was assumed here holds.
+        const auto computed = [](const HeaderScan& s) {
+            return std::ranges::any_of(s.items, [](const auto& i) { return i.kind == HeaderScan::Kind::Include && i.name.empty(); });
+        };
+        for (std::size_t f = 0; f < scans_.size(); ++f)
+            if (scans_[f] && !isSystem(static_cast<FileId>(f)) && computed(again[f] ? *again[f] : *scans_[f])) {
+                allKnown_ = false;
+                return;
+            }
+        for (std::size_t f = 0; f < scans_.size(); ++f)
+            if (again[f]) scans_[f] = std::move(again[f]);
     }
     // Of a system file and those it includes.
     void addMacros(const std::string& path, std::set<std::uint64_t>& out) {

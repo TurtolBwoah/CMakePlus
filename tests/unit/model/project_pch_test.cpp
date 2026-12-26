@@ -317,4 +317,13 @@ TEST_CASE("chooseProjectPchs: an #include of a macro on Windows", "[project_pch]
     REQUIRE(p.pm.projectPchs.size() == 1);
     CHECK(p.rootsFor("s0.cpp").empty());
     CHECK(p.rootsFor("s1.cpp") == Names{"big.h"});
+    // Not where nothing defines the macro.
+    files["s0.cpp"] = "#ifdef HEADER\n#include HEADER\n#endif\n#include \"big.h\"\n";
+    for (int i = 1; i < 12; ++i) files["s" + std::to_string(i) + ".cpp"] = files["s0.cpp"];
+    Project q("pch_windows_computed", files, true);
+    q.choose();
+    CHECK(q.rootsFor("s0.cpp") == Names{"big.h"});
+    q.put("s1.cpp", "#define HEADER <windows.h>\n#include \"big.h\"\n");
+    q.choose();
+    CHECK(q.rootsFor("s0.cpp").empty());
 }
