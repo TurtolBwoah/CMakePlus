@@ -117,11 +117,24 @@ std::optional<std::filesystem::path> sharedCacheFile(const std::filesystem::path
     return *dir / "toolchains" / std::format("{}-{}.txt", cacheFile.stem().string(), h.finish().hexPrefix(16));
 }
 
+diag::Result<void> copyRecord(CacheRecord rec, const std::filesystem::path& from, const std::filesystem::path& to) {
+    if (const auto plugin = rec.field("pch-plugin"); !plugin.empty()) {
+        const auto source = platform::toUtf8(from.parent_path() / plugin);
+        const auto target = to.parent_path() / plugin;
+        auto bytes = platform::readFile(from.parent_path() / plugin);
+        if (!bytes) return std::unexpected(bytes.error());
+        if (auto w = platform::atomicWrite(target, *bytes); !w) return w;
+        for (auto& s : rec.stamps)
+            if (s.path == source) s = stamp(target).value_or(s);
+    }
+    return storeCache(to, rec);
+}
+
 void copyShared(const std::optional<std::filesystem::path>& shared, const std::filesystem::path& cacheFile) {
     const auto rec = shared ? loadCache(*shared) : std::nullopt;
     if (!rec || !stampsValid(*rec)) return;
     diag::debug("using the shared toolchain cache {}", platform::toUtf8(*shared));
-    if (auto w = storeCache(cacheFile, *rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
+    if (auto w = copyRecord(*rec, *shared, cacheFile); !w) diag::debug("toolchain cache not written: {}", w.error().message);
 }
 
 std::optional<FileStamp> stamp(const std::filesystem::path& p) {
@@ -423,7 +436,16 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         for (const char* ld : {"ld.mold", "ld.lld", "ld.gold"}) key.push_back(resolveTool(nullptr, ld).value_or(""));
         return sharedCacheFile(cacheFile, key);
     };
-    if (!req.refresh && !platform::statFile(cacheFile).exists) copyShared(sharedFile(), cacheFile);
+    if (!req.refresh && !platform::statFile(cacheFile).exists) {
+        copyShared(sharedFile(), cacheFile);
+        // GCC cannot load a plugin from a noexec folder: then this project needs a record of its own.
+        if (const auto rec = loadCache(cacheFile); rec && !rec->field("pch-plugin").empty() &&
+            !runCapture(*cxx, {"-fplugin=" + platform::toUtf8(cacheFile.parent_path() / rec->field("pch-plugin")),
+                               "-fsyntax-only", "-x", "c++", "/dev/null"})) {
+            std::error_code ec;
+            std::filesystem::remove(cacheFile, ec);
+        }
+    }
 
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
@@ -479,8 +501,9 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
                   {"linker", linker}, {"linker-request", wantLinker},
                   {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
-    if (const auto file = sharedFile())
-        if (auto w = storeCache(*file, rec); !w) diag::debug("shared toolchain cache not written: {}", w.error().message);
+    // Without the plugin, GCC's record may only fit this project's folder.
+    if (const auto file = clang || !pchPlugin.empty() ? sharedFile() : std::nullopt)
+        if (auto w = copyRecord(rec, cacheFile, *file); !w) diag::debug("shared toolchain cache not written: {}", w.error().message);
 
     GccInstall gi;
     gi.family = family;

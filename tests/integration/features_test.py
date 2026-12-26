@@ -1444,12 +1444,13 @@ def test_shared_toolchain(cmakeplus, work):
     """What the probes found out about GCC or Clang is shared between projects
     (Doc 8 §8.1), until one of the files changes or a linker is added."""
     real = shutil.which(os.environ.get("CXX", "g++"))
-    if WINDOWS or not real or "clang" in os.path.basename(real):
-        print("shared toolchain cache: skipped (needs GCC)")
+    if WINDOWS or not real:
+        print("shared toolchain cache: skipped (needs GCC or Clang)")
         return
+    clang = "clang" in os.path.basename(real)
     bindir = os.path.join(work, "shared_tc_bin")
     os.makedirs(bindir)
-    cxx = os.path.join(bindir, "g++")
+    cxx = os.path.join(bindir, "clang++" if clang else "g++")
     log = os.path.join(work, "shared_tc_log")
 
     def compiler(note=""):
@@ -1458,7 +1459,7 @@ def test_shared_toolchain(cmakeplus, work):
         os.chmod(cxx, 0o755)
 
     compiler()
-    env = dict(os.environ, CXX=cxx, CMAKEPLUS_TOOLCHAIN="gcc", XDG_CACHE_HOME=os.path.join(work, "shared_tc_cache"),
+    env = dict(os.environ, CXX=cxx, CMAKEPLUS_TOOLCHAIN="clang" if clang else "gcc", XDG_CACHE_HOME=os.path.join(work, "shared_tc_cache"),
                PATH=bindir + os.pathsep + os.environ["PATH"])
 
     def probes(name):
@@ -1479,11 +1480,21 @@ def test_shared_toolchain(cmakeplus, work):
         with open(log, encoding="utf-8") as f:
             return len(f.readlines())
 
+    def plugin(name):
+        d = os.path.join(work, "shared_tc_" + name, ".cmakeplus", "toolchains")
+        return [f for f in os.listdir(d) if f.endswith(".so")]
+
     check(probes("a") > 0, "the first project probes the compiler")
-    check(probes("b") == 0, "the second project does not")
+    if not clang and not plugin("a"):
+        print("shared toolchain cache: skipped (GCC's plugin for precompiled headers does not work)")
+        return
+    # GCC only tries its plugin for precompiled headers in the new place.
+    again = 0 if clang else 1
+    check(probes("b") == again, "the second project does not")
+    check(plugin("a") == plugin("b"), "the second project has the plugin too")
     compiler("another version")
     check(probes("c") > 0, "a changed compiler is probed again")
-    check(probes("d") == 0, "once")
+    check(probes("d") == again, "once")
     with open(os.path.join(bindir, "ld.gold"), "w", encoding="utf-8") as f:
         f.write("#!/bin/sh\nexit 1\n")
     os.chmod(os.path.join(bindir, "ld.gold"), 0o755)

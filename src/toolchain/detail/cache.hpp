@@ -43,6 +43,9 @@ struct CacheRecord {
 // `cacheFile` (Doc 8 §8.1); `key` is what the search for the compiler found.
 [[nodiscard]] std::optional<std::filesystem::path> sharedCacheFile(const std::filesystem::path& cacheFile,
                                                                    const std::vector<std::string>& key);
+// Stores the record of `from` as `to`, with the plugin for precompiled headers that lies next to it.
+[[nodiscard]] diag::Result<void> copyRecord(CacheRecord rec, const std::filesystem::path& from,
+                                            const std::filesystem::path& to);
 // Takes over the shared record if its files are unchanged.
 void copyShared(const std::optional<std::filesystem::path>& shared, const std::filesystem::path& cacheFile);
 [[nodiscard]] std::optional<FileStamp> stamp(const std::filesystem::path& p);
