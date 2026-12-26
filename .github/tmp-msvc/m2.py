@@ -100,6 +100,7 @@ def startup(root, cc):
     for n, x in (("pch", c), ("no pch", nopch), ("no pch Zs", nopch.replace(" /c ", " /Zs /c ")), ("pch no showIncludes", c.replace(" /showIncludes", "")), ("pch Bt+", c.replace(" /c ", " /Bt+ /c ")), ("cl alone", c.split('"')[1])):
         r = [sh(x, cwd=root, ok=False) for _ in range(9)]
         print(f"STARTUP {n}: wall {sorted(y[0] for y in r)[4]*1000:.0f}ms cpu {sorted(y[1] for y in r)[4]*1000:.0f}ms", r[0][3][-500:] if "Bt" in n else "", flush=True)
+if TC == "cmakeplus-clang": sh([exe, "toolchain", "install"])
 print("defender", sh(["powershell", "-c", "(Get-MpPreference).DisableRealtimeMonitoring; Get-Process | sort CPU -desc | select -first 8 | ft Name,CPU; (Get-CimInstance Win32_Processor).Name"], ok=False)[3])
 warm()
 if part == "self":
