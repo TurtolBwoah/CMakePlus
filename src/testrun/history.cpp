@@ -209,6 +209,46 @@ bool addLibraries(fp::Hasher& h, const TestCase& tc, const platform::Environment
     }
     return std::ranges::all_of(libraries, [&](const std::string& l) { return addFile(h, l); });
 }
+#elif defined(__APPLE__)
+// The libraries the program names, and those that they name: the project's by content. The
+// system's are no files; they change with the system.
+bool addLibraries(fp::Hasher& h, const TestCase& tc, const platform::Environment& env) {
+    // They would replace libraries unseen.
+    if (std::ranges::any_of(env, [](const auto& v) { return v.first.starts_with("DYLD_"); })) return false;
+    h.field("system", signatureText("/System/Library/CoreServices/SystemVersion.plist"));
+    std::set<std::string> seen;
+    std::vector<std::string> todo{tc.exe};
+    while (!todo.empty()) {
+        platform::ProcessSpec spec;
+        spec.exe = "/usr/bin/otool";
+        spec.args = {"-L", todo.back()};
+        spec.captureOutput = true;
+        todo.pop_back();
+        const auto r = platform::runProcess(spec);
+        if (!r || r->exitCode != 0) return false;
+        std::string_view rest = r->output;
+        while (!rest.empty()) {
+            // "\t@rpath/libshapes.dylib (compatibility version 0.0.0, current version 0.0.0)"
+            const auto end = std::min(rest.find('\n'), rest.size());
+            std::string_view line = rest.substr(0, end);
+            rest.remove_prefix(std::min(end + 1, rest.size()));
+            const auto version = line.find(" (compatibility");
+            if (!line.starts_with('\t') || version == std::string_view::npos) continue;
+            std::string name(line.substr(1, version - 1));
+            if (name.starts_with("/usr/lib/") || name.starts_with("/System/")) {
+                h.field("library", name);
+                continue;
+            }
+            // CMake+ gives programs one rpath: their own folder.
+            for (const std::string_view prefix : {"@rpath/", "@loader_path/", "@executable_path/"})
+                if (name.starts_with(prefix)) name = platform::toUtf8(platform::fromUtf8(tc.exe).parent_path() / platform::fromUtf8(std::string_view(name).substr(prefix.size())));
+            if (!seen.insert(name).second) continue;
+            if (!addFile(h, name)) return false;
+            todo.push_back(name);
+        }
+    }
+    return true;
+}
 #else
 bool addLibraries(fp::Hasher&, const TestCase&, const platform::Environment&) { return false; }
 #endif

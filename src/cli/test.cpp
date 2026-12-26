@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <optional>
 
 namespace cmakeplus::cli {
 
@@ -33,6 +34,41 @@ std::string indent(std::string_view text) {
         start = end + 1;
     }
     return out;
+}
+
+// Finds the device or simulator that runs `platform`'s tests and names it in `runner`
+// where there can be several. Returns why there is none.
+std::string findDevice(const toolchain::Platform& platform, std::vector<std::string>& runner) {
+    const auto output = [](const std::string& exe, std::vector<std::string> args) -> std::optional<std::string> {
+        platform::ProcessSpec spec;
+        spec.exe = platform::fromUtf8(exe);
+        spec.args = std::move(args);
+        spec.captureOutput = true;
+        spec.timeout = std::chrono::seconds(60);
+        auto r = platform::runProcess(spec);
+        if (!r || r->exitCode != 0) return std::nullopt;
+        return std::move(r->output);
+    };
+    if (runner.size() == 2 && runner.front() == "__adb-run") {
+        const auto abis = output(runner[1], {"shell", "getprop", "ro.product.cpu.abilist"});
+        if (!abis) return "connect an Android device, or start an emulator";
+        const std::string_view abi = platform.arch == "aarch64" ? "arm64-v8a" : platform.arch == "arm" ? "armeabi-v7a" : std::string_view(platform.arch);
+        // "x86_64,arm64-v8a"; "x86" is not "x86_64".
+        if (std::format(",{},", abis->substr(0, abis->find_first_of("\r\n"))).find(std::format(",{},", abi)) == std::string::npos)
+            return std::format("the connected Android device runs {}, not {}", abis->substr(0, abis->find_first_of("\r\n")), abi);
+    }
+    if (platform.simulator && runner.back() == "booted") {
+        const auto list = output(runner.front(), {"simctl", "list", "devices", "booted"});
+        const std::string_view system = platform.os == "ios" ? "-- iOS" : platform.os == "tvos" ? "-- tvOS" : platform.os == "watchos" ? "-- watchOS" : "-- visionOS";
+        // "-- iOS 18.5 --", then "    iPhone 16 (4A1C...) (Booted)".
+        const auto section = list ? list->find(system) : std::string::npos;
+        const auto end = section == std::string::npos ? section : std::min(list->find("\n--", section), list->size());
+        const auto booted = section == std::string::npos ? section : list->find(") (Booted)", section);
+        if (booted >= end) return "start a simulator, for example with `xcrun simctl boot <name>`";
+        const auto open = list->rfind('(', booted);
+        runner.back() = list->substr(open + 1, booted - open - 1);
+    }
+    return {};
 }
 
 std::string_view tag(testrun::Status st) {
@@ -101,13 +137,16 @@ int cmdTest(Session& s, const TestOptions& o) {
         if (const int rc = buildOutputs(s, *p, config, o.build, std::move(outputs)); rc != kOk) return rc;
     }
 
-    if (const auto platform = p->toolchain->platform(); !platform.runnable) {
-        diag::Error e = diag::makeError("E3012", std::format("the tests are built, but nothing here runs programs for {}", platform.name));
-        e.help.push_back(std::format("install an emulator, or set runner in [platform.{}]", platform.name));
-        s.report(e);
-        return kTestsFailed;
-    } else if (!platform.runner.empty()) {
-        auto runner = platform.runner;
+    const auto platform = p->toolchain->platform();
+    if (auto runner = platform.runner; !platform.runnable || !runner.empty()) {
+        const std::string missing = platform.runnable ? findDevice(platform, runner)
+                                                      : std::format("install an emulator, or set runner in [platform.{}]", platform.name);
+        if (!missing.empty()) {
+            diag::Error e = diag::makeError("E3012", std::format("the tests are built, but nothing here runs programs for {}", platform.name));
+            e.help.push_back(missing);
+            s.report(e);
+            return kTestsFailed;
+        }
         if (runner.front().starts_with("__"))  // an internal command of this program
             if (auto self = platform::executablePath()) runner.insert(runner.begin(), platform::toUtf8(*self));
         for (auto& t : tests) t.runner = runner;
