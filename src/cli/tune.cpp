@@ -108,7 +108,10 @@ int buildForTuning(Session& s, const std::string& config, unsigned jobs, const s
         else if (key == "cxx_std") m.project.cxxStd = {static_cast<manifest::CxxStd>(std::ranges::find(kStandards, value) - kStandards.begin()), {}};
         else if (key == "unity") {
             auto c = std::ranges::find_if(m.configs, [&](const manifest::Config& x) { return x.name.value == config; });
-            if (c == m.configs.end()) c = m.configs.insert(m.configs.end(), {.name = {config, {}}, .inherits = {}, .optimize = {}, .debugInfo = {}, .runtime = {}, .determinism = {}, .defines = {}, .unity = {}, .linkMode = {}, .lto = {}});
+            if (c == m.configs.end()) {
+                c = m.configs.emplace(m.configs.end());
+                c->name = {config, {}};
+            }
             if (!c->unity) c->unity.emplace();
             c->unity->enabled = {on, {}};
         }
