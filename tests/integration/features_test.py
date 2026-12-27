@@ -1419,7 +1419,7 @@ def test_project_pch(cmakeplus, work):
 
     # Clang: one precompiled header adds to another. A comment edit remakes
     # both, in order, and when the lower one fails its users of any level go without.
-    if clang and not WINDOWS:
+    if clang:
         root = os.path.join(work, "project_pch_chain")
         write(root, {
             "cmakeplus.toml": """
@@ -1441,7 +1441,7 @@ def test_project_pch(cmakeplus, work):
         })
         out = run(cmakeplus, root, "build")
         check(out.count("] PCH") == 3, f"not one precompiled header each for std, low.h and high.h:\n{out}")
-        if int(clang[1]) >= 21:
+        if WINDOWS or int(clang[1]) >= 21:
             append("src/low.h", "// a comment\n")
             append("src/s2.cpp", "int more() { return 1; }\n")
             out = run(cmakeplus, root, "build")

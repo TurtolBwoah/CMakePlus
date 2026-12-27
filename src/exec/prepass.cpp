@@ -673,7 +673,11 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools) {
     std::map<graph::ArtifactId, std::size_t> waveOf;
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
-        if (a.kind != graph::ActionKind::Pch || a.outputs.empty() || !stale.contains(g.artifact(a.outputs.front()).path)) continue;
+        if (a.kind != graph::ActionKind::Pch || a.outputs.empty()) continue;
+        // clang-cl does not name the headers of the one it adds to.
+        if (!stale.contains(g.artifact(a.outputs.front()).path) &&
+            std::ranges::none_of(a.implicitInputs, [&](auto in) { return waveOf.contains(in); }))
+            continue;
         std::size_t wave = 0;
         for (auto in : a.implicitInputs)
             if (const auto it = waveOf.find(in); it != waveOf.end()) wave = std::max(wave, it->second + 1);

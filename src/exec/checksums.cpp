@@ -146,7 +146,8 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     std::vector<std::vector<std::size_t>> editsOf(g.artifacts().size());
     const auto add = [&](const graph::Action& a, std::size_t e) {
         for (auto o : a.outputs)
-            if (objects.insert(o.v).second || editsOf[o.v].back() != e) editsOf[o.v].push_back(e);
+            if (!g.artifact(o).path.ends_with(".pch") &&  // clang-cl's that add to another one have no object
+                (objects.insert(o.v).second || editsOf[o.v].back() != e)) editsOf[o.v].push_back(e);
     };
     std::map<std::uint32_t, std::vector<std::size_t>> pchs;  // precompiled headers (.pch) -> edits
     for (std::size_t e = 0; e < edits.size(); ++e)
@@ -155,8 +156,9 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
             add(a, e);
             if (a.kind != graph::ActionKind::Pch) continue;
             // Its users hold the checksum too, but cl reports only the .pch for them.
-            for (auto o : a.implicitOutputs)
-                if (g.artifact(o).path.ends_with(".pch")) pchs[o.v].push_back(e);
+            for (const auto* list : {&a.outputs, &a.implicitOutputs})
+                for (auto o : *list)
+                    if (g.artifact(o).path.ends_with(".pch")) pchs[o.v].push_back(e);
         }
     if (!pchs.empty())
         for (const auto& a : g.actions())
