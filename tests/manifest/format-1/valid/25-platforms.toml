@@ -1,0 +1,33 @@
+format = 1
+
+[project]
+name = "p"
+
+[toolchain]
+platform = "board"
+prefer = ["intel", "clang"]
+
+[platform.board]
+target = "aarch64-linux-gnu"
+cc = "aarch64-linux-gnu-gcc"
+cxx = "aarch64-linux-gnu-g++"
+sysroot = "sysroots/board"
+flags = ["-mcpu=cortex-a72"]
+link_options = ["-Wl,-z,now"]
+runner = ["ssh-run.sh", "board.local"]
+
+[platform.android-arm64]
+min_version = "26"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp", "src/*.S"]
+
+[[target.app.when]]
+cfg = 'any(ios, android, all(apple, not(macos)), os = "tvos", arch = "riscv64")'
+defines = ["MOBILE"]
+
+[[target.app.when]]
+cfg = "apple"
+sources = ["src/*.mm", "src/*.m"]
+link_libraries = ["Foundation.framework"]

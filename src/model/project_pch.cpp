@@ -49,11 +49,14 @@ std::string_view identAt(std::string_view s) {
 std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t, std::vector<std::uint64_t>* asked) {
     if (name == "__cplusplus") return true;
     // Tools that read headers and are not the compiler, and targets CMake+ does not build for.
-    for (const auto n : {"SWIG", "RC_INVOKED", "Q_MOC_RUN", "DOXYGEN_SHOULD_SKIP_THIS", "__CUDACC__", "__EMSCRIPTEN__", "__ANDROID__",
-                         "__CYGWIN__", "__MINGW32__", "__MINGW64__", "__FreeBSD__", "__OpenBSD__", "__NetBSD__", "__sun"})
+    for (const auto n : {"SWIG", "RC_INVOKED", "Q_MOC_RUN", "DOXYGEN_SHOULD_SKIP_THIS", "__CUDACC__", "__CYGWIN__", "__sun"})
         if (name == n) return false;
-    for (const auto n : {"_WIN32", "_MSC_VER"})
-        if (name == n) return t.windows;
+    for (const auto& [macro, os] : {std::pair{"__EMSCRIPTEN__", "emscripten"}, std::pair{"__ANDROID__", "android"}, std::pair{"__FreeBSD__", "freebsd"},
+                                    std::pair{"__OpenBSD__", "openbsd"}, std::pair{"__NetBSD__", "netbsd"}})
+        if (name == macro) return t.os == os;
+    if (name == "__MINGW32__" || (name == "__MINGW64__" && t.arch != "x86")) return t.windows && !t.msvc;
+    if (name == "_WIN32") return t.windows;
+    if (name == "_MSC_VER") return t.msvc;
     for (const auto n : {"WIN32", "_WIN64", "WIN64", "_WINDOWS", "OS_WIN"})
         if (name == n && !t.windows) return false;
     if (name == "_WIN64" && (t.arch == "x64" || t.arch == "arm64")) return true;
@@ -62,7 +65,7 @@ std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t, std::
     for (const auto n : {"__x86_64__", "__i386__", "_M_X64", "_M_IX86", "__SSE2__"})
         if (name == n && t.arch == "arm64") return false;
     if (name == "__APPLE__") return t.apple;
-    if (name == "__linux__") return !t.windows && !t.apple;
+    if (name == "__linux__") return !t.windows && !t.apple && (t.os.empty() || t.os == "linux" || t.os == "android");
     if (name == "__clang__") return t.clang;
     if (name == "__GNUC__") return !t.msvc;
     if (name == "_DEBUG" && t.windows) return t.debugRuntime;
@@ -513,8 +516,10 @@ ScanTarget scanTargetOf(const tc::Toolchain& tc, std::optional<bool> debugRuntim
     t.msvc = tc.family() == tc::Family::Msvc || tc.family() == tc::Family::ClangCl;
     t.clang = tc.family() == tc::Family::Clang || tc.family() == tc::Family::ClangCl;
     const auto info = tc.packageBuildInfo();
-    t.windows = info.system == "windows";
-    t.apple = info.system == "osx";
+    const auto platform = tc.platform();
+    t.os = platform.os;
+    t.windows = platform.os == "windows";
+    t.apple = platform.apple();
     t.arch = info.arch;
     return t;
 }

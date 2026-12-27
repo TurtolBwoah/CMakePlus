@@ -1,5 +1,5 @@
 name: release
-# Doc 12 M6 / Doc 17 Q12: on a v* tag, build Release on Windows and Linux,
+# Doc 12 M6 / Doc 17 Q12: on a v* tag, build Release on Windows, Linux and macOS,
 # package with tools/package.py (zip + .sha256; scoop and winget manifests
 # for Windows) and attach everything to a draft GitHub release.
 on:
@@ -20,6 +20,14 @@ jobs:
             package: python tools/package.py --build build --config Release --out dist
           - os: ubuntu-24.04
             configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKEPLUS_BUILD_TESTS=OFF
+            build: cmake --build build --parallel
+            package: python3 tools/package.py --build build --out dist
+          - os: macos-15
+            configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DCMAKEPLUS_BUILD_TESTS=OFF
+            build: cmake --build build --parallel
+            package: python3 tools/package.py --build build --out dist
+          - os: macos-15-intel
+            configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DCMAKEPLUS_BUILD_TESTS=OFF
             build: cmake --build build --parallel
             package: python3 tools/package.py --build build --out dist
     runs-on: ${{ matrix.os }}

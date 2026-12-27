@@ -7,6 +7,7 @@
 
 #include <cmakeplus/diag/error.hpp>
 #include <cmakeplus/fp/hash.hpp>
+#include <cmakeplus/toolchain/platform.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -22,7 +23,19 @@ using diag::Result;
 enum class Family : std::uint8_t { Msvc, ClangCl, Clang, Gcc };
 [[nodiscard]] std::string_view toString(Family) noexcept;
 
-enum class Language : std::uint8_t { C, Cxx };
+// Asm: assembly that goes through the C preprocessor (.S, .s).
+enum class Language : std::uint8_t { C, Cxx, ObjC, ObjCxx, Asm };
+// In progress lines: "CC", "CXX", "OBJC", "OBJCXX", "ASM".
+[[nodiscard]] constexpr const char* label(Language l) noexcept {
+    switch (l) {
+        case Language::C: return "CC";
+        case Language::Cxx: return "CXX";
+        case Language::ObjC: return "OBJC";
+        case Language::ObjCxx: return "OBJCXX";
+        case Language::Asm: return "ASM";
+    }
+    return "CC";
+}
 enum class CxxStd : std::uint8_t { Cxx11, Cxx14, Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Optimize : std::uint8_t { None, Size, Speed, Max };
@@ -188,6 +201,7 @@ struct Naming {
     std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
     bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link (unless it adds to another one)
     bool pchExtends = false;       // Clang: a PCH can add to another one (PchOptions::base)
+    std::string importPrefix{};    // "" / "lib" (MinGW)
     // GCC refuses a precompiled header when a name it has read, even in lines it skipped, is now a macro
     // from the command line: defines that change nothing in its headers have to come after it.
     bool pchDefinesAfter = false;
@@ -199,9 +213,12 @@ struct Naming {
 struct PackageBuildInfo {
     std::string cc, cxx;             // absolute compiler paths (cl.exe for MSVC)
     std::string arch;                // vcpkg architecture: "x64", "arm64", "x86"
-    std::string system;              // "windows", "linux", "osx"
+    std::string system;              // "windows", "linux", "osx", "ios", "android", "mingw", ...
     std::string msvcToolsetVersion;  // MSVC only: "14.44"
     std::string vsInstallPath;       // MSVC only
+    Platform platform{};
+    std::string triple{}, sdk{}, minVersion{};  // of another platform: its target, NDK or SDK, and oldest system
+    std::vector<std::string> flags{}, linkFlags{};  // that every compile and link gets there
 };
 
 class Toolchain {
@@ -211,6 +228,12 @@ public:
     [[nodiscard]] virtual Family family() const noexcept = 0;
     [[nodiscard]] virtual const ToolFingerprint& fingerprint() const noexcept = 0;
     [[nodiscard]] virtual const Naming& naming() const noexcept = 0;
+    // The system it builds for.
+    [[nodiscard]] virtual Platform platform() const { return platformOfTriple(fingerprint().targetTriple); }
+    // Options that every compile and link needs, for checks that run the C compiler themselves.
+    [[nodiscard]] virtual std::vector<std::string> platformFlags() const { return {}; }
+    // Folders with DLLs of the compiler's own that programs load (MinGW).
+    [[nodiscard]] virtual std::vector<std::string> runtimeDllDirs() const { return {}; }
     [[nodiscard]] virtual RspEncoding rspEncoding() const noexcept = 0;
 
     // The complete environment compile and link processes must run with
@@ -239,6 +262,7 @@ public:
     // True when this compiler and a linker here can do link-time optimization
     // together. GCC and Clang probe it once, on the first call.
     [[nodiscard]] virtual bool supportsLto() const = 0;
+    [[nodiscard]] virtual bool supportsModules() const { return true; }
     // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }
     // The text of ModuleOptions::mapFile, which tells GCC where the BMIs are.
@@ -256,6 +280,9 @@ struct DiscoveryRequest {
     // GCC/Clang on ELF (manifest [toolchain].linker, env CMAKEPLUS_LINKER):
     // "auto"/"" probes mold, lld, gold in that order; "bfd" keeps the compiler default.
     std::string linker;
+    // The system to build for, from platformName(); empty: this machine.
+    std::string platform{};
+    PlatformSettings settings{};  // its [platform.<name>] table
 };
 
 // CMake+ Clang: the tuned Clang build that CMake+ ships (tools/clang-fork):
@@ -315,6 +342,12 @@ struct GccInstall {
     std::string pchPlugin;
     std::vector<std::string> includeDirs;  // the compiler's own, for C++
     fp::Hash256 fingerprint;
+    // Another platform, or a Mac's own: options for every compile and link, and for links alone.
+    std::vector<std::string> flags{}, linkFlags{};
+    int clangMajor = 0;  // where `version` is not Clang's own (Apple, Emscripten); 0: take it from there
+    std::string sdk{}, sdkVersion{}, minVersion{};
+    std::vector<std::string> runtimeDllDirs{};  // MinGW: of libstdc++-6.dll and the like
+    Platform platform{};  // os empty: from targetTriple
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);
 
