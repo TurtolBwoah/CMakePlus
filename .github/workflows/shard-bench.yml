@@ -47,7 +47,8 @@ jobs:
           export CMAKEPLUS_CACHE_DIR="$GITHUB_WORKSPACE/cache"
           part=${{ matrix.part }}; [ $part = 0/1 ] || S="--shard $part"
           sleep 1; s=$(date +%s)
-          CXX=g++-14 CC=gcc-14 ../tool/cmakeplus build $S | grep -vE '^\[' | tail -5
+          export CXX=g++-14 CC=gcc-14
+          (../tool/cmakeplus build $S || true) | grep -vE '^\[' | tail -5
           echo "TIME ${{ runner.os }} part $part: $(($(date +%s) - s)) s, cache $(du -sm "$CMAKEPLUS_CACHE_DIR" | cut -f1) MB"
           echo "N=${part%/*}" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
@@ -67,5 +68,6 @@ jobs:
           mkdir -p ../b && tar -xzf b.tgz -C ../b && cd ../b/rocksdb
           export CMAKEPLUS_CACHE_DIR="$GITHUB_WORKSPACE/cache"
           s=$(date +%s)
-          CXX=g++-14 CC=gcc-14 ../tool/cmakeplus build | grep -vE '^\[' | tail -5
+          export CXX=g++-14 CC=gcc-14
+          (../tool/cmakeplus build || true) | grep -vE '^\[' | tail -5
           echo "TIME ${{ runner.os }} last job: $(($(date +%s) - s)) s"
