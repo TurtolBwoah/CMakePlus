@@ -688,14 +688,20 @@ std::set<std::string> readStalePchs(const graph::Graph& g) {
     return stale;
 }
 
-// A header, or a module interface: its importers read it, in a way.
-// shortcut: an interface in a .cpp file is not one; edits of it compile all importers.
-bool isHeaderPath(std::string_view path) {
-    static const PathSet kExt{".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp",
-                              ".ixx", ".cppm", ".ccm", ".cxxm", ".c++m", ".mpp", ".mxx"};
+bool isModulePath(std::string_view path) {
+    static const PathSet kExt{".ixx", ".cppm", ".ccm", ".cxxm", ".c++m", ".mpp", ".mxx"};
     const auto name = nameOf(path);
     const auto dot = name.find_last_of('.');
     return dot != std::string_view::npos && kExt.contains(name.substr(dot));
+}
+
+// A header, or a module interface: its importers read it, in a way.
+// shortcut: an interface in a .cpp file is not one; edits of it compile all importers.
+bool isHeaderPath(std::string_view path) {
+    static const PathSet kExt{".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp"};
+    const auto name = nameOf(path);
+    const auto dot = name.find_last_of('.');
+    return (dot != std::string_view::npos && kExt.contains(name.substr(dot))) || isModulePath(path);
 }
 
 Result<void> writeStalePchs(const graph::Graph& g, const std::set<std::string>& stale) {
@@ -1840,13 +1846,14 @@ void hashTokens(const graph::Graph& g, TokenState& tokens, std::vector<TokenJob>
             }
         },
         8);
+    const bool keeps = g.meta().family == toolchain::Family::Gcc || g.meta().family == toolchain::Family::Clang;
+    const bool msvc = g.meta().family == toolchain::Family::Msvc;  // updateChecksums needs the line count an interface had
     std::map<std::string, std::string> headers;
     for (std::size_t i = 0; i < todo.size(); ++i) {
-        if (!texts[i].empty()) headers.emplace(*todo[i].path, std::move(texts[i]));
+        if (!texts[i].empty() && (keeps || (msvc && isModulePath(*todo[i].path)))) headers.emplace(*todo[i].path, std::move(texts[i]));
         tokens.set(*todo[i].path, std::move(records[i]));
     }
-    const bool keeps = g.meta().family == toolchain::Family::Gcc || g.meta().family == toolchain::Family::Clang;
-    if (keeps && !headers.empty())
+    if (!headers.empty())
         if (auto w = HeaderTexts(g).add(headers); !w) diag::debug("{}", w.error().message);
 }
 
