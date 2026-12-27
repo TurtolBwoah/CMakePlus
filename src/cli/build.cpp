@@ -313,12 +313,8 @@ void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
 std::optional<Prepared> prepare(Session& s, const std::string& config, bool replan) {
     const auto t0 = std::chrono::steady_clock::now();
     Prepared p;
-    toolchain::DiscoveryRequest req;
-    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
-    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
-    req.stateDir = stateDir(s);
-    req.refresh = s.global.refreshToolchain;
-    offerTunedClang(req.prefer);
+    const auto req = discoveryRequest(s, model::configPlatform(config));
+    if (req.platform.empty()) offerTunedClang(req.prefer);
     auto tc = toolchain::discover(req);
     if (!tc) {
         s.report(tc.error());
@@ -870,9 +866,56 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
     return st.remoteFailed ? kBuildFailed : kOk;
 }
 
+toolchain::DiscoveryRequest discoveryRequest(const Session& s, std::string_view platform) {
+    toolchain::DiscoveryRequest req;
+    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
+    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
+    req.stateDir = stateDir(s);
+    req.refresh = s.global.refreshToolchain;
+    req.platform = platform;
+    for (const auto& p : s.manifest->platforms) {
+        if (p.name.value != platform) continue;
+        const auto text = [](const std::optional<manifest::Located<std::string>>& v) { return v ? v->value : std::string(); };
+        // "tools/bin/gcc" is a file of the project, "arm-none-eabi-gcc" a program on PATH.
+        const auto path = [&](const std::string& v) { return fp::joinPath(platform::toUtf8(s.root), v); };
+        const auto program = [&](const std::string& v) { return v.find_first_of("/\\") == std::string::npos ? v : path(v); };
+        auto& to = req.settings;
+        to.target = text(p.target);
+        to.cc = program(text(p.cc));
+        to.cxx = program(text(p.cxx));
+        if (p.sysroot) to.sysroot = path(p.sysroot->value);
+        to.minVersion = text(p.minVersion);
+        for (const auto& [from, list] : {std::pair{&p.flags, &to.flags}, std::pair{&p.linkOptions, &to.linkOptions}, std::pair{&p.runner, &to.runner}})
+            for (const auto& v : *from) list->push_back(v.value);
+    }
+    return req;
+}
+
+int buildHostTools(Session& s, const std::string& config, const BuildOptions& o) {
+    if (model::configPlatform(config).empty()) return kOk;
+    std::set<std::string> tools;
+    for (const auto& t : s.manifest->targets)
+        for (const auto& g : t.generates) tools.insert(g.tool.value);
+    std::erase_if(tools, [&](const std::string& name) {
+        return std::ranges::none_of(s.manifest->targets, [&](const auto& t) { return t.name.value == name && t.hostTool && t.hostTool->value; });
+    });
+    if (tools.empty()) return kOk;
+    const std::string here(model::configBase(config));
+    auto p = prepare(s, here);
+    if (!p) return kUsage;
+    std::vector<std::string> outputs;
+    for (const auto& t : p->graph->targets())
+        if (tools.contains(t.name))
+            for (auto out : t.outputs) outputs.push_back(p->graph->artifact(out).path);
+    BuildOptions quiet = o;
+    quiet.flamegraph.reset();
+    return buildOutputs(s, *p, here, quiet, std::move(outputs));
+}
+
 int cmdBuild(Session& s, const BuildOptions& o) {
     const auto names = model::configNames(*s.manifest);
     const std::string config = o.config.value_or(names.front());
+    if (const int rc = buildHostTools(s, config, o); rc != kOk) return rc;
     // The inputs are looked at while the graph loads.
     auto inputs = std::async(std::launch::async, exec::scanInputs, platform::toUtf8(s.root / "out" / config));
     // Not freed: the process ends soon, and taking a large graph apart takes time.

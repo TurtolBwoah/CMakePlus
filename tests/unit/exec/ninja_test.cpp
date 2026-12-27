@@ -56,6 +56,7 @@ deps = ["render"]
         gi.cc = "/usr/bin/gcc";
         gi.cxx = "/usr/bin/g++";
         gi.ar = "/usr/bin/ar";
+        gi.targetTriple = "x86_64-linux-gnu";
         if (clang) {
             gi.family = toolchain::Family::Clang;
             gi.version = "23.1.7";

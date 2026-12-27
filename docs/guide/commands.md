@@ -12,6 +12,7 @@ from any folder inside the project. `cmakeplus --help` prints the same list as t
 | Option | Meaning |
 |---|---|
 | `-C <dir>` | Run as if started in `<dir>` |
+| `-p`, `--platform <name>` | Build for [another system](platforms.md), e.g. `android-arm64`, `ios` or a target triple. Outputs go to `out/<platform>/<config>`. Also allowed after the command |
 | `-v`, `--verbose` | Print full command lines and more detail |
 | `--log=debug` | Debug logging, including the time of each planning phase |
 | `--refresh-toolchain` | Run toolchain discovery again instead of using the cached result |
@@ -275,7 +276,9 @@ Prints the version.
 
 | Variable | Meaning |
 |---|---|
-| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`; default `cmakeplus-clang,gcc,clang` on Linux, `cmakeplus-clang,msvc` on Windows) |
+| `CMAKEPLUS_TOOLCHAIN` | Compiler families to try, e.g. `clang-cl` (overrides `[toolchain] prefer`; default `cmakeplus-clang,gcc,clang` on Linux, `cmakeplus-clang,msvc,gcc,clang` on Windows, `clang,gcc` on macOS) |
+| `CMAKEPLUS_PLATFORM` | The [system to build for](platforms.md) without `--platform` |
+| `ANDROID_NDK_HOME`, `EMSDK`, `WASI_SDK_PATH` | Where the compilers for Android and WebAssembly are |
 | `CMAKEPLUS_CLANG_DIR` | Where CMake+ Clang is installed (default `~/.local/share/cmakeplus/clang/<version>`, on Windows `%LOCALAPPDATA%\cmakeplus\clang\<version>`) |
 | `CMAKEPLUS_CLANG_AUTO_INSTALL` | `1`: install CMake+ Clang without asking when a build would use it |
 | `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold` or `bfd` (overrides `[toolchain] linker`) |

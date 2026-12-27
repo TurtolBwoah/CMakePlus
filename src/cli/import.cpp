@@ -72,11 +72,21 @@ std::vector<std::string> cmakeArgs(std::string_view s) {
 
 // The target of gtest_discover_tests() or catch_discover_tests(), which CTest
 // learns the cases of from "<target>[1]_include.cmake" (GoogleTest) or
-// "<target>-<hash>_include.cmake" (Catch2); "" for another file.
+// "<target>-<hash>_include.cmake" (Catch2), since CMake 4.4 from
+// "<target>_<hash>_include.cmake" or "<target>_<hash>_<config>_include.cmake",
+// with '_' for what no C name can have; "" for another file.
 std::string discoveredTarget(std::string file, const std::map<std::string, std::string>& programs) {
     const auto end = file.rfind("_include");
     if (end == std::string::npos) return {};
     file.resize(end);
+    for (const auto& [path, target] : programs) {
+        std::string prefix = target + "_";
+        for (char& c : prefix)
+            if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
+        if (!file.starts_with(prefix)) continue;
+        const auto hash = file.substr(prefix.size(), file.find('_', prefix.size()) - prefix.size());
+        if (hash.size() >= 6 && hash.find_first_not_of("0123456789abcdef") == std::string::npos) return target;
+    }
     const auto cut = file.ends_with(']') ? file.rfind('[') : file.rfind('-');
     if (cut == std::string::npos) return {};
     file.resize(cut);

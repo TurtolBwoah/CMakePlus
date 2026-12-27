@@ -169,6 +169,11 @@ struct ProjectModel {
                                                                               const std::filesystem::path& root,
                                                                               bool writable);
 
+// A build for another platform is called "android-arm64/debug", which is also its
+// folder under out/: the config without the platform, and the platform ("" for this machine).
+[[nodiscard]] std::string_view configBase(std::string_view name) noexcept;
+[[nodiscard]] std::string_view configPlatform(std::string_view name) noexcept;
+
 [[nodiscard]] Result<ResolvedConfig> resolveConfig(const manifest::Manifest& m, std::string_view name);
 
 // Builds the model for one configuration. Warnings (W0301) go to `diags`;

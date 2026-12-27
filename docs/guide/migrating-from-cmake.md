@@ -57,6 +57,7 @@ Five things to know:
 | CMake | CMake+ |
 |---|---|
 | `project(app CXX)` + `set(CMAKE_CXX_STANDARD 20)` | `[project] name = "app"`, `cxx_std = "c++20"` |
+| `-DCMAKE_TOOLCHAIN_FILE=...`, `CMAKE_SYSTEM_NAME` | [`--platform <name>`](platforms.md) or `[platform.<name>]` |
 | `add_executable(app ...)` | `[target.app] type = "executable"` |
 | `add_library(core STATIC ...)` | `type = "static"` |
 | `add_library(core SHARED ...)` | `type = "shared"` |

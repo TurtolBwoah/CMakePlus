@@ -26,6 +26,7 @@ struct GlobalOptions {
     std::filesystem::path directory;  // -C
     bool color = false;
     bool refreshToolchain = false;
+    std::optional<std::string> platform;  // --platform
 };
 
 struct BuildOptions {
@@ -67,6 +68,7 @@ struct Session {
     // compile. Sticky per config (.cmakeplus/<config>/time-trace); unset keeps
     // what the last build used.
     std::optional<bool> timeTrace;
+    std::string platform;  // the system to build for (toolchain::platformName); empty: this machine
     bool packagesInstalled = false;  // by this run: files that steps read are new
 
     void report(const diag::Error& e) const;
@@ -108,6 +110,10 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
 [[nodiscard]] std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc,
                                                                  bool force);
 
+// What to look for a toolchain with, for `platform` (empty: this machine).
+[[nodiscard]] toolchain::DiscoveryRequest discoveryRequest(const Session& s, std::string_view platform);
+// Building for another platform: first the host_tool programs its steps run, for this machine.
+[[nodiscard]] int buildHostTools(Session& s, const std::string& config, const BuildOptions& o);
 int cmdBuild(Session& s, const BuildOptions& o);
 // Clang -ftime-trace files of the graph's compiles (empty unless built with --time-trace).
 std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g);
