@@ -92,7 +92,7 @@ source unmodified, built with profile-guided optimization (plain and
 context-sensitive), ThinLTO and the rpmalloc allocator, so it compiles faster,
 with the lld-link and llvm-lib of the same version.
 It uses the Visual Studio (or Build Tools) headers and libraries.
-Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
+Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/Kestrel
 TXT
   "$root/bin/clang-cl.exe" --version | head -1
   "$root/bin/lld-link.exe" --version

@@ -52,8 +52,8 @@ There is no ready-made download yet, so build it from source. You need CMake and
 GCC 14 or Clang 18, or newer.
 
 ```console
-git clone https://github.com/TurtolBwoah/CMakePlus kestrel
-cd kestrel
+git clone https://github.com/TurtolBwoah/Kestrel
+cd Kestrel
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```
