@@ -18,7 +18,7 @@
 #   mi    mimalloc (static, overrides malloc: clang allocates a lot)
 #   s3    CS-PGO + ThinLTO clang at a fixed address, with mimalloc
 #   bolt  s3 instrumented by BOLT compiles them once more -> bolt/clang, with
-#         hot code laid out in the order it runs. Needs 14 GB of memory and swap.
+#         hot code laid out in the order it runs. Needs 14 GB of memory.
 #   lld   LLVM's linker with mimalloc, plain Release, built by s3: LTO needs the
 #         lld of the same LLVM version, and few systems have it
 #   tpde  the TPDE plugin (a fast code generator for debug builds)
@@ -145,7 +145,11 @@ if [ ! -x "$B/clang" ]; then
   rm -rf "$B" && mkdir -p "$B/i/bin" "$B/i/lib" "$B/fdata"
   ln -s "$S3/lib/clang" "$B/i/lib/clang"
   ln -s clang "$B/i/bin/clang++"
-  "$S1/bin/llvm-bolt" "$S3/bin/clang" -o "$B/i/bin/clang" --instrument \
+  # Leave out what the PGO training never ran (the linker put it in .text.unlikely): with all
+  # 150,000 functions BOLT swaps for half an hour. BOLT numbers local names: f/1, f/2, ...
+  nm -f sysv "$S3/bin/clang" | tr -d ' ' | awk -F'|' '$4 == "FUNC" && $7 != ".text.unlikely" \
+    { print $3 == "t" ? $1 "/" ++n[$1] : $1 }' > "$B/functions"
+  "$S1/bin/llvm-bolt" "$S3/bin/clang" -o "$B/i/bin/clang" --instrument --funcs-file-no-regex="$B/functions" \
     --instrumentation-file="$B/fdata/p" --instrumentation-file-append-pid
   "$HERE/merge-fdata.sh" "$S1/bin/merge-fdata" "$B/fdata" "$B/clang.fdata" &
   "$HERE/train.sh" "$B/i/bin" "$W/train-bolt" "$REPO" || { touch "$B/fdata.stop"; exit 1; }
