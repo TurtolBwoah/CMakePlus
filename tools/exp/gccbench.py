@@ -25,9 +25,11 @@ for l,_ in C:
 print(' '.join(j[0] for j in J))
 def obj(k):
     n,d,a,b,o=k; f=f'{W}/id{hashlib.md5((n+b+str(o)).encode()).hexdigest()}.o'
-    subprocess.run(a+([f'-B{b}/'] if b else [])+o+['-o',f],cwd=d,stderr=subprocess.DEVNULL); h=open(f,'rb').read(); os.unlink(f); return hashlib.sha256(h).hexdigest()
+    subprocess.run(a+([f'-B{b}/'] if b else [])+o+['-o',f],cwd=d,stderr=subprocess.DEVNULL)
+    if not os.path.exists(f): return 'fails'  # e.g. a test that is meant not to compile
+    h=open(f,'rb').read(); os.unlink(f); return hashlib.sha256(h).hexdigest()
 from concurrent.futures import ThreadPoolExecutor as X
 with X(os.cpu_count()) as x:
     l,b=C[-1]; ks=[(n,d,a,v,o) for n,d,a in A for o in (['-O0','-g'],['-O2']) for v in (C[0][1],b)]
     h=list(x.map(obj,ks)); bad=[ks[i][0]+ks[i][4][0] for i in range(0,len(h),2) if h[i]!=h[i+1]]
-    print(f'{l} vs {f}: {len(h)//2} objects, {len(bad)} differ',bad[:10])
+    print(f'{l} vs {f}: {len(h)//2} objects, {len(bad)} differ, {h.count("fails")} do not compile',bad[:10])

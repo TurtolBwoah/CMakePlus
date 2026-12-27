@@ -20,7 +20,7 @@ conf() { # dir cflags ldflags
     "$SRC/configure" "${a[@]}" --enable-languages=c,c++ --disable-bootstrap --disable-multilib >conf.log 2>&1 || { tail -30 conf.log; exit 1; }
   # not all-gcc: only cc1 and cc1plus are ours, and libtool cannot link lto-plugin this way
   { make -j"$JOBS" maybe-all-{intl,build-libiberty,build-fixincludes,build-libcpp,zlib,libbacktrace,libcpp,libcody,libdecnumber,libiberty,fixincludes} configure-gcc &&
-    make -C gcc -j"$JOBS" cc1 cc1plus; } >make.log 2>&1 || { grep -m5 -B2 -A5 -E 'error:|\*\*\*' make.log; tail -20 make.log; exit 1; }
+    make -C gcc -j"$JOBS" CFLAGS="$cf" CXXFLAGS="$cf" cc1 cc1plus; } >make.log 2>&1 || { grep -m5 -B2 -A5 -E 'error:|\*\*\*' make.log; tail -20 make.log; exit 1; }
   ls -la gcc/cc1plus
 }
 train() { # dir-with-cc1plus work
