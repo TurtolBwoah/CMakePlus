@@ -12,11 +12,13 @@ namespace cmakeplus::exec {
 
 namespace {
 
+// Module interfaces are headers to their importers.
 bool isHeaderName(std::string_view path) {
     const auto dot = path.find_last_of("./");
     if (dot == std::string_view::npos) return false;
     const auto ext = path.substr(dot);
-    return ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx" || ext == ".h++" || ext == ".inl" || ext == ".ipp" || ext == ".tpp";
+    return ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx" || ext == ".h++" || ext == ".inl" || ext == ".ipp" || ext == ".tpp" ||
+           ext == ".ixx" || ext == ".cppm" || ext == ".ccm" || ext == ".cxxm" || ext == ".c++m" || ext == ".mpp" || ext == ".mxx";
 }
 
 }  // namespace

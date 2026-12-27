@@ -515,25 +515,6 @@ static int64_t FirstBuildWeight(const Edge* edge) {
   return bytes;
 }
 
-/// The outputs that $builddir/.ninja_first names, most important first; one
-/// that failed in an earlier build has a '!' in front.
-std::vector<std::string> ReadFirstOutputs(const std::string& file) {
-  std::vector<std::string> paths;
-  std::string text, err;
-  if (file.empty() || ReadFile(file, &text, &err) != 0)
-    return paths;
-  for (size_t at = 0; at < text.size() && paths.size() < 512;) {
-    size_t end = text.find('\n', at);
-    if (end == std::string::npos)
-      end = text.size();
-    if (text[at] == '!')
-      ++at;
-    paths.push_back(text.substr(at, end - at));
-    at = end + 1;
-  }
-  return paths;
-}
-
 void Plan::ComputeCriticalPath() {
   METRIC_RECORD("ComputeCriticalPath");
 
@@ -619,22 +600,6 @@ void Plan::ComputeCriticalPath() {
     const int64_t fallback = known ? std::max<int64_t>(1, known_sum / known) : 1;
     for (auto& ew : own_weight)
       if (ew.second < 0) ew.second = known ? fallback : FirstBuildWeight(ew.first);
-  }
-  // CMake+ (PATCHES.md): the likely failures come before everything else.
-  if (builder_) {
-    std::map<std::string, Edge*> by_output;
-    for (Edge* edge : sorted_edges)
-      if (!edge->outputs_.empty())
-        by_output[edge->outputs_[0]->path()] = edge;
-    int64_t bonus = int64_t(1) << 50;
-    for (const std::string& path : ReadFirstOutputs(builder_->first_file_)) {
-      std::map<std::string, Edge*>::iterator it = by_output.find(path);
-      if (it == by_output.end())
-        continue;
-      own_weight[it->second] += bonus;
-      bonus -= int64_t(1) << 40;
-      by_output.erase(it);
-    }
   }
   for (Edge* edge : sorted_edges)
     edge->set_critical_path_weight(own_weight[edge]);
@@ -726,6 +691,7 @@ struct RealCommandRunner : public CommandRunner {
   struct Preserved {
     std::string path, content;
     TimeStamp mtime = 0;
+    bool always = false;  // whatever the command wrote (Edge::keep_mtimes_)
 #ifdef _WIN32
     FILETIME time;
 #endif
@@ -859,7 +825,8 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       keep.clear();  // the wrapper waits for a new second
   }
 #else
-  if (edge->GetBindingBool("preserve")) {
+  const bool preserve = edge->GetBindingBool("preserve");
+  if (preserve || edge->keep_mtimes_) {
     RealDiskInterface disk;
     string err;
     const size_t explicit_outs = edge->outputs_.size() - edge->implicit_outs_;
@@ -867,7 +834,8 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       Preserved p;
       p.path = edge->outputs_[i]->path();
       p.mtime = disk.Stat(p.path, &err);
-      if (p.mtime > 0 && ReadWholeFile(p.path, &p.content))
+      p.always = edge->keep_mtimes_ && i > 0;
+      if (p.mtime > 0 && (p.always || (preserve && ReadWholeFile(p.path, &p.content))))
         keep.push_back(p);
     }
   }
@@ -958,7 +926,7 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
       for (size_t i = 0; i < p->second.size(); ++i) {
         const Preserved& old = p->second[i];
         string now;
-        if (!ReadWholeFile(old.path, &now) || now != old.content)
+        if (!old.always && (!ReadWholeFile(old.path, &now) || now != old.content))
           continue;
         struct timespec times[2];
         times[0].tv_sec = 0;
@@ -1311,13 +1279,6 @@ bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
 
   // The rest of this function only applies to successful commands.
   if (!result->success()) {
-    // CMake+ (PATCHES.md): the next build starts with it.
-    if (!first_file_.empty() && !edge->outputs_.empty()) {
-      if (FILE* f = fopen(first_file_.c_str(), "ab")) {
-        fprintf(f, "!%s\n", edge->outputs_[0]->path().c_str());
-        fclose(f);
-      }
-    }
     return plan_.EdgeFinished(edge, Plan::kEdgeFailed, err);
   }
 

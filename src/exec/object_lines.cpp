@@ -762,7 +762,12 @@ bool definesAny(const std::string& object, const std::vector<fp::Body>& function
     std::vector<std::pair<std::string, std::string>> wanted;
     for (const auto& f : functions) {
         const std::string& n = f.special ? f.scope : f.name;
-        wanted.emplace_back(n, std::to_string(n.size()) + n);
+        const std::string mangled = std::to_string(n.size()) + n;
+        if (f.special && f.name == f.scope) {  // A::A(), A::~A(), A<T>::A(), an ABI tag
+            for (const char* next : {"C", "D", "I", "B"}) wanted.emplace_back(n, mangled + next);
+        } else {
+            wanted.emplace_back(n, mangled);
+        }
     }
     try {
         const Elf e(std::move(*bytes));

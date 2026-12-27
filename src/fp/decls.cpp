@@ -56,7 +56,7 @@ bool isTypeWord(std::string_view s) {
 
 bool isKeyword(std::string_view s) {
     return isTypeWord(s) || oneOf(s, {"inline", "static", "extern", "virtual", "explicit", "friend", "constexpr", "consteval", "constinit",
-                                      "template", "operator", "noexcept", "override", "final", "return", "decltype", "requires", "typedef",
+                                      "template", "operator", "noexcept", "export", "override", "final", "return", "decltype", "requires", "typedef",
                                       "using", "namespace", "public", "private", "protected", "sizeof", "alignas", "alignof", "mutable",
                                       "thread_local", "register", "default", "delete", "if", "else", "for", "while", "do", "switch",
                                       "case", "break", "continue", "goto", "try", "catch", "throw", "new", "this", "true", "false",
@@ -118,8 +118,24 @@ public:
                 ++i;
                 continue;
             }
-            if (is(i, "namespace") || (is(i, "inline") && is(next(i), "namespace"))) {
-                if (!openNamespace(i)) return false;
+            const std::size_t exported = is(i, "export") ? next(i) : i;
+            if (is(exported, "namespace") || (is(exported, "inline") && is(next(exported), "namespace"))) {
+                if (!openNamespace(i, exported)) return false;
+                continue;
+            }
+            if (const std::size_t k = next(exported); (is(exported, "module") && (is(k, ";") || is(k, ":") || word(k))) ||
+                                                      (is(exported, "import") && (is(k, "<") || is(k, ":") || isString(k) || word(k)))) {
+                std::size_t end = exported;
+                while (end < n && !is(end, ";")) end = next(end);
+                if (end == n) return false;
+                add(Decl::Kind::Fixed, i, end + 1);
+                i = end + 1;
+                continue;
+            }
+            if (exported != i && is(exported, "{")) {
+                add(Decl::Kind::Fixed, i, exported + 1);
+                scopes_.push_back("export");
+                i = exported + 1;
                 continue;
             }
             if (is(i, "extern") && isString(next(i)) && is(next(next(i)), "{")) {
@@ -256,8 +272,9 @@ private:
         return true;
     }
 
-    bool openNamespace(std::size_t& i) {
+    bool openNamespace(std::size_t& i, std::size_t start) {
         const std::size_t from = i;
+        i = start;
         std::string name;
         while (i < t_.size() && !is(i, "{") && !is(i, ";")) {
             if (is(i, "(") || is(i, "[")) {
@@ -279,7 +296,7 @@ private:
         }
         if (!is(i, "{")) return false;
         // An unnamed or inline one, or one named by a macro, changes more than names.
-        const bool plain = is(from, "namespace") && !name.empty() && !isUpperName(name.substr(0, name.find(' ')));
+        const bool plain = is(start, "namespace") && !name.empty() && !isUpperName(name.substr(0, name.find(' ')));
         auto& d = add(plain ? Decl::Kind::Scope : Decl::Kind::Fixed, from, i + 1);
         for (std::size_t k = next(from); k < i; k = next(k))
             if (word(k) && !isKeyword(t_[k].text)) d.names.emplace_back(t_[k].text);
@@ -704,7 +721,13 @@ private:
     }
 
     bool declaration(std::size_t& i) {
-        const std::size_t from = i;
+        std::size_t k = is(i, "export") ? next(i) : i;
+        if (!declaration(i, k)) return false;
+        i = k;
+        return true;
+    }
+    // Its tokens start at `from`; `i`: after an `export`, in the end after the declaration.
+    bool declaration(const std::size_t from, std::size_t& i) {
         // A macro alone on its line.
         if (word(i) && isUpperName(t_[i].text) && t_[i].first) {
             std::size_t e = i + 1;
@@ -945,6 +968,7 @@ std::optional<Header> parseHeader(std::string_view text) {
 
 bool guarded(const Header& h) {
     const auto& t = h.tokens;
+    if (!t.empty() && (t[0].text == "module" || t[0].text == "export")) return true;  // imported, not included
     if (t.size() < 6) return false;
     for (std::size_t i = 0; i + 2 < t.size() && i < 60; ++i)
         if (t[i].first && t[i].text == "#" && t[i + 1].text == "pragma" && t[i + 2].text == "once") return true;

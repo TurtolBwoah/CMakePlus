@@ -13,6 +13,9 @@ clean copy: re-apply these after updating.
    listed, Ninja sees the mtime its dependents were built against. A line
    with 0 as the second time names an output that an edit of a header
    changes (ADR-011): it is dirty until the log has it with a later mtime.
+   With 1 there, the other outputs of its edge (a module interface's BMI) keep
+   the mtime they had, so that importers which are not named do not run
+   (`DependencyScan::KeepsMtimes`, `RealCommandRunner`).
 3. `src/build.cc` (`RealCommandRunner`): `preserve = 1` on an edge keeps the
    mtime of each explicit output whose bytes the command did not change
    (Doc 19 P4b), replacing the `cmakeplus __preserve-mtime` wrapper process
@@ -93,7 +96,3 @@ clean copy: re-apply these after updating.
     the parsed paths instead of copying them. `src/eval_env.cc`: `preserve` and
     `dwo_link` are allowed in rules, so that not every edge has to repeat them.
 19. `src/build.cc`: includes `<unistd.h>` for `unlink` and `link` (macOS).
-20. `src/build.cc` (`ReadFirstOutputs`), `src/build.h`, `src/ninja.cc`:
-    `$builddir/.ninja_first` lists outputs that are made before all others,
-    whatever they weigh: the compiles in which `cmakeplus` expects an error.
-    Ninja adds those that fail, for the next build.

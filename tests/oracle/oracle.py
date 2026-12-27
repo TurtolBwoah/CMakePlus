@@ -402,6 +402,32 @@ class Oracle:
         self.write(rel, rng.choice(["\n", " "]) + text)
         return f"whitespace that moves tokens in {rel}"
 
+    def op_header_parts(self, rng):
+        # ADR-011: only the files that use what changed in a header compile
+        # again; in the others the line numbers move.
+        if not os.path.exists(self.path("core/include/core/parts.hpp")):
+            self.parts = {f"part{i}": i for i in range(4)}
+            self.notes = 0
+            for name in ("part0", "part1"):
+                self.write(f"core/src/use_{name}.cpp",
+                           f'#include "core/parts.hpp"\nint core_{name}() {{ return oracle::{name}(1) + oracle::Part{{}}.get(); }}\n')
+        how = rng.choice(["body", "body", "add", "remove", "note", "note", "member"])
+        name = rng.choice(["part0", "part1", "part2"])
+        n = self.uid()
+        if how == "body":
+            self.parts[name] = n
+        elif how == "add":
+            self.parts = dict(sorted({**self.parts, f"part2_{n}": n}.items()))
+        elif how == "remove":
+            self.parts = {k: v for k, v in self.parts.items() if not k.startswith("part2_")}
+        elif how == "note":
+            self.notes = (self.notes + 1) % 4
+        member = f"int more_{n} = {n};" if how == "member" else ""
+        self.write("core/include/core/parts.hpp", "#pragma once\nnamespace oracle {\n" + "// note\n" * self.notes +
+                   f"struct Part {{\n    int get() const {{ return value; }}\n    int value = 3;{member}\n}};\n" +
+                   "".join(f"inline int {k}(int x) {{\n    return x + {v};\n}}\n" for k, v in self.parts.items()) + "}\n")
+        return f"header parts: {how} {name if how == 'body' else ''}"
+
     def op_delete_output(self, rng):
         # Delete a build output by hand and change nothing else: the no-op
         # fast path (Doc 19 P4a) must notice and let Ninja rebuild it.
@@ -525,7 +551,7 @@ class Oracle:
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
                  "op_delete_header", "op_modify_during_build", "op_delete_output",
-                 "op_comment_edit", "op_move_token", "op_go_back"]
+                 "op_comment_edit", "op_move_token", "op_go_back", "op_header_parts", "op_header_parts"]
 
     # ---- comparison
     def outputs(self, root):
@@ -634,7 +660,7 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_modify_during_build", "op_modify_during_build", "op_modify_during_build",
                  "op_delete_output", "op_edit_cpp", "op_delete_output",
                  "op_comment_edit", "op_comment_edit", "op_move_token", "op_comment_edit", "op_move_token",
-                 "op_comment_edit", "op_go_back", "op_go_back", "op_edit_header", "op_go_back", "op_go_back"]
+                 "op_comment_edit", "op_go_back", "op_go_back", "op_edit_header", "op_go_back", "op_go_back"] + 14 * ["op_header_parts"]
 
 
 DETERMINISTIC_MODULES = ["op_module_inline", "op_module_comment", "op_module_comment", "op_module_template", "op_module_comment",
@@ -645,6 +671,7 @@ DETERMINISTIC_MODULES = ["op_module_inline", "op_module_comment", "op_module_com
 
 
 def main():
+    os.environ["CMAKEPLUS_BACKGROUND"] = "0"  # the trees are moved and deleted right after a build
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
     ap.add_argument("--corpus", required=True)

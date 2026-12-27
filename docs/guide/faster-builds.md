@@ -298,8 +298,8 @@ Nothing to configure. When an edit only changes comments, or whitespace that mov
 (text after the last character of a line, a comment appended at the end of a file), CMake+
 proves the compiler would see the same tokens at the same lines and columns, and skips the
 compiles that read the file: fixing a doc comment in a header everything includes costs
-milliseconds instead of a full rebuild. An edit that moves code (a new line above it, a
-re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
+milliseconds instead of a full rebuild. For an edit that moves code (a new line above it, a
+re-indent), see [the next section](#header-edits-compile-only-what-uses-the-change).
 
 This applies to the project's own C and C++ files, but not to module interfaces, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
 later (CMake+ Clang is 23). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0`
@@ -322,6 +322,26 @@ steps that `cmakeplus build` then skips.
 After a comment edit in a precompiled header, the next build that compiles something first
 precompiles that header again. The files that use it stay as they are. With MSVC even that is not needed:
 CMake+ writes the new checksum into the precompiled header too.
+
+## Header edits compile only what uses the change
+
+Nothing to configure, on Linux with GCC, or Clang 21 or later. After an edit of a header, CMake+ compares its
+declarations with those of the last build. It compiles the files that use a changed one, directly or
+through other declarations, and keeps the objects of the rest. If lines moved, it corrects the line numbers in
+their debug information, so a debugger still shows the right line.
+
+- A new function, class or comment that nobody uses yet compiles nothing.
+- A changed body of an inline function or template compiles, in a debug build, only the files whose objects contain it.
+- A changed macro, `#if` or `#include` compiles everything that reads the header, unless it clearly has no effect.
+- The header itself is always checked first. If it has an error, the build stops there,
+  and once you undo the mistake there is nothing to compile.
+
+Builds with LTO, sanitizers, coverage or `-g3` compile every reader, and so do Windows and macOS.
+`--log=debug` says why a header edit compiles everything, and `CMAKEPLUS_TOKEN_CUTOFF=0` turns this off.
+
+A precompiled header with such an edit is made again right after the build, in the background, so the next
+compile does not wait for it. The next build stops that step if it is still running. `CMAKEPLUS_BACKGROUND=0` turns it off;
+where `CI` is set it is off.
 
 ## No-op builds
 

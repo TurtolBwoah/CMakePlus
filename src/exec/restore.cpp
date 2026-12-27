@@ -241,7 +241,7 @@ private:
                 std::pair<std::int64_t, std::int64_t> v;
                 std::from_chars(line.data(), line.data() + t1, v.first);
                 std::from_chars(line.data() + t1 + 1, line.data() + t2, v.second);
-                if (v.second == 0) outdated_.emplace(std::string(line.substr(t2 + 1)), v.first);  // an output that a header edit changes
+                if (v.second <= 1) outdated_.emplace(std::string(line.substr(t2 + 1)), v.first);  // an output that a header edit changes
                 else overrides_.emplace(std::string(line.substr(t2 + 1)), v);
             }
         return true;

@@ -478,6 +478,7 @@ class TokenState {
 public:
     std::map<std::string, std::pair<std::int64_t, std::int64_t>, std::less<>> overrides;  // path -> real, reported
     std::map<std::string, std::int64_t, std::less<>> outdated;  // output -> make it again unless that was done since
+    std::set<std::string, std::less<>> keepsInterface;  // those of module interfaces whose other importers do not notice
 
     static TokenState load(const graph::Graph& g) {
         TokenState st;
@@ -504,6 +505,8 @@ public:
             } else if (line.starts_with("B\t")) {
                 const auto f = splitTabs(line);
                 if (f.size() == 3) std::from_chars(f[2].data(), f[2].data() + f[2].size(), st.outdated[std::string(f[1])]);
+            } else if (line.starts_with("K\t")) {
+                st.keepsInterface.emplace(line.substr(2));
             }
         });
         if (!sorted) return {};  // not what store() writes
@@ -578,9 +581,11 @@ public:
         }
         for (const auto& [p, since] : outdated) {
             out += std::format("B\t{}\t{}\n", p, since);
-            mtimes += std::format("{}\t0\t{}\n", ninjaTimestamp(since), fp::relativeTo(p, g.meta().root, kCaseInsensitive));
-            mtimes += std::format("{}\t0\t{}\n", ninjaTimestamp(since), p);
+            const int how = keepsInterface.contains(p);
+            mtimes += std::format("{}\t{}\t{}\n", ninjaTimestamp(since), how, fp::relativeTo(p, g.meta().root, kCaseInsensitive));
+            mtimes += std::format("{}\t{}\t{}\n", ninjaTimestamp(since), how, p);
         }
+        for (const auto& p : keepsInterface) out += std::format("K\t{}\n", p);
         const auto dir = platform::fromUtf8(g.meta().buildDir);
         if (auto w = platform::writeIfChanged(dir / ".ninja_mtimes", mtimes); !w) return std::unexpected(w.error());
         if (out == text_) return {};
@@ -668,6 +673,7 @@ bool cutoffCandidate(const graph::Graph& g, const Input& in) {
 // one when an input's size changed, and GCC then forgets the input's
 // `#pragma once`: they are made again before the next compile
 // (refreshStalePchs).
+// A module interface is listed too when the BMI of one it imports is newer.
 constexpr std::string_view kStalePchFile = "stale-pch.txt";
 
 std::set<std::string> readStalePchs(const graph::Graph& g) {
@@ -677,8 +683,11 @@ std::set<std::string> readStalePchs(const graph::Graph& g) {
     return stale;
 }
 
+// A header, or a module interface: its importers read it, in a way.
+// shortcut: an interface in a .cpp file is not one; edits of it compile all importers.
 bool isHeaderPath(std::string_view path) {
-    static const PathSet kExt{".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp"};
+    static const PathSet kExt{".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp",
+                              ".ixx", ".cppm", ".ccm", ".cxxm", ".c++m", ".mpp", ".mxx"};
     const auto name = nameOf(path);
     const auto dot = name.find_last_of('.');
     return dot != std::string_view::npos && kExt.contains(name.substr(dot));
@@ -700,13 +709,16 @@ Result<void> writeStalePchs(const graph::Graph& g, const std::set<std::string>& 
 
 namespace {
 
+// A precompiled header or a module interface: made once, read by many compiles.
+bool isShared(const graph::Action& a) { return a.kind == graph::ActionKind::Pch || graph::exportsModule(a); }
+
 // The actions that make these precompiled headers, one that adds to another after it: in waves.
 std::vector<std::vector<const graph::Action*>> pchWaves(const graph::Graph& g, const std::set<std::string>& stale) {
     std::vector<std::vector<const graph::Action*>> waves;
     std::map<graph::ArtifactId, std::size_t> waveOf;
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
-        if (a.kind != graph::ActionKind::Pch || a.outputs.empty() || !stale.contains(g.artifact(a.outputs.front()).path)) continue;
+        if (!isShared(a) || a.outputs.empty() || !stale.contains(g.artifact(a.outputs.front()).path)) continue;
         std::size_t wave = 0;
         for (auto in : a.implicitInputs)
             if (const auto it = waveOf.find(in); it != waveOf.end()) wave = std::max(wave, it->second + 1);
@@ -777,33 +789,44 @@ void refreshStalePchsLater(const graph::Graph& g, const std::vector<std::string>
         PrepassStats none;
         none.haveSignatures = true;
         const bool proven = provenUpToDate(g, none, outputs);
+        static const std::string kModuleOutput = "-fmodule-output=";
         for (const auto& wave : pchWaves(g, stale))
             for (const auto* a : wave) {
-                const std::string& out = g.artifact(a->outputs.front()).path;
-                const std::string now = out + ".new";
+                // An interface's object is right already; only its BMI is old.
+                // shortcut: GCC names the BMI in a mapper file, so there the next compile that needs it makes it.
+                const bool interface = graph::exportsModule(*a);
+                const std::string& out = g.artifact(a->outputs.back()).path;
+                const std::string now = out + ".new", object = out + ".o";
                 std::vector<std::string> argv;
+                bool found = false;
                 for (std::size_t i = 0; i < a->argv.size(); ++i) {
                     const std::string& x = a->argv[i];
                     if (x == "-MF") ++i;
-                    else if (x == "-MD" || x == "-MMD") continue;
-                    else argv.push_back(absolute(g, x) == out ? now : x);
+                    else if (x == "-MD" || x == "-MMD" || (interface && x.contains("-gsplit-dwarf"))) continue;
+                    else if (interface && x == "-o") argv.push_back(x), argv.push_back(object), ++i;
+                    else if (interface && x.starts_with(kModuleOutput)) argv.push_back(kModuleOutput + now), found = true;
+                    else if (!interface && absolute(g, x) == out) argv.push_back(now), found = true;
+                    else argv.push_back(x);
                 }
                 const auto old = platform::fileSignature(platform::fromUtf8(out));
                 std::error_code ec;
                 // One that does not compile is for the next build to report.
-                if (a->implicitOutputs.empty() && old.exists && std::ranges::contains(argv, now) && runStep(g, argv) &&
+                const bool made = (interface || (a->implicitOutputs.empty() && a->outputs.size() == 1)) && old.exists && found && runStep(g, argv);
+                fs::remove(platform::fromUtf8(object), ec);
+                if (made &&
                     platform::setMtime(platform::fromUtf8(now), old.mtimeNs)) {
                     fs::rename(platform::fromUtf8(now), platform::fromUtf8(out), ec);
                     if (!ec) {
-                        stale.erase(out);
+                        stale.erase(g.artifact(a->outputs.front()).path);
                         (void)writeStalePchs(g, stale);
+                        // Each time: the next build may stop this at any point.
+                        if (proven) (void)recordUpToDate(g, upToDateNote(g, outputs));
                         continue;
                     }
                 }
                 fs::remove(platform::fromUtf8(now), ec);
                 return;  // others may add to it
             }
-        if (proven) (void)recordUpToDate(g, upToDateNote(g, outputs));
     });
 }
 
@@ -964,6 +987,9 @@ struct KeepLimits {
 KeepLimits keepLimits(const graph::Action& a) {
     KeepLimits k;
     for (const std::string_view x : a.argv) {
+        if (x == "-fmodules-embed-all-files" || x == "-fmodules-ts" || x == "-fmodules" || x.starts_with("-fmodule-file=") ||
+            x.starts_with("-fmodule-output=") || x.starts_with("-fmodule-mapper="))
+            continue;  // named modules
         for (std::string_view no : {"-fsanitize", "--coverage", "-coverage", "-fprofile", "-ftest-coverage", "-fcs-profile", "-fcoverage",
                                     "-flto", "-finstrument", "-g3", "-ggdb3", "-gembed", "-save-temps", "-fdump", "-fcallgraph", "-fplugin",
                                     "-fpass-plugin", "-fmodules", "-fmodule", "-E", "-S", "-M"})
@@ -983,28 +1009,37 @@ struct ChangedInput {
 struct KeptCompiles {
     std::set<std::size_t> lines;               // the headers taken care of
     std::vector<graph::ActionId> affected;     // the compiles that they change
-    std::set<std::string> stalePchs;
+    std::set<std::string> stalePchs;           // and module interfaces, by the first output
+    std::set<std::string> remade;              // those that Ninja makes in this build
+    std::set<graph::ActionId> quietInterfaces; // of these, only the affected importers notice
     std::map<std::string, std::string> texts;  // of the headers now
     std::size_t kept = 0, moved = 0;
     std::optional<std::string> errors;         // the headers do not compile; nothing was changed
 };
 
-// The precompiled headers that a step reads, the ones they add to first.
+// The precompiled headers and module interfaces that a step reads, each after
+// those it reads itself; a precompiled header's own chain ends with it.
 std::vector<graph::ActionId> pchChain(const graph::Graph& g, graph::ActionId a) {
     std::vector<graph::ActionId> chain;
-    for (auto in : g.action(a).implicitInputs)
-        if (const auto p = g.producerOf(in); p.valid() && g.action(p).kind == graph::ActionKind::Pch)
-            for (auto q : pchChain(g, p))
-                if (!std::ranges::contains(chain, q)) chain.push_back(q);
+    const auto visit = [&](const auto& self, graph::ActionId x) -> void {
+        for (auto in : g.action(x).implicitInputs)
+            if (const auto p = g.producerOf(in); p.valid() && isShared(g.action(p)) && !std::ranges::contains(chain, p)) {
+                self(self, p);
+                chain.push_back(p);
+            }
+    };
+    visit(visit, a);
     if (g.action(a).kind == graph::ActionKind::Pch) chain.push_back(a);
     return chain;
 }
 
 // Runs the compiler over the changed headers without writing anything: when
 // no compile that needs to run includes one, nothing else would find an error
-// in it. nullopt: fine (warnings are printed).
+// in it. nullopt: fine (warnings are printed). A step that imports one of
+// `oldInterfaces` cannot tell; `unchecked`: there was no other for a header.
 std::optional<std::string> checkHeaders(const graph::Graph& g, const std::vector<ChangedInput>& headers,
-                                        const std::map<graph::ActionId, std::size_t>& filesRead) {
+                                        const std::map<graph::ActionId, std::size_t>& filesRead,
+                                        const std::set<graph::ActionId>& oldInterfaces, bool& unchecked) {
     std::set<graph::ActionId> has;  // precompiled headers with one of them
     for (const auto& h : headers)
         for (auto r : h.in->readers)
@@ -1020,7 +1055,12 @@ std::optional<std::string> checkHeaders(const graph::Graph& g, const std::vector
             const auto it = filesRead.find(r);
             return std::tuple(!runs.contains(r), g.action(r).kind != graph::ActionKind::Pch, it == filesRead.end() ? SIZE_MAX : it->second);
         };
-        runs.insert(*std::ranges::min_element(h.in->readers, {}, cost));
+        std::vector<graph::ActionId> can;
+        for (auto r : h.in->readers)
+            if (oldInterfaces.empty() || std::ranges::none_of(pchChain(g, r), [&](auto p) { return p != r && oldInterfaces.contains(p); })) can.push_back(r);
+        // An interface's own source: Ninja compiles that in any case.
+        if (can.empty()) unchecked |= !graph::exportsModule(g.action(h.in->readers.front())) || h.in->readers.size() != 1;
+        else runs.insert(*std::ranges::min_element(can, {}, cost));
     }
     const std::vector<graph::ActionId> todo(runs.begin(), runs.end());
     const std::string dir = g.meta().buildDir + "/check-headers";
@@ -1046,7 +1086,7 @@ std::optional<std::string> checkHeaders(const graph::Graph& g, const std::vector
             for (std::size_t k = 1; k < a.argv.size(); ++k) {
                 const std::string& x = a.argv[k];
                 if (x == "-o" || x == "-MF") ++k;
-                else if (x == "-MD" || x == "-MMD" || x.starts_with("-fplugin") || x.contains("-gsplit-dwarf")) continue;
+                else if (x == "-MD" || x == "-MMD" || x.starts_with("-fplugin") || x.starts_with("-fmodule-output=") || x.contains("-gsplit-dwarf")) continue;
                 else if (const auto c = instead.find(absolute(g, x)); c != instead.end() && a.argv[k - 1] == "-include") spec.args.push_back(c->second);
                 else spec.args.push_back(x);
             }
@@ -1066,7 +1106,8 @@ std::optional<std::string> checkHeaders(const graph::Graph& g, const std::vector
 // Edited headers of which most readers use nothing that changed: those keep
 // their objects, with moved line numbers. nullopt: Ninja compiles all readers.
 std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps, const std::vector<ChangedInput>& changed,
-                                         TokenState& tokens, const std::vector<SigLine>& lines, const std::vector<platform::FileSig>& sigs) {
+                                         TokenState& tokens, const std::vector<SigLine>& lines, const std::vector<platform::FileSig>& sigs,
+                                         bool nothingElseRuns) {
     if (g.meta().family != toolchain::Family::Gcc && g.meta().family != toolchain::Family::Clang) return std::nullopt;
     std::vector<ChangedInput> headers;
     std::set<graph::ActionId> forced;  // steps that something else changes as well
@@ -1122,6 +1163,18 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     std::ranges::sort(steps);
     steps.erase(std::ranges::unique(steps).begin(), steps.end());
     if (compiles.empty()) return std::nullopt;
+    // The interfaces that read an edited file. The BMI of each goes with those
+    // of its imports: whatever compiles next has to find a matching set.
+    std::map<graph::ActionId, std::size_t> interfaces;
+    for (std::size_t i = 0; i < compiles.size(); ++i)
+        if (graph::exportsModule(g.action(compiles[i]))) interfaces.emplace(compiles[i], i);
+    if (!interfaces.empty() && !nothingElseRuns) return std::nullopt;
+    std::set<graph::ActionId> oldInterfaces;
+    for (const auto& [a, i] : interfaces) oldInterfaces.insert(a);
+    if (const auto stale = readStalePchs(g); !stale.empty())
+        for (std::uint32_t i = 0; i < g.actions().size(); ++i)
+            if (const auto& a = g.action(graph::ActionId{i}); graph::exportsModule(a) && stale.contains(g.artifact(a.outputs.front()).path))
+                oldInterfaces.insert(graph::ActionId{i});
 
     // Everything they read, in the order in which they did.
     HeaderReaders in;
@@ -1157,10 +1210,13 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         const std::string object = known ? g.artifact(a.outputs.front()).path : std::string();
         const auto file = platform::fileSignature(platform::fromUtf8(object));
         const auto due = tokens.outdated.find(object);
-        if (!known || !file.exists || limits.back().never || (due != tokens.outdated.end() && file.mtimeNs < due->second)) forced.insert(id);
+        if (!known || !file.exists || limits.back().never || (!nothingElseRuns && due != tokens.outdated.end() && file.mtimeNs < due->second)) forced.insert(id);
         if (!limits.back().optimized) r.object = object;
         in.readers.push_back(std::move(r));
     }
+    if (!interfaces.empty())
+        for (auto id : compiles)
+            if (std::ranges::any_of(chains.at(id), [&](auto p) { return interfaces.contains(p) && forced.contains(p); })) forced.insert(id);
     for (std::size_t i = 0; i < headers.size(); ++i) {
         const auto it = std::ranges::find_if(in.files, [&](const auto& f) { return PathEq{}(f.path, headers[i].in->path); });
         if (it == in.files.end()) return std::nullopt;
@@ -1176,12 +1232,23 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         for (const auto& b : plan.edits[i].bodies) what += std::format(" {}{}(){}", b.scope.empty() ? "" : b.scope + "::", b.name, b.constant || b.hidden ? "!" : "");
         diag::debug("header edit: {}:{}", headers[i].in->path, what);
     }
+    for (const auto& h : headers)
+        if (const auto it = interfaces.find(h.in->readers.front()); it != interfaces.end() && h.in->readers.size() == 1) plan.affected[it->second] = 1;
+    const auto needInterfaces = [&] {
+        if (interfaces.empty()) return;
+        for (std::size_t i = 0; i < compiles.size(); ++i)
+            if (plan.affected[i] || forced.contains(compiles[i]))
+                for (auto p : chains.at(compiles[i]))
+                    if (const auto it = interfaces.find(p); it != interfaces.end()) plan.affected[it->second] = 1;
+    };
+    needInterfaces();
     // When all readers have to be compiled, that starts with a look at the
     // headers themselves: an error in one shows at once, and once it is gone
     // everything still fits.
     const auto compileAll = [&]() -> std::optional<KeptCompiles> {
         if (!onlyCompiles || compiles.size() < 4 * std::size_t{platform::hardwareConcurrency()}) return std::nullopt;
-        result.errors = checkHeaders(g, headers, filesRead);
+        bool unchecked = false;
+        result.errors = checkHeaders(g, headers, filesRead, oldInterfaces, unchecked);
         return result.errors ? std::optional(std::move(result)) : std::nullopt;
     };
     const auto keptNow = [&] {
@@ -1193,7 +1260,8 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     const std::size_t used = compiles.size() - keptNow();
 
     // The new files are put next to the old ones first.
-    auto check = std::async(std::launch::async, [&] { return checkHeaders(g, headers, filesRead); });
+    bool unchecked = false;
+    auto check = std::async(std::launch::async, [&] { return checkHeaders(g, headers, filesRead, oldInterfaces, unchecked); });
     std::vector<LineMove> moves;
     for (std::size_t i = 0; i < headers.size(); ++i)
         if (!plan.edits[i].lines.empty()) moves.push_back({headers[i].in->path, &plan.edits[i].lines});
@@ -1234,6 +1302,7 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
             for (const auto& p : w) fs::remove(platform::fromUtf8(p + std::string(kNew)), ec);
     };
     auto errors = check.get();
+    needInterfaces();
     diag::debug("pre-pass: {} of {} compiles use what changed, {} have to be made for other reasons", used, compiles.size(), compiles.size() - used - keptNow());
     result.kept = keptNow();
     if (errors && onlyCompiles) {
@@ -1241,7 +1310,7 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         result.errors = std::move(errors);
         return result;
     }
-    if (errors || !worthIt(result.kept)) {
+    if (errors || unchecked || !worthIt(result.kept)) {
         undo();
         return std::nullopt;
     }
@@ -1268,7 +1337,17 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     };
     for (std::size_t i = 0; i < compiles.size(); ++i) {
         const auto& a = g.action(compiles[i]);
-        if (plan.affected[i] || forced.contains(compiles[i])) {
+        const bool run = plan.affected[i] || forced.contains(compiles[i]);
+        if (interfaces.contains(compiles[i])) {
+            const std::string& first = g.artifact(a.outputs.front()).path;
+            (run ? result.remade : result.stalePchs).insert(first);
+            tokens.keepsInterface.erase(first);
+            if (run && !forced.contains(compiles[i])) {
+                tokens.keepsInterface.insert(first);
+                result.quietInterfaces.insert(compiles[i]);
+            }
+        }
+        if (run) {
             result.affected.push_back(compiles[i]);
             if (!a.outputs.empty()) tokens.outdated[g.artifact(a.outputs.front()).path] = since;
             for (const auto& p : written[i]) fs::remove(platform::fromUtf8(p + std::string(kNew)), ec);
@@ -1299,50 +1378,10 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     return result;
 }
 
-// Where an error is likely comes first (.ninja_first): the sources that were
-// edited, what failed last time, the source that belongs to an edited header,
-// then what was edited last.
-void writeFirst(const graph::Graph& g, const std::vector<std::string>& changedFiles, const std::set<graph::ActionId>& affected) {
-    const fs::path file = platform::fromUtf8(g.meta().buildDir) / ".ninja_first";
-    std::set<std::string> failed;
-    if (const auto old = platform::readFile(file))
-        forEachLine(*old, [&](std::string_view line) {
-            if (line.starts_with('!')) failed.emplace(line.substr(1));
-        });
-    const auto stem = [](std::string_view path) {
-        const auto name = nameOf(path);
-        return name.substr(0, name.find('.'));
-    };
-    std::set<std::string_view> changed(changedFiles.begin(), changedFiles.end()), stems;
-    for (const auto& f : changedFiles) stems.insert(stem(f));
-    struct Candidate {
-        int rank;
-        std::int64_t mtime;
-        std::string output;
-    };
-    std::vector<Candidate> found;
-    for (std::uint32_t i = 0; i < g.actions().size(); ++i) {
-        const graph::ActionId id{i};
-        const auto& a = g.action(id);
-        if (a.kind != graph::ActionKind::Compile || a.inputs.empty() || a.outputs.empty()) continue;
-        std::string output = fp::relativeTo(g.artifact(a.outputs.front()).path, g.meta().root, kCaseInsensitive);
-        const bool again = failed.contains(output);
-        if (!again && !affected.contains(id) && std::ranges::none_of(pchChain(g, id), [&](auto p) { return affected.contains(p); })) continue;
-        const std::string& source = g.artifact(a.inputs.front()).path;
-        const int rank = changed.contains(source) ? 0 : again ? 1 : stems.contains(stem(source)) ? 2 : 3;
-        found.push_back({rank, platform::statFile(platform::fromUtf8(source)).mtimeNs, (again ? "!" : "") + std::move(output)});
-    }
-    std::ranges::sort(found, {}, [](const Candidate& c) { return std::tuple(c.rank, -c.mtime); });
-    // The rest starts in the order that takes the least time.
-    if (found.size() > 2 * platform::hardwareConcurrency()) found.resize(2 * platform::hardwareConcurrency());
-    std::string text;
-    for (const auto& c : found) text += c.output + "\n";
-    (void)platform::writeIfChanged(file, text);
-}
-
 // The precompiled headers that steps of this build may read, when the last
-// build left nothing to do: those of what `readers` lists.
-std::set<std::string> pchsUsedBy(const graph::Graph& g, const std::set<graph::ActionId>& readers) {
+// build left nothing to do: those of what `readers` lists, and of what waits
+// for one of these, unless it is one of `quiet`.
+std::set<std::string> pchsUsedBy(const graph::Graph& g, const std::set<graph::ActionId>& readers, const std::set<graph::ActionId>& quiet) {
     std::set<std::string> used;
     const auto add = [&](graph::ActionId p) {
         for (auto q : pchChain(g, p))
@@ -1350,8 +1389,8 @@ std::set<std::string> pchsUsedBy(const graph::Graph& g, const std::set<graph::Ac
     };
     for (auto r : readers) {
         add(r);
-        if (g.action(r).kind != graph::ActionKind::Pch) continue;
-        for (auto o : g.action(r).outputs)  // and what waits for it
+        if (!isShared(g.action(r)) || quiet.contains(r)) continue;
+        for (auto o : g.action(r).outputs)
             for (auto c : g.consumersOf(o)) add(c);
     }
     return used;
@@ -1459,7 +1498,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         proven = std::ranges::all_of(affected, [&](auto a) { return g.action(a).kind == graph::ActionKind::Compile || g.action(a).kind == graph::ActionKind::Pch; }) &&
                  provenUpToDate(g, none, outputs);
         if (!changed.empty() && !cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
-        if (cutoff == Cutoff::On) kept = keepCompiles(g, loadDeps(g).deps, changed, tokens, lines, sigs);
+        if (cutoff == Cutoff::On) kept = keepCompiles(g, loadDeps(g).deps, changed, tokens, lines, sigs, proven);
         if (kept && kept->errors) {
             st.headerErrors = std::move(kept->errors);
             return st;
@@ -1471,6 +1510,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
             affected.insert(kept->affected.begin(), kept->affected.end());
             st.kept = kept->kept;
             stalePchs = kept->stalePchs;
+            remade = kept->remade;
             diag::verbose("pre-pass: {} compiles use nothing that changed in the edited headers; {} do", kept->kept, kept->affected.size());
         }
     }
@@ -1503,6 +1543,8 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         // Ninja may now run readers with this content: until a successful
         // build records it again, no reader is known to match the record.
         if (tokens.erase(path)) tokensChanged = true;
+        for (auto a : in.readers)
+            if (const auto& act = g.action(a); graph::exportsModule(act)) tokensChanged |= tokens.keepsInterface.erase(g.artifact(act.outputs.front()).path) != 0;
         ++st.changed;
         st.changedFiles.push_back(path);
         // Ninja makes these anyway.
@@ -1593,7 +1635,10 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         if (kept->moved != 0 || !kept->affected.empty()) ++st.changed;
         if (auto w = HeaderTexts(g).add(kept->texts); !w) return std::unexpected(w.error());
     }
-    if (proven && dirty.empty()) st.usedPchs = pchsUsedBy(g, affected);
+    if (proven) {
+        for (auto a : dirty) affected.insert(graph::ActionId{a});
+        st.usedPchs = pchsUsedBy(g, affected, kept ? kept->quietInterfaces : std::set<graph::ActionId>());
+    }
     std::error_code ec;
     for (auto a : dirty)
         for (auto out : g.action(graph::ActionId{a}).outputs)
@@ -1606,7 +1651,6 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         if (st.cutoff) diag::verbose("pre-pass: {} files changed only in comments; their readers are up to date", st.cutoff);
     }
     if (kept) fs::remove(platform::fromUtf8(g.meta().buildDir) / kMovingFile, ec);
-    if (keep && st.changed) writeFirst(g, st.changedFiles, affected);
     if (st.changed)
         diag::verbose("pre-pass: {} changed inputs; removed {} outputs", st.changed, st.invalidated);
     return st;

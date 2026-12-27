@@ -1279,6 +1279,73 @@ def check_gcc_pch_plugin(cmakeplus, root):
     check(commands[0] and "-fplugin=" in commands[0][0] and commands[0] == commands[1], f"commands differ:\n{commands}")
 
 
+def test_header_edits(cmakeplus, work):
+    """An edit of a header compiles only what uses the changed part (ADR-011)."""
+    root = os.path.join(work, "header_edits")
+    n = 8
+    header = ["#pragma once", "#include <vector>", "struct Box {", "    int get() const { return value; }", "    int value = 1;", "};"] + \
+             [f"inline int one{i}(int x) {{ return x + {i}; }}" for i in range(n)]
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "headeredits"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            pch = "src/all.h"
+        """,
+        "src/all.h": '#pragma once\n#include "box.h"\n',
+        "src/box.h": "\n".join(header) + "\n",
+        **{f"src/s{i}.cpp": f'#include "box.h"\nint s{i}() {{ return one{i}(1); }}\n' for i in range(n)},
+        "src/main.cpp": "#include <cstdio>\nint s1();\nint s2();\nint main() { std::printf(\"%d %d\", s1(), s2()); }\n",
+    })
+    out = run(cmakeplus, root, "build")
+    clang = re.search(r"with Clang (\d+)", out)
+    if WINDOWS or MAC or not (clang and int(clang[1]) >= 21 or "with GCC " in out):
+        print("skipped: header edits (needs Linux with GCC or Clang 21)")
+        return
+
+    def edit(lines, expect=0, env=None):
+        time.sleep(0.05)
+        with open(os.path.join(root, "src", "box.h"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        out = run(cmakeplus, root, "build", expect=expect, env=env)
+        return sorted(re.findall(r"\] CXX src/(\w+)\.cpp", out)), out
+
+    done, out = edit(header[:2] + ["// one more line"] + header[2:])
+    check(not done, f"a new line in the header compiles {done}:\n{out}")
+    header[7] = "inline int one1(int x) { return x + 41; }"
+    done, out = edit(header)
+    check(done == ["s1"] and program(root, "debug", "app") == "42 3", f"a changed body compiles {done}:\n{out}")
+    done, out = edit(header + ["inline int more() { return 1; }"])
+    check(not done, f"a new function compiles {done}:\n{out}")
+    broken = header + ["inline int more() { return nothing; }"]
+    done, out = edit(broken, expect=1)
+    check(not done and "nothing" in out, f"a header that does not compile goes on to {done}:\n{out}")
+    done, out = edit(header)
+    check(not done, f"the header as it was compiles {done}:\n{out}")
+    header[4] = "    long value = 1;"
+    done, out = edit(header)
+    check(not done, f"a class nobody uses compiles {done}:\n{out}")
+    header[1] = "#include <list>"
+    done, out = edit(header)
+    check(len(done) == n, f"another #include compiles only {done}:\n{out}")
+
+    # The precompiled header is made again after the build that did not need it.
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "CMAKEPLUS_BACKGROUND")}
+    pch = [p for p in glob.glob(os.path.join(root, "out", "debug", "**", "*"), recursive=True) if p.endswith((".gch", ".pch"))]
+    old = {p: os.stat(p).st_ino for p in pch}
+    done, out = edit(header + ["// the end", "inline int last() { return 1; }"], env=env)
+    check(not done, f"a new function compiles {done}:\n{out}")
+    deadline = time.time() + 60
+    while time.time() < deadline and not any(os.path.exists(p) and os.stat(p).st_ino != i for p, i in old.items()):
+        time.sleep(0.05)
+    check(any(os.path.exists(p) and os.stat(p).st_ino != i for p, i in old.items()), "the precompiled header is not made again in the background")
+    check("no work to do" in run(cmakeplus, root, "build"), "the build after that is not a no-op")
+    print("ok: header edits compile only what uses the change")
+
+
 def test_project_pch(cmakeplus, work):
     """project_pch = true: headers of the project that many sources include are
     precompiled, and nothing a source sees changes."""
@@ -2925,6 +2992,7 @@ def main():
     # count runs must not depend on it (test_own_cache and the quarantine
     # test turn it on themselves).
     os.environ["CMAKEPLUS_CACHE_VERIFY"] = "0"
+    os.environ["CMAKEPLUS_BACKGROUND"] = "0"  # work folders are deleted right after a build
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
     for test in [f for name, f in globals().items() if name.startswith("test_")]:
