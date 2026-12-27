@@ -657,10 +657,11 @@ bool cutoffCandidate(const graph::Graph& g, const Input& in) {
     if (!cutoffPath(g, in.path)) return false;
     // GCC's module interfaces hold line numbers, and Clang's the sources
     // themselves, so that importers do not read a changed one.
-    // shortcut: with MSVC and clang-cl before 21, interfaces and importers' objects also hold the source's
-    // checksum; teach updateChecksums both when comment edits in interfaces need to be faster there.
+    // MSVC's hold a checksum, which updateChecksums writes.
+    // shortcut: with clang-cl before 21, interfaces and importers' objects also hold the source's checksum;
+    // teach updateChecksums that when comment edits in interfaces need to be faster there.
     const auto keepsLines = [&](const graph::Action& act) {
-        return !graph::exportsModule(act) || g.meta().family == toolchain::Family::Gcc ||
+        return !graph::exportsModule(act) || g.meta().family == toolchain::Family::Gcc || g.meta().family == toolchain::Family::Msvc ||
                (std::ranges::contains(act.argv, "-fmodules-embed-all-files") &&
                 (g.meta().family == toolchain::Family::Clang || std::ranges::contains(act.argv, "-gsrc-hash=none")));
     };
@@ -1478,6 +1479,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
     std::set<std::string> stalePchs, remade;
     const bool pchChecksInputs = g.meta().family != toolchain::Family::Msvc;
     std::vector<ChecksumEdit> checksumEdits;
+    std::map<std::string, std::string> interfaceTexts;  // sources of module interfaces now
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (!differs[i] || lines[i].line[0] != 'F' || lines[i].sig.starts_with(kRacy) || !sigs[i].exists) continue;
         const auto it = inputs.find(key(lines[i].path));
@@ -1491,9 +1493,18 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         if (!cutoff) cutoff = tokens.usesTimestamp() ? Cutoff::Off : cutoffMode(g);
         if (*cutoff == Cutoff::Off) break;
         commentsOnly.emplace(i, tokens.reported(it->second.path, *rec));
-        checksumEdits.push_back({it->second.path, it->second.readers});
+        checksumEdits.push_back({it->second.path, it->second.readers, {}});
+        if (std::ranges::any_of(it->second.readers, [&](auto a) { return graph::exportsModule(g.action(a)); })) interfaceTexts.emplace(it->second.path, *content);
     }
-    if (!commentsOnly.empty() && *cutoff == Cutoff::OnWithChecksums && !updateChecksums(g, checksumEdits)) commentsOnly.clear();
+    if (!commentsOnly.empty() && *cutoff == Cutoff::OnWithChecksums) {
+        std::optional<HeaderTexts> texts;
+        if (!interfaceTexts.empty()) texts.emplace(g);
+        for (auto& e : checksumEdits)
+            if (interfaceTexts.contains(e.file)) e.before = texts->find(e.file);
+        if (!updateChecksums(g, checksumEdits)) commentsOnly.clear();
+        else if (texts)
+            if (auto w = texts->add(interfaceTexts); !w) return std::unexpected(w.error());
+    }
     std::optional<KeptCompiles> kept;
     std::set<graph::ActionId> affected;  // the steps that the changes reach first
     bool proven = false;                 // nothing else has to run

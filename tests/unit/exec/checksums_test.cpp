@@ -1,4 +1,5 @@
 #include <cmakeplus/exec/checksums.hpp>
+#include <cmakeplus/fp/hash.hpp>
 
 #include <catch_amalgamated.hpp>
 
@@ -79,4 +80,23 @@ TEST_CASE("findChecksum finds a checksum that a PDB stream splits") {
         bad.replace(at, 4, le(0x7FFFFFFF));
         CHECK_FALSE(exec::findChecksum(bad, hash).empty());
     }
+}
+
+TEST_CASE("patchInterface writes a source's checksum and line count, and the file's own checksum") {
+    const auto sha = [](std::string_view t) {
+        const auto h = fp::sha256(t);
+        return std::string(reinterpret_cast<const char*>(h.bytes.data()), 32);
+    };
+    const auto ifc = [&](std::uint32_t lines, const std::string& hash) {
+        const std::string rest = "head" + le(lines) + std::string(24, 'x') + hash + "tail";
+        return "\x54\x51\x45\x1A" + sha(rest) + rest;
+    };
+    const std::string a(32, 'a'), b(32, 'b');
+    CHECK(exec::patchInterface(ifc(5, a), {{a, b, 5, 7}}) == ifc(7, b));
+    CHECK(exec::patchInterface(ifc(6, a), {{a, b, 5, 7}}) == ifc(8, b));
+    CHECK(exec::patchInterface(ifc(5, b), {{a, b, 5, 7}}) == ifc(5, b));
+    CHECK_FALSE(exec::patchInterface(ifc(9, a), {{a, b, 5, 7}}));
+    std::string damaged = ifc(5, a);
+    damaged.back() = '?';
+    CHECK_FALSE(exec::patchInterface(damaged, {{a, b, 5, 7}}));
 }

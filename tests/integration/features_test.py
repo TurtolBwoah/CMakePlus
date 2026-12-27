@@ -1706,6 +1706,8 @@ def check_modules(cmakeplus, root, toolchain):
         with open(os.path.join(root, "math", "math.cppm"), "rb") as f:
             now = hashlib.sha256(f.read()).digest()
         objects = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(root, "out", "debug", "obj", "app")) for n in names if n.endswith(".obj")]
+        if toolchain == "msvc":
+            check(not steps_of(out), f"a comment in an interface compiled something:\n{out}")
         check(any(now in open(o, "rb").read() for o in objects) or ("clang-cl" in out and not steps_of(out)), f"the importer has an old checksum of math.cppm:\n{out}")
     elif toolchain != "clang":  # Clang before 21 writes checksums that force a compile
         check(not steps_of(out), f"a comment in an interface compiled something:\n{out}")

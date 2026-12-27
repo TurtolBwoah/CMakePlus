@@ -139,13 +139,13 @@ def main():
         check(not steps, f"records: a changed folder rebuilt {steps}")
     print("records ok: an edit records what a full recording does")
 
-    # A3a: a header edit rebuilds exactly the TUs that include it.
-    p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "\n#define MATHLIB_UNUSED_EDIT 1\n")
+    # A3a: a header edit that may matter to everybody rebuilds exactly the TUs that include it.
+    p.touch_edit(os.path.join("mathlib", "include", "mathlib", "vec.h"), "\n#pragma pack()\n")
     out, steps = p.build()
     compiled = sorted(s.split(" ", 1)[1] for s in steps if s.startswith("CXX "))
     check(compiled == ["app/src/main.cpp", "mathlib/src/vec.cpp", "render/src/canvas.cpp"],
           f"A3: header edit compiled {compiled}")
-    # Early cutoff (Doc 18 L4): an unused macro changes no object, so
+    # Early cutoff (Doc 18 L4): this one changes no object, so
     # nothing is archived or linked.
     others = [s for s in steps if not s.startswith("CXX ")]
     if WINDOWS:

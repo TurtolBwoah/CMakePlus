@@ -7,6 +7,8 @@
 
 #include <cmakeplus/graph/graph.hpp>
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,7 +33,17 @@ struct Piece {
 struct ChecksumEdit {
     std::string file;                      // absolute
     std::vector<graph::ActionId> readers;  // the compiles that read it
+    std::string before;                    // the text it had; needed for the source of a module interface
 };
+// The same change in a module interface (.ifc), which also holds the source's
+// number of lines and a checksum of itself. nullopt when the file is not
+// built as expected.
+struct InterfaceChange {
+    std::string from, to;                // checksums of the source
+    std::uint32_t linesFrom, linesTo;    // line ends in it
+};
+[[nodiscard]] std::optional<std::string> patchInterface(std::string_view ifc, const std::vector<InterfaceChange>& changes);
+
 // Brings the checksums of `edits` up to date in the readers' objects and in
 // the libraries and PDBs made from them, keeping the files' mtimes. False when
 // that is not possible: the readers have to compile again then.
