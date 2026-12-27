@@ -123,7 +123,7 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
     w.hash(meta_.toolchainFingerprint);
     w.str(meta_.compilerLauncher);
     w.u8(static_cast<std::uint8_t>((meta_.ownCache ? 1 : 0) | (meta_.cacheRemoteWritable ? 2 : 0) |
-                                 (meta_.cachePortable ? 4 : 0)));
+                                 (meta_.cachePortable ? 4 : 0) | (meta_.componentAuto ? 8 : 0)));
     w.str(meta_.cacheRemote);
     w.u32(static_cast<std::uint32_t>(meta_.launcherEnv.size()));
     for (const auto& [k, v] : meta_.launcherEnv) {
@@ -225,6 +225,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     m.ownCache = (cacheFlags & 1) != 0;
     m.cacheRemoteWritable = (cacheFlags & 2) != 0;
     m.cachePortable = (cacheFlags & 4) != 0;
+    m.componentAuto = (cacheFlags & 8) != 0;
     m.cacheRemote = r.str();
     const auto nlenv = r.u32();
     for (std::uint32_t i = 0; i < nlenv && r.ok(); ++i) {

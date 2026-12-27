@@ -4,6 +4,7 @@
 #include "../../third_party/ninja/src/thin_archive.h"
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/ahead.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -169,7 +170,7 @@ public:
         if (!loadLogs() || !schedule()) return stats_;
         const auto env = stepEnvironment(g_);
         ctx_ = {env.env, env.stableAddresses};
-        remote_ = !g_.meta().cacheRemote.empty() && !remoteRecentlyDown(root_);
+        remote_ = g_.meta().ownCache && !g_.meta().cacheRemote.empty() && !remoteRecentlyDown(root_);
         const std::size_t n = std::min<std::size_t>(remote_ ? kRemoteThreads : platform::hardwareConcurrency(), needed_);
         std::vector<std::thread> pool;  // not jthread: libc++ 18 lacks it
         for (std::size_t t = 1; t < n; ++t) pool.emplace_back([this] { work(); });
@@ -359,6 +360,14 @@ private:
             for (auto out : *list) outs.push_back(rel(pathOf(out)));
         if (outs.empty()) return State::Blocked;
         if (!step.inputsChanged && !outOfDate(a, outs)) return State::Current;
+        if (!o_.fetchOnly && !step.inputsChanged)
+            if (auto ahead = takeAhead(g_, a, tools_)) {
+                CachedRun run;
+                run.deps = CachedRun::Deps::Gcc;
+                const State s = record(a, run, outs, ahead->output, std::move(ahead->depfile), 0);
+                if (s == State::Current) diag::info("{} (compiled while you typed)", a.description);
+                return s;
+            }
         if (graph::isThinArchive(a)) return makeArchive(a, outs);
         if (a.cache == graph::ActionCache::None) return State::Blocked;
 
@@ -514,7 +523,7 @@ private:
             return static_cast<bool>(f.flush());
         };
         stats_.wroteLogs = true;
-        append("cache.log", cacheLog_);
+        if (!cacheLog_.empty()) append("cache.log", cacheLog_);
         // The deps first: an output in the log whose deps are missing would
         // be rebuilt, one whose deps are old would not.
         DepsWriter deps(depsLog_.nodes);
@@ -579,7 +588,7 @@ private:
 }  // namespace
 
 RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const RestoreOptions& o) {
-    if (!g.meta().ownCache) return {};
+    if (!g.meta().ownCache && !compiledAhead(g)) return {};
     std::error_code ec;
     fs::remove(platform::fromUtf8(g.meta().buildDir) / "remote-misses.txt", ec);  // of an earlier build
     const auto root = cache::defaultRoot();
