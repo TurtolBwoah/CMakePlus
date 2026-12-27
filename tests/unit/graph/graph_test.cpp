@@ -2,6 +2,7 @@
 
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/graph/graph.hpp>
+#include <cmakeplus/graph/shared_functions.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
@@ -814,4 +815,12 @@ deps = ["pack"]
     for (const auto& a : g->actions()) CHECK_FALSE(a.description == "LIB out/debug/lib/libone.a");
     fp::Hash256 key;
     CHECK(Graph::deserialize(g->serialize(key), key));
+}
+
+TEST_CASE("shared functions: the list file") {
+    // What the patched compiler computes for this name (tools/clang-fork/patches).
+    CHECK(graph::functionHash("_Z1fIiET_S0_") == 0x629dee78e7901286u);
+    graph::FunctionsByObject f{{"obj/a/1_x.o", {1, 0xffffffffffffffffu, 3, 4, 5, 6, 7}}, {"obj/a/2_y.o", {}}};
+    CHECK(graph::parseFunctions("# a comment\n" + graph::serializeFunctions(f)) == f);
+    CHECK(graph::parseFunctions(" 0000000000000001\nobj/x.o\n nonsense\n").at("obj/x.o").empty());
 }

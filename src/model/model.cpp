@@ -849,6 +849,14 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                    tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
         lto = tc::Lto::Off;
     }
+    if (pm.config.fastCodegen && (cfg->optimize != mf::Optimize::None || cfg->debugInfo != mf::DebugInfo::None)) {
+        diag::warn("codegen = \"fast\" is off in '{}': it needs optimize = \"none\" and debug_info = \"none\"", cfg->name);
+        pm.config.fastCodegen = false;
+    }
+    if (pm.config.fastCodegen && !tc_.supportsFastCodegen()) {
+        diag::verbose("codegen = \"fast\" is not used: only CMake+ Clang on Linux has it, not {}", tc_.describe());
+        pm.config.fastCodegen = false;
+    }
     const tc::Platform platform = tc_.platform();
     if (pm.config.componentAuto) {
         // Only on Linux and the like. On Windows each DLL would have its own copy of a header's static
@@ -952,6 +960,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         c.debugInfo = conv(cfg->debugInfo);
         c.runtime = conv(cfg->runtime);
         c.lto = lto;
+        c.fastCodegen = pm.config.fastCodegen;
         // With LTO the link writes the code and its debug info: no .dwo to split off.
         if (lto != tc::Lto::Off && c.debugInfo == tc::DebugInfo::Split) c.debugInfo = tc::DebugInfo::Embedded;
         c.deterministic = cfg->determinism == mf::Determinism::Strict;
@@ -1261,6 +1270,7 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view ful
             rc.componentAuto = c->linkMode->value == mf::LinkMode::Auto;
         }
         if (c->ltoTests) rc.ltoTests = c->ltoTests->value;
+        if (c->codegen) rc.fastCodegen = c->codegen->value == mf::Codegen::Fast;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
             if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);

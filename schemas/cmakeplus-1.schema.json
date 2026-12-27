@@ -963,6 +963,10 @@
           ],
           "description": "Link-time optimization: functions are inlined across source files. thin is Clang's ThinLTO (parallel, incremental); GCC and MSVC have one mode"
         },
+        "codegen": {
+          "enum": ["standard", "fast"],
+          "description": "fast: CMake+ Clang on Linux generates code with TPDE instead of LLVM, for shorter builds; needs optimize none and debug_info none"
+        },
         "lto_tests": {
           "type": "boolean",
           "description": "Link test programs with link-time optimization too (default false: GCC and Clang on Linux link them from ordinary code)"

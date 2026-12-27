@@ -101,6 +101,11 @@ commands:
       --flamegraph[=<file>]  also write the flame graph (.flamegraph) of step times
   pch <target>         show the precompiled header suggested for a target
       --apply                write it next to the sources and set pch = ...
+  pgo -- <command>     Clang: build programs that record what runs, run the command
+                       (a typical use of them), and optimize by what it recorded;
+                       faster programs, and faster compiles, because code that
+                       never ran is not optimized
+      -c, --config <name>    (default release)
   templates [target]   list template instantiations that many compiles repeat
                        (needs a Clang build with --time-trace)
       -c, --config <name>
@@ -108,6 +113,9 @@ commands:
       --apply                instantiate them in one source file of the target,
                              declare them `extern template` in its headers,
                              if that measurably saves compile time, and build
+      --share                CMake+ Clang, unoptimized code: choose one source file per
+                             inline function and template instantiation to compile it
+                             for all, write the list next to cmakeplus.toml, and build
   check --unity        compile every unity chunk, and every chunk member on
                        its own, and report code that is not unity-safe
   check --std-pch      list #define/#undef/#pragma pack lines that come before
@@ -456,6 +464,8 @@ int run(std::vector<std::string> argv) {
     bool reportPch = false;
     bool checkUnity = false, checkStdPch = false, explainCache = false;
     bool apply = false;
+    bool share = false;
+    std::vector<std::string> pgoCommand;
     std::optional<std::string> importOutput;
     bool importForce = false;
     bool force = false;
@@ -513,6 +523,8 @@ int run(std::vector<std::string> argv) {
             s.timeTrace = x != "--time-trace=off";
         } else if ((command == "pch" || command == "templates") && x == "--apply") {
             apply = true;
+        } else if (command == "templates" && x == "--share") {
+            share = true;
         } else if (command == "import" && (x == "-o" || x == "--output")) {
             auto v = value("output");
             if (!v) return usageError(x + " needs a file name (or - for stdout)");
@@ -550,6 +562,8 @@ int run(std::vector<std::string> argv) {
             to.rerun = true;
         } else if (command == "test" && x == "--list") {
             to.list = true;
+        } else if (command == "pgo" && x == "--") {
+            while (a.more()) pgoCommand.push_back(a.next());
         } else if (command == "test" && x == "--") {
             while (a.more()) to.extraArgs.push_back(a.next());
         } else if (x.starts_with("-")) {
@@ -566,7 +580,7 @@ int run(std::vector<std::string> argv) {
             return usageError("usage: cmakeplus deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
+        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" && command != "pgo" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
         command != "watch" && command != "warm" && command != "ahead" && command != "toolchain" && command != "show" && command != "options")
         return usageError(std::format("unknown command '{}'", command));
@@ -636,7 +650,15 @@ int run(std::vector<std::string> argv) {
         return cmdFetch(s, bo.config);
     }
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, apply);
+    if (command == "pgo") {
+        if (!bo.targets.empty() || pgoCommand.empty()) return usageError("usage: cmakeplus pgo [-c <config>] -- <command> [<argument>...]");
+        return cmdPgo(s, bo, pgoCommand);
+    }
     if (command == "templates") {
+        if (share) {
+            if (!bo.targets.empty() || apply) return usageError("usage: cmakeplus templates --share [-c <config>]");
+            return cmdShareFunctions(s, bo);
+        }
         if (bo.targets.size() > 1 || (apply && bo.targets.empty()))
             return usageError("usage: cmakeplus templates [<target> [--apply]] [--top <n>] [-c <config>]");
         return cmdTemplates(s, bo, top, apply);

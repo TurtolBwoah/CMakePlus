@@ -88,6 +88,7 @@ public:
             {"lto linker", !install_.ltoLinker ? "none" : install_.ltoLinker->empty() ? standard : *install_.ltoLinker},
             {"version", install_.version},
             {"target", install_.targetTriple},
+            {"fast code generator", install_.codegenPlugin.empty() ? "none" : install_.codegenPlugin},
             {"pch plugin", install_.pchPlugin.empty() ? "none" : install_.pchPlugin},
             {"fingerprint", fp_.hash.hexPrefix(16)}};
         if (!install_.platform.name.empty()) {
@@ -155,6 +156,21 @@ public:
                 std::string_view seed = r.object;
                 if (!o.pathMapRoot.empty() && seed.starts_with(o.pathMapRoot)) seed.remove_prefix(o.pathMapRoot.size());
                 a.push_back(std::format("-frandom-seed={}", seed));
+            }
+        }
+        // Files that TPDE cannot compile fall back to LLVM with a warning. A precompiled header holds no code.
+        if (o.fastCodegen && !(o.pch && o.pch->mode == PchOptions::Mode::Create))
+            a.insert(a.end(), {"-fpass-plugin=" + install_.codegenPlugin, "-Wno-backend-plugin"});
+        // Precompiled headers do not depend on the profile either.
+        if (o.pgo != Pgo::Off && !(o.pch && o.pch->mode == PchOptions::Mode::Create)) {
+            if (o.pgo == Pgo::Record) {
+                a.push_back("-fprofile-generate");
+            } else {
+                a.push_back("-fprofile-use=" + o.profile);
+                // An edited function no longer matches, and is compiled as without a profile.
+                a.insert(a.end(), {"-Wno-profile-instr-out-of-date", "-Wno-profile-instr-unprofiled", "-Wno-backend-plugin"});
+                // Most code never runs, so optimizing it is wasted: this is what makes these compiles faster.
+                if (clangMajor() >= 19 && !appleClang()) a.insert(a.end(), {"-mllvm", "-pgo-cold-func-opt=optnone"});
             }
         }
         if (o.debugInfo != DebugInfo::None) {
@@ -294,6 +310,25 @@ public:
         return install_.family == Family::Gcc || (clangMajor() >= 18 && *install_.ltoLinker == "lld");
     }
 
+    bool supportsFastCodegen() const override { return !install_.codegenPlugin.empty(); }
+
+    bool supportsPgo() const override {
+        return install_.family == Family::Clang && format() != ObjectFormat::Wasm && install_.platform.runnable;
+    }
+
+    bool supportsSharedFunctions() const override {
+        if (install_.family != Family::Clang || format() != ObjectFormat::Elf) return false;
+        if (!sharedFunctions_) {
+            platform::ProcessSpec spec;
+            spec.exe = platform::fromUtf8(install_.cxx);
+            spec.args = {"-mllvm", "-cmakeplus-skip-functions=/dev/null", "-fsyntax-only", "-x", "c++", "/dev/null"};
+            spec.captureOutput = true;
+            const auto r = platform::runProcess(spec);
+            sharedFunctions_ = r && r->exitCode == 0;
+        }
+        return *sharedFunctions_;
+    }
+
     // Apple builds its Clang without C++20 modules; Homebrew's has them.
     bool supportsModules() const override {
         return !appleClang();
@@ -313,6 +348,7 @@ public:
         }
         args.insert(args.end(), install_.flags.begin(), install_.flags.end());
         args.insert(args.end(), install_.linkFlags.begin(), install_.linkFlags.end());
+        if (o.recordProfile) args.push_back("-fprofile-generate");
         const bool lto = o.lto != Lto::Off && supportsLto();
         const std::string& linker = lto ? *install_.ltoLinker : install_.linker;
         if (!linker.empty()) args.push_back("-fuse-ld=" + linker);
@@ -442,6 +478,7 @@ private:
 
     GccInstall install_;
     mutable std::map<std::vector<std::string>, std::string> stdModuleJson_;  // the library's modules.json per compile_options
+    mutable std::optional<bool> sharedFunctions_;
     ToolFingerprint fp_;
     Naming naming_;
     std::vector<std::pair<std::string, std::string>> env_;
