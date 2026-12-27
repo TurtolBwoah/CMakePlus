@@ -1,6 +1,7 @@
 # Manifest reference
 
 A project is described by `cmakeplus.toml` at its root. This page lists every key of format 1.
+A [build script](scripting.md) sets the same keys, with functions, loops and conditions around them.
 The same information, in machine-readable form, is the JSON Schema
 `schemas/cmakeplus-1.schema.json`.
 

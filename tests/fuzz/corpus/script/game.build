@@ -1,0 +1,29 @@
+# demo
+project("game", version = "1.2.0", cxx_std = "c++20")
+let vulkan = option("vulkan", true, "Render with Vulkan")
+let common = ["COMMON"]
+
+fn module(name, deps = []) {
+    return static_library(name) {
+        sources = ["src/${name}/*.cpp"]
+        public.includes = ["include/${name}"]
+        deps = deps
+        if compiler == "msvc" { compile_options += ["/W4"] } else { compile_options += ["-Wall"] }
+    }
+}
+let mods = ["core", "audio", "net"]
+for i, m in mods { module(m, deps = i == 0 ? [] : ["core"]) { defines += ["IDX=${i}"] } }
+
+let app = executable("game") {
+    sources = ["src/main.cpp"]
+    deps = mods
+    defines = common
+    if vulkan { defines += ["VK"] }
+    if config == "release" and compiler != "msvc" { defines += ["SHIP"] }
+    else if config in ["debug", "asan"] { defines = ["DBG"] }
+    defines += ["LAST"]
+}
+configs.release.lto = "thin"
+configs { asan { inherits = "debug" } }
+app.link_options += ["-g"]
+print("version", project.version, mods)

@@ -10,6 +10,8 @@
 #include <map>
 #include <set>
 
+#include "script.hpp"
+
 namespace cmakeplus::manifest {
 
 namespace fs = std::filesystem;
@@ -73,23 +75,57 @@ Defaults mergeDefaults(const Defaults& member, const Defaults& root) {
     return d;
 }
 
-std::optional<Manifest> parseFile(const fs::path& file, const std::string& display, diag::Diagnostics& diags,
-                                  std::vector<LoadedFile>& files, ParseOptions opts) {
-    auto text = platform::readFile(file);
-    if (!text) {
-        diags.add(text.error());
-        return std::nullopt;
+// The manifest of one folder; `prefix` is the folder in display names ("libs/core/" or "").
+std::optional<Manifest> loadFolder(const fs::path& dir, const std::string& prefix, diag::Diagnostics& diags,
+                                   std::vector<LoadedFile>& files, ParseOptions opts, const ScriptInputs& inputs) {
+    const std::string tomlName = prefix + std::string(kManifestName);
+    std::error_code ec;
+    const bool haveScript = fs::is_regular_file(dir / kScriptName, ec);
+    std::optional<std::string> text;
+    if (!haveScript || fs::is_regular_file(dir / kManifestName, ec)) {
+        auto t = platform::readFile(dir / kManifestName);
+        if (!t) {
+            diags.add(t.error());
+            return std::nullopt;
+        }
+        files.push_back({tomlName, *t});
+        text = std::move(*t);
     }
-    files.push_back({display, *text});
+    std::optional<Manifest> m;
     // A fresh collection: the parser fails on *any* error it holds.
     diag::Diagnostics local;
-    auto m = parse(*text, display, local, opts);
+    if (!haveScript) {
+        m = parse(*text, tomlName, local, opts);
+    } else {
+        const std::string scriptName = prefix + std::string(kScriptName);
+        toml::table base;
+        if (text) {
+            toml::parse_result r = toml::parse(*text, tomlName);
+            if (!r) return parse(*text, tomlName, diags, opts);  // reports the syntax error
+            base = std::move(r).table();
+        }
+        auto script = runScript(dir, scriptName, text ? &base : nullptr, inputs, files);
+        if (!script) {
+            diags.add(std::move(script.error()));
+            return std::nullopt;
+        }
+        m = parseTable(script->root, scriptName, local, opts);
+        if (m) {
+            m->options = std::move(script->options);
+            m->scriptOutput = std::format("# {}\n{}", scriptName, script->toml);
+        }
+    }
     for (const auto& e : local.items()) diags.add(e);
-    if (m) m->dir = file.parent_path();
+    if (m) m->dir = dir;
     return m;
 }
 
 }  // namespace
+
+bool hasManifest(const fs::path& dir) {
+    std::error_code ec;
+    return fs::is_regular_file(dir / kManifestName, ec) || fs::is_regular_file(dir / kScriptName, ec);
+}
 
 std::vector<std::string> expandMembers(const fs::path& root, const StringList& patterns, diag::Diagnostics& diags,
                                        std::vector<std::string>* listed) {
@@ -128,13 +164,11 @@ std::vector<std::string> expandMembers(const fs::path& root, const StringList& p
         }
         bool any = false;
         for (const auto& c : current) {
-            std::error_code ec;
-            const bool hasManifest = fs::is_regular_file(root / platform::fromUtf8(c) / kManifestName, ec);
-            if (hasManifest) {
+            if (hasManifest(root / platform::fromUtf8(c))) {
                 out.insert(c);
                 any = true;
             } else if (!hasWildcard(norm)) {
-                diags.add(errorAt("E0503", std::format("workspace member '{}' has no {}", c, kManifestName),
+                diags.add(errorAt("E0503", std::format("workspace member '{}' has no {} or {}", c, kManifestName, kScriptName),
                                   pat.loc));
                 any = true;
             }
@@ -151,22 +185,18 @@ std::vector<std::string> expandMembers(const fs::path& root, const StringList& p
     return {out.begin(), out.end()};
 }
 
-std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& diags, std::vector<LoadedFile>& files) {
-    const std::string rootDisplay(kManifestName);
-    const fs::path rootFile = root / kManifestName;
-    auto text = platform::readFile(rootFile);
-    if (!text) {
-        diags.add(text.error());
-        return std::nullopt;
-    }
-    files.push_back({rootDisplay, *text});
-    // A plain project is checked completely by the parser (so reference errors
-    // are reported together with the others); a workspace root's deps may name
-    // member targets and are checked after merging.
-    const bool maybeWorkspace = text->find("workspace") != std::string::npos;
-    auto merged = parse(*text, rootDisplay, diags, ParseOptions{!maybeWorkspace});
+std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& diags, std::vector<LoadedFile>& files,
+                                      const ScriptInputs& inputs) {
+    std::error_code ec;
+    const std::string rootDisplay(fs::is_regular_file(root / kScriptName, ec) ? kScriptName : kManifestName);
+    // The deps of a workspace root may name targets of members, so references
+    // are checked after merging; a plain project's are checked at once, to report them together with
+    // the other errors.
+    bool maybeWorkspace = rootDisplay == kScriptName;
+    if (!maybeWorkspace)
+        if (auto text = platform::readFile(root / kManifestName)) maybeWorkspace = text->find("workspace") != std::string::npos;
+    auto merged = loadFolder(root, "", diags, files, ParseOptions{!maybeWorkspace}, inputs);
     if (!merged) return std::nullopt;
-    merged->dir = root;
     if (!merged->workspace) {
         if (maybeWorkspace) validateTargetReferences(*merged, diags);
         if (diags.hasErrors()) return std::nullopt;
@@ -191,12 +221,14 @@ std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& d
 
     bool ok = true;
     for (const auto& rel : memberDirs) {
-        const std::string display = rel + "/" + std::string(kManifestName);
-        auto mm = parseFile(root / platform::fromUtf8(rel) / kManifestName, display, diags, files, ParseOptions{false});
+        auto mm = loadFolder(root / platform::fromUtf8(rel), rel + "/", diags, files, ParseOptions{false}, inputs);
         if (!mm) {
             ok = false;
             continue;
         }
+        const std::string& display = mm->path;
+        merged->options.insert(merged->options.end(), mm->options.begin(), mm->options.end());
+        merged->scriptOutput += (merged->scriptOutput.empty() || mm->scriptOutput.empty() ? "" : "\n") + mm->scriptOutput;
         // Settings that must be the same for the whole build live in the root.
         if (mm->workspace)
             diags.add(errorAt("E0502", "[workspace] is only allowed in the workspace root manifest", mm->workspace->loc,
@@ -265,13 +297,20 @@ std::optional<fs::path> findWorkspaceRoot(const fs::path& manifestDir) {
     fs::path dir = manifestDir;
     while (dir.has_parent_path() && dir.parent_path() != dir) {
         dir = dir.parent_path();
-        std::error_code ec;
-        const fs::path file = dir / kManifestName;
-        if (!fs::is_regular_file(file, ec)) continue;
-        auto text = platform::readFile(file);
-        if (!text || text->find("workspace") == std::string::npos) continue;
+        // Most parents are not workspaces: look for the word before reading all of it.
+        const auto mentions = [&](std::string_view name) {
+            std::error_code ec;
+            const auto text = fs::is_regular_file(dir / name, ec) ? platform::readFile(dir / name) : diag::Result<std::string>("");
+            return text && text->find("workspace") != std::string::npos;
+        };
+        if (!mentions(kManifestName) && !mentions(kScriptName)) continue;
         diag::Diagnostics quiet;
-        auto m = parse(*text, std::string(kManifestName), quiet, ParseOptions{false});
+        std::vector<LoadedFile> files;
+        // shortcut: a script that needs the real output of run() fails here, and its members then build
+        // on their own; start the programs here too if that ever happens to someone.
+        ScriptInputs look;
+        look.quiet = true;
+        auto m = loadFolder(dir, "", quiet, files, ParseOptions{false}, look);
         if (!m || !m->workspace) continue;
 #ifdef _WIN32
         constexpr bool kCaseInsensitive = true;
