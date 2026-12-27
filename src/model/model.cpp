@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <ranges>
 #include <set>
 #include <unordered_map>
 
@@ -100,6 +101,47 @@ tc::Lto conv(mf::Lto v) {
     return tc::Lto::Off;
 }
 
+// Each program optimizes the libraries it links again, and test programs are
+// many. They take ordinary code instead, which the compiler writes once, next to
+// the LTO code, for sources that other programs need too.
+void linkTestsWithoutLto(ProjectModel& pm) {
+    const auto linked = [](const Target& t) { return t.kind == TargetKind::Executable || t.kind == TargetKind::SharedLibrary; };
+    std::vector<bool> tested(pm.targets.size()), shipped(pm.targets.size());
+    for (const auto& t : pm.targets) {
+        if (!linked(t)) continue;
+        auto& users = t.test ? tested : shipped;
+        users[t.id.v] = true;
+        for (const auto dep : t.linkDeps)
+            if (!linked(pm.targets[dep.v])) users[dep.v] = true;
+    }
+    // The objects of an object library go into what depends on it, which comes later in the list.
+    for (const auto& t : pm.targets | std::views::reverse)
+        for (const auto dep : t.directDeps) {
+            if (pm.targets[dep.v].kind != TargetKind::ObjectLibrary) continue;
+            if (tested[t.id.v]) tested[dep.v] = true;
+            if (shipped[t.id.v]) shipped[dep.v] = true;
+        }
+    // A source that a test lists itself still compiles once.
+    std::map<std::string, std::vector<std::uint32_t>> usersOf;
+    for (const auto& t : pm.targets)
+        for (const auto& s : t.sources) usersOf[s.path].push_back(t.id.v);
+    for (const auto& [path, users] : usersOf) {
+        if (!std::ranges::any_of(users, [&](auto u) { return tested[u]; }) || !std::ranges::any_of(users, [&](auto u) { return shipped[u]; })) continue;
+        for (const auto u : users) tested[u] = shipped[u] = true;
+    }
+    for (auto& t : pm.targets) {
+        if (!tested[t.id.v]) continue;
+        if (shipped[t.id.v]) t.compile.fatLto = true;
+        else t.compile.lto = tc::Lto::Off;
+    }
+    for (auto& t : pm.targets) {
+        if (!linked(t)) continue;
+        if (t.test) t.link.lto = tc::Lto::Off;
+        const auto fat = [&](TargetId d) { return pm.targets[d.v].compile.fatLto; };
+        t.link.fatLto = t.compile.fatLto || std::ranges::any_of(t.linkDeps, fat) || std::ranges::any_of(t.directDeps, fat);
+    }
+}
+
 ResolvedConfig builtin(std::string_view name) {
     ResolvedConfig c;
     c.name = std::string(name);
@@ -162,6 +204,7 @@ public:
     // Building for another platform: the programs of host_tool targets, by
     // name, which the build of the same config for this machine makes.
     std::map<std::string, std::string> hostTools_;
+    bool keepStatic_ = false;  // see buildModel()
 
     Result<ProjectModel> run(std::string_view configName);
 
@@ -231,6 +274,28 @@ private:
     }
 
     const Exported& exported(std::size_t t);
+    // Whether an edit in some static library links many programs again.
+    bool manyUseOneLibrary() const {
+        constexpr std::size_t kMany = 8;
+        std::vector<std::size_t> users(m_.targets.size());
+        for (const auto& program : m_.targets) {
+            if (program.type.value != mf::TargetType::Executable && program.type.value != mf::TargetType::Test) continue;
+            std::vector<bool> seen(m_.targets.size());
+            auto visit = [&](auto&& self, const mf::Target& t) -> void {
+                for (const auto* d : edgesOf(t)) {
+                    const std::size_t i = index_.at(d->value);
+                    if (seen[i]) continue;
+                    seen[i] = true;
+                    ++users[i];
+                    self(self, m_.targets[i]);
+                }
+            };
+            visit(visit, program);
+        }
+        for (std::size_t i = 0; i < users.size(); ++i)
+            if (users[i] >= kMany && m_.targets[i].type.value == mf::TargetType::Static && !m_.targets[i].sources.empty()) return true;
+        return false;
+    }
     // Targets `t` needs built first: deps, public deps and host tools it runs.
     std::vector<const mf::Located<std::string>*> edgesOf(const mf::Target& t) const {
         std::vector<const mf::Located<std::string>*> v;
@@ -785,6 +850,13 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         lto = tc::Lto::Off;
     }
     const tc::Platform platform = tc_.platform();
+    if (pm.config.componentAuto) {
+        // Only on Linux and the like. On Windows each DLL would have its own copy of a header's static
+        // variables, and on a Mac nothing tells that an interface stayed the same. A build checks that the
+        // programs find every symbol (exec::programsFindSymbols), which needs the loader of this machine.
+        const bool works = platform.format == tc::ObjectFormat::Elf && platform.name.empty() && lto == tc::Lto::Off;
+        pm.config.component = pm.config.componentAuto = works && !keepStatic_ && manyUseOneLibrary();
+    }
     if (pm.config.component && (!platform.sharedLibraries() || platform.os == "android")) {
         // Android: every library would carry a C++ library of its own.
         diag::warn("link_mode = \"component\" does not work for {}; static libraries stay static", platform.name.empty() ? platform.os : platform.name);
@@ -829,7 +901,6 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             }
             t.test = std::move(ts);
         }
-        bool componentLibrary = false;
         t.outputName = mt.outputName ? mt.outputName->value : mt.name.value;
         expandSources(mt, t, dirs, ok);
         planGenerates(mt, t, ok);
@@ -838,7 +909,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             t.kind = TargetKind::SharedLibrary;
             // MinGW's linker exports everything by itself.
             t.exportAll = tc_.family() == tc::Family::Msvc || tc_.family() == tc::Family::ClangCl;
-            componentLibrary = true;
+            t.componentLibrary = true;
         }
         for (std::size_t g = 0; g < t.generates.size() && g < mt.generates.size(); ++g)
             if (isToolTarget(mt.generates[g].tool.value))
@@ -917,7 +988,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             l.extraFlags = eff.linkOptions;
             dedup(l.extraFlags, false);
             // A static library may use what only the program has, as on Linux.
-            if (componentLibrary && platform.apple()) l.extraFlags.insert(l.extraFlags.end(), {"-undefined", "dynamic_lookup"});
+            if (t.componentLibrary && platform.apple()) l.extraFlags.insert(l.extraFlags.end(), {"-undefined", "dynamic_lookup"});
 
             std::vector<std::size_t> seq;
             std::vector<std::string> libs;
@@ -964,6 +1035,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         }
         pm.targets.push_back(std::move(t));
     }
+    if (lto != tc::Lto::Off && !cfg->ltoTests && tc_.supportsFatLto()) linkTestsWithoutLto(pm);
     findModules(pm);
     // [defaults] std_pch applies where the PCH pays for itself. Targets share one,
     // so all their sources count.
@@ -997,7 +1069,9 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         if (it == index_.end()) continue;
         const auto& owner = *std::ranges::find_if(pm.targets, [&](const Target& x) { return x.id == idOf[it->second]; });
         if (!owner.pch) continue;  // E0314 or E0423 already reported
-        if (const auto diff = t.compile.differencesFrom(owner.compile); !diff.empty()) {
+        tc::CompileOptions ownerOptions = owner.compile;
+        if (tc_.supportsFatLto()) ownerOptions.lto = t.compile.lto;  // a precompiled header does not depend on it there
+        if (const auto diff = t.compile.differencesFrom(ownerOptions); !diff.empty()) {
             diag::Error e = diag::makeError(
                 "E0424", std::format("target '{}' cannot reuse the precompiled header of '{}': their compile flags differ",
                                      t.name, owner.name));
@@ -1182,7 +1256,11 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view ful
         if (c->determinism) rc.determinism = c->determinism->value;
         for (const auto& d : c->defines) rc.defines.push_back(d.value);
         if (c->lto) rc.lto = c->lto->value;
-        if (c->linkMode) rc.component = c->linkMode->value == mf::LinkMode::Component;
+        if (c->linkMode) {
+            rc.component = c->linkMode->value == mf::LinkMode::Component;
+            rc.componentAuto = c->linkMode->value == mf::LinkMode::Auto;
+        }
+        if (c->ltoTests) rc.ltoTests = c->ltoTests->value;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
             if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);
@@ -1239,7 +1317,7 @@ static std::set<std::string> expandForEach(mf::Manifest& m, diag::Diagnostics& d
 }
 
 Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, std::string_view configName,
-                                diag::Diagnostics& diags, const pkg::PackageSet* packages) {
+                                diag::Diagnostics& diags, const pkg::PackageSet* packages, bool keepStatic) {
     auto cfg = resolveConfig(m, configName);
     if (!cfg) return std::unexpected(cfg.error());
     const mf::CfgContext ctx = cfgContext(*cfg, tc);
@@ -1279,6 +1357,7 @@ Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, 
     const std::set<std::string> listed = expandForEach(applied, diags);
     Builder b(applied, tc, diags, packages);
     b.hostTools_ = std::move(hostTools);
+    b.keepStatic_ = keepStatic;
     auto pm = b.run(configName);
     if (pm) {
         std::set<std::string> dirs(pm->globDirs.begin(), pm->globDirs.end());

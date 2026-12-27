@@ -57,8 +57,9 @@ any, it is `debug`.
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
-| `link_mode` | string | `"static"` (default) or `"component"`: static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
+| `link_mode` | string | `"static"` (default), `"component"` or `"auto"` (`"component"` on Linux where 8 or more programs use one library): with `"component"`, static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
+| `lto_tests` | bool | With `lto`: optimize test programs at link time too (default `false`), see [below](#link-time-optimization) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer: the average
 number of files per chunk; default 16, or 4 to 8 in projects with fewer than 128 source files). Write it inline: `unity = { enabled = true }`.
@@ -101,6 +102,13 @@ mode and use it for both values. Two programs link at once when the machine has 
 3.5 GiB of memory per core. With Clang's `"full"`, which uses little more than one core per program,
 one links per core as long as each has 3.5 GiB.
 
+Every program optimizes the libraries it links again, and most projects have more test programs than others.
+So with GCC, and Clang 18 or later with lld, on Linux and other ELF systems, test programs are linked without
+LTO. A source that both they and other programs use is still compiled once, into an object that holds code
+for both. CMake+'s own release build with `lto = "thin"` takes 70 s instead of 102 s this way (4 cores), and re2's 6.6 s instead of 10.5 s. The tests then
+run the same sources, but not the exact machine code of the programs you ship: `lto_tests = true` links them with
+LTO too, for example in a configuration for a last check before a release.
+
 The linker must understand the compiler's LTO format. CMake+ tests that on Linux and picks one
 that does. Clang needs the lld (or LLVM linker plugin) of its own LLVM version, and clang-cl needs
 lld-link; CMake+ Clang includes both. If there is none, CMake+ warns and builds without LTO. Split debug
@@ -127,7 +135,7 @@ Applies to every target of this manifest.
 |---|---|---|
 | `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"intel"`, `"cmakeplus-clang"`; see [compilers](platforms.md#compilers) |
 | `platform` | string | The [system to build for](platforms.md) without `--platform`, e.g. `"android-arm64"` |
-| `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"` or `"bfd"` |
+| `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"`, `"bfd"` or `"wild"` |
 
 Without `prefer`, CMake+ uses CMake+ Clang, then GCC, then Clang on Linux, and CMake+ Clang, then MSVC
 on Windows (then GCC and Clang), and Xcode's Clang on macOS. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
@@ -138,8 +146,9 @@ variable `CMAKEPLUS_TOOLCHAIN` overrides it on one machine, e.g.
 `CMAKEPLUS_TOOLCHAIN=clang-cl`.
 
 With `linker = "auto"`, GCC and Clang link with the fastest linker that links a probe program:
-mold, then lld, then gold, then the compiler's default (GNU ld). mold and lld link 5 to 7 times
-faster than GNU ld. `CMAKEPLUS_LINKER=bfd` overrides the choice on one machine. `cmakeplus doctor`
+the lld that comes with CMake+ Clang, then mold, lld, gold, then the compiler's default (GNU ld). mold
+and lld link 5 to 7 times faster than GNU ld. [Wild](https://github.com/wild-linker/wild) (`"wild"`, with Clang and
+`ld.wild` on `PATH`) links debug builds another 12 to 35% faster, but is young, so it is never chosen by itself. `CMAKEPLUS_LINKER=bfd` overrides the choice on one machine. `cmakeplus doctor`
 shows which linker is used. Static libraries are thin archives: they list their objects instead
 of copying them.
 

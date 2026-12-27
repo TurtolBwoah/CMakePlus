@@ -39,7 +39,7 @@ enum class CxxStd : std::uint8_t { Cxx11, Cxx14, Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
 enum class Determinism : std::uint8_t { Off, Strict };
 // How internal static libraries are built in a config (Doc 19 P8).
-enum class LinkMode : std::uint8_t { Static, Component };
+enum class LinkMode : std::uint8_t { Static, Component, Auto };
 // Link-time optimization of a config's own targets.
 enum class Lto : std::uint8_t { Off, Thin, Full };
 enum class CacheBackend : std::uint8_t { None, Sccache, Ccache, Cmakeplus };
@@ -104,6 +104,7 @@ struct Config {
     std::optional<UnitySettings> unity;
     std::optional<Located<LinkMode>> linkMode;
     std::optional<Located<Lto>> lto;
+    std::optional<Located<bool>> ltoTests;
 };
 
 struct Defaults {
