@@ -1279,11 +1279,11 @@ def check_gcc_pch_plugin(cmakeplus, root):
     os.remove(os.path.join(root, plugin))
     out = run(cmakeplus, root, "build")
     check(os.path.exists(os.path.join(root, plugin)) and "] CXX" not in out, f"the plugin is not made again:\n{out}")
-    # Another checkout runs the same commands, so that a cache can serve both.
+    # Another checkout runs the same commands, but for the cache's part, which is the folder's own.
     copy = root + "_copy"
     shutil.copytree(root, copy, ignore=shutil.ignore_patterns("out", ".cmakeplus"))
     run(cmakeplus, copy, "build")
-    commands = [re.findall(r"^  cmd = .*c\+\+-header.*$", open(os.path.join(r, "out", "debug", "build.ninja"), encoding="utf-8").read(), re.M)
+    commands = [re.findall(r"^  cmd = (?:.* -- )?(.*c\+\+-header.*)$", open(os.path.join(r, "out", "debug", "build.ninja"), encoding="utf-8").read(), re.M)
                 for r in (root, copy)]
     check(commands[0] and "-fplugin=" in commands[0][0] and commands[0] == commands[1], f"commands differ:\n{commands}")
 
