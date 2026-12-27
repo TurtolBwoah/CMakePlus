@@ -49,6 +49,8 @@ What works today:
   Editors complete and check the manifest with the JSON Schema in
   `schemas/cmakeplus-1.schema.json`: put `#:schema <path or URL of that file>` on the
   first line of `cmakeplus.toml` (Taplo, Even Better TOML in VS Code).
+- [Build scripts](docs/guide/scripting.md): a `cmakeplus.build` file in place of the TOML, or next to it,
+  with variables, functions, loops, conditions and `-D` options (`examples/script`).
 - vcpkg: cmakeplus writes `vcpkg.json` and a triplet matching the project's compiler and
   runtime, runs `vcpkg install` only when the dependencies changed, and reads each package's
   include dirs, defines and libraries from its CMake config once (cached), so no CMake is

@@ -46,6 +46,10 @@ struct PlatformSettings {
 // and `runner` are not set by it.
 [[nodiscard]] Platform platformOfTriple(std::string_view triple);
 
+// The os and arch of a full platform name (platformName), or of `target` where
+// [platform.<name>] gives one.
+[[nodiscard]] Platform platformNamed(std::string_view name, std::string_view target);
+
 // This machine's, as in Platform.
 [[nodiscard]] std::string_view hostOs() noexcept;
 [[nodiscard]] std::string_view hostArch() noexcept;
