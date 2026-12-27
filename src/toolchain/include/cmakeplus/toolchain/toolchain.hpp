@@ -70,6 +70,9 @@ struct PchOptions {
     // Create, where Naming::pchExtends: the header of the precompiled header
     // that this one adds to. Its contents are not read or stored again.
     std::string base{};
+    // Use (GCC): a header to include right after it, with the defines it was not made with
+    // (Naming::pchDefinesAfter).
+    std::string defines{};
 };
 
 // C++20 modules in one compile, the standard library's (`import std;`, Doc 18
@@ -185,6 +188,9 @@ struct Naming {
     std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
     bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link
     bool pchExtends = false;       // Clang: a PCH can add to another one (PchOptions::base)
+    // GCC refuses a precompiled header when a name it has read, even in lines it skipped, is now a macro
+    // from the command line: defines that change nothing in its headers have to come after it.
+    bool pchDefinesAfter = false;
     std::string pchEnd{};          // last lines of the PCH headers CMake+ writes (GccInstall::pchPlugin)
 };
 
@@ -214,8 +220,7 @@ public:
     // The localized /showIncludes prefix (MSVC); empty for other families.
     [[nodiscard]] virtual std::string showIncludesPrefix() const { return {}; }
 
-    // Where the compiler finds <windows.h> and the like, in search order (MSVC
-    // and clang-cl; empty for the others).
+    // Where the compiler finds <windows.h>, <unistd.h> and the like, in search order. Empty: not known.
     [[nodiscard]] virtual std::vector<std::string> systemIncludeDirs() const { return {}; }
 
     // Human-readable one-line description for `doctor` and logs.
@@ -308,6 +313,7 @@ struct GccInstall {
     // GCC: the plugin that instantiates a precompiled header's templates while
     // GCC makes it (src/toolchain/gcc/pch_plugin.cpp); empty: it does not work here.
     std::string pchPlugin;
+    std::vector<std::string> includeDirs;  // the compiler's own, for C++
     fp::Hash256 fingerprint;
 };
 [[nodiscard]] std::unique_ptr<Toolchain> makeGcc(GccInstall install);

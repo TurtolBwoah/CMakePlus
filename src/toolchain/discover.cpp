@@ -337,6 +337,26 @@ std::optional<std::string> pickLtoLinker(const std::string& cxx, bool clang, con
     return probeLinker(cxx, candidates, {clang ? "-flto=thin" : "-flto=auto", "-O2"}, dir);
 }
 
+std::vector<std::string> splitLines(std::string_view text) {
+    std::vector<std::string> lines;
+    while (!text.empty()) {
+        const auto nl = text.find('\n');
+        lines.emplace_back(text.substr(0, nl));
+        text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
+    }
+    return lines;
+}
+
+// The folders where the compiler looks for <header>, one per line; empty: not known.
+std::string probeIncludeDirs(const std::string& cxx) {
+    const auto text = runCapture(cxx, {"-E", "-v", "-x", "c++", "/dev/null"});
+    std::string dirs;
+    if (!text) return dirs;
+    // Of all that -v prints, in whatever language, only these lines are nothing but a folder.
+    for (const auto& line : splitLines(*text))
+        if (line.starts_with(" /") && platform::statFile(line.substr(1)).isDirectory) dirs += (dirs.empty() ? "" : "\n") + line.substr(1);
+    return dirs;
+}
 }  // namespace
 
 std::optional<std::string> probeLinker(const std::string& cxx, const std::vector<std::string>& candidates,
@@ -450,7 +470,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!req.refresh) {
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
-                                             rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker") && rec->fields.contains("pch-plugin")) {
+                                             rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker") && rec->fields.contains("pch-plugin") &&
+                                             rec->fields.contains("include-dirs")) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -461,6 +482,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             gi.linker = rec->field("linker");
             if (const auto lto = rec->field("lto-linker"); lto != "none") gi.ltoLinker = lto;
             gi.pchPlugin = pluginArg(rec->field("pch-plugin"));
+            gi.includeDirs = splitLines(rec->field("include-dirs"));
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
                 return makeGcc(std::move(gi));
@@ -472,6 +494,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!version) return std::unexpected(version.error());
     auto target = runCapture(*cxx, {"-dumpmachine"});
     if (!target) return std::unexpected(target.error());
+    const std::string includeDirs = probeIncludeDirs(*cxx);
     // Not part of the fingerprint: compiles do not depend on the linker, and
     // links name it in their arguments (-fuse-ld). Its binary is stamped, so
     // removing or updating it re-probes.
@@ -499,7 +522,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},
                   {"target", *target}, {"fingerprint", fph->hex()},
                   {"linker", linker}, {"linker-request", wantLinker},
-                  {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin}};
+                  {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin},
+                  {"include-dirs", includeDirs}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
     // Without the plugin, GCC's record may only fit this project's folder.
     if (const auto file = clang || !pchPlugin.empty() ? sharedFile() : std::nullopt)
@@ -515,6 +539,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.linker = linker;
     gi.ltoLinker = ltoLinker;
     gi.pchPlugin = pluginArg(pchPlugin);
+    gi.includeDirs = splitLines(includeDirs);
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
 }

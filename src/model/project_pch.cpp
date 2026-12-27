@@ -624,6 +624,10 @@ namespace {
 // (measured with Clang 23 on rocksdb and protobuf, debug).
 constexpr double kPchBase = 500'000;    // the standard headers in every precompiled header
 constexpr double kPchFactor = 2.0;      // writing it costs about as much as reading the headers
+// GCC takes three times as long to write one as to read the headers in it: 2.5 s for the standard
+// headers, 1.2 to 3.6 s for 60 to 350 KB of Arrow's own.
+constexpr double kPchBaseGcc = 1'300'000;
+constexpr double kPchFactorGcc = 4.0;
 constexpr double kMinGain = 1'000'000;  // the sources wait for it, so it has to save clearly more
 // Declarations of functions and constants, and everything a system header may
 // include: compilers get through them much faster.
@@ -669,7 +673,9 @@ struct Walk {
     std::vector<std::uint32_t> at;  // by FileId: 1 + index in files; 0: not read
     std::vector<MacroEvent> events;
     std::unordered_map<std::uint64_t, std::vector<MacroEvent>> byMacro;  // `events` but kUnseen, those that matter
-    bool unresolved = false;  // includes a header that was not found (system headers)
+    std::vector<const std::string*> missing;  // names of headers that no include folder of the project has (system headers)
+    // Set by Chooser::walkOf(): the macros they may read or change, sorted; nullopt: cannot be told.
+    std::optional<std::vector<std::uint64_t>> missingMacros;
     [[nodiscard]] bool reads(FileId f) const { return f < at.size() && at[f] != 0; }
     [[nodiscard]] const Entry* find(FileId f) const { return reads(f) ? &files[at[f] - 1] : nullptr; }
     // Adds it as the next of `files`; false: it is there.
@@ -708,7 +714,8 @@ public:
     Chooser(ProjectModel& pm, const tc::Toolchain& tc, const std::set<std::string>& unsafe, ProjectPchState& state,
             const std::filesystem::path& scanCache)
         : pm_(pm), tc_(tc), unsafe_(unsafe), state_(state), target_(scanTargetOf(tc)),
-          systemDirs_(tc.systemIncludeDirs()) {
+          systemDirs_(target_.windows ? tc.systemIncludeDirs() : std::vector<std::string>()),
+          unixDirs_(target_.windows ? std::vector<std::string>() : tc.systemIncludeDirs()) {
         if (scanCache.empty() || !target_.windows || systemDirs_.empty()) return;
         std::string key = std::format("{} {} {}", target_.msvc, target_.clang, target_.arch);
         for (const auto& d : systemDirs_) key += "\n" + d;
@@ -1036,7 +1043,7 @@ private:
             } else if (it.kind == HeaderScan::Kind::Include) {
                 const Lead& to = leads[k];
                 if (to.kind == Lead::Kind::File) visit(to.file, dirs, nested || it.nested, w, time, self, it.sure ? branch : w.files.size());
-                if (to.kind == Lead::Kind::Missing) w.unresolved = true;
+                if (to.kind == Lead::Kind::Missing) w.missing.push_back(&it.name);
                 if (to.kind == Lead::Kind::System) visitSystem(to.file, to.known, nested || it.nested, w, time, self);
             }
         }
@@ -1093,6 +1100,11 @@ private:
             Target& target = pm_.targets[t];
             if (!target.projectPch || !target.pch) continue;
             if (shadowsStdHeader(target.compile, target.pch->stdHeaders)) continue;
+            // An option may add folders that are not known here.
+            if (std::ranges::any_of(target.compile.extraFlags, [](const std::string& f) {
+                    return f.starts_with("-I") || f.starts_with("-i") || f.contains("sysroot") || f.contains("-stdlib") || f.contains("-nostdinc");
+                }))
+                unixDirs_.clear();
             std::vector<std::string> list;
             for (const auto& d : target.compile.includes) list.push_back(d.path);
             const auto [dir, isNew] = dirIds.try_emplace(list, dirs_.size());
@@ -1421,6 +1433,7 @@ private:
             int time = 0;
             for (const auto r : c.roots) isSystem(r) ? visitSystem(r, paths_[r] != "<>" && isKnown(r, dirs), false, it->second, time) : visit(r, dirs, false, it->second, time);
             indexEvents(it->second);
+            addMissing(it->second);
             if (c.walks.size() == 1) {
                 for (const auto& f : it->second.files) {
                     c.reads.insert(c.reads.end(), reads_[f.file].begin(), reads_[f.file].end());
@@ -1432,14 +1445,65 @@ private:
         }
         return it->second;
     }
+    // Elsewhere than on Windows: the macros that a system header, and those it includes, read or change.
+    // nullopt: one of them includes a macro. A header that is nowhere stands under a condition that is
+    // false here.
+    const std::optional<std::vector<std::uint64_t>>& macrosOfMissing(const std::string& name) {
+        const auto [entry, isNew] = missing_.try_emplace(name);
+        auto& out = entry->second;
+        if (!isNew || name.empty() || unixDirs_.empty()) return out;
+        std::vector<std::string> todo;
+        const auto find = [&](const std::string& n) {
+            for (const auto& d : unixDirs_)
+                if (auto p = fp::joinPath(d, n); exists(p)) return todo.push_back(std::move(p));
+        };
+        find(name);
+        std::vector<std::uint64_t> macros;
+        std::unordered_set<std::string> seen;
+        while (!todo.empty()) {
+            const std::string path = std::move(todo.back());
+            todo.pop_back();
+            if (!seen.insert(path).second) continue;
+            const auto text = platform::readFile(platform::fromUtf8(path));
+            const auto s = scanHeader(text ? *text : std::string(), target_);
+            macros.insert(macros.end(), s.identifiers.begin(), s.identifiers.end());
+            for (const auto& i : s.items) {
+                if (i.kind != HeaderScan::Kind::Include) {
+                    macros.push_back(macroId(i.name));
+                } else if (i.name.empty()) {
+                    return out;
+                } else if (auto own = fp::joinPath(dirOf(path), i.name); i.quoted && exists(own)) {
+                    todo.push_back(std::move(own));
+                } else if (!skipped(i)) {
+                    find(i.name);
+                }
+            }
+        }
+        sortUnique(macros);
+        out = std::move(macros);
+        return out;
+    }
+    void addMissing(Walk& w) {
+        w.missingMacros.emplace();
+        for (const auto* name : w.missing) {
+            const auto& macros = macrosOfMissing(*name);
+            if (!macros) return w.missingMacros.reset();
+            w.missingMacros->insert(w.missingMacros->end(), macros->begin(), macros->end());
+        }
+        sortUnique(*w.missingMacros);
+    }
     std::vector<std::string> relevantDefines(const Candidate& c, const Walk& w, const Source& s) const {
         std::vector<std::string> out;
         for (const auto& d : pm_.targets[s.target].compile.defines) {
             const std::string name = d.substr(0, d.find('='));
-            // Headers that were not found (of the system) may read any name but
-            // those that CMake and Visual Studio make up for each library.
+            const auto id = macroId(name.substr(0, name.find('(')));
+            // Headers that cannot be read here may read any name but those
+            // that CMake and Visual Studio make up for each library.
             const bool exports = name.ends_with("_EXPORTS") || name.ends_with("_EXPORT");
-            if (has(c.reads, macroId(name)) || (w.unresolved && !exports)) out.push_back(d);
+            // -Dprivate=public changes the standard headers too.
+            if (isKeyword(name) || has(c.reads, id) || std::ranges::find(w.events, id, &Walk::MacroEvent::macro) != w.events.end() ||
+                (w.missingMacros ? has(*w.missingMacros, id) : !exports))
+                out.push_back(d);
         }
         return out;
     }
@@ -1759,7 +1823,9 @@ private:
                 b[s / 64] |= std::uint64_t{1} << (s % 64);
             }
         const bool extends = tc_.naming().pchExtends;
-        const double startCost = extends ? kPchStart : kPchBase, minGain = extends ? kMinGainExtending : kMinGain;
+        const bool gcc = !extends && !target_.windows;
+        const double startCost = extends ? kPchStart : gcc ? kPchBaseGcc : kPchBase, minGain = extends ? kMinGainExtending : kMinGain;
+        const double factor = gcc ? kPchFactorGcc : kPchFactor;
         struct Option {
             Bits users;
             std::vector<FileId> headers;
@@ -1797,7 +1863,7 @@ private:
             for (std::size_t k = 0; k < options.size(); ++k) {
                 auto& gain = options[k].gain;
                 if (!gain) {
-                    gain = -kPchFactor * (options[k].weight - weightOf(options[k].base)) - startCost;
+                    gain = -factor * (options[k].weight - weightOf(options[k].base)) - startCost;
                     for (std::size_t s = 0; s < sources.size(); ++s)
                         if (options[k].users[s / 64] >> (s % 64) & 1) *gain += std::max(0.0, options[k].weight - saved[s]);
                 }
@@ -1874,8 +1940,8 @@ private:
             const std::size_t base = chosen[k].base;
             const double weight = chosen[k].c.weight - weightOf(base);
             const auto children = std::ranges::count(chosen, k, &Chosen::base);
-            if ((static_cast<double>(chosen[k].users.size()) + kPchFactor * static_cast<double>(children)) * weight >=
-                kPchFactor * weight + startCost + minGain)
+            if ((static_cast<double>(chosen[k].users.size()) + factor * static_cast<double>(children)) * weight >=
+                factor * weight + startCost + minGain)
                 continue;
             for (auto& ch : chosen)
                 if (ch.base == k) ch.base = base;
@@ -1937,7 +2003,9 @@ private:
     std::atomic<bool> missed_ = false;
     std::set<std::pair<FileId, std::size_t>> discovered_;  // files that may be read, and the include folders
     std::unordered_map<std::string, bool> isFile_;
-    std::vector<std::string> systemDirs_;
+    std::vector<std::string> systemDirs_;  // Windows
+    std::vector<std::string> unixDirs_;    // the same elsewhere, for macrosOfMissing()
+    std::map<std::string, std::optional<std::vector<std::uint64_t>>> missing_;  // by header
     std::unordered_map<std::string, std::optional<std::string>> systemTexts_;  // while collect() runs
     std::optional<ScanCache> cache_;
     std::unordered_map<std::string, SystemFile> systemFiles_;
