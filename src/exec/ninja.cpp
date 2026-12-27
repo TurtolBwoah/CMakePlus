@@ -297,10 +297,6 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     // is different. compile_restat: early cutoff (Doc 18 L4). An object whose
     // content did not change keeps its mtime, so its archive and links do not
     // run. compile_preserve, compile_dwo: Ninja sees to that itself.
-    // cl starts once for several sources where Ninja can do that (PATCHES.md).
-    // Not when outputs must not depend on what else was ready.
-    const bool batch = m.family == toolchain::Family::Msvc && m.compilerLauncher.empty() && isVendoredNinja(tools) &&
-                       std::ranges::none_of(g.actions(), [](const graph::Action& a) { return std::ranges::contains(a.argv, "/Brepro"); });
     enum { kPlain, kRestat, kPreserve, kDwo };
     const std::array<std::string_view, 4> compileRules{"compile", "compile_restat", "compile_preserve", "compile_dwo"};
     for (int r = kPlain; r <= kDwo; ++r) {
@@ -316,7 +312,6 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
         if (r >= kRestat) o += "  restat = 1\n";
         if (r >= kPreserve) o += "  preserve = 1\n";
         if (r == kDwo) o += "  dwo_link = 1\n";
-        if (r == kRestat && batch) o += "  batch = 1\n";
         o += "\n";
     }
     // `$in` and `$out` quote some names.

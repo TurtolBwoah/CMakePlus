@@ -91,9 +91,3 @@ clean copy: re-apply these after updating.
     the parsed paths instead of copying them. `src/eval_env.cc`: `preserve` and
     `dwo_link` are allowed in rules, so that not every edge has to repeat them.
 19. `src/build.cc`: includes `<unistd.h>` for `unlink` and `link` (macOS).
-20. `src/build.cc`, `src/build.h` (`Builder::FindBatch`, `RealCommandRunner::StartBatch`), used with MSVC:
-    `batch = 1` says that the command, after its `wrapper`, ends in `/c <source> /Fo<object>` and that `cl` runs it. While
-    many edges are ready, up to four with the same flags and without an output run as one `cl`, which
-    takes 4 to 7% less time than four. It writes the objects to `<builddir>/batch<n>/`, and Ninja moves them to
-    their places and splits the output at the names of the sources. If anything fails, the sources that
-    are not done run on their own. The log has each edge's share of the time.

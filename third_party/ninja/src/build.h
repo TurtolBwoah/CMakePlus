@@ -51,10 +51,6 @@ struct Plan {
   /// Returns true if there's more work to be done.
   bool more_to_do() const { return wanted_edges_ > 0 && command_edges_ > 0; }
 
-  /// CMake+ patch: puts an edge that FindWork gave out back.
-  void ReturnWork(Edge* edge) { ready_.push(edge); }
-  size_t ready_count() const { return ready_.size(); }
-
   /// Dumps the current state of the plan.
   void Dump() const;
 
@@ -159,12 +155,7 @@ struct CommandRunner {
     ExitStatus status;
     std::string output;
     bool success() const { return status == ExitSuccess; }
-    /// CMake+ patch: the command was one of |batch| that ran together.
-    int batch = 1, batch_index = 0;
   };
-
-  /// CMake+ patch: starts the commands of several edges as one process.
-  virtual bool StartBatch(const std::vector<Edge*>& edges) { return false; }
   /// Wait for a command to complete, or return false if interrupted.
   virtual bool WaitForCommand(Result* result) = 0;
 
@@ -217,9 +208,7 @@ struct Builder {
   /// It is an error to call this function when AlreadyUpToDate() is true.
   bool Build(std::string* err);
 
-  bool StartEdge(Edge* edge, std::string* err,
-                 const std::vector<Edge*>& batch = std::vector<Edge*>());
-  bool PrepareEdge(Edge* edge, std::string* err);  ///< CMake+ patch: all but the command.
+  bool StartEdge(Edge* edge, std::string* err);
 
   /// Update status ninja logs following a command termination.
   /// @return false if the build can not proceed further due to a fatal error.
@@ -254,10 +243,6 @@ struct Builder {
   int64_t start_time_millis_;
 
   bool DeferUnityFailure(Edge* edge, const CommandRunner::Result& result);
-  /// CMake+ patch: takes ready edges that one compiler process can build
-  /// together with |first|, or none.
-  std::vector<Edge*> FindBatch(Edge* first);
-
   int unity_deferred_ = 0;  ///< CMake+ patch: failed unity chunks left to cmakeplus.
 
   std::string lock_file_path_;
