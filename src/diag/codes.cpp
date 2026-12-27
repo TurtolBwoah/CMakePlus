@@ -1,10 +1,10 @@
-#include <cmakeplus/diag/codes.hpp>
+#include <kestrel/diag/codes.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 
-namespace cmakeplus::diag {
+namespace kestrel::diag {
 
 namespace {
 
@@ -12,24 +12,24 @@ namespace {
 constexpr std::array kIndex = std::to_array<CodeInfo>({
     // ---- E00xx: the manifest as a whole
     {"E0001", "Missing or unsupported format",
-     "Every cmakeplus.toml starts with `format = 1`. The number says which version of the file format the\n"
-     "manifest uses, so that a newer cmakeplus can read old manifests and an older one refuses new ones.\n"
-     "Fix: add `format = 1`, or upgrade cmakeplus if the manifest asks for a newer format."},
+     "Every kestrel.toml starts with `format = 1`. The number says which version of the file format the\n"
+     "manifest uses, so that a newer kestrel can read old manifests and an older one refuses new ones.\n"
+     "Fix: add `format = 1`, or upgrade kestrel if the manifest asks for a newer format."},
     {"E0002", "Key requires a newer format",
      "The key exists, but only from a later format version (for example 'modules' needs format = 2).\n"
-     "Fix: remove the key, or raise `format` once your cmakeplus supports that version."},
+     "Fix: remove the key, or raise `format` once your kestrel supports that version."},
     {"E0004", "Part of the format, not implemented yet",
-     "The key or value is reserved by the format, but this version of cmakeplus does not implement it.\n"
-     "Fix: remove it for now; it is accepted as soon as a cmakeplus release implements it."},
+     "The key or value is reserved by the format, but this version of kestrel does not implement it.\n"
+     "Fix: remove it for now; it is accepted as soon as a kestrel release implements it."},
     {"E0005", "Invalid TOML",
-     "cmakeplus.toml is not valid TOML (a missing quote or bracket, a duplicate key, ...). The message\n"
+     "kestrel.toml is not valid TOML (a missing quote or bracket, a duplicate key, ...). The message\n"
      "points at where the parser stopped. Fix the syntax there; see https://toml.io for the rules."},
-    {"E0006", "No cmakeplus.toml or cmakeplus.build found",
-     "cmakeplus looks for one of them in the current folder and its parents (or in the folder given\n"
-     "with -C). Fix: run it inside a project, pass -C <folder>, or create one with a cmakeplus.toml\n"
-     "(`cmakeplus import cmake <build-dir>` drafts one from a CMake build)."},
+    {"E0006", "No kestrel.toml or kestrel.build found",
+     "kestrel looks for one of them in the current folder and its parents (or in the folder given\n"
+     "with -C). Fix: run it inside a project, pass -C <folder>, or create one with a kestrel.toml\n"
+     "(`kestrel import cmake <build-dir>` drafts one from a CMake build)."},
     {"E0010", "Not part of the build",
-     "`cmakeplus explain` was given a file or target name that the build of this config does not know.\n"
+     "`kestrel explain` was given a file or target name that the build of this config does not know.\n"
      "Check the spelling and the config (-c); a source excluded by a [[when]] block or a glob is not part\n"
      "of the build either."},
 
@@ -64,7 +64,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0110", "Invalid version or path",
      "A package version must be a vcpkg version such as \"1.14.1\" (a minimum) or \"*\"; ranges are not\n"
      "supported. Paths in a manual package must be relative to its installed triplet folder. [cache]\n"
-     "backend = \"cmakeplus\" is built in and takes no 'program'."},
+     "backend = \"kestrel\" is built in and takes no 'program'."},
 
     // ---- E02xx: references between targets and packages
     {"E0201", "Unknown target",
@@ -87,26 +87,26 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0311", "Sources pattern outside the project",
      "Sources patterns are relative to the folder of the manifest and may not leave the project (no\n"
      "absolute paths, no leading '..'). Move the files into the project, or use a workspace member."},
-    {"E0312", "File type cmakeplus cannot compile yet",
+    {"E0312", "File type kestrel cannot compile yet",
      "Sources may be C and C++ files (.c, .cpp, .cc, .cxx; headers are allowed and not compiled).\n"
      "Other types (assembly, resources, module interface units) are not supported yet: add the file to\n"
      "'exclude', or narrow the glob."},
     {"E0314", "PCH header does not exist",
      "The 'pch' key must name an existing header, relative to the manifest's folder. Fix the path, or\n"
-     "create it with `cmakeplus pch <target> --apply`."},
+     "create it with `kestrel pch <target> --apply`."},
 
     // ---- E04xx: conditions and merging
     {"E0401", "Invalid cfg expression",
      "A [[when]] cfg expression could not be parsed. Use all(...), any(...), not(...), or a key such as\n"
      "windows, linux, or config = \"release\"; strings are quoted."},
     {"E0402", "Unknown cfg key",
-     "The cfg expression uses a key cmakeplus does not know. Known keys: os, arch, config, toolchain, and\n"
+     "The cfg expression uses a key kestrel does not know. Known keys: os, arch, config, toolchain, and\n"
      "the flags windows, linux, macos, ios, android, apple, wasm, unix, debug_assertions."},
     {"E0411", "'type' in a conditional block",
      "A target's type is the same for every configuration and platform, so it cannot be set in a [[when]]\n"
      "block or a config override. Set it once, at the top of the target."},
     {"E0420", "Conflicting values from two [[when]] blocks",
-     "Two [[when]] blocks that both match set the same scalar key to different values. cmakeplus treats\n"
+     "Two [[when]] blocks that both match set the same scalar key to different values. kestrel treats\n"
      "this as an error instead of letting the last one win. Make the conditions exclusive."},
     {"E0421", "A define with two values",
      "`NAME` and `NAME=value` (or two different values) are defined at the same level. Keep one, or move\n"
@@ -139,7 +139,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "[workspace], [configs], [toolchain], [tools], [dependencies], [vcpkg] and [cache] are chosen once for\n"
      "the whole build, in the workspace root's manifest. Move the setting there."},
     {"E0503", "Workspace member has no manifest",
-     "A folder listed in [workspace] members has no cmakeplus.toml and no cmakeplus.build. Add one, or remove the folder from\n"
+     "A folder listed in [workspace] members has no kestrel.toml and no kestrel.build. Add one, or remove the folder from\n"
      "the list."},
     {"E0504", "Default member is not a member",
      "Every entry of [workspace] default_members must also be matched by 'members'."},
@@ -194,19 +194,19 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     // ---- E08xx: cache
     {"E0801", "[cache] program not found",
      "The [cache] backend (sccache or ccache) or its 'program' was not found. Install it, fix the path,\n"
-     "or use backend = \"cmakeplus\" (the built-in cache)."},
+     "or use backend = \"kestrel\" (the built-in cache)."},
 
-    // ---- E09xx: cmakeplus.build scripts
+    // ---- E09xx: kestrel.build scripts
     {"E0901", "Syntax error in a script",
-     "A cmakeplus.build script cannot be read at the marked place. A statement ends with its line, except\n"
+     "A kestrel.build script cannot be read at the marked place. A statement ends with its line, except\n"
      "inside ( ) and [ ]. A variable is created with `let x = 1` and written without a '$', except\n"
      "inside \"...\", where ${x} puts it into the text."},
     {"E0902", "Error in a script",
-     "A cmakeplus.build script did something that does not work: a name that does not exist, a value of the\n"
+     "A kestrel.build script did something that does not work: a name that does not exist, a value of the\n"
      "wrong type, a missing argument. Values are never converted silently; str(x) and int(x) convert.\n"
      "The notes of the message say which functions were being called."},
     {"E0903", "The script stopped the build",
-     "The project's cmakeplus.build script called fail() with this message."},
+     "The project's kestrel.build script called fail() with this message."},
     {"E0904", "Depends on the configuration",
      "One run of a script describes every configuration and compiler, so it does not know which one is being\n"
      "built. `if config == \"release\" { ... }` and `if compiler == \"msvc\" { ... }` work inside a target,\n"
@@ -220,8 +220,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "relative to the project folder, and for include() to the file that contains it.\n"
      "run([...], default = \"...\") goes on with the default instead."},
     {"E0907", "Unknown option or invalid value",
-     "-D <name>=<value> sets an option that the cmakeplus.build script declares with option(). The name is\n"
-     "not declared, or the value does not fit. `cmakeplus options` lists the options."},
+     "-D <name>=<value> sets an option that the kestrel.build script declares with option(). The name is\n"
+     "not declared, or the value does not fit. `kestrel options` lists the options."},
 
     // ---- E2xxx: the build graph
     {"E2001", "Dependency cycle",
@@ -239,14 +239,14 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     // ---- E3xxx: toolchains and packages
     {"E3001", "No C++ toolchain found",
      "No usable compiler was found: GCC or Clang on PATH (Linux, macOS), or Visual Studio with the C++\n"
-     "tools (Windows). `cmakeplus doctor` shows what was found; [toolchain] prefer or CMAKEPLUS_TOOLCHAIN\n"
+     "tools (Windows). `kestrel doctor` shows what was found; [toolchain] prefer or KESTREL_TOOLCHAIN\n"
      "chooses among several."},
     {"E3002", "Visual Studio not found",
-     "cmakeplus uses vswhere.exe to find a Visual Studio installation with the \"Desktop development with\n"
+     "kestrel uses vswhere.exe to find a Visual Studio installation with the \"Desktop development with\n"
      "C++\" workload (x64 tools). Install it, or the Build Tools for Visual Studio."},
     {"E3003", "MSVC environment setup failed",
      "Running vcvarsall.bat failed or did not define the expected variables. Repair the Visual Studio\n"
-     "installation; `cmakeplus doctor` shows which installation was used."},
+     "installation; `kestrel doctor` shows which installation was used."},
     {"E3004", "Compiler probe failed",
      "A test compile (or --version) with the selected compiler failed. The output is shown; it is usually\n"
      "a broken installation or a missing component."},
@@ -257,7 +257,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "[cache] portable = true needs reliable path mapping in the compiler (-ffile-prefix-map on GCC and\n"
      "Clang). It is refused for toolchains without it rather than silently falling back."},
     {"E3010", "Unknown platform",
-     "--platform, [toolchain] platform or CMAKEPLUS_PLATFORM names a system that CMake+ does not know. Use a\n"
+     "--platform, [toolchain] platform or KESTREL_PLATFORM names a system that Kestrel does not know. Use a\n"
      "system and an architecture (android-arm64, ios-simulator, linux-riscv64, emscripten), a target triple\n"
      "(aarch64-linux-gnu), or describe the platform in [platform.<name>]."},
     {"E3011", "No compiler for the platform",
@@ -275,9 +275,9 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "vcpkg buildtrees folder it names."},
     {"E3102", "Dependency missing from vcpkg.json",
      "With [vcpkg] manifest = \"user\" you maintain vcpkg.json yourself, and every [dependencies] entry must\n"
-     "be listed there. Add it, or let cmakeplus generate vcpkg.json."},
+     "be listed there. Add it, or let kestrel generate vcpkg.json."},
     {"E3103", "vcpkg.json conflict",
-     "cmakeplus generates vcpkg.json unless [vcpkg] manifest = \"user\". A vcpkg.json that it did not\n"
+     "kestrel generates vcpkg.json unless [vcpkg] manifest = \"user\". A vcpkg.json that it did not\n"
      "generate is never overwritten: set manifest = \"user\" to keep yours, or delete it."},
     {"E3110", "Package does not export the CMake target",
      "The package's CMake config does not define the target named in the dependency's 'targets'. The\n"
@@ -286,14 +286,14 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "None of the alternatives in the package's usage file resolved, and it has no CMake config to read.\n"
      "Describe it by hand with includes / libs in [dependencies.<name>]."},
     {"E3112", "CMake File API error",
-     "cmakeplus reads CMake's File API replies (for package probes and `import cmake`). The build tree has\n"
+     "kestrel reads CMake's File API replies (for package probes and `import cmake`). The build tree has\n"
      "no reply, or the query could not be written. Re-run cmake on that build tree."},
     {"E3113", "cmake not found",
      "cmake is needed once to read the usage of some packages, and by `import cmake`. Install it or add it\n"
      "to PATH; the result is cached, so later builds do not need it."},
     {"E3114", "Package not resolved",
      "A target uses a package that the dependency step did not resolve, usually after an earlier error.\n"
-     "Fix the first error, or run `cmakeplus deps` to see the packages."},
+     "Fix the first error, or run `kestrel deps` to see the packages."},
     {"E3115", "pkg-config module not found",
      "pkg-config does not know a module named in a dependency's 'pkg_config'. Install the library's\n"
      "development package, or add the folder of its .pc file to PKG_CONFIG_PATH."},
@@ -304,12 +304,12 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "A Common Package Specification (.cps) file could not be used: invalid JSON, or missing required\n"
      "fields (name, components, cps_path or prefix)."},
     {"E3130", "Not a configured CMake build tree",
-     "`cmakeplus import cmake <dir>` needs a CMake build folder (with CMakeCache.txt) that was configured."},
+     "`kestrel import cmake <dir>` needs a CMake build folder (with CMakeCache.txt) that was configured."},
     {"E3131", "File already exists",
-     "`cmakeplus import cmake` does not overwrite an existing cmakeplus.toml. Pass --force, or -o to write\n"
+     "`kestrel import cmake` does not overwrite an existing kestrel.toml. Pass --force, or -o to write\n"
      "elsewhere (- for the terminal)."},
     {"E3190", "Invalid JSON",
-     "A JSON file cmakeplus reads (vcpkg.json, CPS, File API replies) is not valid JSON. The offset of the\n"
+     "A JSON file kestrel reads (vcpkg.json, CPS, File API replies) is not valid JSON. The offset of the\n"
      "problem is in the message."},
     {"E3200", "Invalid library file",
      "A library (.lib or .a) of a dependency could not be read as an archive. It may be truncated or not\n"
@@ -327,11 +327,11 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
 
     // ---- E4xxx: running the build
     {"E4001", "ninja not found",
-     "cmakeplus runs builds with Ninja, which ships next to cmakeplus. Reinstall cmakeplus, or put ninja\n"
+     "kestrel runs builds with Ninja, which ships next to kestrel. Reinstall kestrel, or put ninja\n"
      "on PATH."},
     {"E4002", "ninja tool failed",
      "A ninja query that `explain` uses failed. Its output is shown; a broken build.ninja is rewritten by\n"
-     "the next `cmakeplus build`."},
+     "the next `kestrel build`."},
     {"E4101", "Invalid PE image",
      "Windows: a DLL or executable to be deployed next to a program could not be read. It may be\n"
      "truncated or not a Windows binary."},
@@ -347,8 +347,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
 
     // ---- E7xxx: the build cache
     {"E7001", "Cache folder problem",
-     "CMake+'s own cache could not use its folder: none could be determined, or a file could not be\n"
-     "created or removed. Set CMAKEPLUS_CACHE_DIR to a writable folder."},
+     "Kestrel's own cache could not use its folder: none could be determined, or a file could not be\n"
+     "created or removed. Set KESTREL_CACHE_DIR to a writable folder."},
 
     // ---- Warnings
     {"W0301", "Sources glob matched nothing",
@@ -359,7 +359,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "keys contain absolute paths. Build at a fixed path on every machine, or use a toolchain with path\n"
      "mapping and [cache] portable = true."},
     {"W0501", "Workspace pattern matched nothing",
-     "A [workspace] members pattern matched no folder that has a cmakeplus.toml."},
+     "A [workspace] members pattern matched no folder that has a kestrel.toml."},
     {"W3200", "Library not checked",
      "A dependency's library could not be read for the ABI checks (E3201-E3204); the build goes on without\n"
      "them for that library."},
@@ -397,4 +397,4 @@ const CodeInfo* findCode(std::string_view code) noexcept {
     return it != kIndex.end() && it->code == k ? &*it : nullptr;
 }
 
-}  // namespace cmakeplus::diag
+}  // namespace kestrel::diag

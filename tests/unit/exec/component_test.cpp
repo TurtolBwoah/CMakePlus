@@ -1,16 +1,16 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/exec/component.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/exec/component.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <filesystem>
 
-using namespace cmakeplus;
+using namespace kestrel;
 namespace fs = std::filesystem;
 using Names = std::set<std::string>;
 
 namespace {
-const fs::path kFixtures = fs::path(CMAKEPLUS_SOURCE_DIR) / "tests" / "unit" / "exec" / "coff";
+const fs::path kFixtures = fs::path(KESTREL_SOURCE_DIR) / "tests" / "unit" / "exec" / "coff";
 
 std::string slurp(const fs::path& p) {
     auto r = platform::readFile(p);
@@ -49,7 +49,7 @@ TEST_CASE("COFF objects: damaged files are errors") {
 }
 
 TEST_CASE("__export-symbols writes the .def file only when it changes") {
-    const fs::path tmp = fs::path(CMAKEPLUS_TEST_TMP) / "component";
+    const fs::path tmp = fs::path(KESTREL_TEST_TMP) / "component";
     fs::remove_all(tmp);
     fs::create_directories(tmp);
     const std::string list = platform::toUtf8(tmp / "objects"), def = platform::toUtf8(tmp / "x.def");
@@ -69,5 +69,5 @@ TEST_CASE("__export-symbols writes the .def file only when it changes") {
     // No exports: the import library must exist all the same.
     REQUIRE(platform::atomicWrite(tmp / "objects", platform::toUtf8(kFixtures / "empty.obj") + "\n"));
     REQUIRE(exec::writeExportDefinitions(list, def));
-    CHECK(slurp(tmp / "x.def") == "EXPORTS\n\tcmakeplus_no_exports=_DllMainCRTStartup\n");
+    CHECK(slurp(tmp / "x.def") == "EXPORTS\n\tkestrel_no_exports=_DllMainCRTStartup\n");
 }

@@ -1,4 +1,4 @@
-# 18. Speed Strategy: How CMake+ Gets a Lot Faster Than CMake
+# 18. Speed Strategy: How Kestrel Gets a Lot Faster Than CMake
 
 The owner's goal: **simple, nice, useful, and a lot faster than CMake.** This document turns "a lot faster" into concrete levers, says which ones are realistic, and ties each to the time breakdown in Doc 1 §1.2. Correctness still comes first (Ground Rule 5). Every lever below must pass the rebuild oracle before it ships.
 
@@ -6,13 +6,13 @@ The owner's goal: **simple, nice, useful, and a lot faster than CMake.** This do
 
 CMake itself does not compile anything. It *configures*, then Ninja or MSBuild runs the compiler. "Faster than CMake" therefore has three distinct meanings, and the answer differs for each:
 
-| Comparison | Where the time goes | Can CMake+ be **a lot** faster? |
+| Comparison | Where the time goes | Can Kestrel be **a lot** faster? |
 |---|---|---|
-| **Configure / re-configure** (CMake's own work) | CMake language evaluation, `try_compile` probes, `find_package`, vcpkg install checks (Doc 1, H and I) | **Yes, by a large factor.** This is CMake's own overhead, and CMake+ can mostly eliminate it [Hypothesis: 25–300×, §18.5]. |
-| **Builds vs a *typical* CMake project** (default flags: `/Zi` shared PDB, no cache, no PCH, no unity, link.exe defaults) | Compiler and linker work that nobody configured away | **Yes, often 2–5× on clean builds and 1.5–3× on edits** [Hypothesis]. Most projects never turn on the features that do this, and CMake+ turns them on by default and automatically. |
+| **Configure / re-configure** (CMake's own work) | CMake language evaluation, `try_compile` probes, `find_package`, vcpkg install checks (Doc 1, H and I) | **Yes, by a large factor.** This is CMake's own overhead, and Kestrel can mostly eliminate it [Hypothesis: 25–300×, §18.5]. |
+| **Builds vs a *typical* CMake project** (default flags: `/Zi` shared PDB, no cache, no PCH, no unity, link.exe defaults) | Compiler and linker work that nobody configured away | **Yes, often 2–5× on clean builds and 1.5–3× on edits** [Hypothesis]. Most projects never turn on the features that do this, and Kestrel turns them on by default and automatically. |
 | **Builds vs an *expertly tuned* CMake + Ninja + sccache** | The same compiler and linker work, already minimized | **Only modestly,** through features CMake cannot express well: early cutoff, link caching, adaptive unity, automatic PCH, team cache by default (§18.2). Raw executor speed gives nothing here: Ninja is already the floor. |
 
-**The honest pitch:** "CMake+ configures almost instantly, and gives you the build speed of an expert-tuned CMake setup without you having to know how, plus some tricks CMake can't do."
+**The honest pitch:** "Kestrel configures almost instantly, and gives you the build speed of an expert-tuned CMake setup without you having to know how, plus some tricks CMake can't do."
 
 ## 18.2 Speed levers, ranked by expected impact
 
@@ -28,24 +28,24 @@ CMake itself does not compile anything. It *configures*, then Ninja or MSBuild r
 | L8 | **Lean hot path** (native executor, in-process cache, ReFS block-clone restores) | B, C | Matters for all-hit and no-op paths | 1.1–1.5× on all-hit builds | [Hypothesis] | Low | Gate G1, moved to M3 |
 | L9 | **Dependency builds avoided** (shared vcpkg binary cache, stable triplets, release-only deps opt-in) | G | Minutes → seconds after the first CI run | Same | [Estimated] | Low | M2 |
 | L10 | **Smarter scheduling** (critical path, memory-aware link pools) | A (LTCG, large links) | 5–15% on clean Release builds | 5–15% | [Hypothesis] | Low | With the native executor |
-| L11 | **Build-cost reports** (`cmakeplus report`: worst headers, worst TUs, PCH candidates) | All | Users fix their own bottlenecks | Same | — | None | M3 |
+| L11 | **Build-cost reports** (`kestrel report`: worst headers, worst TUs, PCH candidates) | All | Users fix their own bottlenecks | Same | — | None | M3 |
 | L12 | **Distributed compilation** (integrate, do not build) | A | Scales with machines | Same as FASTBuild / sccache-dist | — | Medium | Post-1.0 |
 
 ### L1: Instant configure
 
 - No CMake language. The manifest is parsed in milliseconds (toml++). The derived graph is stored in `graph.bin` and reused when the manifest-set hash matches (Doc 3 §3.4).
-- **No `try_compile` per project.** Toolchain capability probes run once *per toolchain* on the machine and are shared by every project and worktree (`%LOCALAPPDATA%\cmakeplus\toolchains`, Doc 8 §8.1).
+- **No `try_compile` per project.** Toolchain capability probes run once *per toolchain* on the machine and are shared by every project and worktree (`%LOCALAPPDATA%\kestrel\toolchains`, Doc 8 §8.1).
 - **Package resolution cached by vcpkg ABI hash, machine-wide** (Doc 9 §9.6). A second project using the same `fmt` build pays nothing.
 - vcpkg runs only when the dependency inputs hash changes (Doc 9 §9.4).
-- **Target:** ≤ 200 ms from `cmakeplus build` to the first compile on a warm machine for the medium tier, vs 5–60 s for CMake configure + generate with vcpkg [Hypothesis; benchmark scenario 10].
+- **Target:** ≤ 200 ms from `kestrel build` to the first compile on a warm machine for the medium tier, vs 5–60 s for CMake configure + generate with vcpkg [Hypothesis; benchmark scenario 10].
 
 ### L2: Team cache on by default
 
 The biggest real-world speedup for teams is not building things a colleague or CI already built.
-- `cmakeplus init` writes a `[cache]` section with a commented-out remote URL. Once a team sets one, it is **on by default** for every developer: read-only for developers, read-write for CI (Doc 7 §7.10).
+- `kestrel init` writes a `[cache]` section with a commented-out remote URL. Once a team sets one, it is **on by default** for every developer: read-only for developers, read-write for CI (Doc 7 §7.10).
 - With `/Z7` and deterministic flags as defaults (Doc 8 §8.5), hit rates across machines can be high, provided the team builds at a canonical path or portable mode works (spike S6).
 - Covers compiles, archives and Release links (sccache covers compiles only).
-- Until our own cache lands (M5), CMake+ configures sccache with a shared backend automatically (M3).
+- Until our own cache lands (M5), Kestrel configures sccache with a shared backend automatically (M3).
 - **Expected effect:** after `git pull` with CI ahead of you, a clean build becomes "download objects + link" [Hypothesis: 5–20× on clean builds when the hit rate is above 90%].
 
 ### L3: Faster links by default
@@ -58,34 +58,34 @@ Linking dominates the inner loop (Doc 1, D and F).
 
 ### L4: Early cutoff on identical outputs
 
-With `/Brepro` (or `/experimental:deterministic`) objects are byte-identical when the code is semantically unchanged at the object level (comments, whitespace, reordering of unused declarations in a header). CMake+ compares output content after each compile and **skips the downstream archive and link** when an object did not change. Under the Ninja executor this needs a small wrapper that preserves the old mtime for identical outputs plus `restat = 1` (Doc 5 §5.13). Under the native executor it is automatic.
+With `/Brepro` (or `/experimental:deterministic`) objects are byte-identical when the code is semantically unchanged at the object level (comments, whitespace, reordering of unused declarations in a header). Kestrel compares output content after each compile and **skips the downstream archive and link** when an object did not change. Under the Ninja executor this needs a small wrapper that preserves the old mtime for identical outputs plus `restat = 1` (Doc 5 §5.13). Under the native executor it is automatic.
 
 ### L5: Adaptive unity builds
 
-Unity builds (concatenating many `.cpp` files into one TU) cut clean-build time sharply, because headers are parsed once per chunk instead of once per file. They hurt edits, though: changing one file recompiles its whole chunk. CMake+ makes them adaptive:
+Unity builds (concatenating many `.cpp` files into one TU) cut clean-build time sharply, because headers are parsed once per chunk instead of once per file. They hurt edits, though: changing one file recompiles its whole chunk. Kestrel makes them adaptive:
 - **Files you are working on are automatically isolated** into their own TU. "Working on" means modified in the git working tree, or edited since the last build. Clean builds stay unity-fast and edits stay single-file fast. (FASTBuild has a similar "isolate writable files" idea [needs verification].)
 - Chunk boundaries are stable when files are added (Doc 6 §6.6).
 - The isolation set is recorded in the build state and is part of each unity file's content, so the build stays deterministic and oracle-checkable: the oracle compares against a clean build with the same isolation set.
-- **Defaults:** on for projects created with `cmakeplus init`. Off for imported projects, where `cmakeplus check --unity` tests whether the code is unity-safe first (§18.6).
+- **Defaults:** on for projects created with `kestrel init`. Off for imported projects, where `kestrel check --unity` tests whether the code is unity-safe first (§18.6).
 
 ### L6: Automatic PCH
 
-- **Suggest mode (default):** from the recorded header dependencies of every TU, CMake+ finds the external headers (STL, SDK, vcpkg) that most TUs of a target include. `cmakeplus report --pch` lists them with their estimated savings. `cmakeplus pch --apply <target>` writes a `pch.h` into the repository and sets `pch = ...` in the manifest. The user sees exactly what changed.
-- **Standard-library PCH (opt-in, `std_pch = true`):** a precompiled header of the standard headers the target uses, shared machine-wide per toolchain and flags. It needs no source changes. It is opt-in because code that `#define`s certain macros in a source file *before* including STL headers would change meaning. A lint (`cmakeplus check --std-pch`) scans for such defines first.
+- **Suggest mode (default):** from the recorded header dependencies of every TU, Kestrel finds the external headers (STL, SDK, vcpkg) that most TUs of a target include. `kestrel report --pch` lists them with their estimated savings. `kestrel pch --apply <target>` writes a `pch.h` into the repository and sets `pch = ...` in the manifest. The user sees exactly what changed.
+- **Standard-library PCH (opt-in, `std_pch = true`):** a precompiled header of the standard headers the target uses, shared machine-wide per toolchain and flags. It needs no source changes. It is opt-in because code that `#define`s certain macros in a source file *before* including STL headers would change meaning. A lint (`kestrel check --std-pch`) scans for such defines first.
 - **Never automatic and silent:** a force-included header can change program meaning, so it must be the user's explicit choice (correctness first).
 
 ### L7: `import std`
 
-The standard library as a module compiles faster than textual includes for STL-heavy code. MSVC supports `import std;` in C++23 mode, and Clang/libc++ supports it experimentally. CMake+ builds the std module BMI **once per toolchain and flag set, cached machine-wide**, so users get it without setup. It requires the module-capable graph (Doc 5 §5.3) but *not* full user-module support, so it can ship before general module support. It requires source changes (`import std;`), so it is opt-in.
+The standard library as a module compiles faster than textual includes for STL-heavy code. MSVC supports `import std;` in C++23 mode, and Clang/libc++ supports it experimentally. Kestrel builds the std module BMI **once per toolchain and flag set, cached machine-wide**, so users get it without setup. It requires the module-capable graph (Doc 5 §5.3) but *not* full user-module support, so it can ship before general module support. It requires source changes (`import std;`), so it is opt-in.
 
 ### L8: Lean hot path (native executor)
 
 For no-op and all-hit builds, the remaining overhead is process spawning (one cache-wrapper process per action under Ninja) and file copying.
 - **Gate G1 is moved from M4 to M3.** If wrapper overhead exceeds 10% of all-hit build time, the native executor (in-process cache lookups, no wrapper process) is built in M4.
 - ReFS (Dev Drive) block cloning makes cache restores almost free [Hypothesis].
-- `cmakeplus doctor` tells users when Defender, path depth or a network drive is slowing them down, and how to fix it (Dev Drive + performance mode: Microsoft claims up to 30% on builds, a vendor figure ([Windows blog](https://blogs.windows.com/windowsdeveloper/2023/06/01/dev-drive-performance-security-and-control-for-developers/))).
+- `kestrel doctor` tells users when Defender, path depth or a network drive is slowing them down, and how to fix it (Dev Drive + performance mode: Microsoft claims up to 30% on builds, a vendor figure ([Windows blog](https://blogs.windows.com/windowsdeveloper/2023/06/01/dev-drive-performance-security-and-control-for-developers/))).
 
-## 18.3 What will *not* make CMake+ faster (and is not planned)
+## 18.3 What will *not* make Kestrel faster (and is not planned)
 
 | Idea | Why not |
 |---|---|
@@ -97,7 +97,7 @@ For no-op and all-hit builds, the remaining overhead is process spawning (one ca
 
 ## 18.4 "Fast by default" settings
 
-These are the defaults `cmakeplus init` writes. Imported projects get the safe subset (no unity, no stdlib PCH) until the checks pass.
+These are the defaults `kestrel init` writes. Imported projects get the safe subset (no unity, no stdlib PCH) until the checks pass.
 
 | Setting | Debug | Release | Why it is fast |
 |---|---|---|---|
@@ -132,7 +132,7 @@ If the benchmarks disprove a goal, the result is published along with the profil
 
 | Feature | What can go wrong | Guardrail |
 |---|---|---|
-| Unity | `static` and anonymous-namespace name collisions; `#define` leaking between files; `using namespace` leaking | `cmakeplus check --unity` builds every chunk and every member separately once, and reports differences. Opt-out per file (`unity_exclude`). Off for imported projects until the check passes. |
+| Unity | `static` and anonymous-namespace name collisions; `#define` leaking between files; `using namespace` leaking | `kestrel check --unity` builds every chunk and every member separately once, and reports differences. Opt-out per file (`unity_exclude`). Off for imported projects until the check passes. |
 | Adaptive isolation | Different TU composition between developers | The isolation set is part of the unity files' content, so cache keys separate them. The oracle compares like with like. |
 | PCH / stdlib PCH | Changed meaning when macros precede includes | Suggest-only by default; a lint for the stdlib PCH; opt-in |
 | lld-link | Incompatibilities (some `.lib` features, `/LTCG` objects from MSVC) | A capability probe per project; automatic fallback to link.exe with a note |

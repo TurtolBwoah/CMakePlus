@@ -36,9 +36,9 @@
 
 A vertical slice. The detailed checklist is Doc 16.
 
-- **Tasks:** `manifest` subset (`project`, `target` with `type`, `sources`, `includes`, `defines`, `deps`, `configs.debug/release`). MSVC discovery (vswhere + cached vcvars capture). `model` with public/private propagation. `graph` (Compile, Archive, Link, Stamp). `NinjaExecutor` emitting `build.ninja` with `/showIncludes` deps and response files. `compile_commands.json`. `cmakeplus build`, `cmakeplus clean`. B0 CMake build of CMake+. CI on Windows.
+- **Tasks:** `manifest` subset (`project`, `target` with `type`, `sources`, `includes`, `defines`, `deps`, `configs.debug/release`). MSVC discovery (vswhere + cached vcvars capture). `model` with public/private propagation. `graph` (Compile, Archive, Link, Stamp). `NinjaExecutor` emitting `build.ninja` with `/showIncludes` deps and response files. `compile_commands.json`. `kestrel build`, `kestrel clean`. B0 CMake build of Kestrel. CI on Windows.
 - **Prerequisites:** M0 passed.
-- **Deliverables:** `cmakeplus build` builds a 3-target project (static lib + DLL + exe) in Debug and Release, and the owner's smallest real project.
+- **Deliverables:** `kestrel build` builds a 3-target project (static lib + DLL + exe) in Debug and Release, and the owner's smallest real project.
 - **Acceptance:** (1) clean and incremental builds succeed and the executables run; (2) no-op ≤ 1.25× hand-written CMake + Ninja (S1 method); (3) `compile_commands.json` works with clangd in VS Code; (4) CI is green.
 - **Tests:** unit (manifest, model, graph), golden `build.ninja`, integration on `examples/`.
 - **Risks:** vcvars capture fragility (R5); scope creep into the config format.
@@ -46,18 +46,18 @@ A vertical slice. The detailed checklist is Doc 16.
 
 ### M2: v0.1 MVP: correct incremental builds and vcpkg
 
-**v0.1 MVP definition.** A user with an MSVC project that uses vcpkg can write a `cmakeplus.toml` with targets, configs, usage requirements, conditionals, generated headers and vcpkg dependencies. They get correct incremental Debug and Release builds, tests run with `cmakeplus test`, and IDE support comes through `compile_commands.json`. No cache, no Linux, no modules.
+**v0.1 MVP definition.** A user with an MSVC project that uses vcpkg can write a `kestrel.toml` with targets, configs, usage requirements, conditionals, generated headers and vcpkg dependencies. They get correct incremental Debug and Release builds, tests run with `kestrel test`, and IDE support comes through `compile_commands.json`. No cache, no Linux, no modules.
 
-- **Tasks:** the full format-1 manifest (`when`, `generate`, workspace, tests). Generated headers with order-only edges (Doc 5 §5.4). `/sourceDependencies` → depfile wrapper (if S1 favors it). The Doc 6 §6.4 pre-pass for older-mtime replacement. Shadowing-header detection (Doc 6 §6.5.1). Stale-output cleanup. vcpkg provider: triplet derivation, install phase, CPS reader, CMake probe, compat checks (Doc 9). Runtime DLL copy actions. `cmakeplus test`. `cmakeplus doctor`. The rebuild oracle (PR + nightly). Fuzzing for manifest and depfile parsers. The resolve-phase `sched` with Job Objects.
+- **Tasks:** the full format-1 manifest (`when`, `generate`, workspace, tests). Generated headers with order-only edges (Doc 5 §5.4). `/sourceDependencies` → depfile wrapper (if S1 favors it). The Doc 6 §6.4 pre-pass for older-mtime replacement. Shadowing-header detection (Doc 6 §6.5.1). Stale-output cleanup. vcpkg provider: triplet derivation, install phase, CPS reader, CMake probe, compat checks (Doc 9). Runtime DLL copy actions. `kestrel test`. `kestrel doctor`. The rebuild oracle (PR + nightly). Fuzzing for manifest and depfile parsers. The resolve-phase `sched` with Job Objects.
 - **Prerequisites:** M1.
 - **Deliverables:** v0.1 release (zip + winget/scoop manifest later); user docs for the manifest.
-- **Acceptance:** (1) the oracle shows zero divergences over 1,000 nightly random sequences; (2) the top-50 ports corpus is green; (3) the owner's main project builds daily on CMake+; (4) warm-cache configure (scenario H) ≤ 2 s for the reference project [target, Hypothesis]; (5) every validation error in Doc 10 §10.5 has a conformance test.
+- **Acceptance:** (1) the oracle shows zero divergences over 1,000 nightly random sequences; (2) the top-50 ports corpus is green; (3) the owner's main project builds daily on Kestrel; (4) warm-cache configure (scenario H) ≤ 2 s for the reference project [target, Hypothesis]; (5) every validation error in Doc 10 §10.5 has a conformance test.
 - **Risks:** R1 (package resolution), R2 (stale builds), R7 (owner time).
 - **Difficulty / effort:** XL / **430 h** (3 FTE: 5–6 weeks).
 
 ### M3: v0.2: self-hosting, cache v0, diagnostics
 
-- **Tasks:** self-hosting (B2). Cache via an **sccache launcher** (`[cache] backend = "sccache"`, `/Z7` enforced). `cmakeplus explain <path>` (why rebuilt / why up to date). Profiler (Chrome trace, critical path report). `cmakeplus report`. Unity builds + PCH (Doc 8 §8.6–8.7). **Speed work (Doc 18 §18.7):** lld-link probe and Debug default, import-library and early-cutoff wrapper, adaptive unity + `check --unity`, PCH suggestions (`report --pch`, `pch --apply`), sccache shared-backend auto-config. **Gate G1 is decided here** (moved from M4), on the all-hit benchmark.
+- **Tasks:** self-hosting (B2). Cache via an **sccache launcher** (`[cache] backend = "sccache"`, `/Z7` enforced). `kestrel explain <path>` (why rebuilt / why up to date). Profiler (Chrome trace, critical path report). `kestrel report`. Unity builds + PCH (Doc 8 §8.6–8.7). **Speed work (Doc 18 §18.7):** lld-link probe and Debug default, import-library and early-cutoff wrapper, adaptive unity + `check --unity`, PCH suggestions (`report --pch`, `pch --apply`), sccache shared-backend auto-config. **Gate G1 is decided here** (moved from M4), on the all-hit benchmark.
 - **Prerequisites:** M2.
 - **Deliverables:** v0.2; self-hosting CI job.
 - **Acceptance:** stage-2/stage-3 identical; the all-hit clean build with sccache is within 1.1× of CMake + Ninja + sccache; the profiler trace opens in Perfetto; PCH/unity pass the oracle.
@@ -70,11 +70,11 @@ A vertical slice. The detailed checklist is Doc 16.
 - **Acceptance:** examples + the oracle pass on Linux (GCC, Clang) and with clang-cl on Windows; G1 decision written as an ADR.
 - **Difficulty / effort:** L / **250 h**.
 
-**Gate G1 (native executor), decided with data:** build `NativeExecutor` only if at least one holds on the benchmark corpus: (a) wrapper/spawn overhead > 10% of all-hit clean-build time *after* CMake+'s own cache is designed; (b) mtime-semantics bugs found in the field that the pre-pass cannot fix cheaply; (c) memory-related slowdowns > 15% in LTCG builds that static pools cannot fix. Otherwise, defer past 1.0.
+**Gate G1 (native executor), decided with data:** build `NativeExecutor` only if at least one holds on the benchmark corpus: (a) wrapper/spawn overhead > 10% of all-hit clean-build time *after* Kestrel's own cache is designed; (b) mtime-semantics bugs found in the field that the pre-pass cannot fix cheaply; (c) memory-related slowdowns > 15% in LTCG builds that static pools cannot fix. Otherwise, defer past 1.0.
 
 ### M5: v0.5: own action cache, remote read, IDE integration
 
-- **Tasks:** `cache` (local CAS + AC, two-level keys, verification, GC: Doc 7). Link and archive caching. A REAPI HTTP client (read-only default, CI write). Portable mode with path mapping (if S6 says it is reliable). Visual Studio Open-Folder files (`launch.vs.json`, `tasks.vs.json`) so F5 debugging works. `cmakeplus import cmake` (Doc 10 §10.12).
+- **Tasks:** `cache` (local CAS + AC, two-level keys, verification, GC: Doc 7). Link and archive caching. A REAPI HTTP client (read-only default, CI write). Portable mode with path mapping (if S6 says it is reliable). Visual Studio Open-Folder files (`launch.vs.json`, `tasks.vs.json`) so F5 debugging works. `kestrel import cmake` (Doc 10 §10.12).
 - **Prerequisites:** M3 (M4 in parallel in the 3-FTE case).
 - **Acceptance:** the oracle with the cache on passes; the poisoning suite passes; the sampling verifier runs at 1% without mismatches over 30 days of the owner's use; F5 in VS launches and debugs the selected target.
 - **Difficulty / effort:** XL / **370 h** (includes 40 h for the opt-in stdlib PCH, Doc 18 L6).

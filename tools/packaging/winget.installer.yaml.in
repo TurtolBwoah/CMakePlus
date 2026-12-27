@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
-PackageIdentifier: TurtolBwoah.CMakePlus
+PackageIdentifier: TurtolBwoah.Kestrel
 PackageVersion: @VERSION@
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
-  - RelativeFilePath: @ROOT@\bin\cmakeplus.exe
-    PortableCommandAlias: cmakeplus
+  - RelativeFilePath: @ROOT@\bin\kestrel.exe
+    PortableCommandAlias: kestrel
 Installers:
   - Architecture: @ARCH@
     InstallerUrl: @URL@

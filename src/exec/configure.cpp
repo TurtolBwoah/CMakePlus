@@ -1,17 +1,17 @@
-// `cmakeplus __configure`: writes the header of a [[target.X.configure]] step
+// `kestrel __configure`: writes the header of a [[target.X.configure]] step
 // from a CMake configure_file() template, checking headers and functions with
 // the build's C compiler.
-#include <cmakeplus/exec/configure.hpp>
+#include <kestrel/exec/configure.hpp>
 
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <format>
 #include <functional>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace fs = std::filesystem;
 
@@ -72,13 +72,13 @@ struct Checker {
     diag::Result<std::vector<bool>> headers() const {
         std::string src;
         for (std::size_t i = 0; i < req.headers.size(); ++i)
-            src += std::format("#if __has_include(<{}>)\ncmakeplus_has_{}_\n#endif\n", req.headers[i], i);
+            src += std::format("#if __has_include(<{}>)\nkestrel_has_{}_\n#endif\n", req.headers[i], i);
         auto r = compile(src, {msvc() ? "/E" : "-E", "check.c"});
         if (!r) return std::unexpected(r.error());
         if (r->exitCode != 0) return diag::fail("E0609", "the C compiler cannot check headers:\n" + r->output);
         std::vector<bool> found;
         for (std::size_t i = 0; i < req.headers.size(); ++i)
-            found.push_back(r->output.find(std::format("cmakeplus_has_{}_", i)) != std::string::npos);
+            found.push_back(r->output.find(std::format("kestrel_has_{}_", i)) != std::string::npos);
         return found;
     }
 
@@ -89,7 +89,7 @@ struct Checker {
             src += std::format("char {}(void);\n", req.functions[i]);
             use += std::format("    (char (*)(void)){},\n", req.functions[i]);
         }
-        src += "char (*volatile cmakeplus_use[])(void) = {\n" + use + "    0};\nint main(void) { return cmakeplus_use[0] != 0; }\n";
+        src += "char (*volatile kestrel_use[])(void) = {\n" + use + "    0};\nint main(void) { return kestrel_use[0] != 0; }\n";
         std::vector<std::string> args;
         if (msvc()) {
             args = {"/nologo", "/Oi-", "/w", "check.c", "/Fecheck.exe"};
@@ -199,4 +199,4 @@ diag::Result<void> runConfigure(const ConfigureRequest& req) {
     return platform::atomicWrite(out, renderConfigureTemplate(*text, values));
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

@@ -1,14 +1,14 @@
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/ahead.hpp>
-#include <cmakeplus/exec/ninja.hpp>
-#include <cmakeplus/export/export.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
-#include <cmakeplus/profile/profile.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/ahead.hpp>
+#include <kestrel/exec/ninja.hpp>
+#include <kestrel/export/export.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
+#include <kestrel/profile/profile.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -19,14 +19,14 @@
 #include <map>
 #include <set>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
 int cmdClean(Session& s, std::optional<std::string> config, bool all) {
     std::vector<fs::path> remove;
     if (all) {
-        remove = {s.root / "out", s.root / ".cmakeplus"};
+        remove = {s.root / "out", s.root / ".kestrel"};
     } else {
         std::string cfg;
         if (config) {
@@ -40,7 +40,7 @@ int cmdClean(Session& s, std::optional<std::string> config, bool all) {
             auto m = manifest::loadWorkspace(s.root, ignored, files, inputs);
             cfg = m ? model::configNames(*m).front() : "debug";
         }
-        remove = {s.root / "out" / cfg, s.root / ".cmakeplus" / cfg};
+        remove = {s.root / "out" / cfg, s.root / ".kestrel" / cfg};
     }
     for (const auto& p : remove) {
         std::error_code ec;
@@ -97,7 +97,7 @@ int cmdDoctor(Session& s) {
     auto line = [](std::string_view k, std::string_view v) {
         diag::write(diag::Stream::Out, std::format("  {:<22} {}\n", k, v));
     };
-    diag::write(diag::Stream::Out, std::format("cmakeplus {}\n\nproject\n", CMAKEPLUS_VERSION));
+    diag::write(diag::Stream::Out, std::format("kestrel {}\n\nproject\n", KESTREL_VERSION));
     line("root", platform::toUtf8(s.root));
     line("name", s.manifest->project.name.value);
     std::string cfgs;
@@ -208,7 +208,7 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
 
 int cmdIde(Session& s, const std::vector<std::string>& args) {
     if (args.size() != 1 || args.front() != "vs") {
-        diag::write(diag::Stream::Err, "usage: cmakeplus ide vs\n");
+        diag::write(diag::Stream::Err, "usage: kestrel ide vs\n");
         return kUsage;
     }
     std::vector<Prepared> prepared;
@@ -219,7 +219,7 @@ int cmdIde(Session& s, const std::vector<std::string>& args) {
     }
     std::vector<const graph::Graph*> graphs;
     for (const auto& p : prepared) graphs.push_back(&*p.graph);
-    std::string self = "cmakeplus";
+    std::string self = "kestrel";
     if (auto exe = platform::executablePath()) self = platform::toUtf8(*exe);
     const auto files = exporter::visualStudioFiles(graphs, self);
     const std::pair<fs::path, const std::string*> outputs[] = {
@@ -235,7 +235,7 @@ int cmdIde(Session& s, const std::vector<std::string>& args) {
         }
         diag::info("wrote {}", platform::toUtf8(path));
     }
-    diag::info("open the folder in Visual Studio: Build runs cmakeplus, F5 lists every program and test");
+    diag::info("open the folder in Visual Studio: Build runs kestrel, F5 lists every program and test");
     return kOk;
 }
 
@@ -291,7 +291,7 @@ int cmdWatch(Session& s, const BuildOptions& o) {
     }
     // Background builds give way to the editor and the user's own work.
     platform::lowerPriority();
-    // Each round is an ordinary `cmakeplus build` (no state of its own).
+    // Each round is an ordinary `kestrel build` (no state of its own).
     platform::ProcessSpec spec;
     spec.exe = *self;
     spec.cwd = s.root;
@@ -332,7 +332,7 @@ int cmdAhead(Session& s, const std::optional<std::string>& config, const std::st
     fs::path plan;
     std::int64_t newest = 0;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(s.root / ".cmakeplus", ec)) {
+    for (const auto& e : fs::directory_iterator(s.root / ".kestrel", ec)) {
         if (config && platform::toUtf8(e.path().filename()) != *config) continue;
         const auto log = platform::statFile(s.root / "out" / e.path().filename() / ".ninja_log");
         const fs::path candidate = e.path() / "graph.bin";
@@ -362,4 +362,4 @@ int cmdAhead(Session& s, const std::optional<std::string>& config, const std::st
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

@@ -1,6 +1,6 @@
-#include <cmakeplus/graph/shared_functions.hpp>
+#include <kestrel/graph/shared_functions.hpp>
 
-#include <cmakeplus/fp/hash.hpp>
+#include <kestrel/fp/hash.hpp>
 
 #include <algorithm>
 #include <array>
@@ -9,7 +9,7 @@
 #include <format>
 #include <set>
 
-namespace cmakeplus::graph {
+namespace kestrel::graph {
 
 namespace {
 
@@ -25,7 +25,7 @@ std::optional<std::string> codeOptions(const Action& a) {
             ++i;
             continue;
         }
-        if (x == "-mllvm" && i + 1 < a.argv.size() && a.argv[i + 1].starts_with("-cmakeplus-")) {  // shareFunctions() was here
+        if (x == "-mllvm" && i + 1 < a.argv.size() && a.argv[i + 1].starts_with("-kestrel-")) {  // shareFunctions() was here
             ++i;
             continue;
         }
@@ -122,8 +122,8 @@ void GraphBuilder::shareFunctions(const model::SharedFunctions& shared) {
             sortUnique(keep);
             // The names of the lists say what is in them, so a change compiles again.
             auto& argv = actions_[i].argv;
-            argv.insert(argv.end(), {"-mllvm", "-cmakeplus-skip-functions=" + skipFile});
-            if (!keep.empty()) argv.insert(argv.end(), {"-mllvm", "-cmakeplus-keep-functions=" + list(keep)});
+            argv.insert(argv.end(), {"-mllvm", "-kestrel-skip-functions=" + skipFile});
+            if (!keep.empty()) argv.insert(argv.end(), {"-mllvm", "-kestrel-keep-functions=" + list(keep)});
         }
     }
 }
@@ -161,4 +161,4 @@ FunctionsByObject parseFunctions(std::string_view text) {
     return out;
 }
 
-}  // namespace cmakeplus::graph
+}  // namespace kestrel::graph

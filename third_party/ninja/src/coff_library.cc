@@ -1,4 +1,4 @@
-// CMake+ patch: writes a static library of COFF objects without running
+// Kestrel patch: writes a static library of COFF objects without running
 // lib.exe, whose start costs more than the work. See PATCHES.md.
 
 #include "coff_library.h"

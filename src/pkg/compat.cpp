@@ -1,6 +1,6 @@
-#include <cmakeplus/pkg/compat.hpp>
+#include <kestrel/pkg/compat.hpp>
 
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <mutex>
 #include <sstream>
 
-namespace cmakeplus::pkg {
+namespace kestrel::pkg {
 
 namespace {
 
@@ -230,4 +230,4 @@ std::uint16_t machineFor(std::string_view arch) noexcept {
     return 0;
 }
 
-}  // namespace cmakeplus::pkg
+}  // namespace kestrel::pkg

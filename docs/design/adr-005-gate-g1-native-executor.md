@@ -8,14 +8,14 @@
 
 Doc 12 says to build `NativeExecutor` only if at least one of these holds on the benchmark corpus:
 
-- (a) wrapper/spawn overhead is more than 10% of the all-hit clean-build time, *after* CMake+'s own cache is designed;
+- (a) wrapper/spawn overhead is more than 10% of the all-hit clean-build time, *after* Kestrel's own cache is designed;
 - (b) mtime-semantics bugs are found in the field that the pre-pass cannot fix cheaply;
 - (c) memory-related slowdowns of more than 15% in LTCG builds that static pools cannot fix.
 
 The benchmark harness (`bench/`, Doc 13) now exists. Its first run was on Linux (4-core VM, GCC 13), not on the Windows reference machine (`bench/README.md`). It shows:
 
 - The NinjaExecutor's own cost is small. No-op builds take 8 ms against 16 ms for CMake + Ninja on 201 TUs, and 22 ms against 31 ms on 1,001 TUs.
-- The only per-action overhead CMake+ adds is the `__preserve-mtime` wrapper used for early cutoff. It costs about 1.3 ms per compile at `-j1` with empty TUs (+7% on that worst case) and is lost in the noise with real code.
+- The only per-action overhead Kestrel adds is the `__preserve-mtime` wrapper used for early cutoff. It costs about 1.3 ms per compile at `-j1` with empty TUs (+7% on that worst case) and is lost in the noise with real code.
 - The rebuild oracle has found no mtime bug that the pre-pass (Doc 6 §6.4) does not handle. This covers random sequences on the small and unity corpora with GCC and Clang.
 - Nothing about LTCG has been measured.
 

@@ -1,13 +1,13 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/model/project_pch.hpp>
+#include <kestrel/model/project_pch.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 
-using namespace cmakeplus;
-using namespace cmakeplus::model;
+using namespace kestrel;
+using namespace kestrel::model;
 namespace fs = std::filesystem;
 using Kind = HeaderScan::Kind;
 
@@ -41,7 +41,7 @@ struct Project {
 
     // `msvc`: for Windows, with the files in sdk/ as its system headers.
     Project(const char* name, const std::map<std::string, std::string>& files, bool msvc = false, bool clang = false) {
-        root = fs::path(CMAKEPLUS_TEST_TMP) / name;
+        root = fs::path(KESTREL_TEST_TMP) / name;
         if (msvc) {
             toolchain::MsvcInstall mi;
             mi.clPath = "cl.exe";

@@ -1,8 +1,8 @@
-#include <cmakeplus/pkg/cps.hpp>
+#include <kestrel/pkg/cps.hpp>
 
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/pkg/json.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/pkg/json.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
@@ -12,7 +12,7 @@
 #include <sstream>
 #include <system_error>
 
-namespace cmakeplus::pkg {
+namespace kestrel::pkg {
 
 namespace fs = std::filesystem;
 
@@ -256,4 +256,4 @@ diag::Result<ResolvedRef> resolveCps(const fs::path& cpsFile, const std::vector<
     return ref;
 }
 
-}  // namespace cmakeplus::pkg
+}  // namespace kestrel::pkg

@@ -1,11 +1,11 @@
-#include <cmakeplus/pkg/fileapi.hpp>
+#include <kestrel/pkg/fileapi.hpp>
 
-#include <cmakeplus/pkg/json.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/pkg/json.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <system_error>
 
-namespace cmakeplus::pkg::fileapi {
+namespace kestrel::pkg::fileapi {
 
 namespace fs = std::filesystem;
 
@@ -172,4 +172,4 @@ diag::Result<Codemodel> read(const fs::path& build) {
     return out;
 }
 
-}  // namespace cmakeplus::pkg::fileapi
+}  // namespace kestrel::pkg::fileapi

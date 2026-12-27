@@ -54,7 +54,7 @@ The reasoning behind scenario G: vcpkg builds each port's Debug and Release conf
 3. **The configure step is the largest tool-owned cost.** CMake's configure time on Windows is driven by `try_compile` (each probe spawns MSBuild or Ninja plus `cl.exe`), by the vcpkg toolchain file running `vcpkg install`, and by `find_package` evaluating every exported `*Config.cmake`. A tool that caches toolchain probes and package resolution, keyed by content, can plausibly make H and I near-instant (< 1 s) [Hypothesis]. **This is the largest realistic speed win.**
 4. **Linking is the dominant cost of the inner loop (D, F).** A tool that picks the right link strategy per configuration by default (incremental linking on in Debug, lld-link where compatible, `/DEBUG:FASTLINK` opt-in with its trade-offs stated) beats a naive CMake setup [Hypothesis]. Against an expert-tuned CMake setup it gains nothing, because the expert set the same flags.
 
-## 1.3 What CMake+ can realistically win on, and what it cannot
+## 1.3 What Kestrel can realistically win on, and what it cannot
 
 | Claim | Verdict | Basis |
 |---|---|---|
@@ -71,7 +71,7 @@ The reasoning behind scenario G: vcpkg builds each port's Debug and Release conf
 
 Every vcpkg port is built by a `portfile.cmake`. Almost every port exports a CMake config package (`<Pkg>Config.cmake` plus `<Pkg>Targets*.cmake`) that describes include directories, link libraries, compile definitions and per-configuration `IMPORTED_LOCATION_<CONFIG>`. vcpkg's `usage` files are plain text written for humans ([Microsoft Learn](https://learn.microsoft.com/vcpkg/maintainers/handling-usage-files)), not machine-readable metadata. pkg-config `.pc` files exist for only a subset of ports, and are often incomplete on Windows. CPS, the machine-readable successor, became stable only in CMake 4.3 ([release notes](https://cmake.org/cmake/help/v4.3/release/4.3.html)) and will take years to spread through vcpkg ports.
 
-**Decision.** CMake+ resolves packages with a **one-shot CMake probe**. It generates a tiny CMake project that calls `find_package` for the requested packages and dumps the resolved `INTERFACE_*` properties per configuration, through `file(GENERATE)` with generator expressions. The result is cached and keyed by the vcpkg package ABI hashes. CMake runs only when the installed dependency set changes, never during normal builds. Native readers for CPS and pkg-config are used where they exist, and they are validated against the probe in CI (Doc 9). vcpkg already downloads its own CMake, so this adds no new prerequisite.
+**Decision.** Kestrel resolves packages with a **one-shot CMake probe**. It generates a tiny CMake project that calls `find_package` for the requested packages and dumps the resolved `INTERFACE_*` properties per configuration, through `file(GENERATE)` with generator expressions. The result is cached and keyed by the vcpkg package ABI hashes. CMake runs only when the installed dependency set changes, never during normal builds. Native readers for CPS and pkg-config are used where they exist, and they are validated against the probe in CI (Doc 9). vcpkg already downloads its own CMake, so this adds no new prerequisite.
 
 ## 1.5 Decisions taken in this assessment
 
@@ -82,7 +82,7 @@ Every vcpkg port is built by a `portfile.cmake`. Almost every port exports a CMa
 | D3 | **CMake confined to dependency resolution (probe), with the result cached.** | Parsing `*Targets.cmake` natively as the primary path | The CMake language is Turing-complete, and generator expressions are pervasive in exports. |
 | D4 | **Action cache = local CAS + action cache keyed per Doc 7, protocol-compatible with Bazel REAPI.** Shipped after the skeleton. | Inventing a remote protocol; or sccache only | REAPI servers already exist (bazel-remote, BuildBuddy, buildbarn). Doc 7 §7.10. |
 | D5 | **`/Z7` is the default debug-info format for cacheable objects.** `/Zi` is supported only with a per-object `/Fd`. | `/Zi` shared PDB (MSVC default) | A shared PDB is not cacheable ([sccache README](https://docs.rs/crate/sccache/0.14.0/source/README.md); [Mozilla bug 1318370](https://bugzilla.mozilla.org/show_bug.cgi?id=1318370)). |
-| D6 | **Name: CMake+ (owner decision). CLI `cmakeplus`, manifest `cmakeplus.toml`, no `.cpm` extension.** | A different name | The owner accepts the trademark risk, which is mitigated in Doc 2, assumption 8. `.cpm` is dropped because it collides with CPM.cmake. |
+| D6 | **Name: Kestrel (owner decision). CLI `kestrel`, manifest `kestrel.toml`, no `.cpm` extension.** | A different name | The owner accepts the trademark risk, which is mitigated in Doc 2, assumption 8. `.cpm` is dropped because it collides with CPM.cmake. |
 | D7 | **Design the graph for modules (dyndep) from day 1. Ship module support after v1.0.** | Retrofitting later | Doc 2, assumption 6; Doc 5 §5.3. |
 | D8 | **Error handling: `std::expected` for expected failures, exceptions only for programming errors and out-of-memory.** | Exceptions everywhere | Doc 11 standards. |
 
@@ -94,7 +94,7 @@ Proceed past the walking skeleton (Doc 12, M1) only if all of the following hold
 2. **Ninja-backend parity (S1).** No-op time for the reference project is within 1.25× of hand-tuned CMake + Ninja, including our own regeneration check. Single-file-edit time is within 1.05×.
 3. **The rebuild oracle (Doc 6 §6.8) runs in CI from M2 onward** and has zero known stale-output bugs at every milestone exit.
 4. **The owner's own projects are the first users,** and at least one of them builds daily on the tool before v0.3.
-5. **Before any public release, the trademark mitigations for the name CMake+ are in place** (Doc 2, assumption 8).
+5. **Before any public release, the trademark mitigations for the name Kestrel are in place** (Doc 2, assumption 8).
 
 **No-go or stop triggers:**
 - S2 fails, meaning packages need per-port hand-written metadata for most ports. The product then degenerates into maintaining a parallel port registry, which a 1-person team cannot sustain.
@@ -102,7 +102,7 @@ Proceed past the walking skeleton (Doc 12, M1) only if all of the following hold
 
 ## 1.7 Plan Zero: the baseline this project must beat
 
-Before writing CMake+ code, spend about one day on the reference project. This both measures the opportunity and provides the baseline for Doc 13.
+Before writing Kestrel code, spend about one day on the reference project. This both measures the opportunity and provides the baseline for Doc 13.
 
 - CMake ≥ 3.25 presets + Ninja Multi-Config, `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` (`/Z7`, policy CMP0141), and sccache as `CMAKE_CXX_COMPILER_LAUNCHER`.
 - `target_precompile_headers` and `UNITY_BUILD` on the heaviest targets.
@@ -110,7 +110,7 @@ Before writing CMake+ code, spend about one day on the reference project. This b
 - vcpkg binary caching to a local file share. Manifest mode with a pinned baseline.
 - The repository on a Dev Drive with Defender performance mode. Microsoft claims up to 30% on build times, which is a vendor benchmark ([Windows blog](https://blogs.windows.com/windowsdeveloper/2023/06/01/dev-drive-performance-security-and-control-for-developers/)) [Measured/Cited, vendor]. Note that creating a Dev Drive needs admin rights, so the tool can recommend it but cannot set it up.
 
-If Plan Zero removes the pain, the remaining justification for CMake+ is simplicity and correctness, not speed. That is a legitimate product, but a smaller one, and the roadmap in Doc 12 is sized for it.
+If Plan Zero removes the pain, the remaining justification for Kestrel is simplicity and correctness, not speed. That is a legitimate product, but a smaller one, and the roadmap in Doc 12 is sized for it.
 
 ## 1.8 Scope under the stated assumptions, and how it changes
 
