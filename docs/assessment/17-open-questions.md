@@ -4,7 +4,7 @@ Each question lists the default assumed in these documents and what changes if t
 
 | # | Question | Default assumed | If the answer differs |
 |---|---|---|---|
-| Q1 | **Will Kitware accept the name Kestrel?** (the name itself was decided by the owner) | Ask before the first public release | If they object: rename (mechanical, Doc 2, assumption 8) |
+| Q1 | **Will Kitware accept the name CMake+?** (closed: renamed to Kestrel in December 2026) | Ask before the first public release | If they object: rename (mechanical, Doc 2, assumption 8) |
 | Q2 | **Team size and weekly hours?** | 1 developer, ~15 h/week | 3 FTE → extended v1.0 scope (native executor if G1 passes, macOS, modules, `.sln`), ~10–12 months (Doc 12 §12.2) |
 | Q3 | **Is the primary goal speed or simplicity and correctness?** | **Answered by the owner: both — simple and much faster than CMake.** Doc 18 is the speed strategy; correctness still comes first. | — |
 | Q4 | **Who are the first users beyond the owner?** | Small Windows/MSVC game and app teams | Open-source library authors → Linux/macOS and CMake-package *export* (consumers still use CMake) move up. Export of CPS/CMake config files becomes a v1 feature. |

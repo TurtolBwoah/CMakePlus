@@ -82,7 +82,7 @@ Every vcpkg port is built by a `portfile.cmake`. Almost every port exports a CMa
 | D3 | **CMake confined to dependency resolution (probe), with the result cached.** | Parsing `*Targets.cmake` natively as the primary path | The CMake language is Turing-complete, and generator expressions are pervasive in exports. |
 | D4 | **Action cache = local CAS + action cache keyed per Doc 7, protocol-compatible with Bazel REAPI.** Shipped after the skeleton. | Inventing a remote protocol; or sccache only | REAPI servers already exist (bazel-remote, BuildBuddy, buildbarn). Doc 7 §7.10. |
 | D5 | **`/Z7` is the default debug-info format for cacheable objects.** `/Zi` is supported only with a per-object `/Fd`. | `/Zi` shared PDB (MSVC default) | A shared PDB is not cacheable ([sccache README](https://docs.rs/crate/sccache/0.14.0/source/README.md); [Mozilla bug 1318370](https://bugzilla.mozilla.org/show_bug.cgi?id=1318370)). |
-| D6 | **Name: Kestrel (owner decision). CLI `kestrel`, manifest `kestrel.toml`, no `.cpm` extension.** | A different name | The owner accepts the trademark risk, which is mitigated in Doc 2, assumption 8. `.cpm` is dropped because it collides with CPM.cmake. |
+| D6 | **Name: Kestrel (owner decision). CLI `kestrel`, manifest `kestrel.toml`, no `.cpm` extension.** | A different name | It was CMake+ until December 2026, which carried a trademark risk (Doc 2, assumption 8). `.cpm` is dropped because it collides with CPM.cmake. |
 | D7 | **Design the graph for modules (dyndep) from day 1. Ship module support after v1.0.** | Retrofitting later | Doc 2, assumption 6; Doc 5 §5.3. |
 | D8 | **Error handling: `std::expected` for expected failures, exceptions only for programming errors and out-of-memory.** | Exceptions everywhere | Doc 11 standards. |
 
@@ -94,7 +94,7 @@ Proceed past the walking skeleton (Doc 12, M1) only if all of the following hold
 2. **Ninja-backend parity (S1).** No-op time for the reference project is within 1.25× of hand-tuned CMake + Ninja, including our own regeneration check. Single-file-edit time is within 1.05×.
 3. **The rebuild oracle (Doc 6 §6.8) runs in CI from M2 onward** and has zero known stale-output bugs at every milestone exit.
 4. **The owner's own projects are the first users,** and at least one of them builds daily on the tool before v0.3.
-5. **Before any public release, the trademark mitigations for the name Kestrel are in place** (Doc 2, assumption 8).
+5. ~~Before any public release, the trademark mitigations for the name CMake+ are in place~~ (settled by the rename to Kestrel; Doc 2, assumption 8).
 
 **No-go or stop triggers:**
 - S2 fails, meaning packages need per-port hand-written metadata for most ports. The product then degenerates into maintaining a parallel port registry, which a 1-person team cannot sustain.

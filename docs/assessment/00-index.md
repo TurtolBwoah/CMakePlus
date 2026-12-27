@@ -2,7 +2,7 @@
 
 This folder is a critical technical assessment and implementation plan for the build system that was proposed as "Kestrel". It contains no implementation code: only configuration examples, data-structure sketches and interface declarations.
 
-> **Name.** The owner has decided the product name is **Kestrel**. The CLI is `kestrel` (a `+` in an executable name is awkward in shells and scripts), and the manifest is a fixed file name, **`kestrel.toml`**. There is no `.cpm` extension, to avoid colliding with CPM.cmake. The trademark risk of using "CMake" is recorded as an accepted risk (Doc 2, assumption 8; Doc 14, R4).
+> **Name.** The product is named **Kestrel**, after the small falcon; until December 2026 it was called CMake+. The CLI is `kestrel`, and the manifest is a fixed file name, **`kestrel.toml`**. There is no `.cpm` extension, to avoid colliding with CPM.cmake. The new name removes the trademark risk that the old one had (Doc 2, assumption 8; Doc 14, R4).
 
 ## Table of contents
 

@@ -26,7 +26,7 @@ When something goes wrong, every error has a code such as `E0101`.
 
 Download the zip for your platform from the project's releases, unpack it anywhere and put
 its `bin` folder on `PATH`. It holds `kestrel` and the `ninja` it runs. To build Kestrel
-from source instead, see the [README](https://github.com/TurtolBwoah/CMakePlus#building-cmake).
+from source instead, see the [README](https://github.com/TurtolBwoah/CMakePlus#building-kestrel).
 
 Check what it found:
 
@@ -37,6 +37,21 @@ Check what it found:
 On Windows, Kestrel finds Visual Studio 2022 (or its Build Tools) through `vswhere`, so you
 don't need a developer command prompt. On Linux it uses `g++` or `clang++` from `PATH`, and on macOS the compiler of Xcode or its
 command line tools.
+
+### Coming from CMake+
+
+Kestrel was called CMake+ until December 2026. Projects from then build without changes:
+
+- `cmakeplus.toml` and `cmakeplus.build` are read in every folder that has no file with the new
+  name (`kestrel.toml`, `kestrel.build`). The settings `backend = "cmakeplus"` and
+  `prefer = ["cmakeplus-clang"]` mean `"kestrel"` and `"kestrel-clang"`.
+- Environment variables that begin with `CMAKEPLUS_` count where the `KESTREL_` one is not set.
+- An installed CMake+ Clang is used as it is. The state folder `.cmakeplus` becomes `.kestrel`
+  at the first build, which keeps the project's `-D` options.
+- The command is now `kestrel`, so scripts and CI jobs that call `cmakeplus` need the new name.
+  For Visual Studio, run `kestrel ide vs` again.
+- The first build compiles everything again and fills a new cache. The old cache can go:
+  `~/.cache/cmakeplus` on Linux and macOS, `%LOCALAPPDATA%\cmakeplus\cache` on Windows.
 
 ### A first project
 

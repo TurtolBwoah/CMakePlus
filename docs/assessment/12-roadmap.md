@@ -24,7 +24,7 @@
 
 ### M0: Plan Zero and de-risking spikes (pre-code)
 
-- **Tasks:** Plan Zero tuned CMake baseline on the owner's project (Doc 1 §1.7). Spikes S1 (Windows/Ninja overhead), S2 (package probe on the top-50 ports), S4 (vcpkg triplet/ABI stability), S6 (MSVC determinism and path mapping) — Doc 15. Send the trademark question to Kitware (Doc 2, assumption 8).
+- **Tasks:** Plan Zero tuned CMake baseline on the owner's project (Doc 1 §1.7). Spikes S1 (Windows/Ninja overhead), S2 (package probe on the top-50 ports), S4 (vcpkg triplet/ABI stability), S6 (MSVC determinism and path mapping) — Doc 15.
 - **Prerequisites:** none.
 - **Deliverables:** spike reports with numbers (in `docs/design/`); the baseline benchmark result; a name.
 - **Acceptance:** S2 ≥ 45/50 ports resolve and link and run in Debug and Release (go condition 1, Doc 1 §1.6). S1 numbers recorded for Ninja no-op, stat cost, spawn cost, `/sourceDependencies` parse cost.

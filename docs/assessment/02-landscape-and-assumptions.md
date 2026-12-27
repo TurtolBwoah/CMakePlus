@@ -131,13 +131,13 @@ What the v1 graph must already have (Doc 5 §5.3):
 | Command-line length | `CreateProcess` limit is 32,767 UTF-16 chars; `cmd.exe` is 8,191. Link lines exceed this easily. | Never go through `cmd.exe`. Use response files (`@file.rsp`) for link and lib always, and for compile when > 8 KiB. **The response-file content is part of the action key** (Doc 6). |
 | Path length | `MAX_PATH` (260) still applies to many tools unless they are long-path-aware *and* the system policy is enabled (needs admin). `cl.exe` and `link.exe` may fail on long object paths. | Keep build-tree paths short: `out/<cfg-hash8>/<target>/<obj-id>.obj` with hashed object names, not mirrored source paths. `kestrel doctor` warns when the path depth risks 260. Use `\\?\` prefixes in our own file APIs. |
 
-### Assumption 8: "The name and file extension are fine." — **EXTENSION REJECTED; NAME KEPT BY OWNER DECISION, RISK ACCEPTED**
+### Assumption 8: "The name and file extension are fine." — **EXTENSION REJECTED; RENAMED TO KESTREL IN DECEMBER 2026**
 
-- **"CMake" is a Kitware trademark.** "Kestrel" implies affiliation or an official extension, and invites a cease-and-desist or forced rename after users adopt it. Renaming after adoption is expensive (docs, file names, CI scripts).
+- **"CMake" is a Kitware trademark.** "CMake+" implies affiliation or an official extension, and invites a cease-and-desist or forced rename after users adopt it. Renaming after adoption is expensive (docs, file names, CI scripts).
 - **`.cpm` and "CPM" collide with CPM.cmake**, a widely used CMake package manager (`CPM.cmake`, `CPMAddPackage`). Search results, issue trackers and user mental models would mix up the two projects.
 - **Recommendation:** use no custom extension. Use a **fixed manifest file name** in the style of `Cargo.toml` and `meson.build`, for example `<name>.toml`. Tools recognize TOML by extension, and the fixed name makes discovery trivial.
-- **Owner decision: the name stays Kestrel.** The extension risk is removed: there is no `.cpm`, and the manifest is `kestrel.toml`. The trademark risk is **accepted**, with these mitigations:
-  1. a prominent "Kestrel is an independent project, not affiliated with or endorsed by Kitware" notice in the README, the docs and `kestrel --version`;
+- **Owner decision: the name stays CMake+.** (Until December 2026: the product is now Kestrel, which settles this risk.) The extension risk is removed: there is no `.cpm`, and the manifest is `kestrel.toml`. The trademark risk is **accepted**, with these mitigations:
+  1. a prominent "CMake+ is an independent project, not affiliated with or endorsed by Kitware" notice in the README, the docs and `kestrel --version`;
   2. no use of CMake logos or visual identity;
   3. before the first public release, ask Kitware whether they object. Their trademark policy and their answer decide whether to keep the name;
   4. keep the name in one place (product strings, a `KESTREL_` prefix), so a forced rename would be a mechanical change, not an architectural one.
