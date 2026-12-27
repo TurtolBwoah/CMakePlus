@@ -1954,8 +1954,8 @@ def test_component(cmakeplus, work):
 def test_component_auto(cmakeplus, work):
     """link_mode = "auto": shared libraries when many programs use one, and
     static ones again when that does not link."""
-    if MAC:
-        return  # static there: no interface to compare
+    if WINDOWS or MAC:
+        return  # libraries stay static there
     root = os.path.join(work, "component-auto")
     def manifest(programs):
         return """
@@ -1986,7 +1986,7 @@ def test_component_auto(cmakeplus, work):
     out = run(cmakeplus, root, "test")
     check(linked(out) <= 1 and "8 passed" in out, f"auto: an edit relinked the programs:\n{out}")
     # The library now needs a variable of the program, which a shared one cannot have.
-    hidden = "" if WINDOWS else '__attribute__((visibility("hidden"))) '
+    hidden = '__attribute__((visibility("hidden"))) '
     write(root, {"cmakeplus.toml": manifest(7)})
     run(cmakeplus, root, "build")
     write(root, {"cmakeplus.toml": manifest(8), "core.cpp": core,

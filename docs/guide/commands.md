@@ -291,7 +291,7 @@ Prints the version.
 | `ANDROID_NDK_HOME`, `EMSDK`, `WASI_SDK_PATH` | Where the compilers for Android and WebAssembly are |
 | `CMAKEPLUS_CLANG_DIR` | Where CMake+ Clang is installed (default `~/.local/share/cmakeplus/clang/<version>`, on Windows `%LOCALAPPDATA%\cmakeplus\clang\<version>`) |
 | `CMAKEPLUS_CLANG_AUTO_INSTALL` | `1`: install CMake+ Clang without asking when a build would use it |
-| `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold` or `bfd` (overrides `[toolchain] linker`) |
+| `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold`, `bfd` or `wild` (overrides `[toolchain] linker`) |
 | `CMAKEPLUS_TOKEN_CUTOFF` | `0` turns off skipping compiles after comment-only edits |
 | `CMAKEPLUS_NINJA` | The Ninja to use when none sits next to cmakeplus |
 | `CMAKEPLUS_CACHE_MODE` | `read-only` or `read-write` for a `[cache] remote` (default: write on CI only) |

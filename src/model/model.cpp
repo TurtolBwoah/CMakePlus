@@ -809,11 +809,10 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     }
     const tc::Platform platform = tc_.platform();
     if (pm.config.componentAuto) {
-        // Only where users can tell that a library's interface stayed the same. A build checks that
-        // the programs then find every symbol (exec::programsFindSymbols), which needs the loader of this machine.
-        const bool msvc = tc_.family() == tc::Family::Msvc || tc_.family() == tc::Family::ClangCl;
-        const bool ownHeap = cfg->runtime == mf::Runtime::Static || cfg->runtime == mf::Runtime::StaticDebug;
-        const bool works = msvc ? lto == tc::Lto::Off && !ownHeap : platform.format == tc::ObjectFormat::Elf && platform.name.empty();
+        // Only on Linux and the like. On Windows each DLL would have its own copy of a header's static
+        // variables, and on a Mac nothing tells that an interface stayed the same. A build checks that the
+        // programs find every symbol (exec::programsFindSymbols), which needs the loader of this machine.
+        const bool works = platform.format == tc::ObjectFormat::Elf && platform.name.empty();
         pm.config.component = pm.config.componentAuto = works && !keepStatic_ && manyUseOneLibrary();
     }
     if (pm.config.component && (!platform.sharedLibraries() || platform.os == "android")) {

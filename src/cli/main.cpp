@@ -139,7 +139,7 @@ environment:
   CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
   CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare (default 0.01, remote 0.05)
   CMAKEPLUS_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the cmakeplus backend
-  CMAKEPLUS_LINKER     GCC/Clang linker: auto, mold, lld, gold or bfd (overrides [toolchain] linker)
+  CMAKEPLUS_LINKER     GCC/Clang linker: auto, mold, lld, gold, bfd or wild (overrides [toolchain] linker)
   CMAKEPLUS_TOKEN_CUTOFF    0 recompiles after comment-only edits too (default: skip them)
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal

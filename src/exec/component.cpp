@@ -259,16 +259,14 @@ Checked lastCheck(const graph::Graph& g) {
 
 }  // namespace
 
-bool sharedLinksMayFail(const graph::Graph& g) { return lastCheck(g).newNeeds || !variablesUsedAcrossLibraries(g).empty(); }
+bool sharedLinksMayFail(const graph::Graph& g) { return lastCheck(g).newNeeds; }
 
 bool programsFindSymbols(const graph::Graph& g, const std::vector<std::string>& outputs) {
     const Checked c = lastCheck(g);
     std::vector<std::filesystem::path> programs;
     bool all = true;
-    // On Windows linkers check this.
-    const bool elf = g.meta().family != toolchain::Family::Msvc && g.meta().family != toolchain::Family::ClangCl;
     for (const auto& a : g.actions()) {
-        if (!elf || a.kind != graph::ActionKind::Link) continue;
+        if (a.kind != graph::ActionKind::Link) continue;
         const auto& out = g.artifact(a.outputs.front());
         if (out.kind != graph::ArtifactKind::Executable) continue;
         // A relinked program may lack what a library needs; so may all, when it needs something new.

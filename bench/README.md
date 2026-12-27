@@ -180,6 +180,31 @@ critical-path weights (P7) start the 14.6 s `catch_amalgamated.cpp` first
 many more cores than this one. PCH code generation for Clang (P6) was tried and
 dropped: no measurable change on the self-build (181 s CPU either way).
 
+## Component builds by themselves, and cheaper links
+
+Debug builds with CMake+ Clang 23.1.7-3 on 4 cores of a Linux container; medians of 5 edits of a function's code, old and
+new CMake+ taking turns. "Now" is `link_mode = "auto"`, CMake+ Clang's own lld and one linker thread per test.
+
+| abseil 20240722 (221 programs), edit in | before | now |
+|---|---|---|
+| `raw_logging.cc` | 2.3 s | 0.1 s |
+| `cord.cc` | 1.1 s | 0.33 s |
+| `cord_test.cc` (a test) | 2.0 s | 2.0 s |
+| everything, from nothing | 107.8 s, 115.0 s | 110.6 s, 117.5 s |
+
+Linking all 221 programs, static: mold 2.47 s, mold with one thread each 2.15 s, lld 1.83 s, lld with one thread each
+1.43 s. One link alone: cmakeplus (debug) 142 ms with mold, 121 ms with lld, 176 ms with lld on one thread, so only
+tests get one thread. Wild 0.11: 78 ms, and libarrow (75 MB) 153 ms against 196 ms with mold.
+
+Tried and left out:
+
+- One program for all tests: an interface change links abseil's tests in 0.7 s instead of 1.4 s, but
+  an edit in one test takes 0.68 s to link instead of 0.03 s, and test frameworks that register tests
+  globally would run every test in each process.
+- `-z defs` on the shared libraries to find missing symbols: abseil's test helpers use GoogleTest symbols
+  that only the programs link. The loader is asked instead (as `ldd -r` does), 0.4 s for all 221 programs, only
+  after something new needs a symbol.
+
 ## No-change builds on Windows (Doc 19 P10)
 
 `spikes/noop/noop.py`: medians of 15 runs in milliseconds, old and new binary taking

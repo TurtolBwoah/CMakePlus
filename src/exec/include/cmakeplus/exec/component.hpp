@@ -42,10 +42,9 @@ struct SharedVariable {
 // target's objects use directly, which the linker reports as unresolved.
 [[nodiscard]] std::vector<SharedVariable> variablesUsedAcrossLibraries(const graph::Graph& g);
 
-// link_mode = "auto" on Linux, after a build: whether the loader finds every
+// link_mode = "auto", after a build: whether the loader finds every
 // symbol that the libraries need. A static library may use one that the program
 // defines but does not export, and linkers seldom tell when it is a shared one.
-// On Windows linkers tell, and this only notes that everything linked once.
 // Looks only at programs in `outputs` (empty: all): those linked since the last
 // check of every program, or all when a library needs a new symbol.
 [[nodiscard]] bool programsFindSymbols(const graph::Graph& g, const std::vector<std::string>& outputs);

@@ -331,8 +331,8 @@ is still there and unchanged.
 
 ## Linking
 
-On Linux, GCC and Clang link with the fastest linker that works: mold, then lld, then gold,
-then GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split DWARF
+On Linux, GCC and Clang link with the fastest linker that works: the lld of CMake+ Clang, then mold,
+lld, gold and GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split DWARF
 (`debug_info = "split"`): most debug information stays in a `.dwo` file next to each object, so
 the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s with GNU ld to
 0.1 s with mold and split DWARF.
@@ -341,7 +341,9 @@ Links run side by side as long as memory allows: each counts with about three ti
 of the program it writes, and together they may use half of the machine's memory (or of the
 container's limit). LTO links are
 [limited further](manifest.md#link-time-optimization). At most two incremental links
-of MSVC run at once: with more, `link.exe` often links in full instead.
+of MSVC run at once: with more, `link.exe` often links in full instead. Where a project has 8 or more
+programs, mold and lld link its tests with one thread each, because starting threads costs a small
+link more than it gains.
 
 ## Debug information in release builds
 
@@ -371,6 +373,13 @@ After each shared library is linked, CMake+ records the symbols it exports, and 
 libraries that use it relink only when those change. An edit inside a function body relinks
 that one library; adding or removing a function relinks its users too. Release builds are not
 affected.
+
+With `link_mode = "auto"`, CMake+ does this on Linux by itself when at least 8 programs use one
+library, and leaves the libraries static otherwise. `cmakeplus import cmake` writes it for debug builds
+of projects with that many programs. If some program does not link that way, or would not find
+a symbol when it starts, CMake+ says so and keeps the libraries static until `cmakeplus clean`. In
+abseil (221 programs), a build after an edit in `raw_logging.cc` went from 2.3 s to 0.1 s. An edit in a
+test itself takes as long as before.
 
 Shared libraries behave a little differently from static ones: each has its own copy of a
 `static` variable in a header-only function, and global constructors run when the library is
