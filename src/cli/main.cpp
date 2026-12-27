@@ -107,11 +107,16 @@ commands:
   toolchain install    download CMake+ Clang, the tuned Clang that CMake+ uses
                        by default (Linux x64), into ~/.local/share/cmakeplus
       --force                reinstall it
+  options              list the options of the project's cmakeplus.build script
+                       with their values
+  show                 print what the cmakeplus.build script describes, as TOML
   doctor               show the selected toolchain and environment
   version              print the version
 
 global options:
   -C <dir>             run as if started in <dir>
+  -D <name>=<value>    set an option of the project's cmakeplus.build script; it
+                       stays set until -D <name>= goes back to the default
   -v, --verbose        print commands and more detail
   --log=debug          debug logging
   --refresh-toolchain  re-run toolchain discovery instead of using the cache
@@ -308,10 +313,21 @@ int run(std::vector<std::string> argv) {
         return *r;
     }
 
+    // -D name=value or -Dname=value, before or after the command.
+    const auto define = [&](const std::string& x) {
+        const std::string v = x.size() > 2 ? x.substr(2) : a.more() ? a.next() : "";
+        const auto eq = v.find('=');
+        if (eq == std::string::npos || eq == 0 || v.find('\n') != std::string::npos) return false;
+        s.global.options[v.substr(0, eq)] = v.substr(eq + 1);
+        return true;
+    };
+
     // Global options.
     while (a.more()) {
         const std::string& x = a.peek();
-        if (x == "-C") {
+        if (x.starts_with("-D")) {
+            if (!define(a.next())) return usageError("-D needs <name>=<value>");
+        } else if (x == "-C") {
             a.next();
             if (!a.more()) return usageError("-C needs a directory");
             s.global.directory = platform::fromUtf8(a.next());
@@ -375,6 +391,8 @@ int run(std::vector<std::string> argv) {
             auto [p, ec] = std::from_chars(n.data(), n.data() + n.size(), j);
             if (ec != std::errc() || p != n.data() + n.size()) return usageError("-j needs a number");
             bo.jobs = j;
+        } else if (x.starts_with("-D")) {
+            if (!define(x)) return usageError("-D needs <name>=<value>");
         } else if (x == "-k" || x == "--keep-going") {
             bo.keepGoing = true;
         } else if (x == "-v" || x == "--verbose") {
@@ -446,7 +464,7 @@ int run(std::vector<std::string> argv) {
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch" && command != "toolchain")
+        command != "watch" && command != "toolchain" && command != "show" && command != "options")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
@@ -482,6 +500,10 @@ int run(std::vector<std::string> argv) {
         return cmdTest(s, to);
     }
     if (command == "doctor") return cmdDoctor(s);
+    if (command == "show" || command == "options") {
+        if (!bo.targets.empty()) return usageError(command + " takes no arguments");
+        return command == "show" ? cmdShow(s) : cmdOptions(s);
+    }
     if (command == "deps") return cmdDeps(s, depsAction);
     if (command == "fetch") {
         if (!bo.targets.empty()) return usageError("usage: cmakeplus fetch [-c <config>]");

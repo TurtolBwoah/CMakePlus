@@ -3,7 +3,7 @@
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 #include <cmakeplus/model/std_headers.hpp>
 #include <cmakeplus/pkg/compat.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -461,7 +461,7 @@ void Builder::collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std
 }
 
 void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::string>& dirs, bool& ok) {
-    GlobOptions gopts;
+    fp::GlobOptions gopts;
     gopts.caseInsensitive = kCaseInsensitive;
     std::set<std::string> files;
     for (const auto& pat : t.sources) {
@@ -487,7 +487,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
             ok = false;
             continue;
         }
-        auto r = expandGlob(dirOf(t), norm, gopts);
+        auto r = fp::expandGlob(dirOf(t), norm, gopts);
         for (const auto& d : r.directories) dirs.insert(absDir(t, d));
         if (r.files.empty()) {
             diag::Error w = diag::makeWarning(
@@ -498,7 +498,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
         for (auto& f : r.files) {
             bool excluded = false;
             for (const auto& ex : t.exclude)
-                if (globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive)) excluded = true;
+                if (fp::globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive)) excluded = true;
             if (!excluded) files.insert(std::move(f));
         }
     }
@@ -519,7 +519,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
         // relPath is relative to the workspace root (object names, progress lines).
         std::string rel = t.origin ? t.origin->relDir + "/" + f : f;
         const bool noUnity = std::ranges::any_of(t.unityExclude, [&](const auto& ex) {
-            return globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive);
+            return fp::globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive);
         });
         out.sources.push_back(SourceFile{absDir(t, f), std::move(rel), cls->first, noUnity});
     }
@@ -1193,11 +1193,11 @@ static std::set<std::string> expandForEach(mf::Manifest& m, diag::Diagnostics& d
                 steps.push_back(g);
                 continue;
             }
-            GlobOptions gopts;
+            fp::GlobOptions gopts;
             gopts.caseInsensitive = kCaseInsensitive;
             std::set<std::string> files;
             for (const auto& pat : g.forEach) {
-                auto r = expandGlob(dir, fp::normalizePath(pat.value), gopts);
+                auto r = fp::expandGlob(dir, fp::normalizePath(pat.value), gopts);
                 for (const auto& d : r.directories) listed.insert(fp::joinPath(platform::toUtf8(dir), d));
                 files.insert(r.files.begin(), r.files.end());
                 if (r.files.empty()) {

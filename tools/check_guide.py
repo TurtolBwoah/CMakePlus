@@ -6,7 +6,8 @@
   CMAKEPLUS_* variable of the help in commands.md;
 - every TOML block in the guide that starts with `format = 1` is valid TOML and passes
   the JSON Schema (skipped without the jsonschema module), and every other TOML
-  block is valid TOML.
+  block is valid TOML;
+- every script in the guide that starts with `project(` runs.
 
 Usage: check_guide.py <cmakeplus binary>. Exit 1 with a list of problems."""
 import json
@@ -14,6 +15,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -88,6 +90,12 @@ def main():
             if validator and m.group(1).lstrip().startswith("format = 1"):
                 for err in validator.iter_errors(doc):
                     problems.append(f"{where}: {'/'.join(map(str, err.path))}: {err.message}")
+        for m in re.finditer(r"```text\n(project\(.*?)```", text, re.S):
+            with tempfile.TemporaryDirectory() as folder:
+                pathlib.Path(folder, "cmakeplus.build").write_text(m.group(1), encoding="utf-8")
+                r = subprocess.run([sys.argv[1], "-C", folder, "show"], capture_output=True, text=True, encoding="utf-8")
+                if r.returncode != 0:
+                    problems.append(f"{page.relative_to(ROOT)}: a script does not run:\n{r.stderr}")
     for p in problems:
         print(p)
     if problems:

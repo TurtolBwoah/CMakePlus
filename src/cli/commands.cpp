@@ -31,8 +31,10 @@ int cmdClean(Session& s, std::optional<std::string> config, bool all) {
         } else {
             // The default config is the first declared one; parse the manifest quietly for it.
             diag::Diagnostics ignored;
-            auto text = platform::readFile(s.root / manifest::kManifestName);
-            auto m = text ? manifest::parse(*text, "cmakeplus.toml", ignored) : std::nullopt;
+            std::vector<manifest::LoadedFile> files;
+            auto inputs = scriptInputs(s);
+            inputs.quiet = true;
+            auto m = manifest::loadWorkspace(s.root, ignored, files, inputs);
             cfg = m ? model::configNames(*m).front() : "debug";
         }
         remove = {s.root / "out" / cfg, s.root / ".cmakeplus" / cfg};
@@ -64,6 +66,29 @@ std::string probe(const std::string& exe, std::vector<std::string> args) {
 }
 
 }  // namespace
+
+int cmdShow(Session& s) {
+    if (s.manifest->scriptOutput.empty())
+        diag::info("this project has no {} script: {} is all there is", manifest::kScriptName, manifest::kManifestName);
+    diag::write(diag::Stream::Out, s.manifest->scriptOutput);
+    return kOk;
+}
+
+int cmdOptions(Session& s) {
+    if (s.manifest->options.empty()) diag::info("this project declares no options");
+    std::set<std::string> seen;  // members of a workspace can share one
+    for (const auto& o : s.manifest->options) {
+        if (!seen.insert(o.name).second) continue;
+        std::string line = std::format("{}={}", o.name, o.value);
+        if (o.value != o.defaultValue) line += std::format("  (default: {})", o.defaultValue);
+        std::string choices;
+        for (const auto& c : o.choices) choices += (choices.empty() ? "" : ", ") + c;
+        if (!choices.empty()) line += std::format("  [{}]", choices);
+        if (!o.help.empty()) line += "\n    " + o.help;
+        diag::write(diag::Stream::Out, line + "\n");
+    }
+    return kOk;
+}
 
 int cmdDoctor(Session& s) {
     auto line = [](std::string_view k, std::string_view v) {

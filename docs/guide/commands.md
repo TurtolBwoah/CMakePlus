@@ -14,6 +14,7 @@ from any folder inside the project. `cmakeplus --help` prints the same list as t
 | `-C <dir>` | Run as if started in `<dir>` |
 | `-v`, `--verbose` | Print full command lines and more detail |
 | `--log=debug` | Debug logging, including the time of each planning phase |
+| `-D <name>=<value>` | Set an [option](scripting.md#options) of the project's build script. It stays set until `-D <name>=` goes back to the default. |
 | `--refresh-toolchain` | Run toolchain discovery again instead of using the cached result |
 | `-h`, `--help` | Show the help |
 
@@ -218,6 +219,15 @@ Drafts a `cmakeplus.toml` from a configured CMake build folder. See
 |---|---|
 | `-o`, `--output <file>` | Where to write it (`-` for standard output; default: `cmakeplus.toml` in the CMake source folder) |
 | `--force` | Overwrite an existing file |
+
+## `options`
+
+Lists the options that the project's [build script](scripting.md#options) declares, with their values.
+Set one with the global option `-D <name>=<value>`.
+
+## `show`
+
+Prints, as TOML, the project that the [build script](scripting.md) describes.
 
 ## `ide vs`
 

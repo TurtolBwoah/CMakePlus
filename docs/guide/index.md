@@ -1,14 +1,16 @@
 # CMake+ user guide
 
 CMake+ builds C and C++ projects from one declarative file, `cmakeplus.toml`. There is no
-configure step and no scripting language: you list targets, their sources and their
-dependencies, and `cmakeplus build` does the rest. It is built for Windows with MSVC and
+configure step: you list targets, their sources and their dependencies, and `cmakeplus build`
+does the rest. Projects that need functions, loops or options can use a
+[script](scripting.md) instead. It is built for Windows with MSVC and
 vcpkg first, and also runs with GCC and Clang on Linux.
 
 | Page | What it covers |
 |---|---|
 | [Getting started](#getting-started) (below) | Install, a first project, build, run, test |
 | [Manifest reference](manifest.md) | Every key of `cmakeplus.toml` |
+| [Build scripts](scripting.md) | `cmakeplus.build`: variables, functions, loops, conditions and options |
 | [Commands](commands.md) | Every `cmakeplus` command, its options, exit codes and environment variables |
 | [Dependencies with vcpkg](dependencies.md) | Using vcpkg packages and prebuilt libraries |
 | [Build caching](caching.md) | sccache, ccache, CMake+'s own cache and a shared team cache |
@@ -88,7 +90,7 @@ changed does no work. `cmakeplus build -c release` builds the release configurat
 | `out/<config>/obj/<target>/` | Object files |
 | `out/<config>/gen/<target>/` | Generated sources and headers |
 | `out/vcpkg_installed/` | vcpkg packages |
-| `.cmakeplus/` | CMake+'s own state; safe to delete |
+| `.cmakeplus/` | CMake+'s own state; safe to delete (it also holds the [options](scripting.md#options) you set with `-D`) |
 | `compile_commands.json` | Written at the project root for clangd and other tools |
 
 Add `out/` and `.cmakeplus/` to `.gitignore`.

@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +27,7 @@ struct GlobalOptions {
     std::filesystem::path directory;  // -C
     bool color = false;
     bool refreshToolchain = false;
+    std::map<std::string, std::string> options;  // -D name=value; an empty value goes back to the default
 };
 
 struct BuildOptions {
@@ -60,7 +62,7 @@ struct Session {
     GlobalOptions global;
     std::filesystem::path root;
     std::string memberDir;     // workspace member we were started in, relative to root ("" = root)
-    std::string manifestText;  // every manifest read, framed (part of the no-op key)
+    std::string manifestText;  // every manifest read, framed, and what scripts made (part of the no-op key)
     std::optional<manifest::Manifest> manifest;
     diag::SourceMap sources;
     // build --time-trace / --time-trace=off: Clang -ftime-trace for every
@@ -132,6 +134,12 @@ int cmdWatch(Session& s, const BuildOptions& o);
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
+// What the cmakeplus.build scripts made, as TOML.
+int cmdShow(Session& s);
+// The options of the cmakeplus.build scripts.
+int cmdOptions(Session& s);
+// The -D options of this run on top of the ones that earlier runs saved in .cmakeplus/options.
+[[nodiscard]] manifest::ScriptInputs scriptInputs(const Session& s);
 int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args);
 // PCH candidates per target (report --pch, pch --apply).
 [[nodiscard]] std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const std::vector<profile::Step>& latest);
