@@ -1810,6 +1810,10 @@ def test_lto(cmakeplus, work):
                 type = "executable"
                 sources = ["main.cpp"]
                 deps = ["lib"]
+                [target.lib_test]
+                type = "test"
+                sources = ["main.cpp"]
+                deps = ["lib"]
             """,
             "lib.cpp": "int lto_value(int x) { return x * 6; }\n",
             "main.cpp": "#include <cstdio>\nint lto_value(int);\n"
@@ -1830,6 +1834,14 @@ def test_lto(cmakeplus, work):
         if not WINDOWS and "lto is off" not in out:
             code = subprocess.run(["objdump", "-d", exe], capture_output=True, text=True).stdout
             check("main>:" in code and not re.search(r"\b(call|bl)\w*\s.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
+        if sys.platform.startswith("linux") and "lto is off" not in out:
+            check(program(root, "release", "lib_test") == "42", f"lto ({compiler}): test program")
+            with open(os.path.join(root, "out", "release", "build.ninja"), encoding="utf-8") as f:
+                fat = "-ffat-lto-objects" in f.read()
+            check(fat or compiler != "gcc", "lto (gcc): no objects for links without LTO")
+            code = subprocess.run(["objdump", "-d", exe.replace("app", "lib_test")], capture_output=True, text=True).stdout
+            check(not fat or re.search(r"\b(call|bl)\w*\s.*lto_value", code), f"lto ({compiler}): the test program was linked with LTO")
+            check(out.count("CXX main.cpp") == 1, f"lto ({compiler}): a source was compiled twice:\n{out}")
         print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
 
 
