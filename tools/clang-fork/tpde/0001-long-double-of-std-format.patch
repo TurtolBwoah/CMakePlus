@@ -1,0 +1,97 @@
+diff --git a/tpde-llvm/tools/tpde-plugin.cpp b/tpde-llvm/tools/tpde-plugin.cpp
+index 38a56de..3907986 100644
+--- a/tpde-llvm/tools/tpde-plugin.cpp
++++ b/tpde-llvm/tools/tpde-plugin.cpp
+@@ -1,7 +1,10 @@
+ // SPDX-FileCopyrightText: 2026 Contributors to TPDE <https://tpde.org>
+ // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ #include "tpde-llvm/LLVMCompiler.hpp"
++#include <llvm/IR/Constants.h>
+ #include <llvm/IR/DiagnosticInfo.h>
++#include <llvm/IR/InstrTypes.h>
++#include <llvm/IR/Instructions.h>
+ #include <llvm/IR/LLVMContext.h>
+ #include <llvm/IR/Module.h>
+ #include <llvm/Plugins/PassPlugin.h>
+@@ -10,6 +13,72 @@
+ 
+ namespace {
+ 
++/// std::format instantiates frexpl everywhere, and x86_fp80 in structs is not
++/// supported: call the C function, as the regular back-end does.
++void lower_frexp_f80(llvm::Module &mod) {
++  auto &ctx = mod.getContext();
++  auto *f80 = llvm::Type::getX86_FP80Ty(ctx);
++  auto *i32 = llvm::Type::getInt32Ty(ctx);
++  auto *intrin = mod.getFunction("llvm.frexp.f80.i32");
++  if (!intrin) {
++    return;
++  }
++  auto *ptr = llvm::PointerType::get(ctx, 0);
++  auto frexpl = mod.getOrInsertFunction("frexpl", f80, f80, ptr);
++  for (auto *user : llvm::make_early_inc_range(intrin->users())) {
++    auto *call = llvm::dyn_cast<llvm::CallInst>(user);
++    if (!call || !llvm::all_of(call->users(), [](llvm::User *u) {
++          return llvm::isa<llvm::ExtractValueInst>(u);
++        })) {
++      continue;
++    }
++    auto &entry = call->getFunction()->getEntryBlock();
++    auto *slot = new llvm::AllocaInst(i32, 0, "", entry.begin());
++    auto *mant = llvm::CallInst::Create(
++        frexpl, {call->getArgOperand(0), slot}, "", call->getIterator());
++    auto *exp = new llvm::LoadInst(i32, slot, "", call->getIterator());
++    for (auto *u : llvm::make_early_inc_range(call->users())) {
++      auto *ev = llvm::cast<llvm::ExtractValueInst>(u);
++      ev->replaceAllUsesWith(ev->getIndices()[0] == 0
++                                 ? static_cast<llvm::Value *>(mant)
++                                 : exp);
++      ev->eraseFromParent();
++    }
++    call->eraseFromParent();
++  }
++}
++
++/// The other half of std::format's long double: std::isfinite, by the exponent.
++void lower_isfinite_f80(llvm::Module &mod) {
++  auto &ctx = mod.getContext();
++  auto *intrin = mod.getFunction("llvm.is.fpclass.f80");
++  if (!intrin) {
++    return;
++  }
++  auto *i16 = llvm::Type::getInt16Ty(ctx);
++  for (auto *user : llvm::make_early_inc_range(intrin->users())) {
++    auto *call = llvm::dyn_cast<llvm::CallInst>(user);
++    if (!call || llvm::cast<llvm::ConstantInt>(call->getArgOperand(1))
++                         ->getZExtValue() != llvm::fcFinite) {
++      continue;
++    }
++    auto *val = call->getArgOperand(0);
++    auto pos = call->getIterator();
++    auto &entry = call->getFunction()->getEntryBlock();
++    auto *slot = new llvm::AllocaInst(val->getType(), 0, "", entry.begin());
++    new llvm::StoreInst(val, slot, pos);
++    auto *addr = llvm::GetElementPtrInst::Create(
++        i16, slot, {llvm::ConstantInt::get(llvm::Type::getInt64Ty(ctx), 4)},
++        "", pos);
++    auto *exp_mask = llvm::ConstantInt::get(i16, 0x7fff);
++    auto *exp = llvm::BinaryOperator::CreateAnd(
++        new llvm::LoadInst(i16, addr, "", pos), exp_mask, "", pos);
++    call->replaceAllUsesWith(new llvm::ICmpInst(
++        pos, llvm::CmpInst::ICMP_NE, exp, exp_mask));
++    call->eraseFromParent();
++  }
++}
++
+ extern "C" __attribute__((visibility("default"))) ::llvm::PassPluginLibraryInfo
+     llvmGetPassPluginInfo() {
+   return llvm::PassPluginLibraryInfo {
+@@ -41,6 +110,8 @@ extern "C" __attribute__((visibility("default"))) ::llvm::PassPluginLibraryInfo
+       llvm::TimeTraceScope time_scope("TPDE");
+       auto compiler = tpde_llvm::LLVMCompiler::create(mod.getTargetTriple());
+       std::vector<uint8_t> buf;
++      lower_frexp_f80(mod);
++      lower_isfinite_f80(mod);
+       if (compiler && compiler->compile_to_elf(mod, buf)) {
+         os.write(reinterpret_cast<char *>(buf.data()), buf.size());
+         return true;

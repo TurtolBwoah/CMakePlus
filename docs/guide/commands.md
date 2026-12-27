@@ -140,6 +140,7 @@ target's sources and sets `pch = ...` in the manifest.
 ```text
 cmakeplus templates [-c <config>] [--top N]
 cmakeplus templates <target> [--apply] [-c <config>] [--top N]
+cmakeplus templates --share [-c <config>]
 ```
 
 Lists template instantiations that three or more compiles repeat and that a target can
@@ -156,6 +157,25 @@ build, so run `cmakeplus build --time-trace` first (Clang or clang-cl).
 3. It builds the project. If that fails, every file is put back.
 
 See [faster builds](faster-builds.md#shared-template-instantiations) for when it helps.
+
+`--share` needs CMake+ Clang and a configuration without optimization, but no traced build and no
+edit. It builds, chooses one source file per repeated inline function or template instantiation to
+compile it for the others, writes the choice to `shared-functions.<config>.txt` next to the
+manifest, and builds again. Later builds use the file as long as it exists. See
+[one copy per function](faster-builds.md#one-copy-per-function).
+
+## `pgo`
+
+```text
+cmakeplus pgo [-c <config>] -- <command> [<argument>...]
+```
+
+Profile-guided optimization with Clang. It builds the configuration (default `release`) so that its
+programs record what runs, runs the command, writes the record to `profile.<config>.profdata`
+next to the manifest, and builds again with it. The command should use your program the way
+your users do, such as `cmakeplus pgo -- out/release/bin/protoc --cpp_out=gen all.proto`. Later builds of the
+configuration use the file as long as it exists. See
+[optimizing what runs](faster-builds.md#optimizing-what-runs).
 
 ## `tune`
 

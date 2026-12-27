@@ -7,6 +7,7 @@
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/explain.hpp>
+#include <cmakeplus/exec/shared_functions.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/model/model.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -627,6 +628,77 @@ int apply(Session& s, const BuildOptions& o, const std::string& cfg, const manif
 }
 
 }  // namespace
+
+int cmdShareFunctions(Session& s, const BuildOptions& o) {
+    const std::string cfg = o.config.value_or(model::configNames(*s.manifest).front());
+    const fs::path file = sharedFunctionsFile(s, cfg);
+    const std::string name = platform::toUtf8(file.filename());
+    auto p = prepare(s, cfg);
+    if (!p) return kUsage;
+    if (!p->toolchain->supportsSharedFunctions()) {
+        diag::write(diag::Stream::Err, std::format("error: {} cannot leave out functions that another file compiles; this needs CMake+ Clang "
+                                                   "(`cmakeplus toolchain install`)\n", p->toolchain->describe()));
+        return kUsage;
+    }
+    // The owners are chosen from objects that hold everything they use.
+    Edits edits;
+    for (const auto& f : {file, keptFunctionsFile(s, cfg)})
+        if (platform::statFile(f).exists && !edits.write(s, f, "")) return kInternal;
+    const auto build = [&]() -> int {
+        const int rc = cmdBuild(s, o);
+        if (rc == kOk && !(p = prepare(s, cfg))) return kInternal;
+        return rc;
+    };
+    const auto objectBytes = [&] {
+        std::uint64_t n = 0;
+        for (const auto& a : p->graph->actions())
+            if (a.kind == graph::ActionKind::Compile) n += platform::statFile(platform::fromUtf8(p->graph->artifact(a.outputs.front()).path)).size;
+        return n;
+    };
+    if (const int rc = build(); rc != kOk) {
+        edits.undo(s);
+        return rc;
+    }
+    const auto before = objectBytes();
+    auto owned = exec::shareFunctions(*p->graph);
+    if (owned.empty()) {
+        std::error_code ec;
+        fs::remove(file, ec);
+        diag::write(diag::Stream::Out, std::format("nothing to share in '{}': it needs unoptimized C++ code, and functions that several files of "
+                                                   "a target repeat\n", cfg));
+        return kOk;
+    }
+    const auto write = [&] {
+        return edits.write(s, file, std::format("# Written by `cmakeplus templates --share -c {}`: which object compiles the inline functions and\n"
+                                          "# template instantiations that several files use. Run it again now and then; delete the file to stop.\n", cfg) +
+                              graph::serializeFunctions(owned));
+    };
+    for (int round = 0;; ++round) {
+        if (!write()) {
+            edits.undo(s);
+            return kInternal;
+        }
+        if (const int rc = build(); rc != kOk) {
+            edits.undo(s);
+            diag::write(diag::Stream::Err, std::format("error: the build fails with shared functions; {} is back as it was\n", name));
+            return rc;
+        }
+        // What the build had to repair, every clean build would.
+        std::set<std::uint64_t> lost;
+        if (const auto text = platform::readFile(keptFunctionsFile(s, cfg)))
+            for (const auto& [_, f] : graph::parseFunctions(*text)) lost.insert(f.begin(), f.end());
+        if (lost.empty() || round == 3) break;
+        diag::verbose("templates: {} functions cannot be shared after all", lost.size());
+        for (auto& [_, f] : owned) std::erase_if(f, [&](std::uint64_t h) { return lost.contains(h); });
+        if (!edits.write(s, keptFunctionsFile(s, cfg), "")) return kInternal;
+    }
+    std::size_t functions = 0;
+    for (const auto& [_, f] : owned) functions += f.size();
+    diag::write(diag::Stream::Out, std::format("\nwrote {}: {} functions are now compiled once for all files that use them; the object files "
+                                               "went from {:.1f} to {:.1f} MB\nCommit it, so that other checkouts use it too.\n",
+                                               name, functions, static_cast<double>(before) / 1e6, static_cast<double>(objectBytes()) / 1e6));
+    return kOk;
+}
 
 int cmdTemplates(Session& s, const BuildOptions& o, std::size_t top, bool applyIt) {
     const std::string cfg = o.config.value_or(model::configNames(*s.manifest).front());

@@ -117,7 +117,7 @@ cmakeplus_module(model
   DEPS cmakeplus::manifest cmakeplus::toolchain cmakeplus::pkg)
 
 cmakeplus_module(graph
-  SOURCES graph.cpp builder.cpp serialize.cpp
+  SOURCES graph.cpp builder.cpp serialize.cpp shared_functions.cpp
   DEPS cmakeplus::model)
 
 cmakeplus_module(cache
@@ -126,7 +126,7 @@ cmakeplus_module(cache
   PRIVATE_DEPS cmakeplus_third_party_zstd)
 
 cmakeplus_module(exec
-  SOURCES ahead.cpp ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp restore.cpp configure.cpp
+  SOURCES ahead.cpp ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp restore.cpp shared_functions.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
   DEPS cmakeplus::graph cmakeplus::cache)
 
@@ -143,7 +143,7 @@ cmakeplus_module(profile
   DEPS cmakeplus::graph cmakeplus::pkg
   PRIVATE_DEPS cmakeplus_third_party_flamegrapher)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
+add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
 target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun cmakeplus::profile)
 target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
 cmakeplus_warnings(cmakeplus)

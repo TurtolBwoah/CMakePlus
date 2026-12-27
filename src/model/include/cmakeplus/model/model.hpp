@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <map>
 #include <set>
 #include <filesystem>
 #include <string>
@@ -121,6 +122,7 @@ struct ResolvedConfig {
     bool componentAuto = false;
     manifest::Lto lto = manifest::Lto::Off;
     bool ltoTests = false;  // link test programs with LTO too
+    bool fastCodegen = false;
 };
 
 // A precompiled header of project headers (chooseProjectPchs), shared by the
@@ -133,6 +135,14 @@ struct ProjectPch {
     std::vector<std::string> genHeaderDeps;
     toolchain::CompileOptions compile;
     std::optional<std::size_t> base{};   // adds to that one of ProjectModel::projectPchs, before it
+};
+
+// Inline functions and template instantiations that only one object of a link
+// defines (`cmakeplus share`), as functionHash() of their symbols, by object
+// path relative to the build folder.
+struct SharedFunctions {
+    std::map<std::string, std::vector<std::uint64_t>> owned;  // what an object defines for the others
+    std::map<std::string, std::vector<std::uint64_t>> kept;   // shared ones that an object needs a copy of
 };
 
 struct ProjectModel {
@@ -156,6 +166,7 @@ struct ProjectModel {
     // Unity builds: sources being worked on, compiled on their own (Doc 18 L5).
     // Set by the caller (it depends on build state, not on the manifest).
     std::set<std::string> unityIsolated;  // absolute paths
+    SharedFunctions sharedFunctions{};  // set by the caller too
 };
 
 // Config names in default order: the first declared config is the default,

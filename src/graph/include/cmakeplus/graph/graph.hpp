@@ -175,6 +175,10 @@ public:
     // A file written before Ninja runs (GraphMeta::files).
     void addFile(std::string path, std::string content) { meta_.files.emplace_back(std::move(path), std::move(content)); }
 
+    // Makes compiles leave out the functions that another object of the same
+    // links defines (shared_functions.hpp).
+    void shareFunctions(const model::SharedFunctions& shared);
+
     // Validates (unique outputs, no cycles), computes identities, indexes.
     [[nodiscard]] Result<Graph> freeze() &&;
 

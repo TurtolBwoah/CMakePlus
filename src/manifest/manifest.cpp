@@ -80,6 +80,7 @@ constexpr std::array kDeterminism{EnumEntry<Determinism>{"off", Determinism::Off
 constexpr std::array kLinkMode{EnumEntry<LinkMode>{"static", LinkMode::Static},
                                EnumEntry<LinkMode>{"component", LinkMode::Component},
                                EnumEntry<LinkMode>{"auto", LinkMode::Auto}};
+constexpr std::array kCodegen{EnumEntry<Codegen>{"standard", Codegen::Standard}, EnumEntry<Codegen>{"fast", Codegen::Fast}};
 constexpr std::array kLto{EnumEntry<Lto>{"off", Lto::Off}, EnumEntry<Lto>{"thin", Lto::Thin},
                           EnumEntry<Lto>{"full", Lto::Full}};
 
@@ -962,7 +963,7 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"inherits", "optimize", "debug_info", "runtime",
-                                                "determinism", "defines", "unity", "link_mode", "lto", "lto_tests"};
+                                                "determinism", "defines", "unity", "link_mode", "lto", "lto_tests", "codegen"};
     for (auto [ckp, cnp] : ordered(*t)) {
         const std::string where = std::format("[configs.{}]", ckp->str());
         const toml::table* ct = asTable(*ckp, *cnp, "[configs]");
@@ -999,6 +1000,8 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
                 c.lto = getEnum(k, n, where, kLto);
             else if (k.str() == "lto_tests")
                 c.ltoTests = getBool(k, n, where);
+            else if (k.str() == "codegen")
+                c.codegen = getEnum(k, n, where, kCodegen);
             else
                 unknownKey(k, where, kKeys, kFutureConfigKeys);
         }

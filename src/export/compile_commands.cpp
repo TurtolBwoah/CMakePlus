@@ -40,10 +40,12 @@ std::string compileCommandsJson(const graph::Graph& g) {
         o += "    \"arguments\": [";
         for (std::size_t i = 0; i < a.argv.size(); ++i) {
             // Tools built on an older Clang (clangd, clang-tidy) reject some values.
-            if (a.argv[i] == "-Xclang" && i + 1 < a.argv.size() && a.argv[i + 1].starts_with("-gsrc-hash=")) {
+            if (i + 1 < a.argv.size() && ((a.argv[i] == "-Xclang" && a.argv[i + 1].starts_with("-gsrc-hash=")) ||
+                                          (a.argv[i] == "-mllvm" && (a.argv[i + 1].starts_with("-cmakeplus-") || a.argv[i + 1].starts_with("-pgo-cold-func-opt="))))) {
                 ++i;
                 continue;
             }
+            if (a.argv[i].starts_with("-fpass-plugin=")) continue;
             if (i) o += ", ";
             o += "\"" + jsonEscape(a.argv[i] == replaces ? file : a.argv[i]) + "\"";
         }

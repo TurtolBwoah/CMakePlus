@@ -120,6 +120,82 @@ Things to know:
 - To undo it, delete `<target>_templates.cpp`, the `extern template` lines and, if it was
   added, the file's entry in the manifest.
 
+## One copy per function
+
+Without optimization, a compiler writes a copy of every inline function and template instantiation
+into each object file that uses it, and the linker throws all copies but one away. CMake+ Clang can
+leave the extra copies out. Run this once for your debug configuration, and commit the file it
+writes:
+
+```text
+$ cmakeplus templates --share
+wrote shared-functions.debug.txt: 4954 functions are now compiled once for all files that use them; the object files went from 55.6 to 34.9 MB
+```
+
+Clean debug builds then take less time (4 cores, CMake+ Clang): protobuf 6.9 instead of 7.9
+seconds, Apache Arrow 39 instead of 45, CMake+ itself 24 instead of 29. It helps when a library or
+program has many files that use the same templates; abseil, which is many libraries of a few files,
+gained nothing.
+
+Things to know:
+
+- It works on Linux with CMake+ Clang and without optimization, unity builds or C++20 modules. Other compilers
+  ignore the file.
+- The functions of a static library are shared among its own files, those of a program or a shared
+  library among everything that is always linked into it.
+- When an edit removes the use that made a file compile a function for the others, the build
+  notices and compiles the files that need it again. Each time, a bit less is shared, so run
+  `cmakeplus templates --share` again now and then.
+- To undo it, delete `shared-functions.<config>.txt`.
+
+## Optimizing what runs
+
+Most code of a program never runs in normal use, but an optimized build spends as much time on it as on the
+rest. With a profile, Clang optimizes what runs often better than before, and compiles functions
+that never ran without optimization. Make the profile with a typical run of your program:
+
+```text
+cmakeplus pgo -- out/release/bin/protoc --cpp_out=gen all.proto
+```
+
+A clean release build of protobuf then takes 12.0 instead of 14.0 seconds (4 cores, Clang 23), and
+`protoc` itself runs 8 to 11% faster.
+
+Things to know:
+
+- **Code that the command did not run is slow**, about as slow as in a debug build. Make the command use every
+  part of the program whose speed matters; it can be a script that runs several programs.
+- It needs Clang (not clang-cl) with its profile runtime and `llvm-profdata`: on Debian and Ubuntu the packages
+  `libclang-rt-<version>-dev` and `llvm-<version>`.
+  Other compilers ignore the file.
+- After an edit, changed and new functions are optimized as without a profile. Run `cmakeplus pgo`
+  again now and then.
+- Before Clang 19, functions that never ran are optimized all the same.
+- An older Clang than the one that made the profile may not read it.
+- Commit `profile.<config>.profdata` to use it everywhere, or delete it to stop.
+
+## Fast code generation
+
+CMake+ Clang on Linux ships [TPDE](https://github.com/tpde2/tpde), which turns unoptimized code into machine code
+much faster than LLVM does. It writes no debug information, so it suits a configuration for
+building and running tests:
+
+```toml
+[configs.fast]
+inherits = "debug"
+debug_info = "none"
+codegen = "fast"
+```
+
+| Clean build, 4 cores | `standard` | `fast` |
+|---|---|---|
+| Arrow | 38.9 s | 27.3 s |
+| CMake+ | 20.2 s | 17.5 s |
+| protobuf | 5.7 s | 4.9 s |
+
+Files that TPDE cannot handle, such as those with inline assembly or vector instructions, are compiled the usual way.
+Other compilers ignore the setting; `cmakeplus doctor` tells whether yours has the "fast code generator".
+
 ## Precompiled headers
 
 A precompiled header (PCH) parses a set of headers once per target instead of once per
