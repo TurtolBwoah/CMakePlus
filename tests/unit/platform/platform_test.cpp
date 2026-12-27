@@ -214,7 +214,7 @@ TEST_CASE("runProcess kills the tree and reports a timeout") {
     spec.args = {"-c", "echo started; sleep 30"};
 #endif
     spec.captureOutput = true;
-    spec.timeout = std::chrono::milliseconds(300);
+    spec.timeout = std::chrono::milliseconds(2000);  // a busy macOS machine took over 300 ms to start the shell
     const auto start = std::chrono::steady_clock::now();
     auto r = runProcess(spec);
     const auto elapsed = std::chrono::steady_clock::now() - start;
