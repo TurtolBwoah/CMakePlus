@@ -255,19 +255,29 @@ diag::Result<void> replaceFile(const std::filesystem::path& from, const std::fil
 }
 
 diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::filesystem::path& to,
-                                  std::string_view bytes, bool /*executable*/) {
+                                  const NextBytes& next, bool /*executable*/) {
     const auto src = longPathSafe(tmp).wstring();
     const auto dst = longPathSafe(to).wstring();
     const HANDLE h = ::CreateFileW(src.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return diag::fail("", std::format("cannot write '{}': {}", toUtf8(to), lastErrorMessage()));
     bool ok = true;
-    while (ok && !bytes.empty()) {
-        DWORD n = 0;
-        // In pieces: Windows writes one of 100 MB (a precompiled header) through to the disk, 40 times slower.
-        ok = ::WriteFile(h, bytes.data(), static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1u << 20)), &n, nullptr) && n > 0;
-        bytes.remove_prefix(n);
+    DWORD err = 0;
+    while (ok) {
+        auto bytes = next();
+        if (!bytes) {
+            ok = false;
+            err = ERROR_CANCELLED;
+            break;
+        }
+        if (bytes->empty()) break;
+        while (ok && !bytes->empty()) {
+            DWORD n = 0;
+            // In pieces: Windows writes one of 100 MB (a precompiled header) through to the disk, 40 times slower.
+            ok = ::WriteFile(h, bytes->data(), static_cast<DWORD>(std::min<std::size_t>(bytes->size(), 1u << 20)), &n, nullptr) && n > 0;
+            if (!ok) err = ::GetLastError();
+            bytes->remove_prefix(n);
+        }
     }
-    DWORD err = ok ? 0 : ::GetLastError();
     ::CloseHandle(h);
     // Antivirus scanners or indexers can hold a file briefly; retry a few times.
     for (int attempt = 0; ok; ++attempt) {
@@ -278,6 +288,27 @@ diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::f
     }
     ::DeleteFileW(src.c_str());
     return diag::fail("", std::format("cannot {} '{}': {}", ok ? "replace" : "write", toUtf8(to), lastErrorMessage(err)));
+}
+
+// CopyFile shares the contents by itself on such a disk since Windows 11 24H2
+// and Server 2025; before, it copies them.
+bool cloneAndRename(const std::filesystem::path& from, const std::filesystem::path& tmp, const std::filesystem::path& to, bool /*executable*/) {
+    const auto src = longPathSafe(from).wstring(), mid = longPathSafe(tmp).wstring(), dst = longPathSafe(to).wstring();
+    wchar_t volume[MAX_PATH + 1];
+    DWORD flags = 0;
+    if (!::GetVolumePathNameW(src.c_str(), volume, MAX_PATH + 1) ||
+        !::GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0) || !(flags & FILE_SUPPORTS_BLOCK_REFCOUNTING))
+        return false;
+    if (!::CopyFileW(src.c_str(), mid.c_str(), FALSE)) return false;
+    // A copy has the old file's times; a build output is new.
+    const HANDLE h = ::CreateFileW(mid.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    FILETIME now;
+    ::GetSystemTimePreciseAsFileTime(&now);
+    const bool ok = h != INVALID_HANDLE_VALUE && ::SetFileTime(h, nullptr, nullptr, &now);
+    if (h != INVALID_HANDLE_VALUE) ::CloseHandle(h);
+    if (ok && ::MoveFileExW(mid.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    ::DeleteFileW(mid.c_str());
+    return false;
 }
 
 }  // namespace detail

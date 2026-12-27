@@ -63,22 +63,29 @@ struct RootMap {
 struct Hit {
     fp::Hash256 key;  // K1 (declared inputs) or K2 (compiles)
     cache::ActionResult result;
-    std::vector<std::string> contents;  // of result.outputs, verified
+    // Of result.outputs, verified. nullopt: large and still in the store, where
+    // restore() takes it from; loadContents() reads them.
+    std::vector<std::optional<std::string>> contents;
     std::string stdoutText;
     bool remote = false;
     std::uint64_t downloaded = 0;  // bytes
+    bool withPch = true;  // false: a placeholder will do for a precompiled header
 };
+
+[[nodiscard]] bool loadContents(cache::Store& store, Hit& hit);
 
 [[nodiscard]] fp::Hash256 firstKey(const CachedRun& r, FileFacts& files);
 [[nodiscard]] std::vector<std::string> searchDirsFor(const CachedRun& run, const std::vector<std::string>& argv);
+// `withPch`: see Hit::withPch.
 [[nodiscard]] std::optional<Hit> lookupLocal(cache::Store& store, const fp::Hash256& k1, const CachedRun& run,
-                                             const std::vector<std::string>& searchDirs, const RootMap& map, FileFacts& files);
+                                             const std::vector<std::string>& searchDirs, const RootMap& map, FileFacts& files,
+                                             bool withPch = true);
 [[nodiscard]] std::optional<Hit> lookupRemote(cache::Remote& remote, cache::Store& store, const fp::Hash256& k1,
                                               const CachedRun& run, const std::vector<std::string>& searchDirs,
                                               const RootMap& map, FileFacts& files);
 
-// Writes a hit's outputs; the depfile only `withDepfile`.
-[[nodiscard]] Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile);
+// Writes a hit's outputs (a placeholder without Hit::withPch); the depfile only `withDepfile`.
+[[nodiscard]] Result<void> restore(cache::Store& store, const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile);
 
 // How a step's own command runs: the wrapper inherits everything from Ninja;
 // inside cmakeplus the environment must be given.
@@ -95,6 +102,7 @@ struct CommandContext {
 // place. A difference is reported and quarantines the step's rule class.
 [[nodiscard]] bool shouldVerify(const CachedRun& run, bool remoteHit);
 enum class Verified : std::uint8_t { Same, Different, CommandFailed };
+// (The hit's contents must be loaded.)
 [[nodiscard]] Result<Verified> verifyHit(cache::Store& store, const Hit& hit, const CachedRun& run,
                                          const std::vector<std::string>& argv, const RootMap& map, const CommandContext& ctx,
                                          platform::ProcessResult& ran);
@@ -106,8 +114,8 @@ enum class Verified : std::uint8_t { Same, Different, CommandFailed };
                                        const RootMap& map, const CommandContext& ctx, platform::ProcessResult& ran);
 
 // The key a precompiled header will have, when it was built before (in any
-// folder) from what is on the disk now.
-[[nodiscard]] std::optional<fp::Hash256> knownPchKey(cache::Store& store, cache::Remote* remote, const fp::Hash256& k1,
+// folder) from what is on the disk now, and the headers it reads.
+[[nodiscard]] std::optional<std::pair<fp::Hash256, cache::DepSet>> knownPchKey(cache::Store& store, cache::Remote* remote, const fp::Hash256& k1,
                                                      const CachedRun& run, const std::vector<std::string>& searchDirs,
                                                      const RootMap& map, FileFacts& files);
 
@@ -130,6 +138,18 @@ enum class Verified : std::uint8_t { Same, Different, CommandFailed };
 // step that made it, or its digest), with the size and mtime of the file it
 // speaks for.
 void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::ActionResult& result);
+
+// GCC's precompiled headers take hundreds of MB, and a build whose compiles are
+// all cached reads none of them. The restore phase then leaves a placeholder:
+// a small file, with a valid key file, that says where the header's file is.
+// It is filled in (keeping its mtime) before the first compile that reads it.
+// `result` may be empty: the header's key is known, but not its file.
+[[nodiscard]] Result<void> writePlaceholders(const CachedRun& run, const fp::Hash256& key, const RootMap& map,
+                                             const cache::ActionResult& result);
+[[nodiscard]] bool isPlaceholder(const std::string& path);
+// Also the headers it adds to. True if `path` can be read now; false when the
+// cache no longer has it: it must be made again.
+[[nodiscard]] bool fillPlaceholder(cache::Store& store, const std::string& path);
 
 // Keys (K1) the restore phase already asked the remote for, without success:
 // the wrappers of the same build need not ask again. Next to cache.log.

@@ -6,10 +6,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <format>
+#include <future>
 #include <map>
 #include <set>
+#include <span>
 #include <sstream>
 #include <system_error>
 
@@ -173,8 +176,64 @@ std::optional<std::vector<DepSet>> decodeManifest(std::string_view text) {
 
 // ---------------------------------------------------------------- blobs
 
+namespace {
+
+// Large contents are cut into frames of this size, which cores can share.
+constexpr std::size_t kFrame = 8u << 20;
+
+std::string encodeFrames(std::string_view content) {
+    std::vector<std::string> frames((content.size() + kFrame - 1) / kFrame);
+    std::atomic<bool> ok{true};
+    platform::forEachRange(frames.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to; ++i) {
+            const auto part = content.substr(i * kFrame, kFrame);
+            frames[i].resize(ZSTD_compressBound(part.size()));
+            const std::size_t n = ZSTD_compress(frames[i].data(), frames[i].size(), part.data(), part.size(), 1);
+            if (ZSTD_isError(n)) ok = false;
+            else frames[i].resize(n);
+        }
+    }, 1);
+    std::string out(1, '\x02');
+    if (!ok) return out;
+    for (const auto& f : frames) out += f;
+    return out;
+}
+
+// Every frame but the last holds exactly kFrame bytes.
+std::optional<std::vector<std::string_view>> framesOf(std::string_view body) {
+    std::vector<std::string_view> out;
+    while (!body.empty()) {
+        const std::size_t n = ZSTD_findFrameCompressedSize(body.data(), body.size());
+        if (ZSTD_isError(n) || n == 0) return std::nullopt;
+        out.push_back(body.substr(0, n));
+        body.remove_prefix(n);
+    }
+    return out;
+}
+
+// Frames [first, first + count) into `to`, which has room for count * kFrame.
+// Returns the bytes written, or nullopt for damaged ones.
+std::optional<std::size_t> decodeFrames(const std::vector<std::string_view>& frames, std::size_t first, std::size_t count, char* to) {
+    std::vector<std::size_t> sizes(count);
+    platform::forEachRange(count, [&](std::size_t from, std::size_t end) {
+        for (std::size_t i = from; i < end; ++i)
+            sizes[i] = ZSTD_decompress(to + i * kFrame, kFrame, frames[first + i].data(), frames[first + i].size());
+    }, 1);
+    std::size_t total = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const bool last = first + i + 1 == frames.size();
+        if (ZSTD_isError(sizes[i]) || (last ? sizes[i] > kFrame : sizes[i] != kFrame)) return std::nullopt;
+        total += sizes[i];
+    }
+    return total;
+}
+
+}  // namespace
+
 std::string encodeBlob(std::string_view content) {
     constexpr std::size_t kMinCompress = 4096;
+    if (content.size() > 4 * kFrame)
+        if (std::string out = encodeFrames(content); out.size() > 1 && out.size() < content.size()) return out;
     if (content.size() > kMinCompress) {
         std::string out(1 + ZSTD_compressBound(content.size()), '\0');
         out[0] = '\x01';
@@ -195,6 +254,21 @@ std::optional<std::string> decodeBlob(std::string_view file) {
     if (file.empty()) return std::nullopt;
     const std::string_view body = file.substr(1);
     if (file[0] == '\0') return std::string(body);
+    if (file[0] == '\x02') {
+        const auto frames = framesOf(body);
+        if (!frames) return std::nullopt;
+        std::string out;
+        // (A frame of a few bytes can claim kFrame: grown as they prove right.)
+        constexpr std::size_t kStep = 64;
+        for (std::size_t i = 0; i < frames->size(); i += kStep) {
+            const std::size_t n = std::min(kStep, frames->size() - i), before = out.size();
+            out.resize(before + n * kFrame);
+            const auto got = decodeFrames(*frames, i, n, out.data() + before);
+            if (!got) return std::nullopt;
+            out.resize(before + *got);
+        }
+        return out;
+    }
     if (file[0] != '\x01') return std::nullopt;
     const unsigned long long size = ZSTD_getFrameContentSize(body.data(), body.size());
     // The frame states its size (ZSTD_compress writes it). A damaged header
@@ -222,8 +296,29 @@ fs::path Store::pathOf(std::string_view area, const fp::Hash256& h) const {
     return root_ / std::string(area) / hex.substr(0, 2) / hex;
 }
 
-diag::Result<fp::Hash256> Store::putBlob(std::string_view content) {
+fs::path Store::rawPathOf(const fp::Hash256& h) const {
+    fs::path p = pathOf("cas", h);
+    p += ".raw";
+    return p;
+}
+
+bool Store::canClone() {
+    if (!canClone_) {
+        const fs::path probe = root_ / "clone-probe";
+        canClone_ = (platform::statFile(probe).exists || platform::atomicWriteUnflushed(probe, "x")) &&
+                    platform::cloneFile(probe, root_ / "clone-probe.copy");
+    }
+    return *canClone_;
+}
+
+diag::Result<fp::Hash256> Store::putBlob(std::string_view content, bool raw) {
     const fp::Hash256 digest = fp::hashBytes(content);
+    if (raw && canClone()) {
+        const fs::path p = rawPathOf(digest);
+        if (const auto old = fp::hashFile(p); old && *old == digest) return digest;
+        if (auto w = platform::atomicWriteUnflushed(p, content); !w) return std::unexpected(w.error());
+        return digest;
+    }
     const fs::path p = pathOf("cas", digest);
     // Content-addressed: an intact existing blob is the same content. A damaged
     // one is replaced (reads would reject it forever otherwise).
@@ -237,7 +332,15 @@ diag::Result<fp::Hash256> Store::putBlob(std::string_view content) {
 std::optional<std::string> Store::getBlob(const fp::Hash256& digest) {
     const fs::path p = pathOf("cas", digest);
     auto file = platform::readFile(p);
-    if (!file) return std::nullopt;
+    if (!file) {
+        const fs::path raw = rawPathOf(digest);
+        file = platform::readFile(raw);
+        if (!file) return std::nullopt;
+        if (fp::hashBytes(*file) == digest) return std::move(*file);
+        std::error_code ec;
+        fs::remove(raw, ec);
+        return std::nullopt;
+    }
     auto text = decodeBlob(*file);
     if (!text || fp::hashBytes(*text) != digest) {
         // Torn or tampered: never serve it (Doc 7 §7.5).
@@ -248,6 +351,48 @@ std::optional<std::string> Store::getBlob(const fp::Hash256& digest) {
     return std::move(*text);
 }
 
+bool Store::writeBlob(const fp::Hash256& digest, const fs::path& to, bool executable) {
+    std::error_code ec;
+    if (const fs::path raw = rawPathOf(digest); platform::statFile(raw).exists) {
+        if (const auto h = fp::hashFile(raw); !h || *h != digest) {
+            fs::remove(raw, ec);
+            return false;
+        }
+        if (platform::cloneFile(raw, to, executable)) return true;
+        const auto content = getBlob(digest);  // `to` is on another disk
+        return content && platform::atomicWriteUnflushed(to, *content, executable);
+    }
+    const fs::path p = pathOf("cas", digest);
+    const auto file = platform::readFile(p);
+    if (!file) return false;
+    const auto frames = file->starts_with('\x02') ? framesOf(std::string_view(*file).substr(1)) : std::nullopt;
+    if (!frames) {
+        const auto content = getBlob(digest);
+        return content && platform::atomicWriteUnflushed(to, *content, executable);
+    }
+    // A few frames at a time, on all cores; hashed while they are written.
+    constexpr std::size_t kStep = 8;
+    std::string piece(kStep * kFrame, '\0');
+    fp::Hasher hasher;
+    std::future<void> hashing;
+    std::size_t at = 0;
+    bool damaged = false;
+    const bool ok = platform::atomicWriteUnflushed(to, [&]() -> std::optional<std::string_view> {
+        if (hashing.valid()) hashing.get();
+        const std::size_t n = std::min(kStep, frames->size() - at);
+        const auto got = decodeFrames(*frames, at, n, piece.data());
+        damaged = !got || (n == 0 && hasher.finish() != digest);
+        if (damaged) return std::nullopt;
+        at += n;
+        const auto view = std::string_view(piece).substr(0, *got);
+        if (n) hashing = std::async(std::launch::async, [&hasher, view] { hasher.update(std::as_bytes(std::span(view.data(), view.size()))); });
+        return view;
+    }, executable).has_value();
+    if (hashing.valid()) hashing.get();
+    if (damaged) fs::remove(p, ec);
+    return ok;
+}
+
 diag::Result<OutputEntry> Store::putOutput(std::string path, std::string_view content, bool executable) {
     OutputEntry o{std::move(path), {}, content.size(), executable, std::nullopt};
     // (Large contents go straight to putBlob, so they are not compressed twice.)
@@ -256,7 +401,8 @@ diag::Result<OutputEntry> Store::putOutput(std::string path, std::string_view co
         o.content = std::string(content);
         return o;
     }
-    auto d = putBlob(content);
+    // Precompiled headers stay compressed: they are huge, and rarely read back.
+    auto d = putBlob(content, !o.path.ends_with(".gch") && !o.path.ends_with(".pch"));
     if (!d) return std::unexpected(d.error());
     o.digest = *d;
     return o;
@@ -268,7 +414,9 @@ std::optional<std::string> Store::contentOf(const OutputEntry& o) {
     return o.content;
 }
 
-bool Store::hasBlob(const fp::Hash256& digest) const { return platform::statFile(pathOf("cas", digest)).exists; }
+bool Store::hasBlob(const fp::Hash256& digest) const {
+    return platform::statFile(pathOf("cas", digest)).exists || platform::statFile(rawPathOf(digest)).exists;
+}
 
 diag::Result<void> Store::putAction(const fp::Hash256& key, const ActionResult& r) {
     return platform::atomicWriteUnflushed(pathOf("ac", key), encode(r));
@@ -380,7 +528,7 @@ GcResult Store::gc(std::uint64_t quota, std::chrono::seconds grace) {
     for (fs::recursive_directory_iterator it(root_ / "cas", ec), end; !ec && it != end; it.increment(ec))
         if (it->is_regular_file(ec)) blobs.push_back(it->path());
     for (const auto& b : blobs) {
-        if (live.contains(platform::toUtf8(b.filename())) || !olderThan(b, cutoff)) continue;
+        if (live.contains(platform::toUtf8(b.stem())) || !olderThan(b, cutoff)) continue;
         if (fs::remove(b, ec)) ++res.blobsRemoved;
     }
     res.bytesAfter = usage().bytes;

@@ -2053,6 +2053,38 @@ def test_own_cache_pch(cmakeplus, work):
     check(" 0 stored" in out, f"clean rebuild should be all hits:\n{out}")
     check(program(root, "debug", "app") == "1", "own cache with a PCH: restored program")
 
+    # Nothing was compiled, so the header's file stayed in the cache. The first
+    # compile brings it back, and nothing else is compiled for that.
+    def pch_file():
+        return next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out"))
+                    for f in fs if f.endswith((".gch", ".pch")))
+    with open(os.path.join(root, "src", "a.cpp"), encoding="utf-8") as f:
+        source = f.read()
+    def edit(i, *args):
+        write(root, {"src/a.cpp": source + f"int unused{i}() {{ return {i}; }}\n"})
+        time.sleep(0.2)
+        out = go("build", *args)
+        check("CXX src/a.cpp" in out and "CXX src/main.cpp" not in out, f"after an edit of a.cpp:\n{out}")
+        check(os.path.getsize(pch_file()) > 10000, "the precompiled header is not there after a compile")
+        check("ignored" not in out and "not a PCH" not in out, f"compiled without its precompiled header:\n{out}")
+        check(program(root, "debug", "app") == "1", "own cache with a PCH: program after an edit")
+    check(os.path.getsize(pch_file()) < 1000, "the precompiled header was restored though nothing reads it")
+    edit(1)
+    check("no work to do" in go("build"), "a build after the header came back")
+    go("clean")
+    go("build")
+    check(os.path.getsize(pch_file()) < 1000, "the precompiled header was restored though nothing reads it")
+    edit(2, "--explain")
+    if not WINDOWS:  # there, what is compiled with another build of the header does not fit it
+        go("clean")
+        go("build")
+        go("cache", "clear")
+        edit(3)
+    write(root, {"src/a.cpp": source})
+    time.sleep(0.2)
+    go("clean")  # after `cache clear`: store everything again
+    go("build")
+
     # Another header and back again: the first PCH and its objects return as a set.
     header = "#pragma once\n#include <vector>\n#include <string>\n"
     write(root, {"src/pch.h": header + "#define EXTRA 1\nstruct Extra { int v = 1; };\n"})

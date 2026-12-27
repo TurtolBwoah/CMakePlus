@@ -150,8 +150,16 @@ struct RestoreStats {
     std::uint64_t bytes = 0;     // downloaded
     bool remoteFailed = false;
     bool wroteLogs = false;      // Ninja's logs grew
+    // Placeholders (see below) that now hold their header, and headers that
+    // compiles need but the cache does not have: for refreshStalePchs.
+    bool filledPchs = false;
+    std::set<std::string> pchsToMake{};
 };
 [[nodiscard]] RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const RestoreOptions& o);
+// restoreFromCache leaves a placeholder where a cached precompiled header would
+// go, until a compile reads it. This fills in all of them, for a build that
+// skips that phase. Returns the headers the cache no longer has.
+[[nodiscard]] std::set<std::string> fillPlaceholders(const graph::Graph& g);
 
 // Ninja's hash of a command line, as .ninja_log records it (format 6).
 [[nodiscard]] std::uint64_t ninjaCommandHash(std::string_view command);

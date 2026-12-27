@@ -136,6 +136,12 @@ bool isOwnWrapper(std::string_view path) {
     return name.starts_with("cmakeplus_pch.") || name.starts_with("unity_");
 }
 
+// Precompiled headers that a placeholder can stand for. (Not modules: what
+// imports one may read it without naming it as an input.)
+bool mayWait(std::string_view path) { return path.ends_with(".gch") || path.ends_with(".pch"); }
+
+constexpr std::string_view kPlaceholderHeader = "cmakeplus-pch-placeholder 1\n";
+
 constexpr std::string_view kPchKeyHeader = "cmakeplus-pch-key 1\n";
 
 std::string pchKeyText(const fp::Hash256& key, const platform::FileStat& st) {
@@ -161,11 +167,19 @@ bool usesBuildTime(std::string_view text) {
     return false;
 }
 
-std::optional<Hit> tryLocalKey(cache::Store& store, const fp::Hash256& k, const CachedRun& run, const RootMap& map) {
+std::optional<Hit> tryLocalKey(cache::Store& store, const fp::Hash256& k, const CachedRun& run, const RootMap& map, bool withPch) {
     auto r = store.getAction(storeKey(k, run, map));
     if (!r || r->exitCode != 0 || !outputsMatch(*r, run)) return std::nullopt;
     Hit h{k, std::move(*r), {}, {}};
+    h.withPch = withPch;
     for (const auto& o : h.result.outputs) {
+        // An output that restore() would replace is compared with it first.
+        const bool compared = std::ranges::contains(run.preserve, o.path) && platform::statFile(platform::fromUtf8(o.path)).exists;
+        if (!o.content && o.path != run.depfile && !compared) {
+            if (!store.hasBlob(o.digest)) return std::nullopt;
+            h.contents.emplace_back();
+            continue;
+        }
         auto c = store.contentOf(o);
         if (!c) return std::nullopt;
         h.contents.push_back(std::move(*c));
@@ -313,11 +327,11 @@ std::vector<std::string> searchDirsFor(const CachedRun& run, const std::vector<s
 }
 
 std::optional<Hit> lookupLocal(cache::Store& store, const fp::Hash256& k1, const CachedRun& run,
-                               const std::vector<std::string>& searchDirs, const RootMap& map, FileFacts& files) {
-    if (!run.direct) return tryLocalKey(store, k1, run, map);
+                               const std::vector<std::string>& searchDirs, const RootMap& map, FileFacts& files, bool withPch) {
+    if (!run.direct) return tryLocalKey(store, k1, run, map, withPch);
     for (const auto& set : store.getManifest(k1))
         if (auto k2 = secondKey(k1, set, searchDirs, map, files))
-            if (auto h = tryLocalKey(store, *k2, run, map)) return h;
+            if (auto h = tryLocalKey(store, *k2, run, map, withPch)) return h;
     return std::nullopt;
 }
 
@@ -342,31 +356,44 @@ std::optional<Hit> lookupRemote(cache::Remote& remote, cache::Store& store, cons
     return std::nullopt;
 }
 
+bool loadContents(cache::Store& store, Hit& hit) {
+    for (std::size_t i = 0; i < hit.contents.size(); ++i)
+        if (!hit.contents[i] && !(hit.contents[i] = store.contentOf(hit.result.outputs[i]))) return false;
+    return true;
+}
+
 bool linkerWouldMiss(const Hit& hit, const CachedRun& run) {
     if (run.deps != CachedRun::Deps::Msvc) return false;
     for (std::size_t i = 0; i < hit.result.outputs.size(); ++i) {
         const auto& path = hit.result.outputs[i].path;
         if (!std::ranges::contains(run.preserve, path)) continue;
+        if (!hit.contents[i]) continue;  // there was none
         const auto old = platform::readFile(platform::fromUtf8(path));
-        if (old && sameCoffTimestamp(*old, hit.contents[i]) && !outputsEquivalent(*old, hit.contents[i])) return true;
+        if (old && sameCoffTimestamp(*old, *hit.contents[i]) && !outputsEquivalent(*old, *hit.contents[i])) return true;
     }
     return false;
 }
 
-Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile) {
+Result<void> restore(cache::Store& store, const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile) {
     for (std::size_t i = 0; i < hit.result.outputs.size(); ++i) {
         const auto& o = hit.result.outputs[i];
         const fs::path p = platform::fromUtf8(o.path);
         // A depfile names this checkout's files again.
         const bool isDepfile = o.path == run.depfile;
         if (isDepfile && !withDepfile) continue;
+        if (!hit.withPch && mayWait(o.path)) continue;
+        if (!hit.contents[i]) {
+            if (!store.writeBlob(o.digest, p, o.executable)) return diag::fail("", std::format("cannot restore {}", o.path));
+            continue;
+        }
         // An equivalent file already in place keeps its mtime (early cutoff).
         if (std::ranges::contains(run.preserve, o.path))
-            if (auto old = platform::readFile(p); old && outputsEquivalent(*old, hit.contents[i])) continue;
-        const auto w = isDepfile ? platform::atomicWriteUnflushed(p, map.toLocal(hit.contents[i]))
-                                 : platform::atomicWriteUnflushed(p, hit.contents[i], o.executable);
+            if (auto old = platform::readFile(p); old && outputsEquivalent(*old, *hit.contents[i])) continue;
+        const auto w = isDepfile ? platform::atomicWriteUnflushed(p, map.toLocal(*hit.contents[i]))
+                                 : platform::atomicWriteUnflushed(p, *hit.contents[i], o.executable);
         if (!w) return w;
     }
+    if (!hit.withPch) return writePlaceholders(run, hit.key, map, hit.result);
     if (run.pch) writePchKeys(run, hit.key, hit.result);
     return {};
 }
@@ -411,9 +438,9 @@ Result<Verified> verifyHit(cache::Store& store, const Hit& hit, const CachedRun&
     for (std::size_t i = 0; i < outputs.size(); ++i) {
         auto now = platform::readFile(platform::fromUtf8(outputs[i].path));
         if (now && outputs[i].path == run.depfile) now = map.toPortable(*now);
-        if (now && outputsEquivalent(*now, hit.contents[i])) continue;
+        if (now && outputsEquivalent(*now, *hit.contents[i])) continue;
         const std::string rule = ruleClass(run, argv);
-        if (auto q = store.quarantine(rule, outputs[i].path, hit.contents[i], now.value_or("")); !q)
+        if (auto q = store.quarantine(rule, outputs[i].path, *hit.contents[i], now.value_or("")); !q)
             diag::debug("{}", q.error().message);
         diag::warn("cache: verification mismatch for {}: the cached copy differs from a fresh build. "
                    "Caching is now off for {} steps; `cmakeplus cache` shows where both copies are kept "
@@ -428,8 +455,8 @@ Result<Verified> verifyHit(cache::Store& store, const Hit& hit, const CachedRun&
         const fs::path p = platform::fromUtf8(outputs[i].path);
         if (outputs[i].path == run.depfile) continue;  // compared in portable form above
         const auto st = platform::statFile(p);
-        if (auto now = platform::readFile(p); now && *now == hit.contents[i]) continue;
-        if (auto w = platform::atomicWriteUnflushed(p, hit.contents[i], outputs[i].executable); !w)
+        if (auto now = platform::readFile(p); now && *now == *hit.contents[i]) continue;
+        if (auto w = platform::atomicWriteUnflushed(p, *hit.contents[i], outputs[i].executable); !w)
             return std::unexpected(w.error());
         if (st.exists) (void)platform::setMtime(p, st.mtimeNs);
     }
@@ -446,6 +473,56 @@ void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::Act
     }
 }
 
+Result<void> writePlaceholders(const CachedRun& run, const fp::Hash256& key, const RootMap& map, const cache::ActionResult& result) {
+    std::string text = std::format("{}{}\n", kPlaceholderHeader, storeKey(key, run, map).hex());
+    for (const auto& in : run.inputs)  // the one it adds to is read with it
+        if (mayWait(in)) text += in + "\n";
+    for (const auto& out : run.outputs)
+        if (mayWait(out))
+            if (auto w = platform::atomicWriteUnflushed(platform::fromUtf8(out), text); !w) return w;
+    writePchKeys(run, key, result);
+    return {};
+}
+
+bool isPlaceholder(const std::string& path) {
+    if (!mayWait(path)) return false;
+    std::ifstream in(platform::fromUtf8(path), std::ios::binary);
+    std::string head(kPlaceholderHeader.size(), '\0');
+    return in.read(head.data(), static_cast<std::streamsize>(head.size())) && head == kPlaceholderHeader;
+}
+
+bool fillPlaceholder(cache::Store& store, const std::string& path) {
+    if (!isPlaceholder(path)) return true;
+    const fs::path p = platform::fromUtf8(path);
+    const auto st = platform::statFile(p);  // first: another process may be filling it
+    const auto text = platform::readFile(p);
+    if (!text || !text->starts_with(kPlaceholderHeader)) return text.has_value();  // filled meanwhile
+    std::string_view rest = std::string_view(*text).substr(kPlaceholderHeader.size());
+    const auto line = [&] {
+        const auto nl = rest.find('\n');
+        const auto l = rest.substr(0, nl);
+        rest.remove_prefix(nl == std::string_view::npos ? rest.size() : nl + 1);
+        return std::string(l);
+    };
+    const auto key = fp::Hash256::fromHex(line());
+    const auto facts = readPchKey(path);
+    if (!key || !facts) return false;
+    while (!rest.empty())
+        if (!fillPlaceholder(store, line())) return false;
+    const auto r = store.getAction(*key);
+    if (!r) return false;
+    for (const auto& o : r->outputs) {
+        if (o.path != path) continue;
+        // With the mtime it had: Ninja must not run what was built with it. (Another
+        // process may be reading a copy it put there itself; Windows then refuses ours.)
+        if (!store.writeBlob(o.digest, p, o.executable)) return !isPlaceholder(path);
+        (void)platform::setMtime(p, st.mtimeNs);
+        (void)platform::atomicWriteUnflushed(platform::fromUtf8(path + ".key"), pchKeyText(*facts, platform::statFile(p)));
+        return true;
+    }
+    return false;
+}
+
 fs::path remoteMissesFile(const std::string& log) { return platform::fromUtf8(log).parent_path() / "remote-misses.txt"; }
 
 bool remoteRecentlyDown(const fs::path& root) {
@@ -459,15 +536,15 @@ void markRemoteDown(const fs::path& root, const std::string& error) {
     (void)platform::atomicWrite(root / "remote-down", error + "\n");
 }
 
-std::optional<fp::Hash256> knownPchKey(cache::Store& store, cache::Remote* remote, const fp::Hash256& k1, const CachedRun& run,
+std::optional<std::pair<fp::Hash256, cache::DepSet>> knownPchKey(cache::Store& store, cache::Remote* remote, const fp::Hash256& k1, const CachedRun& run,
                                        const std::vector<std::string>& searchDirs, const RootMap& map, FileFacts& files) {
     for (const auto& set : store.getManifest(k1))
-        if (auto k2 = secondKey(k1, set, searchDirs, map, files); k2 && store.getAction(*k2)) return k2;
+        if (auto k2 = secondKey(k1, set, searchDirs, map, files); k2 && store.getAction(*k2)) return std::pair(*k2, set);
     if (!remote || run.remote.empty()) return std::nullopt;
     auto sets = remoteManifest(*remote, k1);
     if (!sets) return std::nullopt;
     for (const auto& set : *sets)
-        if (auto k2 = secondKey(k1, set, searchDirs, map, files); k2 && remote->getAction(*k2)) return k2;
+        if (auto k2 = secondKey(k1, set, searchDirs, map, files); k2 && remote->getAction(*k2)) return std::pair(*k2, set);
     return std::nullopt;
 }
 
@@ -616,12 +693,25 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
         diag::write(diag::Stream::Out, r->output);
         return r->exitCode;
     };
-    if (!root) return runPlain();
+    if (!root) {
+        std::error_code ec;
+        for (const auto& in : run.inputs)
+            if (isPlaceholder(in)) fs::remove(platform::fromUtf8(in), ec);
+        return runPlain();
+    }
     cache::Store store(*root);
+    // The restore phase fills the placeholders that a build needs. Should Ninja
+    // run more than it expected: without the file the compiler reads the header itself.
+    const auto fillInputs = [&] {
+        std::error_code ec;
+        for (const auto& in : run.inputs)
+            if (!fillPlaceholder(store, in)) fs::remove(platform::fromUtf8(in), ec);
+    };
     const std::string rule = ruleClass(run, argv);
     if (store.isQuarantined(rule)) {
         diag::debug("cache: {} is quarantined after a verification mismatch (see `cmakeplus cache`)", rule);
         appendLog(run.log, 'Q', run);
+        fillInputs();
         return runPlain();
     }
     const RootMap map = rootMapFor(run.portable);  // ninja runs in the project root
@@ -650,7 +740,8 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
 
     if (hit && linkerWouldMiss(*hit, run)) hit.reset();
     if (hit) {
-        if (shouldVerify(run, hit->remote)) {
+        if (shouldVerify(run, hit->remote) && loadContents(store, *hit)) {
+            fillInputs();
             platform::ProcessResult ran;
             const auto v = verifyHit(store, *hit, run, argv, map, {}, ran);
             if (!v) return std::unexpected(v.error());
@@ -659,13 +750,17 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
             appendLog(run.log, *v == Verified::Same ? 'H' : 'V', run);
             return 0;
         }
-        if (auto r = restore(*hit, run, map, /*withDepfile=*/true); !r) return std::unexpected(r.error());
-        diag::write(diag::Stream::Out, hit->stdoutText);
-        appendLog(run.log, hit->remote ? 'R' : 'H', run);
-        return 0;
+        if (auto r = restore(store, *hit, run, map, /*withDepfile=*/true)) {
+            diag::write(diag::Stream::Out, hit->stdoutText);
+            appendLog(run.log, hit->remote ? 'R' : 'H', run);
+            return 0;
+        } else {
+            diag::debug("cache: {}", r.error().message);
+        }
     }
 
     // Miss: run, then store what it produced.
+    fillInputs();
     platform::ProcessResult ran;
     const auto code = runAndStore(store, remote ? &*remote : nullptr, k1, run, argv, searchDirs, map, {}, ran);
     if (!code) return std::unexpected(code.error());

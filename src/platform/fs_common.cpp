@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <format>
+#include <utility>
 #include <fstream>
 #include <system_error>
 #include <thread>
@@ -42,15 +43,33 @@ static fs::path tempNameFor(const fs::path& p) {
     return tmp;
 }
 
-Result<void> atomicWriteUnflushed(const fs::path& p, std::string_view bytes, bool executable) {
+Result<void> atomicWriteUnflushed(const fs::path& p, const NextBytes& next, bool executable) {
     const fs::path tmp = tempNameFor(p);
-    auto r = detail::writeAndRename(tmp, p, bytes, executable);
-    if (r || !p.has_parent_path()) return r;
+    bool started = false;
+    const NextBytes noting = [&] {
+        started = true;
+        return next();
+    };
+    auto r = detail::writeAndRename(tmp, p, noting, executable);
+    if (r || started || !p.has_parent_path()) return r;
     // The folder is almost always there: create it only after a failure.
     std::error_code ec;
     fs::create_directories(longPathSafe(p.parent_path()), ec);
     if (ec) return r;
-    return detail::writeAndRename(tmp, p, bytes, executable);
+    return detail::writeAndRename(tmp, p, next, executable);
+}
+
+Result<void> atomicWriteUnflushed(const fs::path& p, std::string_view bytes, bool executable) {
+    return atomicWriteUnflushed(p, [&] { return std::optional(std::exchange(bytes, {})); }, executable);
+}
+
+bool cloneFile(const fs::path& from, const fs::path& to, bool executable) {
+    const fs::path tmp = tempNameFor(to);
+    if (detail::cloneAndRename(from, tmp, to, executable)) return true;
+    std::error_code ec;
+    if (!to.has_parent_path() || fs::exists(longPathSafe(to.parent_path()), ec)) return false;
+    fs::create_directories(longPathSafe(to.parent_path()), ec);
+    return !ec && detail::cloneAndRename(from, tmp, to, executable);
 }
 
 Result<void> atomicWrite(const fs::path& p, std::string_view bytes) {

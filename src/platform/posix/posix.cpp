@@ -21,6 +21,8 @@
 #include <poll.h>
 #include <spawn.h>
 #if defined(__linux__)
+#include <linux/fs.h>
+#include <sys/ioctl.h>
 #include <sys/personality.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -58,26 +60,52 @@ diag::Result<void> replaceFile(const std::filesystem::path& from, const std::fil
 }
 
 diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::filesystem::path& to,
-                                  std::string_view bytes, bool executable) {
+                                  const NextBytes& next, bool executable) {
     auto failed = [&](std::string_view what, int err) {
         ::unlink(tmp.c_str());
         return diag::fail("", std::format("cannot {} '{}': {}", what, toUtf8(to), std::strerror(err)));
     };
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, executable ? 0777 : 0666);
     if (fd < 0) return failed("write", errno);
-    while (!bytes.empty()) {
-        const ssize_t n = ::write(fd, bytes.data(), bytes.size());
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) {
-            const int err = n < 0 ? errno : ENOSPC;
+    while (true) {
+        auto bytes = next();
+        if (!bytes) {
             ::close(fd);
-            return failed("write", err);
+            return failed("write", ECANCELED);
         }
-        bytes.remove_prefix(static_cast<std::size_t>(n));
+        if (bytes->empty()) break;
+        while (!bytes->empty()) {
+            const ssize_t n = ::write(fd, bytes->data(), bytes->size());
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                const int err = n < 0 ? errno : ENOSPC;
+                ::close(fd);
+                return failed("write", err);
+            }
+            bytes->remove_prefix(static_cast<std::size_t>(n));
+        }
     }
     if (::close(fd) != 0) return failed("write", errno);
     if (::rename(tmp.c_str(), to.c_str()) != 0) return failed("replace", errno);
     return {};
+}
+
+bool cloneAndRename(const std::filesystem::path& from, const std::filesystem::path& tmp, const std::filesystem::path& to,
+                    [[maybe_unused]] bool executable) {
+#ifdef FICLONE
+    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0) return false;
+    const int out = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, executable ? 0777 : 0666);
+    bool ok = out >= 0 && ::ioctl(out, FICLONE, in) == 0;
+    ::close(in);
+    if (out < 0) return false;
+    ok = ::close(out) == 0 && ok && ::rename(tmp.c_str(), to.c_str()) == 0;
+    if (!ok) ::unlink(tmp.c_str());
+    return ok;
+#else
+    (void)from, (void)tmp, (void)to;
+    return false;
+#endif
 }
 
 }  // namespace detail

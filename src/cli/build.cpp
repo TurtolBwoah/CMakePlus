@@ -708,7 +708,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
                     static_cast<double>(st.bytes) / (1024.0 * 1024.0));
         if (st.wroteLogs) early.reset();  // it read them as they were before
+        if (exec::refreshStalePchs(*p.graph, tools, st.pchsToMake) || st.filledPchs) lastNote.clear();
         phase("restore");
+    } else if (p.graph->meta().ownCache) {
+        (void)exec::refreshStalePchs(*p.graph, tools, exec::fillPlaceholders(*p.graph));
+        lastNote.clear();
     }
     auto rc = exec::runNinja(*p.graph, tools, ro, early ? &*early : nullptr);
     phase("ninja");
