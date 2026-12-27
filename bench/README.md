@@ -81,6 +81,13 @@ Linux container with 4 cores, own cache on, seconds, one to three runs each. roc
 | protobuf, debug, a second checkout at another path (`portable`), GCC 13 | 20.9 | 0.49 |
 | the same with Clang 18 | 16.5 | 0.44 |
 
+One build split over four machines with `--shard` (seconds, one run each, without the time that a CI service takes to start
+machines and to move caches between jobs):
+
+| | one machine | slowest of four parts | last job, everything from the cache |
+|---|---|---|---|
+| protobuf, debug, GCC 13, container, 4 cores | 25.2 | 10.5 | 0.64 |
+
 The first build after pulling a change to a header that every file reads, protobuf in debug, with and without
 `cmakeplus warm` in the night before (seconds, 4 cores, one run each):
 
