@@ -44,7 +44,8 @@ TEST_CASE("an object that is not understood is compiled again") {
     const std::vector<exec::LineMove> moves{{"/p/h.h", &lines}};
     fp::Body f;
     f.name = "f";
-    for (const std::string& bytes : {std::string(), std::string("\x7f" "ELF"), std::string("\x7f" "ELF\2\1\1") + std::string(200, '\xff')}) {
+    const std::string magic = "\x7f" "ELF";
+    for (const std::string& bytes : std::vector<std::string>{"", magic, magic + "\2\1\1" + std::string(200, '\xff')}) {
         const std::string object = write("bad.o", bytes);
         CHECK_FALSE(exec::moveLines(object, "", "/p", moves).has_value());
         CHECK(exec::definesAny(object, {f}));

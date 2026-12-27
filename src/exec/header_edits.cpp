@@ -158,7 +158,8 @@ HeaderEditPlan planHeaderEdits(const std::vector<HeaderChange>& changes, const H
             if (!added.empty()) fp::wordsIn(text[i], added, has[i]);
         }
     }, 64);
-    for (std::size_t r = 0; r < in.readers.size(); ++r) plan.affected[r] |= fp::saysAny(in.readers[r].defines, names);
+    for (std::size_t r = 0; r < in.readers.size(); ++r)
+        if (fp::saysAny(in.readers[r].defines, names)) plan.affected[r] = 1;
 
     // New text may use what only some readers include: the others have to compile it to find out.
     if (!added.empty()) {

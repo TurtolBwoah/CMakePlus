@@ -1260,8 +1260,8 @@ HeaderEdit compareHeaders(const Header& before, const Header& after, const Macro
         }
         if (d.kind == Decl::Kind::Fixed && d.last - d.first > 1) {
             // What stands under a condition has it in its context.
-            const auto what = h.tokens[d.first + 1].text;
-            if (what.starts_with("if") || what.starts_with("el") || what == "endif" || what == "error" || what == "warning") return;
+            const auto word = h.tokens[d.first + 1].text;
+            if (word.starts_with("if") || word.starts_with("el") || word == "endif" || word == "error" || word == "warning") return;
         }
         if (d.kind != Decl::Kind::Named) e.everything = std::string(what) + ": " + [&] {
             std::string s;
