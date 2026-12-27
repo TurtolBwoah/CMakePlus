@@ -11,8 +11,9 @@ namespace cmakeplus::pkg {
 namespace {
 
 diag::Result<std::string> runPkgConfig(const std::filesystem::path& exe, std::vector<std::string> args,
-                                       const manifest::Dependency& dep) {
+                                       const manifest::Dependency& dep, const platform::Environment& env) {
     platform::ProcessSpec spec;
+    if (!env.empty()) spec.env = env;
     spec.exe = exe;
     spec.args = std::move(args);
     spec.captureOutput = true;
@@ -26,6 +27,20 @@ diag::Result<std::string> runPkgConfig(const std::filesystem::path& exe, std::ve
         return std::unexpected(std::move(e));
     }
     return std::move(r->output);
+}
+
+// The environment in which pkg-config finds another platform's modules, and never this machine's.
+platform::Environment platformEnvironment(const toolchain::PackageBuildInfo& tool) {
+    auto env = platform::currentEnvironment();
+    if (platform::getEnv("PKG_CONFIG_LIBDIR")) return env;
+    std::string dirs;
+    for (const std::string& d : tool.sdk.empty() ? std::vector<std::string>{"/usr/lib/" + tool.triple, "/usr/" + tool.triple + "/lib", "/usr/share"}
+                                                 : std::vector<std::string>{tool.sdk + "/usr/lib/" + tool.triple, tool.sdk + "/usr/lib", tool.sdk + "/usr/share"})
+        dirs += (dirs.empty() ? "" : ":") + d + "/pkgconfig";
+    env.emplace_back("PKG_CONFIG_LIBDIR", dirs);
+    if (!tool.sdk.empty() && !platform::getEnv("PKG_CONFIG_SYSROOT_DIR")) env.emplace_back("PKG_CONFIG_SYSROOT_DIR", tool.sdk);
+    std::ranges::sort(env);
+    return env;
 }
 
 }  // namespace
@@ -50,7 +65,8 @@ PackageUsage parsePkgConfig(std::string_view output) {
 }
 
 diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest& m, const std::vector<std::string>& refs,
-                                                        const manifest::CfgContext& ctx) {
+                                                        const manifest::CfgContext& ctx, const toolchain::PackageBuildInfo& tool) {
+    platform::Environment env;  // empty: as it is
     std::vector<ResolvedRef> out;
     std::filesystem::path exe;
     for (const auto& ref : refs) {
@@ -59,8 +75,12 @@ diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest
         if (dep == m.dependencies.end() || dep->pkgConfig.empty()) continue;
         if (dep->platform && !manifest::evalCfg(*dep->platform, ctx)) continue;
         if (exe.empty()) {
+            // "aarch64-linux-gnu-pkg-config" knows where its platform's modules are.
+            const bool cross = !tool.platform.name.empty();
+            if (auto p = platform::findOnPath(tool.triple + "-pkg-config"); cross && p && !platform::getEnv("PKG_CONFIG")) exe = *p;
+            else if (cross) env = platformEnvironment(tool);
             for (const std::string& name : {platform::getEnv("PKG_CONFIG").value_or("pkg-config"), std::string("pkgconf")})
-                if (auto p = platform::findOnPath(name); p && exe.empty()) exe = *p;
+                if (auto q = platform::findOnPath(name); q && exe.empty()) exe = *q;
             if (exe.empty()) {
                 auto e = diag::makeError("E3116", "pkg-config was not found on PATH");
                 e.withLoc(dep->pkgConfig.front().loc);
@@ -75,7 +95,7 @@ diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest
             if (!link && std::string_view(what) == "--libs") continue;
             std::vector<std::string> args{what};
             for (const auto& mod : dep->pkgConfig) args.push_back(mod.value);
-            auto part = runPkgConfig(exe, std::move(args), *dep);
+            auto part = runPkgConfig(exe, std::move(args), *dep, env);
             if (!part) return std::unexpected(part.error());
             text += *part + "\n";
         }

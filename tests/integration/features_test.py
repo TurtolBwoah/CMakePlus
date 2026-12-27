@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
+MAC = sys.platform == "darwin"
 
 
 class Failure(Exception):
@@ -473,8 +474,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not incremental links (link.exe), nor thin archives (elsewhere)."""
-    return 4 if WINDOWS and "with lld-link" in out else 3
+    stores: not incremental links (link.exe), nor thin archives (Linux)."""
+    return 4 if WINDOWS and "with lld-link" in out or MAC else 3
 
 
 def test_own_cache(cmakeplus, work):
@@ -533,7 +534,7 @@ def test_own_cache(cmakeplus, work):
             out = build()
             check("no work to do" in out, f"own cache: a build after a restored one should have nothing to do:\n{out}")
         # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
-        if os.name != "nt":
+        if os.name != "nt" and not MAC:
             objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")) for f in fs]
             check(all(os.path.exists(o[:-2] + ".dwo") for o in objs if o.endswith(".o")), f"own cache: .dwo not restored: {objs}")
             if shutil.which("gdb"):
@@ -1424,7 +1425,7 @@ def test_project_pch(cmakeplus, work):
             """,
             "src/low.h": big("low"),
             "src/high.h": big("high"),
-            **{f"src/s{i}.cpp": "#include <signal.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
+            **{f"src/s{i}.cpp": "#include <fenv.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
                                 f"int s{i}() {{ return low{i}(); }}\n" for i in range(n)},
             "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n",
         })
@@ -1437,7 +1438,7 @@ def test_project_pch(cmakeplus, work):
             check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
             check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
         run(cmakeplus, root, "clean")
-        append("src/low.h", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }\n")
+        append("src/low.h", "inline int env(int) { return FE_TONEAREST + int(sizeof(fenv_t)); }\n")
         out = run(cmakeplus, root, "build")
         check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
         unsafe = open(os.path.join(root, "out", "debug", "pch-unsafe.txt"), encoding="utf-8").read()
@@ -1555,6 +1556,19 @@ def test_modules(cmakeplus, work):
         version = re.search(r"\) (\d+)\.", out)
         if "clang" in out or not version or int(version.group(1)) < 14:
             found.remove("gcc")
+    if MAC and "clang" in found:
+        found.remove("clang")
+        root = os.path.join(work, "modules_xcode")
+        write(root, {"cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "modules"
+            cxx_std = "c++20"
+            [target.app]
+            type = "executable"
+            sources = ["*.cppm", "*.cpp"]
+        """, "m.cppm": "export module m;\n", "main.cpp": "int main() {}\n"})
+        check("E0428" in run(cmakeplus, root, "build", expect=2), "modules: Xcode's Clang has none, and nothing says so")
     for toolchain in found:
         print(f"modules: {toolchain}")
         check_modules(cmakeplus, os.path.join(work, "modules_" + toolchain), toolchain)
@@ -1707,7 +1721,7 @@ def test_shared_toolchain(cmakeplus, work):
     if WINDOWS or not real:
         print("shared toolchain cache: skipped (needs GCC or Clang)")
         return
-    clang = "clang" in os.path.basename(real)
+    clang = MAC or "clang" in os.path.basename(real)
     bindir = os.path.join(work, "shared_tc_bin")
     os.makedirs(bindir)
     cxx = os.path.join(bindir, "clang++" if clang else "g++")
@@ -1768,7 +1782,7 @@ def test_lto(cmakeplus, work):
     if WINDOWS:
         compilers = [None]
     else:
-        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe)]
+        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe) and not (MAC and c == "gcc")]
     for compiler in compilers:
         root = os.path.join(work, f"lto-{compiler or 'default'}")
         write(root, {
@@ -1805,7 +1819,7 @@ def test_lto(cmakeplus, work):
         check(images[0] == images[1], f"lto ({compiler}): two clean builds differ")
         if not WINDOWS and "lto is off" not in out:
             code = subprocess.run(["objdump", "-d", exe], capture_output=True, text=True).stdout
-            check("<main>:" in code and not re.search(r"call.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
+            check("main>:" in code and not re.search(r"\b(call|bl)\w*\s.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
         print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
 
 
@@ -1915,7 +1929,8 @@ def test_component(cmakeplus, work):
     text = open(os.path.join(root, "core.cpp"), encoding="utf-8").read()
     write(root, {"core.cpp": text.replace("return 1;", "return 2;")})
     out = run(cmakeplus, root, "build")
-    check("core" in links(out) and not links(out) & {"mid", "gen", "quiet"}, f"component: an edit relinked users:\n{out}")
+    # Where there is no interface to compare yet (Mach-O), all users are linked again.
+    check("core" in links(out) and (MAC or not links(out) & {"mid", "gen", "quiet"}), f"component: an edit relinked users:\n{out}")
     check(program(root, "debug", "app") == "square+shape 4 6 5 20 20", f"component: after an edit: {program(root, 'debug', 'app')!r}\n{out}")
     write(root, {"core.cpp": text.replace("return 1;", "return 2;") + "int core_more() { return 3; }\n"})
     out = run(cmakeplus, root, "build")
@@ -1976,7 +1991,7 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    n = 5 if WINDOWS else 4  # thin archives are not stored
+    n = 5 if WINDOWS or MAC else 4  # thin archives are not stored
     check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
     check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")

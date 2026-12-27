@@ -54,6 +54,22 @@ TEST_CASE("cfg flags and equality evaluate against the context") {
     CHECK(evalCfg(parseOk(R"(config = "release")"), ctx));
     CHECK(evalCfg(parseOk(R"(toolchain = "msvc")"), ctx));
     CHECK_FALSE(evalCfg(parseOk(R"(arch = "aarch64")"), ctx));
+
+    // The flags that hold on each system.
+    const std::pair<const char*, std::vector<std::string>> kSystems[] = {
+        {"linux", {"linux", "unix"}}, {"macos", {"macos", "apple", "unix"}}, {"ios", {"ios", "apple", "unix"}},
+        {"tvos", {"apple", "unix"}}, {"android", {"android", "unix"}}, {"freebsd", {"unix"}},
+        {"emscripten", {"wasm", "unix"}}, {"wasi", {"wasm"}}, {"none", {}}};
+    for (const auto& [os, expected] : kSystems) {
+        CfgContext c;
+        c.os = os;
+        c.arch = c.os == "emscripten" || c.os == "wasi" ? "wasm32" : "aarch64";
+        std::vector<std::string> on;
+        for (const char* flag : {"windows", "linux", "macos", "ios", "android", "wasm", "apple", "unix"})
+            if (evalCfg(parseOk(flag), c)) on.emplace_back(flag);
+        INFO(os);
+        CHECK(on == expected);
+    }
 }
 
 TEST_CASE("cfg combinators nest") {

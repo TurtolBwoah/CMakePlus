@@ -57,6 +57,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0425 | A target sets `std_pch = true` together with `pch` or `pch_reuse_from` |
 | E0426 | `import_std = true` with a C++ standard before C++23 |
 | E0427 | Two sources of a target declare the same C++20 module |
+| E0428 | A C++20 module, and a compiler without them (Xcode's Clang) |
 | E3006 | `[cache] portable = true` with a toolchain that has no path mapping yet (MSVC, clang-cl) |
 | W0302 | A `[cache]` remote with MSVC or clang-cl: keys stay absolute, so only checkouts at the same path share entries |
 | E3005 | `import_std = true`, but the toolchain cannot build the std module (GCC or libstdc++ before 15, libc++ before 17, clang-cl before 20, no `std.ixx`) |
@@ -360,7 +361,7 @@ E0002 is reported for `modules` in format 1. E0421 is reported for `NAME` and `N
 
 - Until now `CMAKEPLUS_FUZZ=ON` instrumented only the fuzz drivers, not the modules they call, so libFuzzer had almost no coverage feedback. The option now lives in the root CMakeLists and adds `-fsanitize=fuzzer-no-link,address,undefined` to every module (the cache fuzzer went from 370 to 2,891 covered edges).
 - New target `fuzz_cache` (`tests/fuzz/cache_fuzz.cpp`): cache action results and manifests, remote ActionResult protobufs, depfiles, `/showIncludes`, cache spec files, sizes, cache URLs and graph.bin. The fuzzer appends graph.bin's checksum itself so the body reader is reached. Every entry format must round-trip.
-- Found: toml++ 3.4.0's `is_non_ascii_horizontal_whitespace` reached `TOML_UNREACHABLE` for most non-ASCII characters outside strings (e.g. `name = "x" é`), which is undefined behaviour in a release build. Patched with the 3.5 version of the function (noted in `third_party/tomlplusplus/VERSION`); regression case `invalid/33-non-ascii`.
+- Found: toml++ 3.4.0's `is_non_ascii_horizontal_whitespace` reached `TOML_UNREACHABLE` for most non-ASCII characters outside strings (e.g. `name = "x" é`), which is undefined behaviour in a release build. Patched with the 3.5 version of the function (noted in `third_party/tomlplusplus/VERSION.txt`); regression case `invalid/33-non-ascii`.
 - After the fix, 150 s × 4 workers of each fuzzer (manifest, cfg, pkg, ninja_deps, cache) found nothing more.
 
 ### Release packaging (Doc 12 M6, Doc 17 Q12)

@@ -1,0 +1,13 @@
+format = 1
+
+[project]
+name = "p"
+
+[platform.board]
+target = 7
+sysrot = "x"
+flags = "-O2"
+
+[target.app]
+type = "executable"
+sources = ["src/*.cpp"]

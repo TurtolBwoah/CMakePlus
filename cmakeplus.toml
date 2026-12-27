@@ -87,6 +87,9 @@ compile_options = ["-w"]
 
 [target.blake3_sse2]
 type = "static"
+
+[[target.blake3_sse2.when]]
+cfg = 'arch = "x86_64"'
 sources = ["third_party/blake3/blake3_sse2.c"]
 
 [[target.blake3_sse2.when]]
@@ -99,6 +102,9 @@ compile_options = ["/w"]
 
 [target.blake3_sse41]
 type = "static"
+
+[[target.blake3_sse41.when]]
+cfg = 'arch = "x86_64"'
 sources = ["third_party/blake3/blake3_sse41.c"]
 
 [[target.blake3_sse41.when]]
@@ -111,8 +117,11 @@ compile_options = ["/w"]
 
 [target.blake3_avx2]
 type = "static"
-sources = ["third_party/blake3/blake3_avx2.c"]
 deps = ["blake3_sse41"]
+
+[[target.blake3_avx2.when]]
+cfg = 'arch = "x86_64"'
+sources = ["third_party/blake3/blake3_avx2.c"]
 
 [[target.blake3_avx2.when]]
 cfg = 'not(toolchain = "msvc")'
@@ -124,6 +133,9 @@ compile_options = ["/arch:AVX2", "/w"]
 
 [target.blake3_avx512]
 type = "static"
+
+[[target.blake3_avx512.when]]
+cfg = 'arch = "x86_64"'
 sources = ["third_party/blake3/blake3_avx512.c"]
 
 [[target.blake3_avx512.when]]
@@ -166,6 +178,10 @@ sources = ["src/platform/win32/*.cpp"]
 [[target.platform.when]]
 cfg = "unix"
 sources = ["src/platform/posix/*.cpp"]
+
+[[target.platform.when]]
+cfg = 'any(os = "freebsd", os = "openbsd", os = "netbsd")'
+link_libraries = ["pthread"]
 
 [target.fp]
 type = "static"
