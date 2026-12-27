@@ -31,7 +31,7 @@ packages = ["fmt"]
 
 ## Status
 
-Early software (v0.0.x) that builds real projects on Windows, Linux and macOS. The [user guide](guide/index.md) shows how to use it, and the [README](https://github.com/TurtolBwoah/CMakePlus#how-fast) has the benchmarks.
+Early software (v0.0.x) that builds real projects on Windows, Linux and macOS. The [user guide](guide/index.md) shows how to use it, and the [README](https://github.com/TurtolBwoah/CMakePlus#benchmarks) has the benchmarks.
 
 ## Where to start reading
 

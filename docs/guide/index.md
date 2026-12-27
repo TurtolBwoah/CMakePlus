@@ -24,9 +24,9 @@ When something goes wrong, every error has a code such as `E0101`.
 
 ### Install
 
-Download the zip for your platform from the project's releases, unpack it anywhere and put
-its `bin` folder on `PATH`. It holds `kestrel` and the `ninja` it runs. To build Kestrel
-from source instead, see the [README](https://github.com/TurtolBwoah/CMakePlus#building-kestrel).
+There is no ready-made download yet: build Kestrel from source as the
+[README](https://github.com/TurtolBwoah/CMakePlus#install) shows, and put the folder with
+`kestrel` and the `ninja` it runs on `PATH`.
 
 Check what it found:
 
