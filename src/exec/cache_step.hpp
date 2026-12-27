@@ -140,4 +140,10 @@ void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::Act
 [[nodiscard]] bool remoteRecentlyDown(const std::filesystem::path& root);
 void markRemoteDown(const std::filesystem::path& root, const std::string& error);
 
+// An object that `cmakeplus ahead` compiled from exactly what this step would read now, put in place of its outputs.
+struct Ahead {
+    std::string depfile, output;
+};
+[[nodiscard]] std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, const Tools& tools);
+
 }  // namespace cmakeplus::exec::detail

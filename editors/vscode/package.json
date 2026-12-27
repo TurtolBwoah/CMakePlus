@@ -1,0 +1,29 @@
+{
+  "name": "cmakeplus-ahead",
+  "displayName": "CMake+: build while you type",
+  "description": "Compiles unsaved C and C++ text in the background, so the build after a save finds it done",
+  "version": "0.0.1",
+  "publisher": "cmakeplus",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:**/cmakeplus.toml"],
+  "contributes": {
+    "configuration": {
+      "title": "CMake+",
+      "properties": {
+        "cmakeplus.path": {
+          "type": "string",
+          "default": "cmakeplus",
+          "scope": "machine",
+          "description": "The cmakeplus program"
+        },
+        "cmakeplus.ahead": {
+          "type": "boolean",
+          "default": true,
+          "description": "Compile unsaved text after a pause in typing"
+        }
+      }
+    }
+  }
+}

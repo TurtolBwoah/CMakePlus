@@ -205,7 +205,7 @@ Result<DeployResult> deployDlls(const std::string& image, const std::vector<std:
     return res;
 }
 
-std::optional<std::string> elfInterface(std::string_view d) {
+std::optional<std::string> elfInterface(std::string_view d, std::vector<std::string>* undefined) {
     auto u = [&](std::size_t off, std::size_t n) -> std::optional<std::uint64_t> {
         if (off > d.size() || n > d.size() - off) return std::nullopt;
         std::uint64_t v = 0;
@@ -233,6 +233,8 @@ std::optional<std::string> elfInterface(std::string_view d) {
                        symSize = u(static_cast<std::size_t>(at + 16), 8);
             if (!name || !info || !other || !shndx || !symSize) return std::nullopt;
             const unsigned bind = static_cast<unsigned>(*info >> 4), vis = static_cast<unsigned>(*other & 3);
+            if (undefined && *shndx == 0 && bind == 1 && *name < strtab.size())
+                undefined->emplace_back(strtab.substr(static_cast<std::size_t>(*name), strtab.find('\0', static_cast<std::size_t>(*name)) - *name));
             if (*shndx == 0 || (bind != 1 && bind != 2) || (vis != 0 && vis != 3) || *name >= strtab.size()) continue;
             const auto end = strtab.find('\0', static_cast<std::size_t>(*name));
             syms.push_back(std::format("{} {} {} {}", strtab.substr(static_cast<std::size_t>(*name), end - *name),
