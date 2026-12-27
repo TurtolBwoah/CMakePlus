@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -99,6 +100,13 @@ private:
 
 // Lowers this process's CPU priority (background work that should give way).
 void lowerPriority() noexcept;
+
+// Leaves `work` to a process of its own that outlives this one, with low
+// priority and without a terminal; one at a time per `lock` (a file). Only
+// when no other thread runs. False: it was not started (always on Windows).
+bool startBackground(const std::filesystem::path& lock, const std::function<void()>& work);
+// Kills it, with everything it started, and waits until it is gone.
+void stopBackground(const std::filesystem::path& lock) noexcept;
 
 // True when stdin is an interactive terminal (so a prompt can be answered).
 [[nodiscard]] bool stdinIsTerminal() noexcept;

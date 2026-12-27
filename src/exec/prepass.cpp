@@ -698,12 +698,10 @@ Result<void> writeStalePchs(const graph::Graph& g, const std::set<std::string>& 
 
 }  // namespace
 
-bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>* only) {
-    auto stale = readStalePchs(g);
-    std::set<std::string> later;
-    if (only) std::erase_if(stale, [&](const std::string& p) { return !only->contains(p) && later.insert(p).second; });
-    if (stale.empty()) return false;
-    // One that adds to another comes after it: in waves.
+namespace {
+
+// The actions that make these precompiled headers, one that adds to another after it: in waves.
+std::vector<std::vector<const graph::Action*>> pchWaves(const graph::Graph& g, const std::set<std::string>& stale) {
     std::vector<std::vector<const graph::Action*>> waves;
     std::map<graph::ArtifactId, std::size_t> waveOf;
     for (auto id : g.topoOrder()) {
@@ -716,7 +714,30 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<
         waves.resize(std::max(waves.size(), wave + 1));
         waves[wave].push_back(&a);
     }
-    diag::verbose("precompiling {} headers again: their users do not see what changed in them", waveOf.size());
+    return waves;
+}
+
+bool runStep(const graph::Graph& g, const std::vector<std::string>& argv) {
+    auto spec = stepEnvironment(g);
+    spec.exe = platform::fromUtf8(argv.front());
+    spec.args.assign(argv.begin() + 1, argv.end());
+    spec.cwd = platform::fromUtf8(g.meta().root);
+    spec.captureOutput = true;
+    const auto r = platform::runProcess(spec);
+    return r && r->exitCode == 0;
+}
+
+}  // namespace
+
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>* only) {
+    auto stale = readStalePchs(g);
+    std::set<std::string> later;
+    if (only) std::erase_if(stale, [&](const std::string& p) { return !only->contains(p) && later.insert(p).second; });
+    if (stale.empty()) return false;
+    const auto waves = pchWaves(g, stale);
+    std::size_t count = 0;
+    for (const auto& w : waves) count += w.size();
+    diag::verbose("precompiling {} headers again: their users do not see what changed in them", count);
     for (const auto& todo : waves) platform::forEachRange(todo.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to; ++i) {
             const auto& a = *todo[i];
@@ -730,14 +751,7 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<
                     outputs.emplace_back(p, sig.mtimeNs);
                 }
             if (!ok) continue;  // Ninja makes it anyway
-            auto spec = stepEnvironment(g);
-            const auto argv = commandArgv(g, a, tools);
-            spec.exe = platform::fromUtf8(argv.front());
-            spec.args.assign(argv.begin() + 1, argv.end());
-            spec.cwd = platform::fromUtf8(g.meta().root);
-            spec.captureOutput = true;
-            const auto r = platform::runProcess(spec);
-            ok = r && r->exitCode == 0;
+            ok = runStep(g, commandArgv(g, a, tools));
             // The mtimes it had: Ninja must not run its users.
             for (const auto& [p, mtime] : outputs) ok = ok && platform::setMtime(p, mtime);
             std::error_code ec;
@@ -749,6 +763,48 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<
     }, 1);
     (void)writeStalePchs(g, later);
     return true;
+}
+
+std::string backgroundLock(const std::string& buildDir) { return buildDir + "/pch-refresh.lock"; }
+
+void refreshStalePchsLater(const graph::Graph& g, const std::vector<std::string>& outputs) {
+    const auto off = platform::getEnv("CMAKEPLUS_BACKGROUND");
+    // On a CI machine nothing comes after the build.
+    if ((off && *off == "0") || platform::getEnv("CI")) return;
+    auto stale = readStalePchs(g);
+    if (stale.empty()) return;
+    platform::startBackground(platform::fromUtf8(backgroundLock(g.meta().buildDir)), [&] {
+        PrepassStats none;
+        none.haveSignatures = true;
+        const bool proven = provenUpToDate(g, none, outputs);
+        for (const auto& wave : pchWaves(g, stale))
+            for (const auto* a : wave) {
+                const std::string& out = g.artifact(a->outputs.front()).path;
+                const std::string now = out + ".new";
+                std::vector<std::string> argv;
+                for (std::size_t i = 0; i < a->argv.size(); ++i) {
+                    const std::string& x = a->argv[i];
+                    if (x == "-MF") ++i;
+                    else if (x == "-MD" || x == "-MMD") continue;
+                    else argv.push_back(absolute(g, x) == out ? now : x);
+                }
+                const auto old = platform::fileSignature(platform::fromUtf8(out));
+                std::error_code ec;
+                // One that does not compile is for the next build to report.
+                if (a->implicitOutputs.empty() && old.exists && std::ranges::contains(argv, now) && runStep(g, argv) &&
+                    platform::setMtime(platform::fromUtf8(now), old.mtimeNs)) {
+                    fs::rename(platform::fromUtf8(now), platform::fromUtf8(out), ec);
+                    if (!ec) {
+                        stale.erase(out);
+                        (void)writeStalePchs(g, stale);
+                        continue;
+                    }
+                }
+                fs::remove(platform::fromUtf8(now), ec);
+                return;  // others may add to it
+            }
+        if (proven) (void)recordUpToDate(g, upToDateNote(g, outputs));
+    });
 }
 
 std::int64_t ninjaTimestamp(std::int64_t mtimeNs) {

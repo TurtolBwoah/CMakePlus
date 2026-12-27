@@ -373,6 +373,7 @@ void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
 
 std::optional<Prepared> prepare(Session& s, const std::string& config, bool replan) {
     const auto t0 = std::chrono::steady_clock::now();
+    platform::stopBackground(platform::fromUtf8(exec::backgroundLock(platform::toUtf8(s.root / "out" / config))));
     Prepared p;
     const auto req = discoveryRequest(s, model::configPlatform(config));
     if (req.platform.empty()) offerTunedClang(req.prefer);
@@ -1023,7 +1024,9 @@ int cmdBuild(Session& s, const BuildOptions& o) {
         }
         for (auto out : it->outputs) outputs.push_back(p->graph->artifact(out).path);
     }
-    return buildOutputs(s, *p, config, o, std::move(outputs));
+    const int rc = buildOutputs(s, *p, config, o, outputs);
+    exec::refreshStalePchsLater(*p->graph, outputs);
+    return rc;
 }
 
 }  // namespace cmakeplus::cli
