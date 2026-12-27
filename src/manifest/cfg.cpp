@@ -1,9 +1,9 @@
-#include <cmakeplus/manifest/cfg.hpp>
+#include <kestrel/manifest/cfg.hpp>
 
 #include <array>
 #include <format>
 
-namespace cmakeplus::manifest {
+namespace kestrel::manifest {
 
 namespace {
 
@@ -183,4 +183,4 @@ std::string toString(const CfgExpr& e) {
     return s + ")";
 }
 
-}  // namespace cmakeplus::manifest
+}  // namespace kestrel::manifest

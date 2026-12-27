@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs CMake+ Clang: bin/clang (+ clang++, clang-cpp), lld (+ ld.lld), llvm-ar (+ llvm-ranlib),
+# Packs Kestrel Clang: bin/clang (+ clang++, clang-cpp), lld (+ ld.lld), llvm-ar (+ llvm-ranlib),
 # Clang's resource headers and the LLVM license, as a reproducible tar.xz.
 #   package.sh <work-dir> <version>-<build> <clang-binary> <llvm-build-dir> <lld-binary>
 set -euo pipefail
@@ -20,7 +20,7 @@ cp -r "$BUILD/lib/clang/$MAJOR/include" "$ROOT/lib/clang/$MAJOR/"
 cp "$W/src/llvm/LICENSE.TXT" "$ROOT/LICENSE.TXT"
 cp "$W/mimalloc/LICENSE" "$ROOT/LICENSE.mimalloc.txt"
 cat > "$ROOT/README.txt" <<TXT
-CMake+ Clang $VERSION: upstream LLVM/Clang ${VERSION%-*}, source unmodified, built
+Kestrel Clang $VERSION: upstream LLVM/Clang ${VERSION%-*}, source unmodified, built
 with profile-guided optimization (plain and context-sensitive), ThinLTO and
 hot/cold code splitting, with the mimalloc allocator linked in, so it compiles faster.
 The lld linker of the same LLVM version is included, so link-time optimization works.

@@ -1,14 +1,14 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/manifest/manifest.hpp>
+#include <kestrel/manifest/manifest.hpp>
 
-using namespace cmakeplus;
-using namespace cmakeplus::manifest;
+using namespace kestrel;
+using namespace kestrel::manifest;
 
 namespace {
 std::optional<Manifest> parseOk(std::string_view text) {
     diag::Diagnostics d;
-    auto m = parse(text, "cmakeplus.toml", d);
+    auto m = parse(text, "kestrel.toml", d);
     for (const auto& e : d.items()) UNSCOPED_INFO(e.code << ": " << e.message);
     REQUIRE(m.has_value());
     return m;
@@ -16,7 +16,7 @@ std::optional<Manifest> parseOk(std::string_view text) {
 
 std::vector<std::string> codes(std::string_view text) {
     diag::Diagnostics d;
-    (void)parse(text, "cmakeplus.toml", d);
+    (void)parse(text, "kestrel.toml", d);
     std::vector<std::string> v;
     for (const auto& e : d.items()) v.push_back(e.code);
     return v;

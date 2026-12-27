@@ -1,11 +1,11 @@
-# CMake+
+# Kestrel
 
 **A simple, fast C++ build system for Windows, Linux and macOS, with vcpkg. Builds for Android, iOS, WebAssembly and more.**
 
 !!! note "Independent project"
-    CMake+ is an independent project. It is not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
+    Kestrel is an independent project. It is not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
 
-CMake+ replaces the `CMakeLists.txt` + configure step with one declarative file, `cmakeplus.toml`:
+Kestrel replaces the `CMakeLists.txt` + configure step with one declarative file, `kestrel.toml`:
 
 ```toml
 format = 1
@@ -31,7 +31,7 @@ packages = ["fmt"]
 
 ## Status
 
-Design phase. The [assessment](assessment/00-index.md) contains the architecture and plan. The first de-risking spike, [S2: package probe](spikes/s2-package-probe.md), is in progress.
+Early software (v0.0.x) that builds real projects on Windows, Linux and macOS. The [user guide](guide/index.md) shows how to use it, and the [README](https://github.com/TurtolBwoah/CMakePlus#how-fast) has the benchmarks.
 
 ## Where to start reading
 

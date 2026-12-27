@@ -1,9 +1,9 @@
-#include <cmakeplus/pkg/json.hpp>
+#include <kestrel/pkg/json.hpp>
 
 #include <cstdlib>
 #include <format>
 
-namespace cmakeplus::pkg::json {
+namespace kestrel::pkg::json {
 
 namespace {
 
@@ -144,7 +144,7 @@ private:
             }
         }
         v.kind = Value::Kind::Number;
-        // strtod: libc++ 18 has no floating-point from_chars. cmakeplus
+        // strtod: libc++ 18 has no floating-point from_chars. kestrel
         // never calls setlocale, so the decimal point is '.'.
         const std::string text(t_.substr(start, p_ - start));
         v.number = std::strtod(text.c_str(), nullptr);
@@ -279,4 +279,4 @@ std::string escape(std::string_view s) {
     return out;
 }
 
-}  // namespace cmakeplus::pkg::json
+}  // namespace kestrel::pkg::json

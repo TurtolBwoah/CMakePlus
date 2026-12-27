@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Release packaging (Doc 12 M6, Doc 17 Q12): zip + scoop + winget.
 
-Installs a built CMake+ (`cmake --install`) into a staging folder, zips it as
-`cmakeplus-<version>-<os>-<arch>.zip` with a `.sha256` file next to it, and,
+Installs a built Kestrel (`cmake --install`) into a staging folder, zips it as
+`kestrel-<version>-<os>-<arch>.zip` with a `.sha256` file next to it, and,
 for Windows zips, writes the scoop manifest and the three winget manifest
 files that point at the release URL.
 
@@ -10,7 +10,7 @@ files that point at the release URL.
     python3 tools/package.py --build build --out dist \\
         --url-base https://github.com/OWNER/REPO/releases/download/v{version}
 
-The version comes from `cmakeplus --version` of the installed binary, so the
+The version comes from `kestrel --version` of the installed binary, so the
 manifests cannot disagree with what is inside the zip.
 """
 import argparse
@@ -81,15 +81,15 @@ def write_manifests(out, version, zip_path, digest, arch, url_base):
     values = {"VERSION": version, "URL": url, "SHA256": digest, "SHA256_UPPER": digest.upper(),
               "ROOT": name[:-len(".zip")], "ARCH": arch}
     scoop = json.loads(render("scoop.json.in", values))  # also checks that the result is JSON
-    scoop_path = os.path.join(out, "cmakeplus.json")
+    scoop_path = os.path.join(out, "kestrel.json")
     with open(scoop_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(scoop, f, indent=4)
         f.write("\n")
-    wdir = os.path.join(out, "winget", "manifests", "t", "TurtolBwoah", "CMakePlus", version)
+    wdir = os.path.join(out, "winget", "manifests", "t", "TurtolBwoah", "Kestrel", version)
     os.makedirs(wdir, exist_ok=True)
-    for tmpl, fn in (("winget.version.yaml.in", "TurtolBwoah.CMakePlus.yaml"),
-                     ("winget.installer.yaml.in", "TurtolBwoah.CMakePlus.installer.yaml"),
-                     ("winget.locale.yaml.in", "TurtolBwoah.CMakePlus.locale.en-US.yaml")):
+    for tmpl, fn in (("winget.version.yaml.in", "TurtolBwoah.Kestrel.yaml"),
+                     ("winget.installer.yaml.in", "TurtolBwoah.Kestrel.installer.yaml"),
+                     ("winget.locale.yaml.in", "TurtolBwoah.Kestrel.locale.en-US.yaml")):
         with open(os.path.join(wdir, fn), "w", encoding="utf-8", newline="\n") as f:
             f.write(render(tmpl, values))
     return [scoop_path, wdir]
@@ -97,7 +97,7 @@ def write_manifests(out, version, zip_path, digest, arch, url_base):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--build", required=True, help="a configured and built CMake+ build folder")
+    ap.add_argument("--build", required=True, help="a configured and built Kestrel build folder")
     ap.add_argument("--config", default=None, help="the configuration of a multi-config build (e.g. Release)")
     ap.add_argument("--out", required=True, help="where the zip and manifests go")
     ap.add_argument("--os", default=host_os())
@@ -116,21 +116,21 @@ def main():
         if r.returncode != 0:
             fail(f"cmake --install failed:\n{r.stdout}{r.stderr}")
         exe = ".exe" if a.os == "windows" else ""
-        cmakeplus = os.path.join(stage, "bin", "cmakeplus" + exe)
+        kestrel = os.path.join(stage, "bin", "kestrel" + exe)
         ninja = os.path.join(stage, "bin", "ninja" + exe)
-        for p in (cmakeplus, ninja, os.path.join(stage, "LICENSE")):
+        for p in (kestrel, ninja, os.path.join(stage, "LICENSE")):
             if not os.path.isfile(p):
                 fail(f"the install is missing {os.path.relpath(p, stage)}")
         if a.os == host_os():
-            v = subprocess.run([cmakeplus, "--version"], capture_output=True, text=True)
+            v = subprocess.run([kestrel, "--version"], capture_output=True, text=True)
             m = re.search(r"(\d+\.\d+\.\d+)", v.stdout)
             if v.returncode != 0 or not m:
-                fail(f"cannot read the version from cmakeplus --version: {v.stdout}{v.stderr}")
+                fail(f"cannot read the version from kestrel --version: {v.stdout}{v.stderr}")
             version = m.group(1)
         else:
             fail("cross packaging is not supported: run on the target OS")
 
-        name = f"cmakeplus-{version}-{a.os}-{a.arch}"
+        name = f"kestrel-{version}-{a.os}-{a.arch}"
         zip_path = os.path.join(a.out, name + ".zip")
         write_zip(stage, zip_path, name)
     digest = sha256(zip_path)

@@ -1,6 +1,6 @@
 # Local changes to the vendored Ninja
 
-CMake+ ships its own Ninja (Doc 19 P4), so it carries a few patches on top of
+Kestrel ships its own Ninja (Doc 19 P4), so it carries a few patches on top of
 the upstream release named in `VERSION`. `tools/vendor_ninja.py` fetches a
 clean copy: re-apply these after updating.
 
@@ -13,7 +13,7 @@ clean copy: re-apply these after updating.
    listed, Ninja sees the mtime its dependents were built against.
 3. `src/build.cc` (`RealCommandRunner`): `preserve = 1` on an edge keeps the
    mtime of each explicit output whose bytes the command did not change
-   (Doc 19 P4b), replacing the `cmakeplus __preserve-mtime` wrapper process
+   (Doc 19 P4b), replacing the `kestrel __preserve-mtime` wrapper process
    on POSIX.
 4. `src/subprocess-posix.cc`: commands that are plain words (single quotes
    and backslash escapes only) are spawned directly with `posix_spawnp`
@@ -31,14 +31,14 @@ clean copy: re-apply these after updating.
    only `assert`s these, so a `.ninja_deps` with a damaged tail (crash, full
    disk) made a release Ninja index past its node table and crash; now the
    log is truncated at the first bad record, as for a short read.
-7. `src/ninja.cc` (`WaitAtGate`): `CMAKEPLUS_NINJA_GATE=<fd>` (on Windows an
+7. `src/ninja.cc` (`WaitAtGate`): `KESTREL_NINJA_GATE=<fd>` (on Windows an
    inherited handle) makes
    Ninja load the manifest and its logs, then wait for a byte on that pipe
-   before it looks at any file. `cmakeplus` starts Ninja as soon as it knows
+   before it looks at any file. `kestrel` starts Ninja as soon as it knows
    that an input changed and opens the gate when its own checks are done; a
    pipe closed without a byte means there is nothing to do. The mtime
    overrides of patch 2 are loaded after the gate, and a log that has to be
-   rewritten waits for it too: Windows cannot replace a file that `cmakeplus`
+   rewritten waits for it too: Windows cannot replace a file that `kestrel`
    is reading.
 8. `src/ninja.cc` (`NinjaMain::StatAllNodes`), POSIX only: a build of the
    default targets stats all files up front on several threads. Not under
@@ -58,13 +58,13 @@ clean copy: re-apply these after updating.
    does, as in a build from scratch, Ninja starts the rest directly. The log
    still records the whole command, so this never causes a rebuild.
 12. `src/build.cc`, `src/build.h` (`Builder::DeferUnityFailure`): with
-    `CMAKEPLUS_UNITY_RETRY` in the environment, a failed edge with `unity = 1`
+    `KESTREL_UNITY_RETRY` in the environment, a failed edge with `unity = 1`
     (a unity chunk, or a link of some) whose output was never built writes its errors to `<output>.unity-failed`
-    instead of the terminal and does not stop the build. `cmakeplus` then
+    instead of the terminal and does not stop the build. `kestrel` then
     compiles the sources named there on their own. `unity = pch` (a `project_pch` precompiled header or a
     source that uses one) does the same if the output was never built, whatever changed since.
     `unity = shared` (a link of objects that share functions) does it always.
-    `CMAKEPLUS_UNITY_RETRY=links` includes links that worked before: with `link_mode = "auto"`
+    `KESTREL_UNITY_RETRY=links` includes links that worked before: with `link_mode = "auto"`
     static libraries may link what the shared ones do not.
 13. `src/build.cc` (`RealCommandRunner`), Windows only: with `preserve = 1` or
     `remove_first = 1` next to `wrapper` (patch 11), Ninja does the wrapper's
@@ -78,7 +78,7 @@ clean copy: re-apply these after updating.
     `llvm-ar qcsD --thin` on the explicit inputs. Up to 256 of them, Ninja
     writes the same bytes itself, which takes less time than starting ar. The
     command still runs for what the code does not know (LTO, symbol versions).
-    `cmakeplus` compiles the file too, for `restoreFromCache`.
+    `kestrel` compiles the file too, for `restoreFromCache`.
 15. `src/coff_library.cc`, `src/build.cc`, Windows only: `coff_library = 1` is
     the same for `lib.exe` and `llvm-lib`, up to 32 MB of objects. The library
     has their content, order, index and dates (of `lib.exe`), but names its

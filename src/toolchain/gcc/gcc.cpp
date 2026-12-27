@@ -1,12 +1,12 @@
 // GCC / Clang option mapping (Doc 4 §4.B.5). M1 ships this minimal backend so
-// CMake+ can build and test itself on Linux; full Linux support is M4.
-#include <cmakeplus/toolchain/toolchain.hpp>
+// Kestrel can build and test itself on Linux; full Linux support is M4.
+#include <kestrel/toolchain/toolchain.hpp>
 
 #include "../detail/cache.hpp"
 #include "../detail/clang_modules.hpp"
 
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
@@ -14,7 +14,7 @@
 #include <optional>
 #include <tuple>
 
-namespace cmakeplus::toolchain {
+namespace kestrel::toolchain {
 
 namespace {
 
@@ -39,7 +39,7 @@ public:
         }
         naming_.pchDefinesAfter = install_.family == Family::Gcc;
         // Clang tools that read the header as text do not know the pragma.
-        if (!install_.pchPlugin.empty()) naming_.pchEnd = "#ifndef __clang__\n#pragma cmakeplus instantiate\n#endif\n";
+        if (!install_.pchPlugin.empty()) naming_.pchEnd = "#ifndef __clang__\n#pragma kestrel instantiate\n#endif\n";
     }
 
     Family family() const noexcept override { return install_.family; }
@@ -228,7 +228,7 @@ public:
                 if (clangMajor() >= 11)
                     a.push_back("-fpch-instantiate-templates");
                 // Clang records each header's mtime in the PCH and refuses it when
-                // one differs, although CMake+ rebuilds or restores PCHs by
+                // one differs, although Kestrel rebuilds or restores PCHs by
                 // content: a checkout that rewrites a header would break the build.
                 if (install_.family == Family::Clang) a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp"});
                 if (!o.pch->base.empty()) a.insert(a.end(), {"-Winvalid-pch", "-include", o.pch->base});
@@ -317,7 +317,7 @@ public:
         if (!sharedFunctions_) {
             platform::ProcessSpec spec;
             spec.exe = platform::fromUtf8(install_.cxx);
-            spec.args = {"-mllvm", "-cmakeplus-skip-functions=/dev/null", "-fsyntax-only", "-x", "c++", "/dev/null"};
+            spec.args = {"-mllvm", "-kestrel-skip-functions=/dev/null", "-fsyntax-only", "-x", "c++", "/dev/null"};
             spec.captureOutput = true;
             const auto r = platform::runProcess(spec);
             sharedFunctions_ = r && r->exitCode == 0;
@@ -410,7 +410,7 @@ public:
         // D: deterministic (zero timestamps/uids). ar updates in place, so the
         // executor deletes the old archive first.
         // T/--thin (Doc 19 P12): the archive lists member paths instead of
-        // copying them. CMake+ never installs archives, so every one is internal.
+        // copying them. Kestrel never installs archives, so every one is internal.
         const std::string ar = std::filesystem::path(install_.ar).filename().string();
         const bool llvm = ar.find("llvm-ar") != std::string::npos || ar.starts_with("emar");
         if (ar == "libtool") {  // Apple's: one plain path per line
@@ -486,4 +486,4 @@ std::unique_ptr<Toolchain> makeGcc(GccInstall install) {
     return std::make_unique<GccToolchain>(std::move(install));
 }
 
-}  // namespace cmakeplus::toolchain
+}  // namespace kestrel::toolchain

@@ -1,13 +1,13 @@
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/model/project_pch.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/model/project_pch.hpp>
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/fp/glob.hpp>
-#include <cmakeplus/model/std_headers.hpp>
-#include <cmakeplus/pkg/compat.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/fp/glob.hpp>
+#include <kestrel/model/std_headers.hpp>
+#include <kestrel/pkg/compat.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
@@ -16,7 +16,7 @@
 #include <set>
 #include <unordered_map>
 
-namespace cmakeplus::model {
+namespace kestrel::model {
 
 namespace tc = toolchain;
 namespace mf = manifest;
@@ -403,7 +403,7 @@ std::optional<diag::Error> Builder::applyReleaseInDebug(ResolvedConfig& cfg) con
                                      "a release runtime",
                                      cfg.name, mf::toString(it->runtime->value)));
             e.loc = it->runtime->loc;
-            e.help.push_back(std::format("remove the runtime setting (cmakeplus then uses \"{}\"), or remove "
+            e.help.push_back(std::format("remove the runtime setting (kestrel then uses \"{}\"), or remove "
                                          "release_in_debug",
                                          cfg.runtime == mf::Runtime::StaticDebug ? "static" : "dynamic"));
             return e;
@@ -423,7 +423,7 @@ std::optional<diag::Error> Builder::checkLibraryCompat(const ResolvedConfig& cfg
     const std::string_view wantRt = pkg::runtimeLibraryName(staticCrt, debugRuntime_);
     const std::string wantIdl = debugRuntime_ ? "2" : "0";
     const std::uint16_t wantMachine = pkg::machineFor(tc_.packageBuildInfo().arch);
-    const auto cacheFile = m_.dir / ".cmakeplus" / "libinfo.txt";
+    const auto cacheFile = m_.dir / ".kestrel" / "libinfo.txt";
     std::set<std::string> checked;
     for (const auto& t : m_.targets)
         for (const auto* list : {&t.packages, &t.publicPackages})
@@ -549,7 +549,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
             continue;
         }
         const std::string first = norm.substr(0, norm.find('/'));
-        if (first == "out" || first == ".cmakeplus") {
+        if (first == "out" || first == ".kestrel") {
             diag::Error e = diag::makeError(
                 "E0310", std::format("glob '{}' matches build outputs; declare generated files in "
                                      "[[generate]] instead",
@@ -581,7 +581,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
         if (!cls || (gccOnly && (tc_.family() == tc::Family::Msvc || tc_.family() == tc::Family::ClangCl))) {
             diag::Error e = diag::makeError(
                 "E0312", cls ? std::format("[target.{}]: {} cannot compile '{}'", t.name.value, tc_.describe(), f)
-                             : std::format("[target.{}]: '{}' has a file type cmakeplus cannot compile yet",
+                             : std::format("[target.{}]: '{}' has a file type kestrel cannot compile yet",
                                      t.name.value, f));
             e.help.push_back("supported: .c, .cpp, .cc, .cxx, .cppm, .ixx, and with GCC and Clang .m, .mm, .S, .s (headers are allowed and ignored); "
                              "add it to `exclude` or narrow the glob");
@@ -660,7 +660,7 @@ void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
             ga.tool = "__configure";
             ga.inputs.push_back(absDir(mt, c.templ.value));
             // The fingerprint reruns the checks when the compiler changes.
-            // shortcut: new system headers or libraries do not; `cmakeplus clean` does.
+            // shortcut: new system headers or libraries do not; `kestrel clean` does.
             ga.args = {ga.inputs.back(), fp::joinPath(t.genDir + "/.new", g.outputs.front().value),
                        tc_.packageBuildInfo().cc, tc_.fingerprint().hash.hexPrefix(16)};
             for (const auto& f : tc_.platformFlags()) ga.args.push_back("-X" + f);
@@ -845,7 +845,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     tc::Lto lto = conv(cfg->lto);
     if (lto != tc::Lto::Off && !tc_.supportsLto()) {
         diag::warn("lto is off: no linker here reads the LTO objects of {}; install {} and run "
-                   "`cmakeplus --refresh-toolchain build`, or choose another compiler with [toolchain] prefer", tc_.describe(),
+                   "`kestrel --refresh-toolchain build`, or choose another compiler with [toolchain] prefer", tc_.describe(),
                    tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
         lto = tc::Lto::Off;
     }
@@ -854,7 +854,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         pm.config.fastCodegen = false;
     }
     if (pm.config.fastCodegen && !tc_.supportsFastCodegen()) {
-        diag::verbose("codegen = \"fast\" is not used: only CMake+ Clang on Linux has it, not {}", tc_.describe());
+        diag::verbose("codegen = \"fast\" is not used: only Kestrel Clang on Linux has it, not {}", tc_.describe());
         pm.config.fastCodegen = false;
     }
     const tc::Platform platform = tc_.platform();
@@ -1098,7 +1098,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     }
     pm.globDirs.assign(dirs.begin(), dirs.end());
     if (pkgs_) pm.packagesKey = pkgs_->key;
-    if (m_.cache && m_.cache->backend && m_.cache->backend->value == mf::CacheBackend::Cmakeplus) {
+    if (m_.cache && m_.cache->backend && m_.cache->backend->value == mf::CacheBackend::Kestrel) {
         pm.ownCache = true;
         if (m_.cache->remote) {
             pm.cacheRemote = m_.cache->remote->value;
@@ -1129,7 +1129,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             diags_.add(std::move(w));
         }
     } else if (m_.cache && m_.cache->backend && m_.cache->backend->value != mf::CacheBackend::None) {
-        // Doc 12 M3: a compiler cache as launcher until cmakeplus has its own.
+        // Doc 12 M3: a compiler cache as launcher until kestrel has its own.
         const auto& c = *m_.cache;
         const std::string name(mf::toString(c.backend->value));
         std::optional<std::filesystem::path> prog;
@@ -1161,7 +1161,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
 }  // namespace
 
 bool cacheRemoteWritable(mf::CacheMode mode) {
-    if (auto o = platform::getEnv("CMAKEPLUS_CACHE_MODE")) {
+    if (auto o = platform::getEnv("KESTREL_CACHE_MODE")) {
         if (*o == "read-write") return true;
         if (*o == "read-only") return false;
     }
@@ -1377,4 +1377,4 @@ Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, 
     return pm;
 }
 
-}  // namespace cmakeplus::model
+}  // namespace kestrel::model

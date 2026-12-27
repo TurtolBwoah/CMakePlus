@@ -1,10 +1,10 @@
-#include <cmakeplus/diag/log.hpp>
+#include <kestrel/diag/log.hpp>
 
 #include <atomic>
 #include <cstdio>
 #include <mutex>
 
-namespace cmakeplus::diag {
+namespace kestrel::diag {
 
 namespace {
 
@@ -62,4 +62,4 @@ void logLine(Level l, std::string_view text) {
     write(l <= Level::Warning ? Stream::Err : Stream::Out, line);
 }
 
-}  // namespace cmakeplus::diag
+}  // namespace kestrel::diag

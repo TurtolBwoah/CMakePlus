@@ -1,8 +1,8 @@
 # Build scripts
 
-`cmakeplus.toml` is a plain list of settings. When a project needs more than that (the same
+`kestrel.toml` is a plain list of settings. When a project needs more than that (the same
 library described ten times, a target per file, options, values from git), describe it with a
-script named `cmakeplus.build` instead. A script has variables, functions, loops and
+script named `kestrel.build` instead. A script has variables, functions, loops and
 conditions, and it sets the same keys as the [manifest](manifest.md).
 
 ```text
@@ -36,14 +36,14 @@ for file in glob("tests/*.cpp") {
 }
 ```
 
-`cmakeplus build` finds the script the same way as a `cmakeplus.toml`. There is no separate
+`kestrel build` finds the script the same way as a `kestrel.toml`. There is no separate
 configure step: the script runs at the start of every command, which takes a few milliseconds
 at most for an ordinary project. If it describes the same project as last time, nothing is
-planned or built again. `cmakeplus show` prints the result as TOML, which helps to see what a
-loop made. `examples/script` in the CMake+ repository is a complete project.
+planned or built again. `kestrel show` prints the result as TOML, which helps to see what a
+loop made. `examples/script` in the Kestrel repository is a complete project.
 
 A folder can have both files. The script then starts from what the TOML says and can change it.
-Keep `cmakeplus.toml` alone while it is enough: it is easier to read, and editors know its keys.
+Keep `kestrel.toml` alone while it is enough: it is easier to read, and editors know its keys.
 
 ## The language
 
@@ -154,14 +154,14 @@ executable("app") {
 }
 ```
 
-CMake+ turns this into [`[[when]]` blocks](manifest.md#when-blocks). Only the settings that `[[when]]` allows can
+Kestrel turns this into [`[[when]]` blocks](manifest.md#when-blocks). Only the settings that `[[when]]` allows can
 differ in this way. A variable, a new target or a `fail()` inside such an `if` is an error (E0904)
 rather than a guess. Settings of a configuration itself go into `configs.<name>`.
 
 `os`, `arch`, `windows`, `linux`, `macos`, `ios`, `android`, `apple`, `wasm` and `unix` are
 ordinary values and work everywhere. They describe the system you build for: with
 [`--platform android-arm64`](platforms.md), `android` is true and `linux` is not. If the script itself chooses
-the platform (`toolchain.platform`, or the `target` of its own `platform.<name>`), CMake+ runs it for
+the platform (`toolchain.platform`, or the `target` of its own `platform.<name>`), Kestrel runs it for
 this machine first and then again for that system.
 
 ### Options
@@ -172,18 +172,18 @@ let backend = option("backend", "gl", "Renderer", choices = ["gl", "vulkan"])
 ```
 
 ```console
-> cmakeplus build -D gui=off -D backend=vulkan
-> cmakeplus options
+> kestrel build -D gui=off -D backend=vulkan
+> kestrel options
 gui=false  (default: true)
     Build the user interface
 backend=vulkan  (default: gl)  [gl, vulkan]
     Renderer
-> cmakeplus build -D gui=
+> kestrel build -D gui=
 ```
 
 An option has the type of its default. It stays set for later commands until `-D gui=` goes
 back to the default, and an unknown name is an error. The values are kept in
-`.cmakeplus/options`; `cmakeplus clean --all` forgets them.
+`.kestrel/options`; `kestrel clean --all` forgets them.
 
 ### Several files
 
@@ -191,8 +191,8 @@ back to the default, and an unknown name is an error. The values are kept in
 variables can be used afterwards. The path is relative to the file with the `include`; all other
 paths are relative to the project folder. A file runs once, however often it is included.
 
-In a [workspace](manifest.md#workspace), each member folder can have its own `cmakeplus.build` or
-`cmakeplus.toml`. A member does not see the variables of the root; share functions with `include`.
+In a [workspace](manifest.md#workspace), each member folder can have its own `kestrel.build` or
+`kestrel.toml`. A member does not see the variables of the root; share functions with `include`.
 
 ## Built-in functions
 
@@ -218,7 +218,7 @@ In a [workspace](manifest.md#workspace), each member folder can have its own `cm
 | `file_name(path)`, `stem(path)`, `dir_name(path)` | `a.cpp`, `a` and `src` for `src/a.cpp` |
 | `compare_versions(a, b)` | -1, 0 or 1 |
 
-CMake+ compares what the script made, so a changed file, variable or program output takes effect
+Kestrel compares what the script made, so a changed file, variable or program output takes effect
 with the next build without being declared anywhere. The other side of that is that `run` starts its program with
 every command. It suits something quick, such as `run(["git", "rev-parse", "--short", "HEAD"], default = "unknown")`.
 A program that takes long, or that writes files, belongs in a
@@ -232,7 +232,7 @@ A program that takes long, or that writes files, belongs in a
 | `foreach(m IN LISTS MODULES) ... endforeach()` | `for m in modules { ... }` |
 | `function(add_module name) ... endfunction()` | `fn add_module(name) { ... }` |
 | `cmake_parse_arguments` | Named arguments: `add_module("a", deps = ["b"])` |
-| `option(GUI "help" ON)`, `cmake -DGUI=OFF` | `let gui = option("gui", true, "help")`, `cmakeplus build -D gui=off` |
+| `option(GUI "help" ON)`, `cmake -DGUI=OFF` | `let gui = option("gui", true, "help")`, `kestrel build -D gui=off` |
 | `if(WIN32)`, `if(MSVC)` | `if windows`, `if compiler == "msvc"` inside a target |
 | `$<$<CONFIG:Release>:FAST>` | `if config == "release" { defines += ["FAST"] }` |
 | `execute_process(COMMAND git ... OUTPUT_VARIABLE v)` | `let v = run(["git", ...])` |

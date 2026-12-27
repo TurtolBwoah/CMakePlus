@@ -1,19 +1,19 @@
-// `cmakeplus pgo -- <command>`: profile-guided optimization. Programs that
+// `kestrel pgo -- <command>`: profile-guided optimization. Programs that
 // record what runs, a run of them, and a profile that later builds of the
 // configuration use, both to optimize what runs often better and to compile
 // what never ran without optimization.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
@@ -55,7 +55,7 @@ int cmdPgo(Session& s, const BuildOptions& o, const std::vector<std::string>& co
     s.recordProfile = true;
     auto p = prepare(s, cfg);
     if (!p) return kUsage;
-    if (!p->toolchain->supportsPgo()) return error(std::format("`cmakeplus pgo` needs Clang, not {}", p->toolchain->describe()));
+    if (!p->toolchain->supportsPgo()) return error(std::format("`kestrel pgo` needs Clang, not {}", p->toolchain->describe()));
     const auto profdata = findProfdata(*p->toolchain);
     if (!profdata) return error(std::format("llvm-profdata was not found next to {} or on PATH", p->toolchain->packageBuildInfo().cxx));
     diag::info("pgo: building programs that record what runs");
@@ -112,4 +112,4 @@ int cmdPgo(Session& s, const BuildOptions& o, const std::vector<std::string>& co
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

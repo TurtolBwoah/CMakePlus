@@ -1,9 +1,9 @@
-error[E0004]: 'pools' in the manifest root is part of the format but not implemented yet in this version of cmakeplus
+error[E0004]: 'pools' in the manifest root is part of the format but not implemented yet in this version of kestrel
  --> 17-not-implemented.toml:6:2
   |
 6 | [pools.link]
   |  ^^^^^
-error[E0004]: 'imported_config' in [configs.fast] is part of the format but not implemented yet in this version of cmakeplus
+error[E0004]: 'imported_config' in [configs.fast] is part of the format but not implemented yet in this version of kestrel
   --> 17-not-implemented.toml:10:1
    |
 10 | imported_config = "release"

@@ -1,12 +1,12 @@
 // System libraries described by pkg-config modules: [dependencies] x = { pkg_config = [...] }.
-#include <cmakeplus/pkg/pkgconfig.hpp>
+#include <kestrel/pkg/pkgconfig.hpp>
 
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
 
-namespace cmakeplus::pkg {
+namespace kestrel::pkg {
 
 namespace {
 
@@ -109,4 +109,4 @@ diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest
     return out;
 }
 
-}  // namespace cmakeplus::pkg
+}  // namespace kestrel::pkg

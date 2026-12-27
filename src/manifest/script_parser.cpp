@@ -1,4 +1,4 @@
-// Lexer and recursive-descent parser of cmakeplus.build scripts
+// Lexer and recursive-descent parser of kestrel.build scripts
 // (docs/guide/scripting.md describes the language).
 #include "script_ast.hpp"
 
@@ -9,7 +9,7 @@
 #include <span>
 #include <utility>
 
-namespace cmakeplus::manifest::script {
+namespace kestrel::manifest::script {
 
 namespace {
 
@@ -662,4 +662,4 @@ NodePtr parseScript(std::string_view text, std::uint32_t file, const std::string
     return Parser(tokens, display).script();
 }
 
-}  // namespace cmakeplus::manifest::script
+}  // namespace kestrel::manifest::script

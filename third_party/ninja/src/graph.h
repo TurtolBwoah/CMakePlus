@@ -37,7 +37,7 @@ struct State;
 
 /// Information about a node in the dependency graph: the file, whether
 /// it's dirty, mtime, etc.
-/// CMake+ patch (Doc 19 P3, pre-compile cutoff): files whose edit cannot
+/// Kestrel patch (Doc 19 P3, pre-compile cutoff): files whose edit cannot
 /// change any output (only comments changed) report the mtime they had when
 /// their dependents were built, as long as their real mtime is the one
 /// recorded. Read from $builddir/.ninja_mtimes: "<real>\t<reported>\t<path>".
@@ -236,7 +236,7 @@ struct Edge {
 
   const Rule& rule() const { return *rule_; }
   Pool* pool() const { return pool_; }
-  /// Share of the pool's depth this edge takes: 1, or (CMake+ patch) with a
+  /// Share of the pool's depth this edge takes: 1, or (Kestrel patch) with a
   /// `link_memory` binding the memory in MiB that the link may need. Fixed at
   /// the first call, when the edge's inputs are ready.
   int weight() const { return weight_ ? weight_ : (weight_ = ComputeWeight()); }

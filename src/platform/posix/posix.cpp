@@ -1,7 +1,7 @@
 // POSIX implementation of the platform layer (Linux, macOS, the BSDs).
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include "../detail/sys.hpp"
 
@@ -37,7 +37,7 @@
 
 extern char** environ;
 
-namespace cmakeplus::platform {
+namespace kestrel::platform {
 
 namespace detail {
 
@@ -157,13 +157,15 @@ Result<fs::path> executableDir() {
 }
 
 std::optional<fs::path> userCacheDir() {
-    if (auto x = getEnv("XDG_CACHE_HOME"); x && !x->empty()) return fromUtf8(*x) / "cmakeplus";
-    if (auto h = getEnv("HOME"); h && !h->empty()) return fromUtf8(*h) / ".cache" / "cmakeplus";
+    if (auto x = getEnv("XDG_CACHE_HOME"); x && !x->empty()) return fromUtf8(*x) / "kestrel";
+    if (auto h = getEnv("HOME"); h && !h->empty()) return fromUtf8(*h) / ".cache" / "kestrel";
     return std::nullopt;
 }
 
 std::optional<std::string> getEnv(std::string_view name) {
     const char* v = std::getenv(std::string(name).c_str());
+    // Settings from when Kestrel was called CMake+ still count: CMAKEPLUS_X where KESTREL_X is not set.
+    if (!v && name.starts_with("KESTREL_")) return getEnv("CMAKEPLUS_" + std::string(name.substr(8)));
     if (!v) return std::nullopt;
     return std::string(v);
 }
@@ -505,4 +507,4 @@ std::uint64_t memoryMiB() noexcept {
 
 void lowerPriority() noexcept { (void)setpriority(PRIO_PROCESS, 0, 10); }
 
-}  // namespace cmakeplus::platform
+}  // namespace kestrel::platform

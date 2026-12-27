@@ -1,14 +1,14 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/exec/prepass.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/exec/prepass.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <thread>
 
-using namespace cmakeplus;
+using namespace kestrel;
 namespace fs = std::filesystem;
 
 namespace {
@@ -43,7 +43,7 @@ TEST_CASE("readNinjaDeps parses version 4 logs; later records win; truncation is
     depsRecord(log, 0, {1, 2});
     pathRecord(log, "out/b.o", 3);
     depsRecord(log, 3, {2});
-    const fs::path file = fs::path(CMAKEPLUS_TEST_TMP) / "deps" / ".ninja_deps";
+    const fs::path file = fs::path(KESTREL_TEST_TMP) / "deps" / ".ninja_deps";
     fs::create_directories(file.parent_path());
     REQUIRE(platform::atomicWrite(file, log));
     auto deps = exec::readNinjaDeps(platform::toUtf8(file));
@@ -66,7 +66,7 @@ TEST_CASE("readNinjaDeps parses version 4 logs; later records win; truncation is
 }
 
 TEST_CASE("fileSignature sees a content change even when the mtime is put back") {
-    const fs::path f = fs::path(CMAKEPLUS_TEST_TMP) / "sig" / "a.txt";
+    const fs::path f = fs::path(KESTREL_TEST_TMP) / "sig" / "a.txt";
     fs::create_directories(f.parent_path());
     std::ofstream(f) << "one";
     const auto before = platform::fileSignature(f);

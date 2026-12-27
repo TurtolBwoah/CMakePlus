@@ -1,8 +1,8 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/exec/explain.hpp>
+#include <kestrel/exec/explain.hpp>
 
-using namespace cmakeplus;
+using namespace kestrel;
 
 TEST_CASE("explain: ninja reasons are rewritten for people") {
     exec::ExplainReason r;

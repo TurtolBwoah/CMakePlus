@@ -7,7 +7,7 @@ mutation changed nothing, compiles both versions and requires identical
 objects. A difference means the cutoff would skip a needed compile.
 
 Usage:
-  token_cutoff_diff.py --cmakeplus BIN --compile-commands FILE [--runs N --seed N]
+  token_cutoff_diff.py --kestrel BIN --compile-commands FILE [--runs N --seed N]
 
 Run it on a scratch copy: it writes a mutated copy next to each source it picks.
 """
@@ -23,8 +23,8 @@ import tempfile
 SNIPPETS = [" ", "\t", "\n", "// c", "/* c */", "/*", "*/", "\\\n", "'", '"', "x", "#", "R\"(", ")\"", "\r\n"]
 
 
-def token_hash(cmakeplus, path):
-    out = subprocess.run([cmakeplus, "__token-hash", path], capture_output=True, text=True).stdout
+def token_hash(kestrel, path):
+    out = subprocess.run([kestrel, "__token-hash", path], capture_output=True, text=True).stdout
     return out.split(" ", 1)[0]
 
 
@@ -61,7 +61,7 @@ def compile_obj(entry, src, obj):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cmakeplus", required=True)
+    ap.add_argument("--kestrel", required=True)
     ap.add_argument("--compile-commands", required=True)
     ap.add_argument("--runs", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
@@ -82,7 +82,7 @@ def main():
         for p, t in ((a_path, text), (b_path, mutated)):
             with open(p, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
                 f.write(t)
-        ha, hb = token_hash(a.cmakeplus, a_path), token_hash(a.cmakeplus, b_path)
+        ha, hb = token_hash(a.kestrel, a_path), token_hash(a.kestrel, b_path)
         if ha == hb and ha != "-":
             same += 1
             # One source and object path for both: debug info names them

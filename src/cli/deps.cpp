@@ -1,16 +1,16 @@
-// The resolve phase for packages (Doc 9 §9.4, §9.6) and `cmakeplus deps`.
+// The resolve phase for packages (Doc 9 §9.4, §9.6) and `kestrel deps`.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/ninja.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/pkg/pkgconfig.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/ninja.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/pkg/pkgconfig.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
@@ -45,10 +45,10 @@ std::optional<manifest::Linkage> crtLinkage(Session& s) {
 }
 
 manifest::CfgContext cfgContext(const toolchain::Toolchain& tc) {
-    const auto tool = tc.packageBuildInfo();
+    const auto platform = tc.platform();
     manifest::CfgContext ctx;
-    ctx.os = tool.platform.os;
-    ctx.arch = tool.platform.arch;
+    ctx.os = platform.os;
+    ctx.arch = platform.arch;
     return ctx;
 }
 
@@ -168,4 +168,4 @@ int cmdDeps(Session& s, const std::string& action) {
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli
