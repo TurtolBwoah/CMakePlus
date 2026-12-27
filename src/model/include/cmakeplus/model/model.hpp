@@ -172,6 +172,8 @@ struct ProjectModel {
 // A build for another platform is called "android-arm64/debug", which is also its
 // folder under out/: the config without the platform, and the platform ("" for this machine).
 [[nodiscard]] std::string_view configBase(std::string_view name) noexcept;
+// `cmakeplus tune` builds "<config>" as "tune/<config>": for this machine, in a folder of its own.
+inline constexpr std::string_view kTunePlatform = "tune";
 [[nodiscard]] std::string_view configPlatform(std::string_view name) noexcept;
 
 [[nodiscard]] Result<ResolvedConfig> resolveConfig(const manifest::Manifest& m, std::string_view name);

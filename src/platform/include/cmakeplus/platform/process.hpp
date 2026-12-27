@@ -4,6 +4,7 @@
 
 #include <cmakeplus/diag/error.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -28,6 +29,8 @@ struct ProcessSpec {
     bool captureOutput = false;          // capture stdout+stderr (merged) into ProcessResult
     // runProcess only: kill the whole process tree after this long.
     std::optional<std::chrono::milliseconds> timeout;
+    // runProcess only: kill it as soon as this turns true (looked at every 100 ms).
+    const std::atomic<bool>* cancel = nullptr;
     // Linux: start the child (and so everything it starts) without address
     // space randomization. GCC writes objects that depend on where its
     // precompiled header was mapped, so with ASLR two builds differ.
@@ -38,7 +41,7 @@ struct ProcessSpec {
 struct ProcessResult {
     int exitCode = -1;
     std::string output;     // merged stdout+stderr when captureOutput was set
-    bool timedOut = false;  // killed because spec.timeout elapsed
+    bool timedOut = false;  // killed because spec.timeout elapsed or it was cancelled
 };
 
 // Runs a process to completion inside a fresh Job Object / process group, so

@@ -8,10 +8,12 @@
 #include <cmakeplus/graph/graph.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
 #include <cmakeplus/pkg/probe.hpp>
+#include <cmakeplus/platform/process.hpp>
 #include <cmakeplus/profile/profile.hpp>
 #include <cmakeplus/toolchain/toolchain.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -112,6 +114,13 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
 [[nodiscard]] std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc,
                                                                  bool force);
 
+// `cmakeplus tune`: tries speed settings on the project and keeps what wins.
+int cmdTune(Session& s, const BuildOptions& o, bool apply);
+// One of its builds, with "std_pch=true" and the like in place of the manifest's settings.
+int buildForTuning(Session& s, const std::string& config, unsigned jobs, const std::vector<std::string>& settings);
+// `text` of a manifest with `line` as the `key` of [table]. Pure.
+[[nodiscard]] std::string setInTable(std::string_view text, const std::string& table, const std::string& key, const std::string& line);
+
 // What to look for a toolchain with, for `platform` (empty: this machine).
 [[nodiscard]] toolchain::DiscoveryRequest discoveryRequest(const Session& s, std::string_view platform);
 // Building for another platform: first the host_tool programs its steps run, for this machine.
@@ -151,6 +160,14 @@ int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<
 [[nodiscard]] std::vector<profile::PchSuggestion> pchSuggestions(const graph::Graph& g, const std::vector<profile::Step>& latest);
 int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bool pch,
               const std::optional<std::string>& flamegraph = std::nullopt);
+// What the edits since `commit` do to compile times; fails when they add more than `maxSlower` seconds.
+int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& commit, std::optional<double> maxSlower);
+// Runs fn(0..n-1) on all cores.
+void parallel(std::size_t n, const std::function<void(std::size_t)>& fn);
+// `like`'s compile command writing to `output` (and `output`.d), for the
+// source `source` when given, without tracing or listing headers, with extra Clang flags.
+[[nodiscard]] platform::ProcessSpec compileLike(const graph::Graph& g, const graph::Action& like, const std::string& output,
+                                                const std::string& source, const std::vector<std::string>& extra);
 int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs);
 int cmdCheckStdPch(Session& s, std::optional<std::string> config);
 int cmdExplainCache(Session& s, std::optional<std::string> config);

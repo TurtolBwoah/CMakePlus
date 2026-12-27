@@ -141,7 +141,7 @@ Part takeNext(std::vector<Part>& waiting, unsigned jobs) {
     return p;
 }
 
-TestResult runPart(const TestCase& tc, const TestState& st, unsigned index, const platform::Environment& env) {
+TestResult runPart(const TestCase& tc, const TestState& st, unsigned index, const platform::Environment& env, const std::atomic<bool>* cancel) {
     TestResult r;
     r.name = tc.name;
     platform::ProcessSpec spec;
@@ -152,9 +152,15 @@ TestResult runPart(const TestCase& tc, const TestState& st, unsigned index, cons
         spec.args.insert(spec.args.begin(), tc.exe);
         spec.args.insert(spec.args.begin(), tc.runner.begin() + 1, tc.runner.end());
     }
+    if (!tc.enteredFile.empty())
+        if (const auto self = platform::executablePath()) {
+            spec.args.insert(spec.args.begin(), {"__footprint", tc.enteredFile, tc.exe});
+            spec.exe = *self;
+        }
     spec.cwd = platform::fromUtf8(tc.workingDir);
     spec.env = env;
     spec.captureOutput = true;
+    spec.cancel = cancel;
     spec.timeout = std::chrono::duration_cast<std::chrono::milliseconds>(tc.timeout);
     std::string how;
     if (st.parts > 1 && st.framework == Framework::GoogleTest) {
@@ -234,15 +240,28 @@ std::vector<TestResult> run(std::span<const TestCase> tests, const RunOptions& o
 
     std::mutex mutex;  // waiting, states, results and onResult
     std::size_t finished = 0;
+    struct Place {  // held while a process runs
+        std::counting_semaphore<>* of;
+        explicit Place(std::counting_semaphore<>* s) : of(s) {
+            if (of) of->acquire();
+        }
+        ~Place() {
+            if (of) of->release();
+        }
+        Place(const Place&) = delete;
+        Place& operator=(const Place&) = delete;
+    };
     auto worker = [&] {
-        std::unique_lock lock(mutex);
-        while (!waiting.empty()) {
+        while (true) {
+            const Place place(o.places);
+            std::unique_lock lock(mutex);
+            if (waiting.empty() || (o.cancel && *o.cancel)) return;
             const Part part = takeNext(waiting, jobs);
             const TestCase& tc = tests[part.test];
             TestState& st = states[part.test];
             if (!st.start) st.start = std::chrono::steady_clock::now();
             lock.unlock();
-            TestResult r = runPart(tc, st, part.index, env);
+            TestResult r = runPart(tc, st, part.index, env, o.cancel);
             lock.lock();
             st.results[part.index] = std::move(r);
             if (--st.left > 0) continue;
@@ -253,7 +272,7 @@ std::vector<TestResult> run(std::span<const TestCase> tests, const RunOptions& o
             if (onlySkipped) {
                 st.parts = 1;
                 lock.unlock();
-                r = runPart(tc, st, 0, env);
+                r = runPart(tc, st, 0, env, o.cancel);
                 lock.lock();
                 st.results.assign(1, std::move(r));
             }
@@ -271,6 +290,19 @@ std::vector<TestResult> run(std::span<const TestCase> tests, const RunOptions& o
     worker();
     for (auto& t : pool) t.join();
     return results;
+}
+
+std::vector<std::size_t> earlyTests(std::span<const TestCase> tests, unsigned jobs) {
+    using std::chrono::milliseconds;
+    milliseconds total{0};
+    for (const auto& t : tests) total += t.lastDuration.value_or(milliseconds(0));
+    // Half of what each core would get if the work could be split evenly.
+    const milliseconds longOne = std::max(milliseconds(1000), total / (2 * std::max(1u, jobs)));
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < tests.size(); ++i)
+        if (tests[i].failedLast || tests[i].lastDuration.value_or(milliseconds(0)) >= longOne) out.push_back(i);
+    if (out.size() == tests.size()) out.clear();
+    return out;
 }
 
 platform::Environment testEnvironment(const platform::Environment& base, std::string_view binDir) {

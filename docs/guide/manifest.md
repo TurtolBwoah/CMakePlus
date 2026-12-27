@@ -242,6 +242,20 @@ content. A test that failed always runs again. CMake+ cannot see what a test doe
 everything: data files, programs it starts, plugins it loads with `dlopen` or `LoadLibrary`. Do not
 use the key for a test that depends on the clock, the network, random numbers or timing.
 
+Two things make such tests run even less:
+
+- **Only tests that an edit can change** (x86-64 Linux with GCC or Clang). A run notes which functions the
+  test entered. When its program is linked again, the test still runs only if one of those
+  functions changed, or data they can reach, or code that runs before `main`. Without LTO,
+  sanitizers and shared libraries of the project; other tests run when their program changes. A
+  test that reads its own program file needs `--rerun` or no `inputs` key.
+- **Passes in the cache.** With [CMake+'s own cache](caching.md#cmakes-own-cache), a pass
+  also counts in another folder, after a `clean`, and through a shared cache on another
+  computer, if the program and everything above are the same there. Environment variables count
+  when the program contains their name.
+
+`cmakeplus test --rerun` runs all of them anyway.
+
 ### Generated sources: `[[target.<name>.generate]]`
 
 A step that runs a program to write sources or headers before the target compiles.

@@ -85,7 +85,7 @@ cmakeplus_module(diag
 cmakeplus_module(platform
   SOURCES fs_common.cpp quote.cpp http_common.cpp
   WIN32_SOURCES win32/win32.cpp win32/http.cpp
-  POSIX_SOURCES posix/posix.cpp posix/http.cpp
+  POSIX_SOURCES posix/posix.cpp posix/http.cpp posix/breakpoints.cpp
   DEPS cmakeplus::diag)
 if(WIN32)
   target_link_libraries(cmakeplus_platform PRIVATE winhttp)
@@ -135,7 +135,7 @@ cmakeplus_module(export
   DEPS cmakeplus::graph)
 
 cmakeplus_module(testrun
-  SOURCES testrun.cpp history.cpp
+  SOURCES testrun.cpp history.cpp footprint.cpp
   DEPS cmakeplus::graph cmakeplus::exec)
 
 cmakeplus_module(profile
@@ -143,7 +143,7 @@ cmakeplus_module(profile
   DEPS cmakeplus::graph cmakeplus::pkg
   PRIVATE_DEPS cmakeplus_third_party_flamegrapher)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
+add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
 target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun cmakeplus::profile)
 target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
 cmakeplus_warnings(cmakeplus)

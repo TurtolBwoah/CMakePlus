@@ -1,6 +1,7 @@
 # Faster builds
 
-Measure first, then pick the tool that fits.
+Measure first, then pick the tool that fits. The quickest start is `cmakeplus tune`: it times the
+settings below on your project and says which ones win (add `--apply` to keep them).
 
 ## Finding where the time goes
 
@@ -50,6 +51,40 @@ cache so the times are real.
 
 `--explain` on a build, and `cmakeplus explain <file>`, say why a step runs when you expected
 it not to.
+
+## A budget for compile time
+
+One `#include` in a popular header can slow down every build from then on.
+`cmakeplus report --against main` compares compile times with the commit your branch started
+from, and names the file:
+
+```console
+> cmakeplus report --against main --max-slower 1
+compile time of what the changes since eeb8b27337e3 reach (48 compiles): 5.72 s before, 8.07 s now (+2.35 s, +41.0%)
+
+    change  compiles  changed file that they read
+   +2.35 s        48  util/logging.h (now includes <regex>)
+error: that is more than the 1.00 s that --max-slower allows
+```
+
+In CI, run it for each pull request, with a checkout that has the history (`fetch-depth: 0` with
+GitHub's checkout action). The seconds are compile time summed over all cores.
+
+## Letting an AI agent look for build time
+
+An agent such as Claude Code can do the measuring and the trying. Commit first, then ask for
+something like this:
+
+```text
+Make full builds of this project faster. Read `cmakeplus report` after a build with --time-trace,
+and pick the biggest cost. Change one thing at a time, build, run the tests, and check each
+change with `cmakeplus report --against HEAD`. Undo what does not help. Stop after three
+changes in a row that do not help, and list every change with its time before and after.
+```
+
+On yaml-cpp (one try) this took a full build from 4.9 to 4.3 s: its tests spell out 4,600 mock calls,
+which now go through ten small functions. Splitting the two largest test files, the
+obvious idea, gained nothing. So insist on measurements.
 
 ## Shared template instantiations
 

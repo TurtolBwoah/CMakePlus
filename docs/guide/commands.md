@@ -72,6 +72,9 @@ longer test must start now to finish with the others. Two keys of
 `parallel_cases` splits one test program over the cores, and `inputs` keeps the last pass of a
 test until something it depends on changes. Tests named on the command line always run.
 
+While the rest is still building, `test` already builds and runs the tests that failed last time
+and those that take so long that they would hold up the end.
+
 ## `clean`
 
 ```text
@@ -102,6 +105,7 @@ cmakeplus explain --cache [-c <config>]
 
 ```text
 cmakeplus report [-c <config>] [--top N] [--pch] [--flamegraph[=<file>]]
+cmakeplus report --against <commit> [--max-slower <seconds>] [-c <config>] [-j N]
 ```
 
 Where the last build's time went: wall time and parallelism, the slowest compiles and links,
@@ -114,6 +118,13 @@ expensive template instantiations (`cmakeplus templates` finds the ones to share
 | `--top <n>` | Rows per table (default 10) |
 | `--pch` | Suggest a precompiled header per target |
 | `--flamegraph[=<file>]` | Also write the flame graph (`.flamegraph`, see `build`) |
+| `--against <commit>` | Instead: what the changes since a commit or branch do to compile times, and which changed file is behind it |
+| `--max-slower <s>` | With `--against`: exit with 1 when they add more than this many seconds |
+
+`--against` checks the old version out into `.cmakeplus/against`, compiles up to 12 of the files that
+the changes reach in both versions at the same time, three times each, and scales the result to all
+of them. A slow or busy computer slows both sides, so small differences show. Git submodules stay
+empty in the checkout. See [a budget for compile time](faster-builds.md#a-budget-for-compile-time).
 
 ## `pch`
 
@@ -145,6 +156,20 @@ build, so run `cmakeplus build --time-trace` first (Clang or clang-cl).
 3. It builds the project. If that fails, every file is put back.
 
 See [faster builds](faster-builds.md#shared-template-instantiations) for when it helps.
+
+## `tune`
+
+```text
+cmakeplus tune [--apply] [-c <config>] [-j N]
+```
+
+Finds out which speed settings suit the project: it makes full builds with `std_pch`,
+`project_pch` and unity builds on or off, in turns with the settings so far, and says which ones win
+by 3% or more. It also tries the next older `cxx_std` (from C++20 on), but only tells you
+about it. It takes up to 17 full builds, in `out/tune`, without the cache; your own build
+stays as it is. Settings that a target has itself are not varied.
+
+`--apply` writes the winners into `cmakeplus.toml`.
 
 ## `check`
 

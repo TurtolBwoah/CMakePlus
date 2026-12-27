@@ -6,10 +6,12 @@
 #include <cmakeplus/graph/graph.hpp>
 #include <cmakeplus/platform/process.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <semaphore>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,9 +29,11 @@ struct TestCase {
     std::vector<std::string> labels;
     bool parallelCases = false;
     std::optional<std::vector<std::string>> inputs;  // absolute files and folders it reads
+    std::string enteredFile{};  // the run adds the functions it enters to this file (runWithBreakpoints)
     std::vector<std::string> runtimeFiles;           // the target's outputs besides the program, absolute
     // From the History:
     std::optional<std::chrono::milliseconds> lastDuration;  // process time of the last run, all parts together
+    bool failedLast = false;
     bool urgent = false;  // failed last time, or its program is new or changed: run early
 };
 
@@ -66,6 +70,10 @@ struct RunOptions {
     std::optional<platform::Environment> env;
     // Called once per finished test, serialized, with (result, finishedCount, total).
     std::function<void(const TestResult&, std::size_t, std::size_t)> onResult;
+    // Shared by runs at the same time: together they run as many processes as it has places.
+    std::counting_semaphore<>* places = nullptr;
+    // Once true, running tests are stopped and no more are started.
+    const std::atomic<bool>* cancel = nullptr;
 };
 
 // Runs every test; results are returned in the order of `tests`. Long tests
@@ -73,6 +81,11 @@ struct RunOptions {
 // first. A test with parallelCases whose program uses GoogleTest or Catch2 3
 // runs as several processes, each with its share of the test cases.
 [[nodiscard]] std::vector<TestResult> run(std::span<const TestCase> tests, const RunOptions& o);
+
+// Which tests to build and start before the rest is built: those that failed
+// last time, whose result is waited for, and those that take so long that the
+// whole run would wait for them. Indices into `tests`; empty when it would be all.
+[[nodiscard]] std::vector<std::size_t> earlyTests(std::span<const TestCase> tests, unsigned jobs);
 
 // The environment tests run in. On Windows, PATH is reduced to the output
 // `binDir` and the system directories so that a test cannot pass against an
