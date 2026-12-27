@@ -844,7 +844,7 @@ private:
                 sortUnique(asked.macros);
                 if (st.exists) fresh[k] = ScanCache::encode(st, asked, answer, scans[k]);
             }
-        }, 2);
+        }, 2, std::getenv("X_THREADS") ? std::atoi(std::getenv("X_THREADS")) : 0);
         for (std::size_t k = 0; k < fresh.size(); ++k)
             if (!fresh[k].empty()) cache_->put(paths[k], mode, std::move(fresh[k]));
         return scans;

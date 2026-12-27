@@ -79,7 +79,7 @@ print("PCH command:", lines[:1])
 groups = {}
 for l in lines:
     m = re.search(r'\s/c\s+("[^"]+"|\S+)', l)
-    f = m.group(1).strip('"'); rest = re.sub(r'\s/c\s.*', '', l)
+    f = m.group(1).strip('"'); rest = re.sub(r'\s/c\s.*', '', l.split(' -- ', 1)[-1])
     rest = re.sub(r'"?/Fo\S*', '', rest)
     groups.setdefault(rest, []).append(f)
 print("groups:", sorted((len(v) for v in groups.values()), reverse=True)[:40], "files", len(lines))
