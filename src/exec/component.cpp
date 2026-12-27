@@ -1,12 +1,19 @@
 #include <cmakeplus/exec/component.hpp>
 
+#include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
+#include <cmakeplus/platform/process.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <map>
 #include <optional>
+#include <ranges>
 
 namespace cmakeplus::exec {
 
@@ -40,6 +47,24 @@ void readExportDirectives(std::string_view text, std::set<std::string>& out) {
         if (const auto eq = name.find('='); eq != std::string::npos) name.erase(0, eq + 1);
         out.insert(std::move(name));
     }
+}
+
+// The dynamic loader that a 64-bit ELF program names (PT_INTERP).
+std::optional<std::string> elfInterpreter(const std::filesystem::path& program) {
+    std::ifstream in(program, std::ios::binary);
+    std::string head(4096, '\0');  // linkers put it right behind the headers
+    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<std::size_t>(in.gcount()));
+    if (!head.starts_with("\x7f" "ELF")) return std::nullopt;
+    const std::size_t table = rd(head, 0x20, 4), size = rd(head, 0x36, 2), count = rd(head, 0x38, 2);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t at = table + i * size;
+        if (rd(head, at, 4) != 3) continue;
+        const std::size_t from = rd(head, at + 8, 4), length = rd(head, at + 32, 4);
+        if (length == 0 || from > head.size() || length > head.size() - from) return std::nullopt;
+        return head.substr(from, length - 1);
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -196,6 +221,88 @@ std::vector<SharedVariable> variablesUsedAcrossLibraries(const graph::Graph& g) 
         for (const auto& u : used)
             if (const auto it = owners.find(u); it != owners.end() && it->second != a.target)
                 found.push_back({g.targets()[a.target].name, g.targets()[it->second].name, u});
+    }
+    return found;
+}
+
+namespace {
+
+// What the last check of the shared libraries of link_mode = "auto" saw; the file is as old as that check.
+struct Checked {
+    std::filesystem::path file;
+    platform::FileStat stat;
+    std::set<std::string, std::less<>> needs;  // symbols that libraries take from elsewhere
+    bool newNeeds = false;                     // a library linked since needs others
+
+    [[nodiscard]] bool isNew(const platform::FileStat& st) const { return st.exists && (!stat.exists || st.mtimeNs >= stat.mtimeNs); }
+};
+
+Checked lastCheck(const graph::Graph& g) {
+    Checked c;
+    c.file = platform::fromUtf8(g.meta().buildDir) / "component-checked.txt";
+    c.stat = platform::statFile(c.file);
+    if (const auto text = platform::readFile(c.file))
+        for (const auto line : std::views::split(*text, '\n')) c.needs.emplace(std::string_view(line));
+    const std::size_t before = c.needs.size();
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Link) continue;
+        const auto& out = g.artifact(a.outputs.front());
+        const auto path = platform::fromUtf8(out.path);
+        if (out.kind == graph::ArtifactKind::Executable || !c.isNew(platform::statFile(path))) continue;
+        std::vector<std::string> needs;
+        const auto bytes = platform::readFile(path);
+        if (bytes && elfInterface(*bytes, &needs)) c.needs.insert(needs.begin(), needs.end());
+    }
+    c.newNeeds = !c.stat.exists || c.needs.size() != before;
+    return c;
+}
+
+}  // namespace
+
+bool sharedLinksMayFail(const graph::Graph& g) { return lastCheck(g).newNeeds; }
+
+bool programsFindSymbols(const graph::Graph& g, const std::vector<std::string>& outputs) {
+    const Checked c = lastCheck(g);
+    std::vector<std::filesystem::path> programs;
+    bool all = true;
+    for (const auto& a : g.actions()) {
+        if (a.kind != graph::ActionKind::Link) continue;
+        const auto& out = g.artifact(a.outputs.front());
+        if (out.kind != graph::ArtifactKind::Executable) continue;
+        // A relinked program may lack what a library needs; so may all, when it needs something new.
+        const auto path = platform::fromUtf8(out.path);
+        if (const auto st = platform::statFile(path); st.exists && (c.newNeeds || c.isNew(st))) {
+            if (outputs.empty() || std::ranges::contains(outputs, out.path)) programs.push_back(path);
+            else all = false;
+        }
+    }
+    std::atomic<bool> found = true;
+    platform::forEachRange(programs.size(), [&](std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to && found; ++i) {
+            // As `ldd -r` does: glibc's loader then lists libraries and missing symbols, and the
+            // program does not run. Other loaders would run it.
+            platform::ProcessSpec spec;
+            const auto loader = elfInterpreter(programs[i]);
+            if (!loader || !loader->contains("/ld-linux")) {
+                found = false;
+                return;
+            }
+            spec.exe = platform::fromUtf8(*loader);
+            spec.args = {platform::toUtf8(programs[i])};
+            spec.env = platform::currentEnvironment();
+            for (const char* v : {"LD_TRACE_LOADED_OBJECTS", "LD_WARN", "LD_BIND_NOW"}) spec.env->emplace_back(v, "1");
+            spec.captureOutput = true;
+            const auto r = platform::runProcess(spec);
+            if (!r || r->exitCode != 0 || r->output.contains("undefined symbol: ")) {
+                if (r) diag::verbose("{}:\n{}", platform::toUtf8(programs[i]), r->output);
+                found = false;
+            }
+        }
+    }, 1);
+    if (found && all) {
+        std::string text;
+        for (const auto& s : c.needs) text += s + "\n";
+        if (auto w = platform::atomicWriteUnflushed(c.file, text); !w) diag::debug("{}", w.error().message);
     }
     return found;
 }

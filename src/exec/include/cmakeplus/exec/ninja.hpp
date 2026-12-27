@@ -64,6 +64,8 @@ struct UnityFailures {
     std::set<std::string> sources;  // absolute paths
     std::set<std::string> pchSources;  // what to compile without its project PCH
     bool fromLinks = false;
+    bool links = false;  // some links failed, for whatever reason
+    bool shared = false;  // one of them because a library is a shared one (link_mode = "auto")
     std::string otherErrors;  // of links that name no chunk: not shown yet
 };
 [[nodiscard]] UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks);

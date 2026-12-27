@@ -216,6 +216,17 @@ round is an ordinary `cmakeplus build` run at low CPU priority, so a later `cmak
 finds the work done. Files in `out/` and in folders whose name starts with a dot are not
 watched. A save during a build starts another build once that one ends.
 
+## `ahead`
+
+```text
+cmakeplus ahead [-c <config>] <file>
+```
+
+For editors: compiles the text on standard input as the content of `<file>`, at low priority. A build after
+that text was saved uses the result instead of compiling; see
+[building while you type](faster-builds.md#building-while-you-type). Without `-c` it uses the configuration that was
+built last. It needs Clang and an earlier build, and it reports no compile errors.
+
 ## `fetch`
 
 ```text
@@ -316,7 +327,7 @@ Prints the version.
 | `ANDROID_NDK_HOME`, `EMSDK`, `WASI_SDK_PATH` | Where the compilers for Android and WebAssembly are |
 | `CMAKEPLUS_CLANG_DIR` | Where CMake+ Clang is installed (default `~/.local/share/cmakeplus/clang/<version>`, on Windows `%LOCALAPPDATA%\cmakeplus\clang\<version>`) |
 | `CMAKEPLUS_CLANG_AUTO_INSTALL` | `1`: install CMake+ Clang without asking when a build would use it |
-| `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold` or `bfd` (overrides `[toolchain] linker`) |
+| `CMAKEPLUS_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold`, `bfd` or `wild` (overrides `[toolchain] linker`) |
 | `CMAKEPLUS_TOKEN_CUTOFF` | `0` turns off skipping compiles after comment-only edits |
 | `CMAKEPLUS_NINJA` | The Ninja to use when none sits next to cmakeplus |
 | `CMAKEPLUS_CACHE_MODE` | `read-only` or `read-write` for a `[cache] remote` (default: write on CI only) |

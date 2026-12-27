@@ -65,6 +65,8 @@ commands:
                        show its size, trim it to the quota, or empty it
   watch [targets...]   build whenever a file of the project changes, at low
                        priority, until stopped (Ctrl+C); takes build's -c, -j, -k
+  ahead <file>         for editors: compile the text on stdin as that file's
+                       content; a build after saving it uses the result (Clang)
   fetch                download the remote cache's results for out-of-date
                        steps, without building (e.g. in a git post-merge hook)
       -c, --config <name>
@@ -149,7 +151,7 @@ environment:
   CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
   CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare (default 0.01, remote 0.05)
   CMAKEPLUS_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the cmakeplus backend
-  CMAKEPLUS_LINKER     GCC/Clang linker: auto, mold, lld, gold or bfd (overrides [toolchain] linker)
+  CMAKEPLUS_LINKER     GCC/Clang linker: auto, mold, lld, gold, bfd or wild (overrides [toolchain] linker)
   CMAKEPLUS_TOKEN_CUTOFF    0 recompiles after comment-only edits too (default: skip them)
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
@@ -586,11 +588,15 @@ int run(std::vector<std::string> argv) {
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch" && command != "toolchain" && command != "show" && command != "options" && command != "tune")
+        command != "watch" && command != "ahead" && command != "toolchain" && command != "show" && command != "options" && command != "tune")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
     if (command == "cache") return cmdCache(s, bo.targets);
+    if (command == "ahead") {
+        if (bo.targets.size() != 1) return usageError("usage: cmakeplus ahead [-c <config>] <file>  (the text on stdin)");
+        return cmdAhead(s, bo.config, bo.targets.front());
+    }
     if (command == "toolchain") {
         if (bo.targets.size() != 1 || bo.targets.front() != "install")
             return usageError("usage: cmakeplus toolchain install [--force]");

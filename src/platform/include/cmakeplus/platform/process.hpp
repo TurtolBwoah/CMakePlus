@@ -36,6 +36,9 @@ struct ProcessSpec {
     // precompiled header was mapped, so with ASLR two builds differ.
     // Ignored elsewhere.
     bool stableAddresses = false;
+    // POSIX, for one child at a time: when we are told to stop (SIGTERM), it and
+    // what it started stop too. On Windows its job object always does that.
+    bool stopsWithUs = false;
 };
 
 struct ProcessResult {

@@ -319,12 +319,23 @@ int decodeStatus(int status) {
 std::atomic<int> g_interrupts{0};
 void onSigint(int) { g_interrupts.fetch_add(1); }
 
+std::atomic<pid_t> g_stopsWithUs{0};
+void onSigterm(int sig) {
+    if (const pid_t group = g_stopsWithUs.load(); group > 0) ::kill(-group, SIGKILL);
+    ::signal(sig, SIG_DFL);
+    ::raise(sig);
+}
+
 }  // namespace
 
 Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     using Clock = std::chrono::steady_clock;
     auto sp = spawnChild(spec, spec.captureOutput, /*ownGroup=*/true);
     if (!sp) return std::unexpected(sp.error());
+    if (spec.stopsWithUs) {
+        g_stopsWithUs = sp->pid;
+        ::signal(SIGTERM, onSigterm);
+    }
     ProcessResult result;
     const auto deadline = spec.timeout ? std::optional(Clock::now() + *spec.timeout) : std::nullopt;
     auto expired = [&] { return (deadline && Clock::now() >= *deadline) || (spec.cancel && *spec.cancel); };
@@ -377,6 +388,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     // Kill anything the child left behind in its process group, then collect
     // the output that is still buffered in the pipe.
     ::kill(-sp->pid, SIGKILL);
+    if (spec.stopsWithUs) g_stopsWithUs = 0;
     if (fd >= 0) {
         const auto drainUntil = Clock::now() + std::chrono::milliseconds(200);
         while (Clock::now() < drainUntil) {

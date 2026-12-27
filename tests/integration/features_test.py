@@ -2248,6 +2248,143 @@ def test_component(cmakeplus, work):
     print("ok: component")
 
 
+def test_component_auto(cmakeplus, work):
+    """link_mode = "auto": shared libraries when many programs use one, and
+    static ones again when that does not link."""
+    if WINDOWS or MAC:
+        return  # libraries stay static there
+    root = os.path.join(work, "component-auto")
+    def manifest(programs):
+        return """
+            format = 1
+            [project]
+            name = "auto"
+            [configs.debug]
+            link_mode = "auto"
+            [target.core]
+            type = "static"
+            sources = ["core.cpp"]
+        """ + "".join(f"""
+            [target.t{i}]
+            type = "test"
+            sources = ["t{i}.cpp"]
+            deps = ["core"]
+        """ for i in range(programs))
+    core = "int core() { return 1; }\n"
+    write(root, {"cmakeplus.toml": manifest(7), "core.cpp": core,
+                 **{f"t{i}.cpp": f"int core();\nint main() {{ return core() - 1 + {i} * 0; }}\n" for i in range(8)}})
+    linked = lambda out: sum(s.startswith("LINK ") for s in steps_of(out))
+    out = run(cmakeplus, root, "build")
+    check(linked(out) == 7, f"auto: 7 programs should link statically:\n{out}")
+    write(root, {"cmakeplus.toml": manifest(8)})
+    out = run(cmakeplus, root, "test")
+    check(linked(out) == 9 and "8 passed" in out, f"auto: 8 programs should share core:\n{out}")
+    write(root, {"core.cpp": core.replace("return 1", "return 2 - 1")})
+    out = run(cmakeplus, root, "test")
+    check(linked(out) <= 1 and "8 passed" in out, f"auto: an edit relinked the programs:\n{out}")
+    # The library now needs a variable of the program, which a shared one cannot have.
+    hidden = '__attribute__((visibility("hidden"))) '
+    write(root, {"cmakeplus.toml": manifest(7)})
+    run(cmakeplus, root, "build")
+    write(root, {"cmakeplus.toml": manifest(8), "core.cpp": core,
+                 **{f"t{i}.cpp": f"int core();\n{hidden}int mine = 1;\nint main() {{ return core() - mine; }}\n" for i in range(8)}})
+    out = run(cmakeplus, root, "test")
+    check("stay static" not in out and "8 passed" in out, f"auto: core should be shared:\n{out}")
+    write(root, {"core.cpp": "extern int mine;\nint core() { return mine; }\n"})
+    out = run(cmakeplus, root, "test")
+    check("the libraries stay static" in out and "8 passed" in out, f"auto: did not go back to static libraries:\n{out}")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"auto: a build after going back did something:\n{out}")
+    # An error of the user's own is shown, and is no reason to stay static.
+    run(cmakeplus, root, "clean")
+    write(root, {"core.cpp": "int nowhere();\nint core() { return nowhere(); }\n"})
+    out = run(cmakeplus, root, "build", expect=1)
+    check("nowhere" in out and "stay static" not in out, f"auto: the link error is missing:\n{out}")
+    write(root, {"core.cpp": core})
+    out = run(cmakeplus, root, "test")
+    check(linked(out) >= 9 and "8 passed" in out, f"auto: core is not shared after the error was fixed:\n{out}")
+    print("ok: component auto")
+
+
+def test_symlinked_root(cmakeplus, work):
+    """The same project folder under two names: a build under one must not
+    delete files that the plan of the other just wrote."""
+    if WINDOWS:
+        return  # links need a privilege there
+    root, link = os.path.join(work, "linked-root"), os.path.join(work, "linked-root-too")
+    write(root, {"cmakeplus.toml": """
+        format = 1
+        [project]
+        name = "l"
+        [target.l]
+        type = "static"
+        sources = ["a.cpp", "b.cpp"]
+        std_pch = true
+        """, "a.cpp": "#include <vector>\n#include <string>\nint a() { return static_cast<int>(std::vector<std::string>().size()); }\n",
+        "b.cpp": "#include <vector>\n#include <string>\nstd::vector<std::string> b;\n"})
+    if not os.path.islink(link):
+        os.symlink(root, link)
+    for i, where in enumerate((root, link, root)):
+        with open(os.path.join(root, "cmakeplus.toml"), "a", encoding="utf-8") as f:
+            f.write(f'defines = ["PLAN={i}"]\n' if i == 0 else f"# planned again {i}\n")
+        run(cmakeplus, work, "-C", where, "build")
+        wrappers = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "cmakeplus_pch.hxx"))
+        check(len(wrappers) == 1, f"precompiled header wrappers after build {i}: {wrappers}")
+    print("ok: symlinked root")
+
+
+def test_ahead(cmakeplus, work):
+    """`cmakeplus ahead`: a build after saving the text that was compiled takes
+    that object, which is the one the build would have made."""
+    root = os.path.join(work, "ahead")
+    write(root, {"cmakeplus.toml": """
+        format = 1
+        [project]
+        name = "ahead"
+        [target.ahead]
+        type = "executable"
+        sources = ["src/*.cpp"]
+        """, "src/v.h": "#pragma once\ninline int v() { return 1; }\n",
+        "src/main.cpp": '#include "v.h"\nint main() { return v() - 1; }\n'})
+    run(cmakeplus, root, "build")
+    def ahead(text):
+        p = subprocess.run([cmakeplus, "-C", root, "ahead", os.path.join(root, "src", "main.cpp")], input=text, capture_output=True, text=True)
+        check(p.returncode == 0, f"ahead failed:\n{p.stdout}{p.stderr}")
+        return "1 object compiled ahead" in p.stdout + p.stderr
+    def objects():
+        found = {}
+        for d, _, names in os.walk(os.path.join(root, "out", "debug", "obj")):
+            for n in names:
+                if n.endswith((".o", ".dwo")):
+                    with open(os.path.join(d, n), "rb") as f:
+                        found[n] = f.read()
+        return found
+    texts = [f'#include "v.h"\nint main() {{ return {i} * (v() - 1); }}\n' for i in range(1, 6)]
+    if not ahead(texts[0]):
+        print("ok: ahead (not with this compiler)")
+        return
+    write(root, {"src/main.cpp": texts[0]})
+    out = run(cmakeplus, root, "build")
+    check("(compiled while you typed)" in out and not any(s.startswith("CXX") for s in steps_of(out)), f"ahead: not used:\n{out}")
+    check("no work to do" in run(cmakeplus, root, "build"), "ahead: the next build did something")
+    got = objects()
+    write(root, {"src/main.cpp": texts[1]})
+    run(cmakeplus, root, "build")
+    write(root, {"src/main.cpp": texts[0]})
+    run(cmakeplus, root, "build")
+    check(objects() == got, "ahead: another object than a build makes")
+    # Not used: other text saved, a header changed since, text with errors.
+    check(ahead(texts[2]), "ahead: not compiled")
+    write(root, {"src/main.cpp": texts[3]})
+    check("CXX src/main.cpp" in steps_of(run(cmakeplus, root, "build")), "ahead: used for other text")
+    check(ahead(texts[4]), "ahead: not compiled")
+    time.sleep(0.05)
+    write(root, {"src/main.cpp": texts[4], "src/v.h": "#pragma once\ninline int v() { return 1 + 0 * 7; }\n"})
+    check("CXX src/main.cpp" in steps_of(run(cmakeplus, root, "build")), "ahead: used though a header changed")
+    check(not ahead("int main( {"), "ahead: text with an error compiled")
+    print("ok: ahead")
+
+
 def test_own_cache_portable(cmakeplus, work):
     """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
     one cache; the second builds entirely from it and gets the same program;
