@@ -1236,6 +1236,14 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     }
     const auto worthIt = [&](std::size_t kept) { return kept != 0 && kept * 10 >= compiles.size(); };
     if (!worthIt(compiles.size() - static_cast<std::size_t>(std::ranges::count_if(compiles, [&](auto c) { return forced.contains(c); })))) return std::nullopt;
+    // When all readers may have to be compiled, that starts with a look at the
+    // headers themselves: an error in one shows at once, and once it is gone
+    // everything still fits. It runs next to the comparison.
+    bool unchecked = false;
+    const auto look = [&] { return checkHeaders(g, headers, filesRead, oldInterfaces, unchecked); };
+    std::future<std::optional<std::string>> check;
+    const bool many = onlyCompiles && compiles.size() >= 4 * std::size_t{platform::hardwareConcurrency()};
+    if (many) check = std::async(std::launch::async, look);
     auto plan = planHeaderEdits(edits, in);
     if (!plan.why.empty()) diag::debug("pre-pass: {}", plan.why);
     for (std::size_t i = 0; i < headers.size(); ++i) {
@@ -1254,13 +1262,9 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
                     if (const auto it = interfaces.find(p); it != interfaces.end()) plan.affected[it->second] = 1;
     };
     needInterfaces();
-    // When all readers have to be compiled, that starts with a look at the
-    // headers themselves: an error in one shows at once, and once it is gone
-    // everything still fits.
     const auto compileAll = [&]() -> std::optional<KeptCompiles> {
-        if (!onlyCompiles || compiles.size() < 4 * std::size_t{platform::hardwareConcurrency()}) return std::nullopt;
-        bool unchecked = false;
-        result.errors = checkHeaders(g, headers, filesRead, oldInterfaces, unchecked);
+        if (!many) return std::nullopt;
+        result.errors = check.get();
         return result.errors ? std::optional(std::move(result)) : std::nullopt;
     };
     const auto keptNow = [&] {
@@ -1272,8 +1276,7 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     const std::size_t used = compiles.size() - keptNow();
 
     // The new files are put next to the old ones first.
-    bool unchecked = false;
-    auto check = std::async(std::launch::async, [&] { return checkHeaders(g, headers, filesRead, oldInterfaces, unchecked); });
+    if (!check.valid()) check = std::async(std::launch::async, look);
     std::vector<LineMove> moves;
     for (std::size_t i = 0; i < headers.size(); ++i)
         if (!plan.edits[i].lines.empty()) moves.push_back({headers[i].in->path, &plan.edits[i].lines});
