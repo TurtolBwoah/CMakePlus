@@ -708,6 +708,7 @@ medians of 3 (debug) or 2 (release and Kestrel Clang) runs. CMake 3.31.6, Meson 
 |---|---:|---:|---:|---:|
 | abseil | 42.6 | 46.6 | 21.7 | 15.1 |
 | protobuf | 127.5 | 127.6 | 74.6 | 34.8 |
+| Apache Arrow | 594.3 | 623.9 | 450.1 | 211.9 |
 
 | Linux, GCC 13, debug | CMake | Meson | Kestrel | Kestrel Clang |
 |---|---:|---:|---:|---:|
@@ -736,7 +737,6 @@ Other steps in debug, seconds, CMake / Meson / Kestrel. "Source" and "header" ad
   once. The other projects have the same number of compiles in all three.
 - The gain is smallest for Arrow, whose own templates and code generation dominate, and in release builds, where
   the optimizer does.
-- Arrow's release build on Windows is missing: that run had not finished after an hour.
 - The Kestrel Clang column uses another compiler than the rest of its row.
 - Without the precompiled headers, an earlier version took 5 to 16% longer than CMake with MSVC on these projects (2026-12-26),
   because it passes `/permissive-`.
