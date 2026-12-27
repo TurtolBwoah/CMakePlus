@@ -117,6 +117,7 @@ struct ResolvedConfig {
     // ones, and consumers relink only when an interface changes.
     bool component = false;
     manifest::Lto lto = manifest::Lto::Off;
+    bool ltoTests = false;  // link test programs with LTO too
 };
 
 // A precompiled header of project headers (chooseProjectPchs), shared by the

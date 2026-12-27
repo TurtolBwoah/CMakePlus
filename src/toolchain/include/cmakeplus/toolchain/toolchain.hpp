@@ -114,6 +114,7 @@ struct CompileOptions {
     bool deterministic = false;
     bool positionIndependent = false;  // POSIX: objects that may end up in a shared library
     Lto lto = Lto::Off;
+    bool fatLto = false;  // with lto: also ordinary code, for links without LTO (supportsFatLto())
     std::vector<std::string> defines;  // "NAME" or "NAME=VALUE", final order
     std::vector<IncludeDir> includes;  // final search order
     std::vector<std::string> extraFlags;  // compile_options, appended last
@@ -154,6 +155,7 @@ struct LinkOptions {
     bool deterministic = false;
     bool defaultSystemLibs = true;
     Lto lto = Lto::Off;
+    bool fatLto = false;  // some of the objects were compiled with fatLto
     std::string pathMapRoot;  // as in CompileOptions: LTO links write debug info
     std::vector<std::string> extraFlags;  // link_options
 };
@@ -262,6 +264,9 @@ public:
     // True when this compiler and a linker here can do link-time optimization
     // together. GCC and Clang probe it once, on the first call.
     [[nodiscard]] virtual bool supportsLto() const = 0;
+    // True when one object can serve links with and without LTO, and
+    // precompiled headers do not depend on LTO.
+    [[nodiscard]] virtual bool supportsFatLto() const { return false; }
     [[nodiscard]] virtual bool supportsModules() const { return true; }
     // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }

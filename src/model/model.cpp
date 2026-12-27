@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <ranges>
 #include <set>
 #include <unordered_map>
 
@@ -98,6 +99,47 @@ tc::Lto conv(mf::Lto v) {
         case mf::Lto::Full: return tc::Lto::Full;
     }
     return tc::Lto::Off;
+}
+
+// Each program optimizes the libraries it links again, and test programs are
+// many. They take ordinary code instead, which the compiler writes once, next to
+// the LTO code, for sources that other programs need too.
+void linkTestsWithoutLto(ProjectModel& pm) {
+    const auto linked = [](const Target& t) { return t.kind == TargetKind::Executable || t.kind == TargetKind::SharedLibrary; };
+    std::vector<bool> tested(pm.targets.size()), shipped(pm.targets.size());
+    for (const auto& t : pm.targets) {
+        if (!linked(t)) continue;
+        auto& users = t.test ? tested : shipped;
+        users[t.id.v] = true;
+        for (const auto dep : t.linkDeps)
+            if (!linked(pm.targets[dep.v])) users[dep.v] = true;
+    }
+    // The objects of an object library go into what depends on it, which comes later in the list.
+    for (const auto& t : pm.targets | std::views::reverse)
+        for (const auto dep : t.directDeps) {
+            if (pm.targets[dep.v].kind != TargetKind::ObjectLibrary) continue;
+            if (tested[t.id.v]) tested[dep.v] = true;
+            if (shipped[t.id.v]) shipped[dep.v] = true;
+        }
+    // A source that a test lists itself still compiles once.
+    std::map<std::string, std::vector<std::uint32_t>> usersOf;
+    for (const auto& t : pm.targets)
+        for (const auto& s : t.sources) usersOf[s.path].push_back(t.id.v);
+    for (const auto& [path, users] : usersOf) {
+        if (!std::ranges::any_of(users, [&](auto u) { return tested[u]; }) || !std::ranges::any_of(users, [&](auto u) { return shipped[u]; })) continue;
+        for (const auto u : users) tested[u] = shipped[u] = true;
+    }
+    for (auto& t : pm.targets) {
+        if (!tested[t.id.v]) continue;
+        if (shipped[t.id.v]) t.compile.fatLto = true;
+        else t.compile.lto = tc::Lto::Off;
+    }
+    for (auto& t : pm.targets) {
+        if (!linked(t)) continue;
+        if (t.test) t.link.lto = tc::Lto::Off;
+        const auto fat = [&](TargetId d) { return pm.targets[d.v].compile.fatLto; };
+        t.link.fatLto = t.compile.fatLto || std::ranges::any_of(t.linkDeps, fat) || std::ranges::any_of(t.directDeps, fat);
+    }
 }
 
 ResolvedConfig builtin(std::string_view name) {
@@ -964,6 +1006,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         }
         pm.targets.push_back(std::move(t));
     }
+    if (lto != tc::Lto::Off && !cfg->ltoTests && tc_.supportsFatLto()) linkTestsWithoutLto(pm);
     findModules(pm);
     // [defaults] std_pch applies where the PCH pays for itself. Targets share one,
     // so all their sources count.
@@ -997,7 +1040,9 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         if (it == index_.end()) continue;
         const auto& owner = *std::ranges::find_if(pm.targets, [&](const Target& x) { return x.id == idOf[it->second]; });
         if (!owner.pch) continue;  // E0314 or E0423 already reported
-        if (const auto diff = t.compile.differencesFrom(owner.compile); !diff.empty()) {
+        tc::CompileOptions ownerOptions = owner.compile;
+        if (tc_.supportsFatLto()) ownerOptions.lto = t.compile.lto;  // a precompiled header does not depend on it there
+        if (const auto diff = t.compile.differencesFrom(ownerOptions); !diff.empty()) {
             diag::Error e = diag::makeError(
                 "E0424", std::format("target '{}' cannot reuse the precompiled header of '{}': their compile flags differ",
                                      t.name, owner.name));
@@ -1182,6 +1227,7 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view ful
         if (c->determinism) rc.determinism = c->determinism->value;
         for (const auto& d : c->defines) rc.defines.push_back(d.value);
         if (c->lto) rc.lto = c->lto->value;
+        if (c->ltoTests) rc.ltoTests = c->ltoTests->value;
         if (c->linkMode) rc.component = c->linkMode->value == mf::LinkMode::Component;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
