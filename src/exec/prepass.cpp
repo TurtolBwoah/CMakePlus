@@ -953,6 +953,10 @@ std::optional<std::string> checkHeaders(const graph::Graph& g, const std::vector
     for (const auto& h : headers)
         for (auto r : h.in->readers)
             if (g.action(r).kind == graph::ActionKind::Pch) has.insert(r);
+    const auto stale = readStalePchs(g);  // edited earlier and not needed since
+    const auto isOld = [&](graph::ActionId p) {
+        return has.contains(p) || (!g.action(p).outputs.empty() && stale.contains(g.artifact(g.action(p).outputs.front()).path));
+    };
     std::set<graph::ActionId> runs;
     for (const auto& h : headers) {
         // One run per header, the fewer the better: a precompiled header, else the smallest compile.
@@ -974,7 +978,7 @@ std::optional<std::string> checkHeaders(const graph::Graph& g, const std::vector
             // A precompiled header from before the edit: its text instead.
             std::map<std::string, std::string> instead;
             const auto chain = pchChain(g, todo[i]);
-            if (std::ranges::any_of(chain, [&](auto p) { return p != todo[i] && has.contains(p); }))
+            if (std::ranges::any_of(chain, [&](auto p) { return p != todo[i] && isOld(p); }))
                 for (auto p : chain) {
                     if (p == todo[i] || g.action(p).inputs.empty()) continue;
                     const std::string& from_ = g.artifact(g.action(p).inputs.front()).path;
@@ -1115,8 +1119,8 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         for (std::size_t i = 0; i < compiles.size(); ++i) n += !plan.affected[i] && !forced.contains(compiles[i]);
         return n;
     };
-    diag::debug("pre-pass: {} of {} compiles use what changed", compiles.size() - keptNow(), compiles.size());
     if (!worthIt(keptNow())) return std::nullopt;
+    const std::size_t used = compiles.size() - keptNow();
 
     // The new files are put next to the old ones first.
     auto check = std::async(std::launch::async, [&] { return checkHeaders(g, headers, filesRead); });
@@ -1124,6 +1128,7 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     for (std::size_t i = 0; i < headers.size(); ++i)
         if (!plan.edits[i].lines.empty()) moves.push_back({headers[i].in->path, &plan.edits[i].lines});
     std::vector<std::vector<std::string>> written(compiles.size());
+    std::vector<char> linked(compiles.size());
     constexpr std::string_view kNew = ".moved";
     if (!moves.empty())
         platform::forEachRange(compiles.size(), [&](std::size_t from, std::size_t to) {
@@ -1131,7 +1136,13 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
                 if (plan.affected[i] || forced.contains(compiles[i])) continue;
                 const auto& a = g.action(compiles[i]);
                 const std::string& object = g.artifact(a.outputs.front()).path;
-                const std::string dwo = a.implicitOutputs.empty() ? std::string() : g.artifact(a.implicitOutputs.front()).path;
+                // GCC's .dwo is the object itself (dwoInObject).
+                std::string dwo = a.implicitOutputs.empty() ? std::string() : g.artifact(a.implicitOutputs.front()).path;
+                std::error_code none;
+                if (!dwo.empty() && fs::equivalent(platform::fromUtf8(object), platform::fromUtf8(dwo), none)) {
+                    dwo.clear();
+                    linked[i] = 1;
+                }
                 // shortcut: teach moveLines the renamed paths when header edits with -ffile-prefix-map have to be faster.
                 if (limits[i].noMove) {
                     plan.affected[i] = 1;
@@ -1153,6 +1164,7 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
             for (const auto& p : w) fs::remove(platform::fromUtf8(p + std::string(kNew)), ec);
     };
     auto errors = check.get();
+    diag::debug("pre-pass: {} of {} compiles use what changed, {} have to be made for other reasons", used, compiles.size(), compiles.size() - used - keptNow());
     result.kept = keptNow();
     if (errors && onlyCompiles) {
         undo();
@@ -1198,12 +1210,9 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         for (const auto& p : written[i]) {
             const auto to = platform::fromUtf8(p), from = platform::fromUtf8(p + std::string(kNew));
             const auto mtime = platform::fileSignature(to).mtimeNs;
-            // GCC's .dwo is the object itself (dwoInObject).
-            const bool linked = p == object && !a.implicitOutputs.empty() &&
-                                fs::equivalent(to, platform::fromUtf8(g.artifact(a.implicitOutputs.front()).path), ec);
             fs::rename(from, to, ec);
             if (ec || !platform::setMtime(to, mtime)) fs::remove(to, ec);  // compiled again then
-            if (!linked) continue;
+            if (!linked[i]) continue;
             const auto dwo = platform::fromUtf8(g.artifact(a.implicitOutputs.front()).path);
             fs::remove(dwo, ec);
             fs::create_hard_link(to, dwo, ec);

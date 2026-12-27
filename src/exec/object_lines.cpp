@@ -1,11 +1,13 @@
 #include <cmakeplus/exec/object_lines.hpp>
 
+#include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
 #include <map>
+#include <source_location>
 #include <string_view>
 #include <unordered_map>
 
@@ -13,8 +15,10 @@ namespace cmakeplus::exec {
 
 namespace {
 
-// Thrown inside this file for everything that is not understood.
-struct Unknown {};
+// Thrown inside this file for everything that is not understood, and for lines that are gone.
+struct Unknown {
+    std::source_location at = std::source_location::current();
+};
 
 template <class T>
 T load(std::string_view d, std::size_t at) {
@@ -289,61 +293,106 @@ std::uint32_t moved(const LineMove* m, std::uint64_t line) {
     return (*m->lines)[line];
 }
 
-// The line program with every row on its new line. `places`: the operands of
+// The line program with every row on its new line, encoded as LLVM and GNU as
+// do it, so that the object equals a compiled one. `places`: the operands of
 // DW_LNE_set_address, old and new position.
 std::string moveProgram(std::string_view d, const LineUnit& u, bool& changed, std::vector<std::pair<std::size_t, std::size_t>>& places) {
     std::string out(d.substr(u.start, u.program - u.start));
     Cursor c{d.substr(0, u.end), u.program};
     std::uint64_t file = 1;
-    std::int64_t line = 1, written = 1;  // the register before and after the move
-    const auto row = [&](std::int64_t step) {
+    std::int64_t line = 1, last = 1, written = 1;  // the line now, and in the row before: its old and its new one
+    // The advances right before a row belong to it.
+    constexpr std::size_t kNone = std::string_view::npos;
+    std::size_t run = kNone;     // where they start in the input
+    std::uint64_t advance = 0;   // of the address
+    const std::uint64_t most = (255U - u.opcodes) / u.range;
+    const auto row = [&] {
         const std::int64_t target = file < u.files.size() ? moved(u.files[file], static_cast<std::uint64_t>(line)) : line;
         changed |= target != line;
-        if (const auto by = target - (written + step); by != 0) {
-            out += '\x03';
-            out += slebBytes(by);
+        std::int64_t by = target - written;
+        if (by == line - last) {
+            out += c.d.substr(run, c.at - run);
+        } else {
+            auto biased = static_cast<std::uint64_t>(by - static_cast<std::int8_t>(u.base));
+            const bool far = biased >= u.range || biased + u.opcodes > 255;
+            if (far) {
+                out += '\x03';
+                out += slebBytes(by);
+                by = 0;
+                biased = static_cast<std::uint64_t>(-static_cast<std::int64_t>(static_cast<std::int8_t>(u.base)));
+            }
+            biased += u.opcodes;
+            const auto byte = [&](std::uint64_t v) { out += static_cast<char>(static_cast<unsigned char>(v)); };
+            if (by == 0 && advance == 0) {
+                byte(1);
+            } else if (biased + advance * u.range <= 255) {
+                byte(biased + advance * u.range);
+            } else if (advance >= most && biased + (advance - most) * u.range <= 255) {
+                byte(8);
+                byte(biased + (advance - most) * u.range);
+            } else {
+                byte(2);
+                auto rest = advance;
+                do {
+                    const auto low = rest & 0x7f;
+                    rest >>= 7;
+                    byte(low | (rest ? 0x80 : 0));
+                } while (rest);
+                byte(far ? 1 : biased);
+            }
         }
+        last = line;
         written = target;
+        run = kNone;
+        advance = 0;
     };
     while (c.at < u.end) {
         const std::size_t from = c.at;
         const auto op = c.get<std::uint8_t>();
-        const auto copy = [&] { out += c.d.substr(from, c.at - from); };
+        const bool belongs = op >= u.opcodes || op == 1 || op == 2 || op == 3 || op == 8;
+        if (belongs && run == kNone) run = from;
         if (op >= u.opcodes) {
-            const auto step = static_cast<std::int8_t>(u.base) + (op - u.opcodes) % u.range;
-            line += step;
-            row(step);
-            copy();
-        } else if (op == 0) {
-            const auto length = c.uleb();
-            const std::size_t body = c.at;
-            const auto what = c.get<std::uint8_t>();
-            c.at = body;
-            c.skip(length);
-            if (what == 2) places.emplace_back(body + 1, out.size() + (body + 1 - from));
-            if (what == 3) throw Unknown{};  // DW_LNE_define_file
-            if (what == 1) {                 // the end of a sequence
-                row(0);
-                copy();
-                file = 1;
-                line = written = 1;
-                continue;
-            }
-            copy();
+            line += static_cast<std::int8_t>(u.base) + (op - u.opcodes) % u.range;
+            advance += (op - u.opcodes) / u.range;
+            row();
         } else if (op == 1) {
-            row(0);
-            copy();
+            row();
+        } else if (op == 2) {
+            advance += c.uleb();
         } else if (op == 3) {
             line += c.sleb();
-        } else if (op == 4) {
-            file = c.uleb();
-            copy();
-        } else if (op == 9) {
-            c.skip(2);
-            copy();
+        } else if (op == 8) {
+            advance += most;
         } else {
-            for (int i = 0; i < u.lengths[op - 1U]; ++i) c.uleb();
-            copy();
+            std::size_t place = 0;
+            bool end = false;
+            if (op == 0) {
+                const auto length = c.uleb();
+                const std::size_t body = c.at;
+                const auto what = c.get<std::uint8_t>();
+                c.at = body;
+                c.skip(length);
+                if (what == 2) place = body + 1;
+                if (what == 3) throw Unknown{};  // DW_LNE_define_file
+                end = what == 1;
+            } else if (op == 4) {
+                file = c.uleb();
+            } else if (op == 9) {
+                c.skip(2);
+            } else {
+                for (int i = 0; i < u.lengths[op - 1U]; ++i) c.uleb();
+            }
+            // Only the address advances before the end of a sequence, or between other things.
+            const std::size_t first = run == kNone ? from : run;
+            if (line != last) throw Unknown{};
+            if (place) places.emplace_back(place, out.size() + (place - first));
+            out += c.d.substr(first, c.at - first);
+            run = kNone;
+            advance = 0;
+            if (end) {
+                file = 1;
+                line = last = written = 1;
+            }
         }
     }
     return out;
@@ -652,7 +701,8 @@ std::optional<std::vector<std::pair<std::string, std::string>>> moveLines(const 
             if (moveDeclarations(split, true, files)) out.emplace_back(dwo, std::move(split.bytes));
         }
         return out;
-    } catch (const Unknown&) {
+    } catch (const Unknown& u) {
+        diag::debug("moving lines in {}: stopped at {}:{}", object, u.at.file_name(), u.at.line());
         return std::nullopt;
     }
 }
