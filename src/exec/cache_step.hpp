@@ -113,6 +113,20 @@ enum class Verified : std::uint8_t { Same, Different, CommandFailed };
                                        const std::vector<std::string>& argv, const std::vector<std::string>& searchDirs,
                                        const RootMap& map, const CommandContext& ctx, platform::ProcessResult& ran);
 
+// Uploads a stored result (blobs, then the result). `contents`: of its outputs.
+bool upload(cache::Remote* remote, const fp::Hash256& key, const cache::ActionResult& result, const std::vector<std::string>& contents,
+            const std::string& output);
+
+// An optimized Clang compile in two halves (ir.cpp), or nullopt for others.
+struct IrCompile {
+    std::vector<std::string> front, back;  // the commands
+    std::string ir, object;
+};
+[[nodiscard]] std::optional<IrCompile> splitCompile(const CachedRun& run, const std::vector<std::string>& argv);
+// `skipped`: the second half was not needed.
+[[nodiscard]] Result<platform::ProcessResult> runSplit(cache::Store& store, cache::Remote* remote, const CachedRun& run, const IrCompile& c,
+                                                       const CommandContext& ctx, bool& skipped);
+
 // The key a precompiled header will have, when it was built before (in any
 // folder) from what is on the disk now, and the headers it reads.
 [[nodiscard]] std::optional<std::pair<fp::Hash256, cache::DepSet>> knownPchKey(cache::Store& store, cache::Remote* remote, const fp::Hash256& k1,

@@ -500,6 +500,7 @@ CacheLogCounts takeCacheLog(const graph::Graph& g) {
             case 'H': ++c.hits; break;
             case 'R': ++c.hits, ++c.remoteHits; break;
             case 'S': ++c.stored; break;
+            case 'I': ++c.stored, ++c.sameCode; break;
             case 'U': ++c.stored, ++c.uploaded; break;
             case 'E': ++c.remoteErrors; break;
             case 'M': ++c.misses; break;

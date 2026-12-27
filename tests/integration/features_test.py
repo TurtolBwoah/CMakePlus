@@ -2112,6 +2112,56 @@ def test_own_cache_pch(cmakeplus, work):
     print("ok: own cache with a PCH")
 
 
+def test_same_code(cmakeplus, work):
+    """An optimized Clang compile whose code means the same after a header edit
+    stops half way and reuses the object; one whose code changed does not."""
+    if os.name == "nt" or not shutil.which("clang++"):
+        print("same code: skipped (needs clang++ on Linux/macOS)")
+        return
+    root, store = os.path.join(work, "same_code"), os.path.join(work, "same_code_store")
+    for d in (root, store):
+        shutil.rmtree(d, ignore_errors=True)
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=store, CMAKEPLUS_TOOLCHAIN="clang")
+    header = "#pragma once\ninline int used() { return %d; }\n%s"
+    def build(value, extra=""):
+        write(root, {"src/h.h": header % (value, extra)})
+        time.sleep(0.2)
+        out = run(cmakeplus, root, "build", "-c", "release", env=env)
+        check(program(root, "release", "app") == str(value), f"program after an edit to {value}:\n{out}")
+        return out
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "same"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [configs.release]
+            debug_info = "none"
+            [cache]
+            backend = "cmakeplus"
+        """,
+        "src/a.cpp": '#include "h.h"\nint a() { return used(); }\n',
+        "src/main.cpp": '#include "h.h"\n#include <cstdio>\nint a();\nint main() { std::printf("%d\\n", a()); }\n',
+    })
+    build(1)
+    build(1, "inline int unused1() { return 1; }\n")
+    out = build(1, "inline int unused2() { return 2; }\n")
+    check("2 only half compiled" in out, f"an unused function in a header:\n{out}")
+    out = build(2, "inline int unused2() { return 2; }\n")
+    check("(1 only half compiled" in out, f"main.cpp does not use what changed, a.cpp does:\n{out}")
+    reused = []
+    for d in (root, root):  # the objects are what a normal compile gives
+        with open(next(os.path.join(p, f) for p, _, fs in os.walk(os.path.join(root, "out")) for f in fs if f.endswith("main.o")), "rb") as f:
+            reused.append(f.read())
+        shutil.rmtree(os.path.join(root, "out"))
+        shutil.rmtree(store)
+        build(2, "inline int unused2() { return 2; }\n")
+    check(reused[0] == reused[1], "the reused object differs from a fresh one")
+    print("ok: same code")
+
+
 def test_time_trace(cmakeplus, work):
     """build --time-trace (Doc 4 §4.B.6): Clang -ftime-trace per compile; the
     report lists the most expensive headers and the flame graph stacks them

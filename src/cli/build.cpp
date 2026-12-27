@@ -602,6 +602,7 @@ void reportCache(const exec::CacheLogCounts& c) {
     std::string line = std::format("cache: {} hit{}", c.hits, c.hits == 1 ? "" : "s");
     if (c.remoteHits) line += std::format(" ({} remote)", c.remoteHits);
     line += std::format(", {} stored", c.stored);
+    if (c.sameCode) line += std::format(" ({} only half compiled: their code means the same)", c.sameCode);
     if (c.uploaded) line += std::format(" ({} uploaded)", c.uploaded);
     if (c.remoteErrors) line += std::format(", remote unreachable for {} step{}", c.remoteErrors, c.remoteErrors == 1 ? "" : "s");
     if (c.misses) line += std::format(", {} not cacheable", c.misses);

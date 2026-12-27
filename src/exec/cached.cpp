@@ -553,6 +553,23 @@ std::optional<std::pair<fp::Hash256, cache::DepSet>> knownPchKey(cache::Store& s
     return std::nullopt;
 }
 
+bool upload(cache::Remote* remote, const fp::Hash256& key, const cache::ActionResult& result, const std::vector<std::string>& contents,
+            const std::string& output) {
+    if (!remote || !remote->writable() || remote->failed()) return false;
+    cache::RemoteResult rr;
+    for (std::size_t i = 0; i < result.outputs.size(); ++i) {
+        auto f = remote->putFile(result.outputs[i].path, contents[i], result.outputs[i].executable);
+        if (!f) return false;
+        rr.outputs.push_back(std::move(*f));
+    }
+    if (!output.empty()) {
+        const auto d = remote->putBlob(output);
+        if (!d) return false;
+        rr.stdoutDigest = *d;
+    }
+    return remote->putAction(key, rr);
+}
+
 Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::Hash256& k1, const CachedRun& run,
                          const std::vector<std::string>& argv, const std::vector<std::string>& searchDirs, const RootMap& map,
                          const CommandContext& ctx, platform::ProcessResult& ran) {
@@ -562,7 +579,11 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
     // File clocks can be coarse (a few ms): treat anything written just
     // before the compile started as possibly written during it.
     const auto recent = fs::file_time_type::clock::now() - std::chrono::milliseconds(100);
-    auto pr = runCommand(run, argv, ctx);
+    // The first compile of a file has nothing to compare with, and is a little slower in halves.
+    const bool again = !run.outputs.empty() && platform::statFile(platform::fromUtf8(run.outputs.front())).exists;
+    const auto halves = again || (remote && !remote->failed()) ? splitCompile(run, argv) : std::nullopt;
+    bool skipped = false;
+    auto pr = halves ? runSplit(store, remote, run, *halves, ctx, skipped) : runCommand(run, argv, ctx);
     if (!pr) return std::unexpected(pr.error());
     ran = std::move(*pr);
     if (ran.exitCode != 0) return 'F';  // failed actions are never stored (Doc 7 §7.5)
@@ -660,30 +681,19 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
         if (auto w = store.addToManifest(k1, set); !w) return noStore(w.error().message);
     // Upload (CI, or [cache] mode = "read-write"): blobs, then the result,
     // then the manifest that leads to it.
-    if (!remote || !remote->writable() || remote->failed() || (run.pch && map.root.empty())) return 'S';
-    cache::RemoteResult rr;
-    bool ok = true;
+    if (!remote || !remote->writable() || remote->failed() || (run.pch && map.root.empty())) return skipped ? 'I' : 'S';
+    bool ok = false;
     if (run.pch) {
         auto f = remote->putFile("cmakeplus-pch-key", key.hex(), false);
-        ok = f.has_value();
-        if (ok) rr.outputs.push_back(std::move(*f));
+        ok = f && remote->putAction(key, cache::RemoteResult{{std::move(*f)}, 0, {}});
     } else {
-        for (std::size_t i = 0; i < result.outputs.size() && ok; ++i) {
-            auto f = remote->putFile(result.outputs[i].path, contents[i], result.outputs[i].executable);
-            ok = f.has_value();
-            if (ok) rr.outputs.push_back(std::move(*f));
-        }
-        if (ok && !ran.output.empty()) {
-            auto d = remote->putBlob(ran.output);
-            ok = d.has_value();
-            if (ok) rr.stdoutDigest = *d;
-        }
+        ok = upload(remote, key, result, contents, ran.output);
     }
-    ok = ok && remote->putAction(key, rr);
     if (ok && run.direct) {
         auto f = remote->putFile("cmakeplus-manifest", cache::encode(store.getManifest(k1)), false);
         ok = f && remote->putAction(cache::manifestKey(k1), cache::RemoteResult{{std::move(*f)}, 0, {}});
     }
+    if (skipped) return 'I';
     return ok && !run.pch ? 'U' : 'S';
 }
 
