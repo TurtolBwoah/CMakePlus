@@ -140,7 +140,7 @@ jobs:
 ```
 
 Every machine also starts, checks out and makes the precompiled headers it needs, so this pays off
-for builds of several minutes.
+for builds of several minutes. With MSVC the last job compiles some files again (101 of 694 in rocksdb).
 
 ## sccache or ccache
 

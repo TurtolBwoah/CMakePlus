@@ -87,6 +87,12 @@ machines and to move caches between jobs):
 | | one machine | slowest of four parts | last job, everything from the cache |
 |---|---|---|---|
 | protobuf, debug, GCC 13, container, 4 cores | 25.2 | 10.5 | 0.64 |
+| rocksdb, debug, GCC 14, GitHub's ubuntu-24.04 | 166 | 69 and 108 (two runs) | 7 |
+| rocksdb, debug, MSVC, GitHub's windows-2022 | 214 | 65 and 70 (two runs) | 41 |
+
+With MSVC the last job found 593 of 694 results. The likely reason (not traced) is that each part makes its own precompiled standard header, no two of which are
+equal, and what was compiled with another part's header does not count. rocksdb's own program did not link there (the
+imported manifest names a library of CMake's build), so its last job is short of that link.
 
 The first build after pulling a change to a header that every file reads, protobuf in debug, with and without
 `cmakeplus warm` in the night before (seconds, 4 cores, one run each):
