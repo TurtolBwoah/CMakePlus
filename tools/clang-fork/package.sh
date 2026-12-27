@@ -24,7 +24,7 @@ Kestrel Clang $VERSION: upstream LLVM/Clang ${VERSION%-*}, source unmodified, bu
 with profile-guided optimization (plain and context-sensitive), ThinLTO and
 hot/cold code splitting, with the mimalloc allocator linked in, so it compiles faster.
 The lld linker of the same LLVM version is included, so link-time optimization works.
-Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
+Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/Kestrel
 TXT
 "$ROOT/bin/clang++" --version | head -1
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$W/pkg" -cf - "$NAME" | xz -T0 -9 > "$W/$NAME.tar.xz"

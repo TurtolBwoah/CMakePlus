@@ -5,9 +5,9 @@ PackageLocale: en-US
 Publisher: TurtolBwoah
 PublisherUrl: https://github.com/TurtolBwoah
 PackageName: Kestrel
-PackageUrl: https://github.com/TurtolBwoah/CMakePlus
+PackageUrl: https://github.com/TurtolBwoah/Kestrel
 License: Apache-2.0
-LicenseUrl: https://github.com/TurtolBwoah/CMakePlus/blob/main/LICENSE
+LicenseUrl: https://github.com/TurtolBwoah/Kestrel/blob/main/LICENSE
 ShortDescription: A fast C++ build system for MSVC and vcpkg, configured with kestrel.toml
 Tags:
   - build-system

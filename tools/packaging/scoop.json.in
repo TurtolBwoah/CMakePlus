@@ -1,7 +1,7 @@
 {
     "version": "@VERSION@",
     "description": "A fast C++ build system for MSVC and vcpkg, configured with kestrel.toml",
-    "homepage": "https://github.com/TurtolBwoah/CMakePlus",
+    "homepage": "https://github.com/TurtolBwoah/Kestrel",
     "license": "Apache-2.0",
     "notes": "ninja.exe ships next to kestrel.exe and is found there; it is not put on PATH.",
     "architecture": {
@@ -16,7 +16,7 @@
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/TurtolBwoah/CMakePlus/releases/download/v$version/kestrel-$version-windows-x64.zip",
+                "url": "https://github.com/TurtolBwoah/Kestrel/releases/download/v$version/kestrel-$version-windows-x64.zip",
                 "extract_dir": "kestrel-$version-windows-x64"
             }
         },

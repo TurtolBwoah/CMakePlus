@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/TurtolBwoah/CMakePlus/blob/main/schemas/kestrel-1.schema.json",
+  "$id": "https://github.com/TurtolBwoah/Kestrel/blob/main/schemas/kestrel-1.schema.json",
   "title": "kestrel.toml (format 1)",
   "description": "The Kestrel project manifest, format 1 (Doc 10). Keys the parser reserves for later formats are not listed.",
   "type": "object",

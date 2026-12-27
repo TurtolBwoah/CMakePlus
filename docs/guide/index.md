@@ -24,9 +24,9 @@ When something goes wrong, every error has a code such as `E0101`.
 
 ### Install
 
-Download the zip for your platform from the project's releases, unpack it anywhere and put
-its `bin` folder on `PATH`. It holds `kestrel` and the `ninja` it runs. To build Kestrel
-from source instead, see the [README](https://github.com/TurtolBwoah/CMakePlus#building-kestrel).
+There is no ready-made download yet: build Kestrel from source as the
+[README](https://github.com/TurtolBwoah/Kestrel#install) shows, and put the folder with
+`kestrel` and the `ninja` it runs on `PATH`.
 
 Check what it found:
 
@@ -157,7 +157,7 @@ test result: ok. 1 passed, 0 failed (1 total) in 0.00s
 - **Visual Studio:** `kestrel ide vs` writes "Open Folder" files. Open the folder in Visual
   Studio; Build runs kestrel and F5 debugs any program or test.
 - **Completion in `kestrel.toml`:** put
-  `#:schema https://raw.githubusercontent.com/TurtolBwoah/CMakePlus/main/schemas/kestrel-1.schema.json`
+  `#:schema https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/schemas/kestrel-1.schema.json`
   on the first line. Editors with Taplo (Even Better TOML in VS Code) then complete and check
   every key.
 

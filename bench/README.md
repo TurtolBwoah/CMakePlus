@@ -689,3 +689,54 @@ Windows, GitHub `windows-2022` runner, 4 cores, Visual Studio 2022 (cl 19.44, cl
 
 - **Not faster than CMake:** edits in an interface with MSVC and clang-cl before 21, comments included.
   The interface's checksum is in the debug info of every importer, so they compile again.
+
+## CMake, Meson and Kestrel, 2026-12-27
+
+`three-tools/compare.py` builds abseil 20250814.1, protobuf 3.21.12 and Apache Arrow 21 (core, compute, CSV, IPC,
+JSON and file systems) with each project's own CMake and Meson files, and with the manifest that
+`kestrel import cmake` drafts, unedited. GitHub's 4-core `windows-2022` and `ubuntu-24.04` runners, one machine per
+cell of project and configuration, tools taking turns; compare within a row only. Clean builds with configure, seconds,
+medians of 3 (debug) or 2 (release and Kestrel Clang) runs. CMake 3.31.6, Meson 1.13.1, Ninja 1.13.2.
+
+| Windows, MSVC, debug | CMake | Meson | Kestrel | Kestrel Clang |
+|---|---:|---:|---:|---:|
+| abseil | 53.9 | 57.5 | 17.2 | 18.0 |
+| protobuf | 90.1 | 89.9 | 27.4 | 26.5 |
+| Apache Arrow | 176.0 | 185.5 | 105.3 | 88.3 |
+
+| Windows, MSVC, release | CMake | Meson | Kestrel | Kestrel Clang |
+|---|---:|---:|---:|---:|
+| abseil | 42.6 | 46.6 | 21.7 | 15.1 |
+| protobuf | 127.5 | 127.6 | 74.6 | 34.8 |
+| Apache Arrow | 594.3 | 623.9 | 450.1 | 211.9 |
+
+| Linux, GCC 13, debug | CMake | Meson | Kestrel | Kestrel Clang |
+|---|---:|---:|---:|---:|
+| abseil | 23.9 | 21.1 | 12.1 | 4.8 |
+| protobuf | 49.6 | 52.4 | 24.7 | 10.5 |
+| Apache Arrow | 249.5 | 254.1 | 193.1 | 72.3 |
+
+| Linux, GCC 13, release | CMake | Meson | Kestrel | Kestrel Clang |
+|---|---:|---:|---:|---:|
+| abseil | 46.4 | 41.9 | 21.1 | 9.4 |
+| protobuf | 71.2 | 69.0 | 43.1 | 18.6 |
+| Apache Arrow | 305.3 | 317.2 | 260.8 | 139.7 |
+
+Other steps in debug, seconds, CMake / Meson / Kestrel. "Source" and "header" add a function to one source file and to a widely used header:
+
+| | Configure | Nothing changed | Source | Header |
+|---|---|---|---|---|
+| abseil, Windows, MSVC | 6.6 / 1.9 / 0.9 | 0.060 / 0.046 / 0.018 | 0.8 / 1.0 / 0.2 | 33.7 / 41.4 / 11.8 |
+| protobuf, Windows, MSVC | 2.8 / 1.3 / 0.6 | 0.040 / 0.036 / 0.012 | 2.5 / 2.9 / 1.5 | 66.8 / 67.1 / 22.6 |
+| Apache Arrow, Windows, MSVC | 4.7 / 3.5 / 0.7 | 0.039 / 0.033 / 0.011 | 2.7 / 6.0 / 2.3 | 140.4 / 151.7 / 88.3 |
+| abseil, Linux, GCC | 0.4 / 0.6 / 0.1 | 0.008 / 0.005 / 0.005 | 0.4 / 0.4 / 0.1 | 18.3 / 15.8 / 8.9 |
+| protobuf, Linux, GCC | 0.3 / 0.4 / 0.1 | 0.004 / 0.004 / 0.003 | 2.4 / 2.3 / 1.1 | 40.9 / 42.7 / 21.7 |
+| Apache Arrow, Linux, GCC | 1.6 / 1.5 / 0.2 | 0.011 / 0.009 / 0.006 | 9.3 / 6.1 / 4.0 | 214.4 / 219.1 / 169.8 |
+
+- Kestrel compiles 168 files of protobuf, CMake and Meson 200: files that two targets compile with the same command run
+  once. The other projects have the same number of compiles in all three.
+- The gain is smallest for Arrow, whose own templates and code generation dominate, and in release builds, where
+  the optimizer does.
+- The Kestrel Clang column uses another compiler than the rest of its row.
+- Without the precompiled headers, an earlier version took 5 to 16% longer than CMake with MSVC on these projects (2026-12-26),
+  because it passes `/permissive-`.
