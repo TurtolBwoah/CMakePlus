@@ -130,6 +130,8 @@ enum class Verified : std::uint8_t { Same, Different, CommandFailed };
 // step that made it, or its digest), with the size and mtime of the file it
 // speaks for.
 void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::ActionResult& result);
+// platform::setMtime, for a file that may have such a key.
+[[nodiscard]] bool setMtimeWithKey(const std::string& path, std::int64_t mtimeNs);
 
 // Keys (K1) the restore phase already asked the remote for, without success:
 // the wrappers of the same build need not ask again. Next to cache.log.

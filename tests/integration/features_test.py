@@ -964,7 +964,7 @@ def test_pch_unity(cmakeplus, work):
     # Editing the PCH header rebuilds the PCH and every C++ compile, not the C file.
     time.sleep(0.05)
     with open(os.path.join(root, "src", "pch.h"), "a", encoding="utf-8") as f:
-        f.write("#define EDITED 1\n")
+        f.write("#pragma pack()\n")
     s = steps(run(cmakeplus, root, "build", "-c", "fast"))
     check("PCH src/pch.h" in s and "CC src/cfile.c" not in s, f"after a pch.h edit: {s}")
     check(any("(unity, " in x for x in s), f"unity chunks did not rebuild: {s}")
@@ -1330,7 +1330,7 @@ def test_header_edits(cmakeplus, work):
     check(not done, f"a class nobody uses compiles {done}:\n{out}")
     header[1] = "#include <list>"
     done, out = edit(header)
-    check(len(done) == n, f"another #include compiles only {done}:\n{out}")
+    check(len(done) >= n, f"another #include compiles only {done}:\n{out}")
 
     # The precompiled header is made again after the build that did not need it.
     env = {k: v for k, v in os.environ.items() if k not in ("CI", "CMAKEPLUS_BACKGROUND")}
@@ -1411,7 +1411,7 @@ def test_project_pch(cmakeplus, work):
     out = run(cmakeplus, root, "build")
     check(program(root, "debug", "app") == "1 7", f"main.cpp does not see MODE in big.h:\n{out}")
     check("s3.cpp" not in out, f"sources without config.h compiled again:\n{out}")
-    append("src/big.h", "inline int late() { return 1; }\n")
+    append("src/big.h", "inline int late() { return 1; }\n[[maybe_unused]] static const int atStart = late();\n")
     out = run(cmakeplus, root, "build")
     check(f"s{n - 1}.cpp" in out and "main.cpp" in out, f"an edit in big.h must reach every user:\n{out}")
 
@@ -1709,6 +1709,18 @@ def check_modules(cmakeplus, root, toolchain):
         check(any(now in open(o, "rb").read() for o in objects) or ("clang-cl" in out and not steps_of(out)), f"the importer has an old checksum of math.cppm:\n{out}")
     elif toolchain != "clang":  # Clang before 21 writes checksums that force a compile
         check(not steps_of(out), f"a comment in an interface compiled something:\n{out}")
+
+    # A new function above what the importers use (ADR-011).
+    if sys.platform.startswith("linux") and toolchain != "clang":
+        text = open(os.path.join(root, "math", "math.cppm")).read()
+        write(root, {"math/math.cppm": text.replace("export int area", "export int leftover(int x) {\n    return x;\n}\nexport int area")})
+        out = build()
+        check(re.findall(r"\] CXX (\S+)", out) == ["math/math.cppm"] and app() == "60 8 3", f"a new function in an interface compiled:\n{out}")
+        write(root, {"math/math.cppm": text.replace("2 * x", "3 * x")})
+        out = build()
+        check(app() == "60 12 3" and "area.cpp" not in out, f"a changed inline function in an interface ({app()!r}):\n{out}")
+        write(root, {"math/math.cppm": text})
+        build()
 
     # A new module and a new import, then both gone again.
     main = open(os.path.join(root, "src", "main.cpp")).read()

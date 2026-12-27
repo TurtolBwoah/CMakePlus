@@ -63,6 +63,28 @@ def kill_session(sid):
                 pass
         time.sleep(0.02)
 
+def same_meaning(a, b):
+    """Whether two ELF objects have the same code and data, and the same debug
+    information apart from how it is encoded. GCC numbers the addresses of split
+    debug information in an order that unrelated declarations change."""
+    if not sys.platform.startswith("linux"):
+        return False
+
+    def parts(path):
+        stripped = path + ".stripped"
+        subprocess.run(["objcopy", "--strip-debug", path, stripped], check=True, capture_output=True)
+        with open(stripped, "rb") as f:
+            code = f.read()
+        os.remove(stripped)
+        dumper = next((d for v in ("", *(f"-{n}" for n in range(30, 13, -1))) if (d := shutil.which("llvm-dwarfdump" + v))), None)
+        if not dumper:
+            return code, ""  # (readelf mixes up the strings of split DWARF 5)
+        info = subprocess.run([dumper, "--debug-info", "--debug-line", path], capture_output=True, text=True, errors="replace").stdout
+        # Offsets and indexes; names and line numbers stay.
+        return code, re.sub(r"0x[0-9a-f]+|length = \S+|\(indexed \([0-9a-f]+\)", "", info).replace(path, "")
+    return parts(a) == parts(b)
+
+
 class Divergence(Exception):
     pass
 
@@ -627,6 +649,11 @@ class Oracle:
             # comments of its source when it was kept.
             differing = [k for k in sorted(inc)
                          if not k.endswith((".gch", ".pch", ".pdb", ".pcm", ".gcm", ".ifc")) and not filecmp.cmp(inc[k], clean[k], shallow=False)]
+            # An object kept after a header edit (ADR-011) says the same, not
+            # always in the same bytes; then what is made of it differs too.
+            objects = [k for k in differing if k.endswith((".o", ".dwo"))]
+            if objects and all(same_meaning(inc[k], clean[k]) for k in objects):
+                differing = [k for k in differing if k not in objects and not k.startswith(("lib/", "bin/"))]
             if differing:
                 raise Divergence(f"stale outputs after '{desc}': {differing}\n  incremental steps: {incremental_steps}")
             if self.run_app(self.aside) != self.run_app(self.root):

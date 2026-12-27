@@ -446,6 +446,14 @@ void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::Act
     }
 }
 
+bool setMtimeWithKey(const std::string& path, std::int64_t mtimeNs) {
+    const auto key = readPchKey(path);
+    const auto p = platform::fromUtf8(path);
+    if (!platform::setMtime(p, mtimeNs)) return false;
+    if (key) (void)platform::atomicWriteUnflushed(platform::fromUtf8(path + ".key"), pchKeyText(*key, platform::statFile(p)));
+    return true;
+}
+
 fs::path remoteMissesFile(const std::string& log) { return platform::fromUtf8(log).parent_path() / "remote-misses.txt"; }
 
 bool remoteRecentlyDown(const fs::path& root) {

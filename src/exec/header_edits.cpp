@@ -154,7 +154,7 @@ HeaderEditPlan planHeaderEdits(const std::vector<HeaderChange>& changes, const H
     std::vector<fp::Words> has(added.empty() ? 0 : n);
     platform::forEachRange(n, [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to; ++i) {
-            if (!(in.files[i].project && isHeaderName(in.files[i].path)) && fp::saysAny(text[i], names)) hit[i] = 1;
+            if (!(in.files[i].project && isHeaderName(in.files[i].path)) && fp::usesAny(text[i], names)) hit[i] = 1;
             if (!added.empty()) fp::wordsIn(text[i], added, has[i]);
         }
     }, 64);

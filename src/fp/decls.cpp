@@ -64,6 +64,9 @@ bool isKeyword(std::string_view s) {
                                       "__attribute__", "__declspec", "__extension__", "restrict", "__restrict", "__inline", "__inline__"});
 }
 
+// Whether a file is a module unit.
+bool isModule(const std::vector<Token>& t) { return !t.empty() && (t[0].text == "module" || t[0].text == "export"); }
+
 // Code that sits there whether somebody uses it or not, or names of its own making.
 constexpr std::initializer_list<std::string_view> kUnusual{"constructor", "destructor", "__constructor__", "__destructor__", "used", "__used__",
                                                            "section", "__section__", "alias", "__alias__", "ifunc", "weakref", "retain",
@@ -904,8 +907,9 @@ private:
             if (!s->scope.empty()) names.push_back(s->scope);
             const bool understood = !s->odd && !names.empty() && (!s->special || !s->scope.empty());
             // One that is not inline is in every object that reads it (unless
-            // the class says inline): only its body can be told apart.
-            const bool known = understood && (s->isInline || s->isTemplate || !s->definition);
+            // the class says inline): only its body can be told apart. In a
+            // module it is in the interface's own object alone.
+            const bool known = understood && (s->isInline || s->isTemplate || !s->definition || isModule(t_));
             std::vector<Body> bodies;
             if (s->body && understood) {
                 bodies.push_back(*s->body);
@@ -936,7 +940,7 @@ private:
             if (word(m)) name = t_[m].text;
         }
         const bool declared = is(i, "extern") && word(next(i)) && !value;
-        finish(s->end, !s->odd && !name.empty() && !isKeyword(name) && (constant || declared) ? Decl::Kind::Named : Decl::Kind::Root, {name});
+        finish(s->end, !s->odd && !name.empty() && !isKeyword(name) && (constant || declared || isModule(t_)) ? Decl::Kind::Named : Decl::Kind::Root, {name});
         return true;
     }
 };
@@ -968,7 +972,7 @@ std::optional<Header> parseHeader(std::string_view text) {
 
 bool guarded(const Header& h) {
     const auto& t = h.tokens;
-    if (!t.empty() && (t[0].text == "module" || t[0].text == "export")) return true;  // imported, not included
+    if (isModule(t)) return true;  // imported, not included
     if (t.size() < 6) return false;
     for (std::size_t i = 0; i + 2 < t.size() && i < 60; ++i)
         if (t[i].first && t[i].text == "#" && t[i + 1].text == "pragma" && t[i + 2].text == "once") return true;
@@ -989,6 +993,12 @@ bool saysAny(std::string_view text, const Words& words) {
     bool hit = false;
     forEachHit(text, words, [&](std::string_view, std::size_t) { hit = true; });
     return hit;
+}
+
+bool usesAny(std::string_view text, const Words& words) {
+    if (!saysAny(text, words)) return false;
+    const auto tokens = tokenize(text);
+    return !tokens || std::ranges::any_of(*tokens, [&](const Token& t) { return t.word ? words.contains(t.text) : t.text.size() > 2 && saysAny(t.text, words); });
 }
 
 void wordsIn(std::string_view text, const Words& words, Words& found) {
@@ -1275,8 +1285,18 @@ HeaderEdit compareHeaders(const Header& before, const Header& after, const Macro
         e.bodies.push_back(std::move(copy));
     };
     const auto addWords = [&](std::size_t from, std::size_t to) {
+        const auto& t = after.tokens;
+        const auto name = [&](std::size_t j) { return t[j].word && !isKeyword(t[j].text); };
+        // Not what the text declares itself (`int size,` or `Box box;`), nor
+        // members: who sees the class sees those.
+        Words own;
+        for (std::size_t j = from + 1; j + 1 < to; ++j)
+            if (name(j) && t[j - 1].word && (name(j - 1) || isTypeWord(t[j - 1].text)) && oneOf(t[j + 1].text, {"=", ";", ",", ")", "{", "(", "[", ":"}))
+                own.emplace(t[j].text);
         for (std::size_t j = from; j < to; ++j)
-            if (after.tokens[j].word && !isKeyword(after.tokens[j].text)) e.added.emplace(after.tokens[j].text);
+            if (name(j) && !own.contains(t[j].text) && !(j > from && t[j - 1].text == ".") &&
+                !(j > from + 1 && t[j - 1].text == ">" && t[j - 2].text == "-"))
+                e.added.emplace(t[j].text);
     };
     // Two declarations with the same text outside the bodies.
     const auto align = [&](const Decl& x, const Decl& y, bool equal) {

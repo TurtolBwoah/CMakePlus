@@ -114,3 +114,29 @@ TEST_CASE("taint spreads through what mentions a name") {
     (void)spreadIn("static A a;\n", {"A"}, root);
     CHECK(root);
 }
+
+TEST_CASE("module interfaces: functions belong to one object, imports to the frame") {
+    const std::string text = "module;\n#include <map>\nexport module m;\nimport other;\nexport struct S { int a; };\n"
+                             "export int f(int x) { return x; }\nexport {\ninline int g() { return 1; }\n}\nexport namespace n { int v; }\n";
+    const auto edit = [&](std::string_view from, std::string_view to) {
+        std::string changed = text;
+        changed.replace(changed.find(from), from.size(), to);
+        const auto a = fp::parseHeader(text), b = fp::parseHeader(changed);
+        REQUIRE(a);
+        REQUIRE(b);
+        fp::Macros none;
+        none.close();
+        return fp::compareHeaders(*a, *b, none);
+    };
+    auto e = edit("return x;", "return x + 1;");
+    CHECK(e.everything.empty());
+    REQUIRE(e.bodies.size() == 1);
+    CHECK_FALSE(e.bodies[0].emitted);
+    e = edit("export int f", "export int added() { return 2; }\nexport int f");
+    CHECK(e.everything.empty());
+    CHECK(e.names == fp::Words{"added"});
+    e = edit("int a;", "int a, b;");
+    CHECK(e.everything.empty());
+    CHECK(e.names.contains("S"));
+    CHECK_FALSE(edit("import other;", "import another;").everything.empty());
+}

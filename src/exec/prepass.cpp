@@ -3,6 +3,8 @@
 #include <cmakeplus/exec/object_lines.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 
+#include "cache_step.hpp"
+
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/hash.hpp>
 #include <cmakeplus/fp/path.hpp>
@@ -279,6 +281,10 @@ struct Input {
 };
 using Inputs = std::unordered_map<std::string, Input>;  // by key(path)
 
+// A precompiled header that another one adds to, or a module that a compile
+// imports: a step's output, which Ninja looks at; refreshStalePchs() may write it again.
+bool isStepsOwn(std::string_view name) { return name == "cmakeplus_pch.hxx.gch" || name.ends_with(".gcm") || name.ends_with(".pcm"); }
+
 // Every input file of the graph with the actions that read it: declared
 // source inputs plus the discovered dependencies of each action's outputs.
 // `only`, when given: just these files.
@@ -291,9 +297,7 @@ Inputs collectInputs(const graph::Graph& g, const Deps& deps, const PathSet* onl
     auto slot = [&](Input*& s, std::string_view name, auto&& path) {
         if (s) return s;
         s = &none;
-        // A precompiled header that another one adds to is a step's output, which Ninja looks
-        // at; refreshStalePchs() may write it again.
-        if (name == "cmakeplus_pch.hxx.gch") return s;
+        if (isStepsOwn(name)) return s;
         if (only && (!names.contains(name) || !only->contains(path()))) return s;
         Input& in = inputs[key(path())];
         if (in.path.empty()) in.path = path();
@@ -765,7 +769,7 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<
             if (!ok) continue;  // Ninja makes it anyway
             ok = runStep(g, commandArgv(g, a, tools));
             // The mtimes it had: Ninja must not run its users.
-            for (const auto& [p, mtime] : outputs) ok = ok && platform::setMtime(p, mtime);
+            for (const auto& [p, mtime] : outputs) ok = ok && detail::setMtimeWithKey(platform::toUtf8(p), mtime);
             std::error_code ec;
             if (!a.depfile.empty()) fs::remove(platform::fromUtf8(a.depfile), ec);
             // Left to Ninja, which also reports the error.
@@ -815,6 +819,7 @@ void refreshStalePchsLater(const graph::Graph& g, const std::vector<std::string>
                 fs::remove(platform::fromUtf8(object), ec);
                 if (made &&
                     platform::setMtime(platform::fromUtf8(now), old.mtimeNs)) {
+                    fs::remove(platform::fromUtf8(out + ".key"), ec);  // the cache's note on the old one
                     fs::rename(platform::fromUtf8(now), platform::fromUtf8(out), ec);
                     if (!ec) {
                         stale.erase(g.artifact(a->outputs.front()).path);
@@ -988,7 +993,7 @@ KeepLimits keepLimits(const graph::Action& a) {
     KeepLimits k;
     for (const std::string_view x : a.argv) {
         if (x == "-fmodules-embed-all-files" || x == "-fmodules-ts" || x == "-fmodules" || x.starts_with("-fmodule-file=") ||
-            x.starts_with("-fmodule-output=") || x.starts_with("-fmodule-mapper="))
+            x.starts_with("-fmodule-output=") || x.starts_with("-fmodule-mapper=") || x == "-Mno-modules")
             continue;  // named modules
         for (std::string_view no : {"-fsanitize", "--coverage", "-coverage", "-fprofile", "-ftest-coverage", "-fcs-profile", "-fcoverage",
                                     "-flto", "-finstrument", "-g3", "-ggdb3", "-gembed", "-save-temps", "-fdump", "-fcallgraph", "-fplugin",
@@ -1086,7 +1091,7 @@ std::optional<std::string> checkHeaders(const graph::Graph& g, const std::vector
             for (std::size_t k = 1; k < a.argv.size(); ++k) {
                 const std::string& x = a.argv[k];
                 if (x == "-o" || x == "-MF") ++k;
-                else if (x == "-MD" || x == "-MMD" || x.starts_with("-fplugin") || x.starts_with("-fmodule-output=") || x.contains("-gsplit-dwarf")) continue;
+                else if (x == "-c" || x == "-MD" || x == "-MMD" || x.starts_with("-fplugin") || x.starts_with("-fmodule-output=") || x.contains("-gsplit-dwarf")) continue;
                 else if (const auto c = instead.find(absolute(g, x)); c != instead.end() && a.argv[k - 1] == "-include") spec.args.push_back(c->second);
                 else spec.args.push_back(x);
             }
@@ -1137,7 +1142,10 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         forced.insert(c.in->readers.begin(), c.in->readers.end());
         for (auto r : c.in->readers) onlyCompiles &= g.action(r).kind == graph::ActionKind::Compile || g.action(r).kind == graph::ActionKind::Pch;
     }
-    if (headers.empty()) return std::nullopt;
+    if (headers.empty()) {
+        diag::debug("pre-pass: no edited header can be compared");
+        return std::nullopt;
+    }
 
     std::set<graph::ActionId> reads;
     for (const auto& h : headers) reads.insert(h.in->readers.begin(), h.in->readers.end());
@@ -1168,7 +1176,10 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     std::map<graph::ActionId, std::size_t> interfaces;
     for (std::size_t i = 0; i < compiles.size(); ++i)
         if (graph::exportsModule(g.action(compiles[i]))) interfaces.emplace(compiles[i], i);
-    if (!interfaces.empty() && !nothingElseRuns) return std::nullopt;
+    if (!interfaces.empty() && !nothingElseRuns) {
+        diag::debug("pre-pass: a module interface is edited, and other steps may have to run");
+        return std::nullopt;
+    }
     std::set<graph::ActionId> oldInterfaces;
     for (const auto& [a, i] : interfaces) oldInterfaces.insert(a);
     if (const auto stale = readStalePchs(g); !stale.empty())
@@ -1188,7 +1199,7 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         if (it == nodeOf.end()) return false;
         for (std::size_t k = 0; k < deps.count(it->second); ++k) {
             const auto d = deps.dep(it->second, k);
-            if (deps.name(d) == "cmakeplus_pch.hxx.gch") continue;
+            if (isStepsOwn(deps.name(d))) continue;
             if (fileOf[d] == UINT32_MAX) {
                 fileOf[d] = static_cast<std::uint32_t>(in.files.size());
                 in.files.push_back({deps.path(d), isUnder(deps.path(d), g.meta().root)});
@@ -1862,7 +1873,7 @@ std::optional<Result<void>> recordRanInputs(const graph::Graph& g, const LoadedD
     for (const auto& [i, action] : depListsOf(g, deps, ranActions))
         for (std::size_t k = 0; k < deps.count(i); ++k) {
             const auto d = deps.dep(i, k);
-            if (!seenNode[d]) add(deps.path(d));
+            if (!seenNode[d] && !isStepsOwn(deps.name(d))) add(deps.path(d));
             seenNode[d] = true;
         }
     for (auto& r : reads) {

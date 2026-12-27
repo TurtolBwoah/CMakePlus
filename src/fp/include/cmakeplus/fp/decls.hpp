@@ -119,6 +119,8 @@ bool spread(const Header& h, Words& names, bool& root);
 
 // Whether one of the words of `text` (comments included) is in `words`.
 [[nodiscard]] bool saysAny(std::string_view text, const Words& words);
+// The same without comments.
+[[nodiscard]] bool usesAny(std::string_view text, const Words& words);
 // Adds those of `words` that `text` has to `found`.
 void wordsIn(std::string_view text, const Words& words, Words& found);
 
