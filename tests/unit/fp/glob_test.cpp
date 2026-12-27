@@ -1,11 +1,11 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 
 #include <filesystem>
 #include <fstream>
 
-using namespace cmakeplus::model;
+using namespace cmakeplus::fp;
 namespace fs = std::filesystem;
 
 TEST_CASE("globMatch") {

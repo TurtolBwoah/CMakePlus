@@ -14,6 +14,7 @@
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
   templates `cmakeplus templates <target> --apply` shares repeated instantiations
+  script   cmakeplus.build scripts: examples/script, options, what makes them run anew
 """
 import argparse
 import glob
@@ -2900,6 +2901,74 @@ def test_pkg_config(cmakeplus, work):
     out = run(cmakeplus, root, "build", expect=2, env={**os.environ, "PKG_CONFIG_PATH": ""})
     check("E3115" in out, f"pkg_config: missing module gave\n{out}")
     print("ok: pkg_config dependencies")
+
+
+def test_script(cmakeplus, work):
+    root = os.path.join(work, "script")
+    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "script")
+    shutil.copytree(example, root, ignore=shutil.ignore_patterns("out", ".cmakeplus", "compile_commands.json"))
+    run(cmakeplus, root, "build")
+    text = program(root, "debug", "shapes")
+    check(text == "hello from shapes 1.4.0: area 12, in color", f"unexpected output: {text}")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"an unchanged script was planned or built again:\n{out}")
+    # One script, every configuration.
+    run(cmakeplus, root, "build", "-c", "release")
+    check(program(root, "release", "shapes").endswith("in color, for release"), "the release-only define is missing")
+
+    # Options stay set, and go back with an empty value.
+    run(cmakeplus, root, "build", "-D", "color=off", "-Dgreeting=welcome")
+    check(program(root, "debug", "shapes") == "welcome from shapes 1.4.0: area 12", "-D did not reach the script")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"the options were not kept:\n{out}")
+    out = run(cmakeplus, root, "options")
+    check("color=false  (default: true)" in out and "greeting=welcome" in out and "[hello, welcome]" in out, f"options:\n{out}")
+    run(cmakeplus, root, "-D", "color=", "build")
+    check("in color" in program(root, "debug", "shapes"), "-D color= did not go back to the default")
+    check("E0907" in run(cmakeplus, root, "build", "-D", "colour=on", expect=2), "an unknown option was accepted")
+    check("E0907" in run(cmakeplus, root, "build", "-D", "greeting=bye", expect=2), "an invalid choice was accepted")
+    check("greeting=welcome" in run(cmakeplus, root, "options"), "a refused option was saved")
+
+    # glob(): a new file is a new test, without a word to CMake+.
+    out = run(cmakeplus, root, "test")
+    check("2 passed" in out, f"tests:\n{out}")
+    write(root, {"tests/third_test.cpp": "int main() { return 0; }\n"})
+    out = run(cmakeplus, root, "test")
+    check("3 passed" in out and "third_test" in out, f"the new test file was not found:\n{out}")
+
+    # Everything a script looks at counts: files, environment variables, programs.
+    with open(os.path.join(root, "cmakeplus.build"), "a", encoding="utf-8") as f:
+        f.write('print("configuring")\n'
+                'let tool = run(["%s", "-c", "print(open(\'tool.txt\').read())"])\n' % sys.executable.replace("\\", "/") +
+                'executable("info", sources = ["info.cpp"]) {\n'
+                '    defines = ["INFO=\\"${trim(read("info.txt"))} ${env("SCRIPT_TEST", "unset")} ${tool}\\""]\n}\n')
+    write(root, {"info.cpp": "#include <cstdio>\nint main() { std::puts(INFO); }\n", "info.txt": "one\n", "tool.txt": "t1"})
+    env = {k: v for k, v in os.environ.items() if k != "SCRIPT_TEST"}
+    out = run(cmakeplus, root, "build", env=env)
+    check(out.count("configuring") == 1, f"print() should show once:\n{out}")
+    check(program(root, "debug", "info") == "one unset t1", program(root, "debug", "info"))
+    write(root, {"info.txt": "two\n", "tool.txt": "t2"})
+    run(cmakeplus, root, "build", env={**env, "SCRIPT_TEST": "set"})
+    check(program(root, "debug", "info") == "two set t2", program(root, "debug", "info"))
+    check("no work to do" in run(cmakeplus, root, "build", env={**env, "SCRIPT_TEST": "set"}), "a stable script should cost nothing")
+
+    # `os` and the like are the system built for, wherever its name comes from.
+    system = 'project("p")\nexecutable("t", sources = ["${os}-${arch}-${android}-${linux}.cpp"])\n'
+    write(root, {"system/cmakeplus.build": system})
+    want = "android-aarch64-true-false.cpp"
+    check(want in run(cmakeplus, root + "/system", "show", "-p", "android", env=env), "--platform did not reach the script")
+    check(want in run(cmakeplus, root + "/system", "show", env={**env, "CMAKEPLUS_PLATFORM": "android-arm64"}), "CMAKEPLUS_PLATFORM did not reach the script")
+    write(root, {"system/cmakeplus.build": system + 'toolchain.platform = "android"\nplatform.board = { target = "riscv64-linux-gnu" }\n'})
+    check(want in run(cmakeplus, root + "/system", "show", env=env), "toolchain.platform did not reach the script")
+    check("-false-" in run(cmakeplus, root + "/system", "show", "-p", "native", env=env), "-p native is not this machine")
+    check("linux-riscv64-false-true.cpp" in run(cmakeplus, root + "/system", "show", "-p", "board", env=env), "the script's own platform did not reach it")
+
+    # An error shows the line of the script, and `clean` still works.
+    write(root, {"cmakeplus.build": 'project("shapes")\nexecutable("shapes") { sources = [nme] }\n'})
+    out = run(cmakeplus, root, "build", expect=2)
+    check("error[E0902]: 'nme' has no value" in out and "cmakeplus.build:2:" in out and "^^^" in out, f"error:\n{out}")
+    run(cmakeplus, root, "clean")
+    check(not os.path.exists(os.path.join(root, "out", "debug")), "clean left the outputs")
 
 
 def main():

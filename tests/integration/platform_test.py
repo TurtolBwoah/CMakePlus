@@ -209,6 +209,21 @@ NAME:
 """,
 }
 
+# A script sees the system built for, but the generator is built from what it says for this machine.
+SCRIPT = {
+    "cmakeplus.build": """project("script", cxx_std = "c++20")
+let system = "${os}-${arch}"
+executable("gen", host_tool = true, sources = ["gen.cpp"]) { defines = ["SYSTEM=\\"${system}\\""] }
+executable("app") {
+    sources = ["app.cpp"]
+    defines = ["SYSTEM=\\"${system}\\""]
+    generate { name = "made"; tool = "gen"; args = ['${out:made.hpp}']; outputs = ["made.hpp"] }
+}
+""",
+    "gen.cpp": '#include <fstream>\nint main(int, char** v) { std::ofstream(v[1]) << "#define TOOL \\"" SYSTEM "\\"\\n"; }\n',
+    "app.cpp": '#include <string_view>\n#include "made.hpp"\nstatic_assert(std::string_view(TOOL) != SYSTEM);\nint main() {}\n',
+}
+
 ELF = {"arm64": 183, "x86_64": 62, "arm": 40, "x86": 3, "riscv64": 243, "ppc64le": 21, "s390x": 22}
 # Simulators only when named: one of each kind must be booted.
 ALL = ["android-arm64", "android-arm", "android-x86_64", "android-x86", "linux-arm64", "linux-arm", "linux-riscv64", "windows-x86_64",
@@ -289,6 +304,13 @@ def main():
             check(code == (4 if platform in ran else 0) or "E3012" in out, "an edit did not reach the test", out)
             code, out = run(root, "--platform", platform, "clean")
             check(code == 0 and "removed" in out, "clean failed", out)
+            if here[0].parent.name != "out":
+                for name, text in SCRIPT.items():
+                    (root / "script").mkdir(exist_ok=True)
+                    (root / "script" / name).write_text(text, encoding="utf-8", newline="\n")
+                for want in ("", "no work to do"):
+                    code, out = run(root / "script", "--platform", platform, "build")
+                    check(code == 0 and want in out, "a script's build failed or was no no-op", out)
             print(f"{platform}: ok ({'built and run' if platform in ran else 'built'})", flush=True)
 
     code, out = run(root, "--platform", "androd", "build")

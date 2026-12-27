@@ -33,6 +33,10 @@ cfg = 'toolchain = "msvc"'
 public.compile_options = ["/we4834", "/utf-8"]
 
 [[target.flags.when]]
+cfg = "windows"
+public.link_options = ["/STACK:8388608"]  # for the script interpreter, see CMakeLists.txt
+
+[[target.flags.when]]
 cfg = 'not(toolchain = "msvc")'
 public.compile_options = ["-Wpedantic", "-Werror=unused-result"]
 

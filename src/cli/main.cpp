@@ -108,11 +108,16 @@ commands:
   toolchain install    download CMake+ Clang, the tuned Clang that CMake+ uses
                        by default (Linux x64), into ~/.local/share/cmakeplus
       --force                reinstall it
+  options              list the options of the project's cmakeplus.build script
+                       with their values
+  show                 print what the cmakeplus.build script describes, as TOML
   doctor               show the selected toolchain and environment
   version              print the version
 
 global options:
   -C <dir>             run as if started in <dir>
+  -D <name>=<value>    set an option of the project's cmakeplus.build script; it
+                       stays set until -D <name>= goes back to the default
   -p, --platform <name>  build for another system, e.g. android-arm64, ios,
                        ios-simulator, linux-riscv64, emscripten, or a target
                        triple; outputs go to out/<platform>/<config>
@@ -141,20 +146,18 @@ exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
 )";
 
-// Works out the platform (--platform, CMAKEPLUS_PLATFORM, [toolchain] platform) and
+// The platform that this run names: --config <platform>/<config>, --platform or CMAKEPLUS_PLATFORM.
+std::string namedPlatform(const Session& s, const std::optional<std::string>& config) {
+    if (config && config->contains('/')) return std::string(model::configPlatform(*config));
+    return s.global.platform ? *s.global.platform : platform::getEnv("CMAKEPLUS_PLATFORM").value_or("");
+}
+
+// Works out the platform (namedPlatform, else [toolchain] platform) and
 // puts it in front of the config's name: "debug" -> "android-arm64/debug".
 bool selectPlatform(Session& s, const manifest::Manifest* m, std::optional<std::string>& config) {
-    std::string name;
-    if (config && config->contains('/')) {
-        name = model::configPlatform(*config);
-        config = std::string(model::configBase(*config));
-    } else if (s.global.platform) {
-        name = *s.global.platform;
-    } else if (auto env = platform::getEnv("CMAKEPLUS_PLATFORM"); env && !env->empty()) {
-        name = *env;
-    } else if (m && m->toolchain.platform) {
-        name = m->toolchain.platform->value;
-    }
+    std::string name = namedPlatform(s, config);
+    if (config && config->contains('/')) config = std::string(model::configBase(*config));
+    else if (name.empty() && !s.global.platform && m && m->toolchain.platform) name = m->toolchain.platform->value;
     std::vector<std::string> custom;
     if (m)
         for (const auto& p : m->platforms) custom.push_back(p.name.value);
@@ -380,10 +383,21 @@ int run(std::vector<std::string> argv) {
         return *r;
     }
 
+    // -D name=value or -Dname=value, before or after the command.
+    const auto define = [&](const std::string& x) {
+        const std::string v = x.size() > 2 ? x.substr(2) : a.more() ? a.next() : "";
+        const auto eq = v.find('=');
+        if (eq == std::string::npos || eq == 0 || v.find('\n') != std::string::npos) return false;
+        s.global.options[v.substr(0, eq)] = v.substr(eq + 1);
+        return true;
+    };
+
     // Global options.
     while (a.more()) {
         const std::string& x = a.peek();
-        if (x == "-C") {
+        if (x.starts_with("-D")) {
+            if (!define(a.next())) return usageError("-D needs <name>=<value>");
+        } else if (x == "-C") {
             a.next();
             if (!a.more()) return usageError("-C needs a directory");
             s.global.directory = platform::fromUtf8(a.next());
@@ -458,6 +472,8 @@ int run(std::vector<std::string> argv) {
             auto [p, ec] = std::from_chars(n.data(), n.data() + n.size(), j);
             if (ec != std::errc() || p != n.data() + n.size()) return usageError("-j needs a number");
             bo.jobs = j;
+        } else if (x.starts_with("-D")) {
+            if (!define(x)) return usageError("-D needs <name>=<value>");
         } else if (x == "-k" || x == "--keep-going") {
             bo.keepGoing = true;
         } else if (x == "-v" || x == "--verbose") {
@@ -529,7 +545,7 @@ int run(std::vector<std::string> argv) {
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch" && command != "toolchain")
+        command != "watch" && command != "toolchain" && command != "show" && command != "options")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
@@ -543,8 +559,12 @@ int run(std::vector<std::string> argv) {
         // Cleaning must work even when the manifest is broken.
         if (!findRoot(s)) return kUsage;
         diag::Diagnostics ignored;
-        const auto text = platform::readFile(s.root / manifest::kManifestName);
-        const auto m = text ? manifest::parse(*text, "cmakeplus.toml", ignored, {.checkReferences = false}) : std::nullopt;
+        std::vector<manifest::LoadedFile> files;
+        auto inputs = scriptInputs(s);
+        inputs.quiet = true;
+        auto m = manifest::loadWorkspace(s.root, ignored, files, inputs);
+        if (const auto text = platform::readFile(s.root / manifest::kManifestName); !m && text)
+            m = manifest::parse(*text, "cmakeplus.toml", ignored, {.checkReferences = false});
         if (!selectPlatform(s, m ? &*m : nullptr, bo.config)) return kUsage;
         return cmdClean(s, bo.config, all);
     }
@@ -561,7 +581,13 @@ int run(std::vector<std::string> argv) {
     // --flamegraph needs the Flamegrapher viewer: offer to install it before building.
     if (bo.flamegraph && (command == "build" || command == "report"))
         if (const int rc = ensureFlamegrapher(bo.installFlamegrapher); rc != kOk) return rc;
+    // A script sees the system it is run for. [toolchain] platform and the target of a
+    // [platform.<name>] are known only once it has run, so then it runs again.
+    s.platform = toolchain::platformName(namedPlatform(s, bo.config), {}).value_or("");
+    const auto assumed = toolchain::platformNamed(s.platform, {});
     if (!loadProject(s) || !selectPlatform(s, &*s.manifest, bo.config)) return kUsage;
+    if (!s.manifest->scriptOutput.empty())
+        if (const auto in = scriptInputs(s); (in.os != assumed.os || in.arch != assumed.arch) && !loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
     if (command == "watch") return cmdWatch(s, bo);
     if (command == "test") {
@@ -569,6 +595,10 @@ int run(std::vector<std::string> argv) {
         return cmdTest(s, to);
     }
     if (command == "doctor") return cmdDoctor(s);
+    if (command == "show" || command == "options") {
+        if (!bo.targets.empty()) return usageError(command + " takes no arguments");
+        return command == "show" ? cmdShow(s) : cmdOptions(s);
+    }
     if (command == "deps") return cmdDeps(s, depsAction);
     if (command == "fetch") {
         if (!bo.targets.empty()) return usageError("usage: cmakeplus fetch [-c <config>]");

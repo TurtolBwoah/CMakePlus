@@ -125,4 +125,4 @@ gantt
 | File-access tracing for custom commands | Doc 5 §5.12 |
 | `LNK2019` → "missing dependency" mapping, unity hygiene checker | Diagnostics polish |
 | CUDA, ISPC, Fortran, C#, resource compilers other than `rc.exe` | Language breadth |
-| Plugin or scripting API | Contrary to the non-Turing-complete principle |
+| Plugin or scripting API | **Scripting was added at the owner's request, see [ADR-010](../design/adr-010-build-scripts.md).** The original reason: contrary to the non-Turing-complete principle |

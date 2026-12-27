@@ -408,6 +408,16 @@ Platform platformOfTriple(std::string_view triple) {
     return p;
 }
 
+Platform platformNamed(std::string_view name, std::string_view target) {
+    Platform p;
+    const auto n = parseName(name);
+    if (!target.empty()) p = platformOfTriple(target);
+    else if (name.empty()) p.os = hostOs(), p.arch = hostArch();
+    else if (n) p.os = n->os->name, p.arch = n->arch;
+    else p = platformOfTriple(name);
+    return p;
+}
+
 diag::Result<std::string> platformName(std::string_view name, const std::vector<std::string>& custom) {
     if (std::ranges::find(custom, name) != custom.end()) return std::string(name);
     if (name.empty() || name == "native" || name == "host") return std::string();

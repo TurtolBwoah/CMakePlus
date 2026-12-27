@@ -52,10 +52,10 @@ bool findRoot(Session& s) {
     }
     const fs::path start = dir;
     while (true) {
-        if (fs::is_regular_file(dir / manifest::kManifestName, ec)) break;
+        if (manifest::hasManifest(dir)) break;
         if (!s.global.directory.empty() || !dir.has_parent_path() || dir.parent_path() == dir) {
             diag::Error e = diag::makeError(
-                "E0006", std::format("no {} found in '{}'{}", manifest::kManifestName, platform::toUtf8(start),
+                "E0006", std::format("no {} or {} found in '{}'{}", manifest::kManifestName, manifest::kScriptName, platform::toUtf8(start),
                                      s.global.directory.empty() ? " or any parent directory" : ""));
             e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
                              "    [target.hello]\n    type = \"executable\"\n    sources = [\"src/*.cpp\"]");
@@ -79,18 +79,79 @@ bool findRoot(Session& s) {
     return true;
 }
 
+namespace {
+
+fs::path optionsFile(const Session& s) { return s.root / ".cmakeplus" / "options"; }
+
+// Reports -D options that no script declares, and saves the others.
+bool saveOptions(const Session& s, const manifest::ScriptInputs& inputs) {
+    const auto& declared = s.manifest->options;
+    std::vector<std::string> names;
+    for (const auto& o : declared) names.push_back(o.name);
+    bool ok = true;
+    for (const auto& [name, value] : s.global.options) {
+        if (std::ranges::find(names, name) != names.end()) continue;
+        auto e = diag::makeError("E0907", std::format("this project has no option '{}'", name));
+        if (auto d = diag::didYouMean(name, names)) e.withHelp(std::format("did you mean '{}'?", *d));
+        e.withHelp(names.empty() ? std::format("options are declared in a {} script: option(\"{}\", false, \"what it does\")", manifest::kScriptName, name)
+                                 : "`cmakeplus options` lists them");
+        s.report(e);
+        ok = false;
+    }
+    if (!ok || s.global.options.empty()) return ok;
+    std::string text;
+    for (const auto& [name, value] : inputs.options)
+        if (std::ranges::find(names, name) != names.end()) text += name + "=" + value + "\n";
+    std::error_code ec;
+    fs::create_directories(optionsFile(s).parent_path(), ec);
+    if (auto w = platform::writeIfChanged(optionsFile(s), text); !w) {
+        s.report(w.error());
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+manifest::ScriptInputs scriptInputs(const Session& s) {
+    manifest::ScriptInputs in;
+    std::string target;
+    if (s.manifest)
+        for (const auto& p : s.manifest->platforms)
+            if (p.name.value == s.platform && p.target) target = p.target->value;
+    const auto system = toolchain::platformNamed(s.platform, target);
+    in.os = system.os;
+    in.arch = system.arch;
+    if (auto text = platform::readFile(optionsFile(s))) {
+        std::string_view rest = *text;
+        while (!rest.empty()) {
+            const auto line = rest.substr(0, rest.find('\n'));
+            rest.remove_prefix(std::min(rest.size(), line.size() + 1));
+            if (const auto eq = line.find('='); eq != std::string_view::npos) in.options[std::string(line.substr(0, eq))] = line.substr(eq + 1);
+        }
+    }
+    for (const auto& [name, value] : s.global.options) {
+        if (value.empty()) in.options.erase(name);
+        else in.options[name] = value;
+    }
+    return in;
+}
+
 bool loadProject(Session& s) {
     if (!findRoot(s)) return false;
     diag::Diagnostics diags;
     std::vector<manifest::LoadedFile> files;
-    s.manifest = manifest::loadWorkspace(s.root, diags, files);
+    const auto inputs = scriptInputs(s);
+    s.manifest = manifest::loadWorkspace(s.root, diags, files, inputs);
     s.manifestText.clear();
     for (const auto& f : files) {
         s.sources.add(f.displayPath, f.text);
         s.manifestText += std::format("{}\n{}\n{}\n", f.displayPath, f.text.size(), f.text);
     }
     s.report(diags);
-    return s.manifest.has_value();
+    if (!s.manifest) return false;
+    s.manifestText += s.manifest->scriptOutput;
+    return saveOptions(s, inputs);
 }
 
 std::vector<std::string> defaultTargets(const Session& s) {
@@ -936,7 +997,16 @@ int buildHostTools(Session& s, const std::string& config, const BuildOptions& o)
     });
     if (tools.empty()) return kOk;
     const std::string here(model::configBase(config));
-    auto p = prepare(s, here);
+    // A script says something else for this machine.
+    Session own;
+    const bool script = !s.manifest->scriptOutput.empty();
+    if (script) {
+        own.global = s.global;
+        own.timeTrace = s.timeTrace;
+        if (!loadProject(own)) return kUsage;
+    }
+    Session& host = script ? own : s;
+    auto p = prepare(host, here);
     if (!p) return kUsage;
     std::vector<std::string> outputs;
     for (const auto& t : p->graph->targets())
@@ -944,7 +1014,7 @@ int buildHostTools(Session& s, const std::string& config, const BuildOptions& o)
             for (auto out : t.outputs) outputs.push_back(p->graph->artifact(out).path);
     BuildOptions quiet = o;
     quiet.flamegraph.reset();
-    return buildOutputs(s, *p, here, quiet, std::move(outputs));
+    return buildOutputs(host, *p, here, quiet, std::move(outputs));
 }
 
 int cmdBuild(Session& s, const BuildOptions& o) {

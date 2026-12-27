@@ -324,6 +324,15 @@ TEST_CASE("platforms: names and target triples") {
         CHECK(p.simulator == c.simulator);
     }
     CHECK_FALSE(platformOfTriple("wasm32-wasip1").sharedLibraries());
+    const auto named = [](std::string_view name, std::string_view target = {}) {
+        const Platform p = platformNamed(name, target);
+        return p.os + "/" + p.arch;
+    };
+    CHECK(named("") == std::string(hostOs()) + "/" + std::string(hostArch()));
+    CHECK(named("android-arm64") == "android/aarch64");
+    CHECK(named("emscripten") == "emscripten/wasm32");
+    CHECK(named("riscv64-linux-gnu") == "linux/riscv64");
+    CHECK(named("board", "arm-none-eabi") == "none/arm");
 }
 
 TEST_CASE("GCC and Clang link for each object format") {
