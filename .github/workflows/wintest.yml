@@ -16,34 +16,25 @@ jobs:
       - run: cmake --build build --config Release --parallel --target cmakeplus ninja
       - uses: actions/upload-artifact@v4
         with: { name: new, path: "build/bin/Release/*.exe" }
-  multi:
+  builds:
+    needs: exe
     strategy:
       fail-fast: false
-      matrix: { project: [abseil, protobuf] }
+      matrix: { project: [abseil, protobuf], config: [debug, release] }
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - uses: actions/download-artifact@v4
-        with: { name: cmakeplus-windows-x64, path: tool, run-id: 52003670860, github-token: "${{ github.token }}" }
+        with: { name: new, path: new }
+      - uses: actions/download-artifact@v4
+        with: { name: cmakeplus-windows-x64, path: old, run-id: 52003670860, github-token: "${{ github.token }}" }
       - shell: cmd
         run: |
+          echo y| old\cmakeplus.exe toolchain install >nul 2>&1
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          python -u bench\wintest\flags.py ${{ matrix.project }} tool\cmakeplus.exe
-  scan:
-    needs: exe
-    strategy: { matrix: { n: [with, without, "without X_THREADS=32", "with X_THREADS=32"], i: [1, 2, 3, 4] } }
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.13" }
-      - uses: actions/download-artifact@v4
-        with: { name: new, path: tool }
-      - uses: actions/download-artifact@v4
-        with: { name: scans, path: scans-in, run-id: 52031924464, github-token: "${{ github.token }}" }
-      - shell: cmd
-        run: python -u bench\wintest\scan.py tool\cmakeplus.exe ${{ matrix.n }}
+          set CC=cl
+          set CXX=cl
+          python -u bench\wintest\builds.py ${{ matrix.project }} ${{ matrix.config }} 4

@@ -104,8 +104,12 @@
           "description": "RTTI (default true)"
         },
         "conformance": {
-          "type": "boolean",
-          "description": "Standard conformance mode (default true)"
+          "enum": [
+            true,
+            false,
+            "clang-cl"
+          ],
+          "description": "Standard conformance mode (default true); \"clang-cl\": only with that compiler"
         },
         "utf8": {
           "type": "boolean",

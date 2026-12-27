@@ -76,7 +76,8 @@ bool Rule::IsReservedBinding(const string& var) {
       var == "rspfile" ||
       var == "rspfile_content" ||
       var == "msvc_deps_prefix" ||
-      var == "preserve" || var == "dwo_link";  // CMake+ patches 3 and 15
+      var == "preserve" || var == "dwo_link" ||
+      var == "batch";  // CMake+ patches 3, 16 and 20
 }
 
 const map<string, const Rule*>& BindingEnv::GetRules() const {

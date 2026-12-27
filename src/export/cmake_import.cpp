@@ -815,7 +815,7 @@ CmakeImport Importer::run() {
     o += "[defaults]\nstd_pch = true  # precompiles the standard headers; set it to false in a target that does not build with it\n"
          "project_pch = true  # and the project's own headers that many sources include\n";
     // The code may not compile with it, and it costs MSVC a quarter more time.
-    if (opts_.msvc && !permissiveOff_) o += "conformance = false  # as CMake built it; true adds /permissive-, which is stricter and compiles slower\n";
+    if (opts_.msvc && !permissiveOff_) o += "conformance = \"clang-cl\"  # /permissive-, which CMake did not pass: cl compiles faster without it, clang-cl with it\n";
     o += "\n";
 
     std::set<std::string> allPorts = ports_;

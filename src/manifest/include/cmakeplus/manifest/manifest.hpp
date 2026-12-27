@@ -34,6 +34,7 @@ enum class Optimize : std::uint8_t { None, Size, Speed, Max };
 enum class DebugInfo : std::uint8_t { None, Lines, Embedded, Split };
 enum class Runtime : std::uint8_t { Dynamic, DynamicDebug, Static, StaticDebug };
 enum class Warnings : std::uint8_t { Off, Default, High, Max };
+enum class Conformance : std::uint8_t { Off, On, ClangCl };  // ClangCl: on with clang-cl only
 enum class Subsystem : std::uint8_t { Console, Windows };
 enum class CxxStd : std::uint8_t { Cxx11, Cxx14, Cxx17, Cxx20, Cxx23, Cxx26 };
 enum class CStd : std::uint8_t { C11, C17, C23 };
@@ -111,7 +112,7 @@ struct Defaults {
     std::optional<Located<bool>> warningsAsErrors;
     std::optional<Located<bool>> exceptions;
     std::optional<Located<bool>> rtti;
-    std::optional<Located<bool>> conformance;
+    std::optional<Located<Conformance>> conformance;
     std::optional<Located<bool>> utf8;
     std::optional<Located<bool>> stdPch;  // std_pch of targets that set no PCH themselves
     std::optional<Located<bool>> projectPch;

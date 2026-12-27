@@ -89,9 +89,10 @@ Result<bool> writeIfChanged(const fs::path& p, std::string_view bytes) {
     return true;
 }
 
-void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work, std::size_t perThread, std::size_t maxThreads) {
-    if (!maxThreads) maxThreads = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
-    const std::size_t threads = std::clamp<std::size_t>(n / perThread, 1, maxThreads);
+void forEachRange(std::size_t n, const std::function<void(std::size_t, std::size_t)>& work, std::size_t perThread) {
+    constexpr std::size_t kMaxThreads = 16;
+    const std::size_t threads =
+        std::clamp<std::size_t>(n / perThread, 1, std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, kMaxThreads));
     std::vector<std::thread> pool;
     for (std::size_t t = 1; t < threads; ++t) pool.emplace_back(work, n * t / threads, n * (t + 1) / threads);
     work(0, n / threads);

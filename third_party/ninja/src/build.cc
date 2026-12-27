@@ -676,6 +676,7 @@ struct RealCommandRunner : public CommandRunner {
   virtual ~RealCommandRunner() {}
   virtual size_t CanRunMore() const;
   virtual bool StartCommand(Edge* edge);
+  virtual bool StartBatch(const vector<Edge*>& edges);
   virtual bool WaitForCommand(Result* result);
   virtual vector<Edge*> GetActiveEdges();
   virtual void Abort();
@@ -699,6 +700,17 @@ struct RealCommandRunner : public CommandRunner {
 
   /// CMake+ patch: edges that StartCommand already did itself (thin_archive).
   vector<Edge*> done_;
+
+  /// CMake+ patch: processes that compile several sources (`batch = 1`), into
+  /// a folder of their own because cl names the objects itself.
+  struct Batch {
+    vector<Edge*> edges;
+    string dir;
+  };
+  bool FinishBatch(const Batch& batch, const Result& all);
+  map<const Subprocess*, Batch> batches_;
+  int batch_count_ = 0;
+  map<const Edge*, Result> batch_results_;
 };
 
 namespace {
@@ -749,7 +761,93 @@ bool SameObject(const std::string& a, const std::string& b) {
 }
 #endif
 
+string FileName(const string& path) {
+  return path.substr(path.find_last_of("/\\") + 1);
+}
+
+/// The command of a compile by cl without its end, ` <source> /Fo<object>`;
+/// empty if it is not one that can share a process with others.
+string BatchPrefix(const Edge* edge) {
+  if (edge->is_phony() || !edge->GetBindingBool("batch") || edge->outputs_.size() != 1 ||
+      edge->inputs_.empty() || !edge->outputs_[0]->status_known() || edge->outputs_[0]->exists())
+    return "";
+  string command = edge->EvaluateCommand();
+  const string wrapper = edge->GetBinding("wrapper");
+  if (wrapper.empty() || command.compare(0, wrapper.size() + 1, wrapper + " ") != 0)
+    return "";
+  command.erase(0, wrapper.size() + 1);
+  const string end = " " + edge->inputs_[0]->path() + " /Fo" + edge->outputs_[0]->path();
+  if (command.size() <= end.size() || command.compare(command.size() - end.size(), string::npos, end) != 0)
+    return "";
+  command.resize(command.size() - end.size());
+  return command;
+}
+
 }  // namespace
+
+bool RealCommandRunner::StartBatch(const vector<Edge*>& edges) {
+  RealDiskInterface disk;
+  Batch batch;
+  batch.edges = edges;
+  batch.dir = edges[0]->env_->LookupVariable("builddir") + "/batch" + to_string(batch_count_++);
+  if (!disk.MakeDirs(batch.dir + "/x"))
+    return false;
+  string command = BatchPrefix(edges[0]);
+  for (size_t i = 0; i < edges.size(); ++i)
+    command += " " + edges[i]->inputs_[0]->path();
+  Subprocess* subproc = subprocs_.Add(command + " /Fo" + batch.dir + "\\");
+  if (!subproc)
+    return false;
+  batches_[subproc] = batch;
+  return true;
+}
+
+/// Splits what the process wrote at the names of the sources, which cl prints
+/// before it compiles each. False if that or the compile did not work.
+bool RealCommandRunner::FinishBatch(const Batch& batch, const Result& all) {
+  bool ok = all.success();
+  vector<string> outputs(batch.edges.size());
+  size_t next = 0;
+  for (size_t at = 0; ok && at < all.output.size();) {
+    size_t end = all.output.find('\n', at);
+    end = end == string::npos ? all.output.size() : end + 1;
+    const string line = all.output.substr(at, end - at);
+    const string text = line.substr(0, line.find_last_not_of("\r\n") + 1);
+    at = end;
+    if (next < batch.edges.size() && text == FileName(batch.edges[next]->inputs_[0]->path()))
+      ++next;
+    else if (next == 0)
+      ok = text.empty();
+    else if (text.size() > 3 && text.compare(text.size() - 3, 3, "...") == 0 &&
+             text.find_first_of(":(") == string::npos)
+      continue;  // "Generating Code...", which it only writes for several
+    outputs[next ? next - 1 : 0] += line;
+  }
+  ok = ok && next == batch.edges.size();
+  for (size_t i = 0; i < batch.edges.size(); ++i) {
+    Edge* edge = batch.edges[i];
+    const string source = FileName(edge->inputs_[0]->path());
+    const string object = batch.dir + "/" + source.substr(0, source.rfind('.')) + ".obj";
+    ok = ok && rename(object.c_str(), edge->outputs_[0]->path().c_str()) == 0;
+    if (!ok) {
+      remove(object.c_str());
+      continue;
+    }
+    Result& result = batch_results_[edge];
+    result.edge = edge;
+    result.status = ExitSuccess;
+    result.output = outputs[i];
+    result.batch = int(batch.edges.size());
+    result.batch_index = int(i);
+    done_.push_back(edge);
+  }
+#ifdef _WIN32
+  RemoveDirectoryA(batch.dir.c_str());
+#else
+  rmdir(batch.dir.c_str());
+#endif
+  return ok;
+}
 
 vector<Edge*> RealCommandRunner::GetActiveEdges() {
   vector<Edge*> edges;
@@ -877,9 +975,15 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
 
 bool RealCommandRunner::WaitForCommand(Result* result) {
   if (!done_.empty()) {
+    *result = Result();
     result->status = ExitSuccess;
     result->edge = done_.back();
     done_.pop_back();
+    const map<const Edge*, Result>::iterator batched = batch_results_.find(result->edge);
+    if (batched != batch_results_.end()) {
+      *result = batched->second;
+      batch_results_.erase(batched);
+    }
     return true;
   }
   Subprocess* subproc;
@@ -891,6 +995,28 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
 
   result->status = subproc->Finish();
   result->output = subproc->GetOutput();
+
+  const map<const Subprocess*, Batch>::iterator b = batches_.find(subproc);
+  if (b != batches_.end()) {
+    const Batch batch = b->second;
+    batches_.erase(b);
+    delete subproc;
+    if (result->status == ExitInterrupted)
+      return true;
+    if (!FinishBatch(batch, *result)) {
+      // One by one, which gives each its own errors.
+      for (size_t i = 0; i < batch.edges.size(); ++i) {
+        if (find(done_.begin(), done_.end(), batch.edges[i]) != done_.end())
+          continue;
+        if (!StartCommand(batch.edges[i])) {
+          result->edge = batch.edges[i];
+          result->status = ExitFailure;
+          return true;
+        }
+      }
+    }
+    return WaitForCommand(result);
+  }
 
   map<const Subprocess*, Edge*>::iterator e = subproc_to_edge_.find(subproc);
   result->edge = e->second;
@@ -1086,7 +1212,9 @@ bool Builder::Build(string* err) {
           scan_.build_log()->Close();
         }
 
-        if (!StartEdge(edge, err)) {
+        const vector<Edge*> batch = FindBatch(edge);
+        pending_commands += int(batch.size());
+        if (!StartEdge(edge, err, batch)) {
           Cleanup();
           status_->BuildFinished();
           return false;
@@ -1164,10 +1292,66 @@ bool Builder::Build(string* err) {
   return true;
 }
 
-bool Builder::StartEdge(Edge* edge, string* err) {
+/// CMake+ patch: cl takes less time for several sources at once than for one
+/// after the other. Only while that leaves enough for every core, and few at a
+/// time: the last compiles of a build have to end together.
+vector<Edge*> Builder::FindBatch(Edge* first) {
+  const size_t kSources = 4, kLook = 64;
+  vector<Edge*> batch, others;
+  const size_t enough = size_t(config_.parallelism) * kSources * 2;
+  if (config_.dry_run || plan_.ready_count() < enough)
+    return batch;
+  const string prefix = BatchPrefix(first);
+  if (prefix.empty())
+    return batch;
+  const auto name = [](const Edge* edge) {
+    string s = FileName(edge->inputs_[0]->path());
+    s.resize(min(s.size(), s.rfind('.')));
+    transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(tolower(c)); });
+    return s;
+  };
+  set<string> names;
+  names.insert(name(first));
+  for (size_t i = 0; i < kLook && batch.size() + 1 < kSources; ++i) {
+    Edge* edge = plan_.FindWork();
+    if (!edge)
+      break;
+    if (BatchPrefix(edge) == prefix && names.insert(name(edge)).second)
+      batch.push_back(edge);
+    else
+      others.push_back(edge);
+  }
+  for (size_t i = 0; i < others.size(); ++i)
+    plan_.ReturnWork(others[i]);
+  return batch;
+}
+
+bool Builder::StartEdge(Edge* edge, string* err, const vector<Edge*>& batch) {
   METRIC_RECORD("StartEdge");
   if (edge->is_phony())
     return true;
+
+  // CMake+ patch: the others of the batch first, without a command.
+  for (size_t i = 0; i < batch.size(); ++i) {
+    if (!PrepareEdge(batch[i], err))
+      return false;
+  }
+  if (!PrepareEdge(edge, err))
+    return false;
+  vector<Edge*> edges(1, edge);
+  edges.insert(edges.end(), batch.begin(), batch.end());
+  bool started = !batch.empty() && command_runner_->StartBatch(edges);
+  // start commands computing and run them
+  for (size_t i = 0; !started && i < edges.size(); ++i) {
+    if (!command_runner_->StartCommand(edges[i])) {
+      err->assign("command '" + edges[i]->EvaluateCommand() + "' failed.");
+      return false;
+    }
+  }
+  return true;
+}
+
+bool Builder::PrepareEdge(Edge* edge, string* err) {
 
   int64_t start_time_millis = GetTimeMillis() - start_time_millis_;
   running_edges_.insert(make_pair(edge, start_time_millis));
@@ -1200,12 +1384,6 @@ bool Builder::StartEdge(Edge* edge, string* err) {
     string content = edge->GetBinding("rspfile_content");
     if (!disk_interface_->WriteFile(rspfile, content))
       return false;
-  }
-
-  // start command computing and run it
-  if (!command_runner_->StartCommand(edge)) {
-    err->assign("command '" + edge->EvaluateCommand() + "' failed.");
-    return false;
   }
 
   return true;
@@ -1265,6 +1443,11 @@ bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
   start_time_millis = it->second;
   end_time_millis = GetTimeMillis() - start_time_millis_;
   running_edges_.erase(it);
+  if (result->batch > 1) {  // CMake+ patch: its share
+    const int64_t share = (end_time_millis - start_time_millis) / result->batch;
+    start_time_millis += share * result->batch_index;
+    end_time_millis = start_time_millis + share;
+  }
 
   if (DeferUnityFailure(edge, *result)) {
     status_->BuildEdgeFinished(edge, start_time_millis, end_time_millis, true, "");

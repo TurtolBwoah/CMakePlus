@@ -316,7 +316,7 @@ TEST_CASE("import cmake: a tree built with MSVC keeps the compiler's own rules")
     exporter::CmakeImportOptions opts;
     CHECK_FALSE(exporter::importCmake(cm, opts).toml.contains("conformance"));
     opts.msvc = true;
-    CHECK(exporter::importCmake(cm, opts).toml.contains("conformance = false"));
+    CHECK(exporter::importCmake(cm, opts).toml.contains("conformance = \"clang-cl\""));
     cm.configurations[0].targets[0].compileGroups[0].fragments.push_back(own("/permissive-", "target_compile_options"));
     CHECK_FALSE(exporter::importCmake(cm, opts).toml.contains("conformance"));
 }

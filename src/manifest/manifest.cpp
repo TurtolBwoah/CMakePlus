@@ -1021,7 +1021,12 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
         else if (k.str() == "rtti")
             d.rtti = getBool(k, n, "[defaults]");
         else if (k.str() == "conformance")
-            d.conformance = getBool(k, n, "[defaults]");
+{
+            static constexpr std::array kWords{EnumEntry<Conformance>{"clang-cl", Conformance::ClangCl}};
+            if (n.is_string()) d.conformance = getEnum(k, n, "[defaults]", kWords);
+            else if (const auto on = getBool(k, n, "[defaults]"))
+                d.conformance = Located<Conformance>{on->value ? Conformance::On : Conformance::Off, on->loc};
+        }
         else if (k.str() == "utf8")
             d.utf8 = getBool(k, n, "[defaults]");
         else if (k.str() == "std_pch")

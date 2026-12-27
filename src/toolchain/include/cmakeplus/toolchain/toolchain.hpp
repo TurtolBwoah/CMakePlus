@@ -228,6 +228,11 @@ public:
     [[nodiscard]] virtual Family family() const noexcept = 0;
     [[nodiscard]] virtual const ToolFingerprint& fingerprint() const noexcept = 0;
     [[nodiscard]] virtual const Naming& naming() const noexcept = 0;
+    // Whether a precompiled header with these options can add to another one. Without /permissive-,
+    // clang-cl before C++20 parses templates late, and Clang 23 crashes when both hold such templates.
+    [[nodiscard]] bool pchExtends(const CompileOptions& o) const noexcept {
+        return naming().pchExtends && (family() != Family::ClangCl || o.conformance || o.cxxStd >= CxxStd::Cxx20);
+    }
     // The system it builds for.
     [[nodiscard]] virtual Platform platform() const { return platformOfTriple(fingerprint().targetTriple); }
     // Options that every compile and link needs, for checks that run the C compiler themselves.
