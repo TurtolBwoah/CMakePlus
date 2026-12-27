@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Windows x64 build of CMake+ Clang (clang-cl), the same recipe as build.sh:
-# upstream Clang, unmodified source, instrumented PGO plus context-sensitive
+# upstream Clang plus the patches in patches/, instrumented PGO plus context-sensitive
 # PGO trained on CMake+ builds, ThinLTO, and a faster allocator. Differences:
 # rpmalloc (LLVM's in-tree LLVM_ENABLE_RPMALLOC) replaces the Windows CRT heap
 # instead of mimalloc, and there is no hot/cold function splitting (ELF only).
@@ -54,6 +54,8 @@ source_tree() {
   tar --force-local -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' \
     --exclude="$m/combine_training_corpus.py" --exclude="$m/extract_ir.py" --exclude="$m/make_corpus.py" \
     "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind" "$p/libc"
+  # tr: Git may have checked the patches out with CRLF line ends.
+  for p in "$HERE"/patches/*.patch; do tr -d '\r' < "$p" | patch -d "$W/src" -p1; done
 }
 
 # The CMake+ builds that train the profiles (as train.sh, with clang-cl).
@@ -92,12 +94,19 @@ lld_and_package() {
   rm -rf "$W/pkg" && mkdir -p "$root/bin" "$root/lib/clang/$MAJOR"
   cp "$clang/bin/clang-cl.exe" "$W/blld/bin/lld-link.exe" "$W/blld/bin/llvm-lib.exe" "$root/bin/"
   cp -r "$clang/lib/clang/$MAJOR/include" "$root/lib/clang/$MAJOR/"
+  # For profile-guided builds of users' programs.
+  if [ -d "$S1" ]; then
+    mkdir -p "$root/lib/clang/$MAJOR/lib/windows"
+    cp "$S1/lib/clang/$MAJOR/lib/windows/clang_rt.profile-x86_64.lib" "$root/lib/clang/$MAJOR/lib/windows/"
+    cp "$S1/bin/llvm-profdata.exe" "$root/bin/"
+  fi
   cp "$W/src/llvm/LICENSE.TXT" "$root/LICENSE.TXT"
   cat > "$root/README.txt" <<TXT
 CMake+ Clang $VERSION-$BUILD for Windows: clang-cl from upstream LLVM/Clang $VERSION,
-source unmodified, built with profile-guided optimization (plain and
-context-sensitive), ThinLTO and the rpmalloc allocator, so it compiles faster,
-with the lld-link and llvm-lib of the same version.
+with small patches that do nothing unless CMake+ asks for them, built with
+profile-guided optimization (plain and context-sensitive), ThinLTO and the
+rpmalloc allocator, so it compiles faster, with the lld-link, llvm-lib,
+llvm-profdata and profile runtime of the same version.
 It uses the Visual Studio (or Build Tools) headers and libraries.
 Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
 TXT

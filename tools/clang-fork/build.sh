@@ -133,7 +133,7 @@ if [ ! -x "$S3/bin/clang" ]; then
   # -fsplit-machine-functions: BOLT skips functions that are already split.
   # CHR is off: with the CS profile it went quadratic on one module.
   cmake -S "$W/src/llvm" -B "$S3" "${COMMON[@]}" -DLLVM_ENABLE_PROJECTS=clang -DLLVM_ENABLE_LTO=Thin \
-    -DLLVM_PROFDATA_FILE="$CSPROF" -DCMAKE_EXE_LINKER_FLAGS="$MI/build/mimalloc.o -no-pie -Wl,--emit-relocs \
+    -DLLVM_PROFDATA_FILE="$CSPROF" -DCMAKE_EXE_LINKER_FLAGS="$MI/build/mimalloc.o -fuse-ld=lld -no-pie -Wl,--emit-relocs \
     -Wl,-z,keep-text-section-prefix -Wl,-mllvm,-enable-chr=false"
   ninja -C "$S3" -j"$JOBS" clang llvm-ar llvm-profdata
 fi

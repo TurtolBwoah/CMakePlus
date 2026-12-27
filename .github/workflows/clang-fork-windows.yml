@@ -9,6 +9,9 @@ on:
       resume_run:
         description: "Run id whose s1 and profile artifacts to reuse (starts at the cs stage)"
         default: ""
+      final_run:
+        description: "Run id whose s1 and cs-profile artifacts to reuse (runs only the final build and measuring)"
+        default: ""
       measure_run:
         description: "Run id whose packaged zip to measure again (skips every build stage)"
         default: ""
@@ -29,7 +32,7 @@ env:
 
 jobs:
   s1:
-    if: ${{ !inputs.resume_run && !inputs.measure_run && !inputs.reuse_release }}
+    if: ${{ !inputs.resume_run && !inputs.final_run && !inputs.measure_run && !inputs.reuse_release }}
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -50,7 +53,7 @@ jobs:
 
   pgo:
     needs: s1
-    if: ${{ !inputs.resume_run && !inputs.measure_run && !inputs.reuse_release }}
+    if: ${{ !inputs.resume_run && !inputs.final_run && !inputs.measure_run && !inputs.reuse_release }}
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -66,14 +69,14 @@ jobs:
 
   cs:
     needs: [s1, pgo]
-    if: ${{ !cancelled() && !failure() && !inputs.measure_run && !inputs.reuse_release }}
+    if: ${{ !cancelled() && !failure() && !inputs.final_run && !inputs.measure_run && !inputs.reuse_release }}
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - *devenv
       - uses: actions/download-artifact@v4
-        with: &resume {name: s1, path: "D:/cf/s1", run-id: "${{ inputs.resume_run || github.run_id }}",
+        with: &resume {name: s1, path: "D:/cf/s1", run-id: "${{ inputs.final_run || inputs.resume_run || github.run_id }}",
                        github-token: "${{ github.token }}"}
       - uses: actions/download-artifact@v4
         with: {name: profile, path: "D:/cf", run-id: "${{ inputs.resume_run || github.run_id }}",
@@ -95,7 +98,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: *resume
       - uses: actions/download-artifact@v4
-        with: {name: cs-profile, path: "D:/cf"}
+        with: {name: cs-profile, path: "D:/cf", run-id: "${{ inputs.final_run || github.run_id }}",
+               github-token: "${{ github.token }}"}
       - name: Final build and package
         shell: bash
         run: tools/clang-fork/build-windows.sh "$W" final
