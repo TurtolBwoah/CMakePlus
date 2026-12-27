@@ -154,7 +154,8 @@
             "bfd",
             "gold",
             "lld",
-            "mold"
+            "mold",
+            "wild"
           ],
           "description": "GCC/Clang on Linux: the linker (-fuse-ld). auto picks the fastest that works: mold, lld, gold, bfd"
         }
@@ -948,9 +949,10 @@
           "type": "string",
           "enum": [
             "static",
-            "component"
+            "component",
+            "auto"
           ],
-          "description": "component: static libraries are built as shared libraries (DLLs on Windows), and consumers relink only when a library's exported symbols change"
+          "description": "auto: component when 8 or more programs use one static library, otherwise static. component: static libraries are built as shared libraries (DLLs on Windows), and consumers relink only when a library's exported symbols change"
         },
         "lto": {
           "type": "string",

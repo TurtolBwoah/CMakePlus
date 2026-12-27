@@ -1950,6 +1950,64 @@ def test_component(cmakeplus, work):
     print("ok: component")
 
 
+def test_component_auto(cmakeplus, work):
+    """link_mode = "auto": shared libraries when many programs use one, and
+    static ones again when that does not link."""
+    if MAC:
+        return  # static there: no interface to compare
+    root = os.path.join(work, "component-auto")
+    def manifest(programs):
+        return """
+            format = 1
+            [project]
+            name = "auto"
+            [configs.debug]
+            link_mode = "auto"
+            [target.core]
+            type = "static"
+            sources = ["core.cpp"]
+        """ + "".join(f"""
+            [target.t{i}]
+            type = "test"
+            sources = ["t{i}.cpp"]
+            deps = ["core"]
+        """ for i in range(programs))
+    core = "int core() { return 1; }\n"
+    write(root, {"cmakeplus.toml": manifest(7), "core.cpp": core,
+                 **{f"t{i}.cpp": f"int core();\nint main() {{ return core() - 1 + {i} * 0; }}\n" for i in range(8)}})
+    linked = lambda out: sum(s.startswith("LINK ") for s in steps_of(out))
+    out = run(cmakeplus, root, "build")
+    check(linked(out) == 7, f"auto: 7 programs should link statically:\n{out}")
+    write(root, {"cmakeplus.toml": manifest(8)})
+    out = run(cmakeplus, root, "test")
+    check(linked(out) == 9 and "8 passed" in out, f"auto: 8 programs should share core:\n{out}")
+    write(root, {"core.cpp": core.replace("return 1", "return 2 - 1")})
+    out = run(cmakeplus, root, "test")
+    check(linked(out) <= 1 and "8 passed" in out, f"auto: an edit relinked the programs:\n{out}")
+    # The library now needs a variable of the program, which a shared one cannot have.
+    hidden = "" if WINDOWS else '__attribute__((visibility("hidden"))) '
+    write(root, {"cmakeplus.toml": manifest(7)})
+    run(cmakeplus, root, "build")
+    write(root, {"cmakeplus.toml": manifest(8), "core.cpp": core,
+                 **{f"t{i}.cpp": f"int core();\n{hidden}int mine = 1;\nint main() {{ return core() - mine; }}\n" for i in range(8)}})
+    out = run(cmakeplus, root, "test")
+    check("stay static" not in out and "8 passed" in out, f"auto: core should be shared:\n{out}")
+    write(root, {"core.cpp": "extern int mine;\nint core() { return mine; }\n"})
+    out = run(cmakeplus, root, "test")
+    check("the libraries stay static" in out and "8 passed" in out, f"auto: did not go back to static libraries:\n{out}")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"auto: a build after going back did something:\n{out}")
+    # An error of the user's own is shown, and is no reason to stay static.
+    run(cmakeplus, root, "clean")
+    write(root, {"core.cpp": "int nowhere();\nint core() { return nowhere(); }\n"})
+    out = run(cmakeplus, root, "build", expect=1)
+    check("nowhere" in out and "stay static" not in out, f"auto: the link error is missing:\n{out}")
+    write(root, {"core.cpp": core})
+    out = run(cmakeplus, root, "test")
+    check(linked(out) >= 9 and "8 passed" in out, f"auto: core is not shared after the error was fixed:\n{out}")
+    print("ok: component auto")
+
+
 def test_own_cache_portable(cmakeplus, work):
     """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
     one cache; the second builds entirely from it and gets the same program;

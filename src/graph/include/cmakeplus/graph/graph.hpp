@@ -117,6 +117,7 @@ struct GraphMeta {
     // Added to ninja's environment for the launcher ([cache] remote); not part of identities.
     std::vector<std::pair<std::string, std::string>> launcherEnv;
     bool ownCache = false;  // [cache] backend = "cmakeplus": cacheable actions run through `__cache`
+    bool componentAuto = false;  // link_mode = "auto" built the static libraries as shared ones
     std::string cacheRemote;          // its remote (http(s) URL), or empty; not part of identities
     bool cacheRemoteWritable = false; // this machine uploads results
     bool cachePortable = false;       // identities use $SRC for the root (Doc 7 §7.6)
