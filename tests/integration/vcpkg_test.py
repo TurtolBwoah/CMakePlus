@@ -159,7 +159,7 @@ def main():
             check("DLLS" in out, f"expected a deploy step:\n{out}")
 
         # cps: a package with a .cps file is read without the probe
-        manifest(root, deps='hello = "*"\ngreet = "*"', packages='"hello", "greet"')
+        manifest(root, deps=f'hello = {{ platform = "{"windows" if os.name == "nt" else "unix"}" }}\ngreet = "*"', packages='"hello", "greet"')
         write(os.path.join(root, "src", "greet_use.cpp"),
               '#include <greet/greet.h>\nstatic_assert(GREET_VALUE == 7);\nint use_greet() { return greet_value(); }\n')
         run(kestrel, root, "build")

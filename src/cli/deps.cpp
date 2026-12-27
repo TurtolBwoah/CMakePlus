@@ -45,10 +45,10 @@ std::optional<manifest::Linkage> crtLinkage(Session& s) {
 }
 
 manifest::CfgContext cfgContext(const toolchain::Toolchain& tc) {
-    const auto tool = tc.packageBuildInfo();
+    const auto platform = tc.platform();
     manifest::CfgContext ctx;
-    ctx.os = tool.platform.os;
-    ctx.arch = tool.platform.arch;
+    ctx.os = platform.os;
+    ctx.arch = platform.arch;
     return ctx;
 }
 
