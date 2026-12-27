@@ -67,8 +67,8 @@ struct PchOptions {
     // there is one (clang-cl, without optimization). Only for standard headers: a project's inline
     // function may call code that a user of the PCH does not link.
     bool codegen = false;
-    // Create, where Naming::pchExtends: the header of the precompiled header
-    // that this one adds to. Its contents are not read or stored again.
+    // Where Naming::pchExtends: the precompiled header that this one adds to (its header, or
+    // its file where pchHasObject). Its contents are not read or stored again.
     std::string base{};
     // Use (GCC): a header to include right after it, with the defines it was not made with
     // (Naming::pchDefinesAfter).
@@ -186,7 +186,7 @@ struct Naming {
     bool hasImportLibs = false;    // Windows DLLs produce an import library
     std::string importSuffix;      // ".lib"
     std::string pchSuffix;         // ".pch" / ".gch" (appended to the header name for GCC/Clang)
-    bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link
+    bool pchHasObject = false;     // MSVC: creating a PCH also produces an object to link (unless it adds to another one)
     bool pchExtends = false;       // Clang: a PCH can add to another one (PchOptions::base)
     // GCC refuses a precompiled header when a name it has read, even in lines it skipped, is now a macro
     // from the command line: defines that change nothing in its headers have to come after it.

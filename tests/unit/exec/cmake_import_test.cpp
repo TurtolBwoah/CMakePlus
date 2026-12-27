@@ -301,3 +301,22 @@ TEST_CASE("import cmake: OBJECT libraries stay dependencies of every target that
     CHECK(toml.contains("[target.lib]\ntype = \"shared\"\ndeps = [\"one\", \"two\"]\n"));
     CHECK(toml.contains("[target.app]\ntype = \"executable\"\nsources = [\"main.cpp\"]\ndeps = [\"lib\"]\n"));
 }
+
+TEST_CASE("import cmake: a tree built with MSVC keeps the compiler's own rules") {
+    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "import-msvc";
+    fs::remove_all(root);
+    touch(root / "a.cpp");
+    fa::Codemodel cm;
+    cm.sourceDir = root;
+    cm.buildDir = root / "build";
+    fa::Configuration c;
+    c.name = "Debug";
+    c.targets.push_back(target("a", "STATIC_LIBRARY", {"a.cpp"}));
+    cm.configurations.push_back(c);
+    exporter::CmakeImportOptions opts;
+    CHECK_FALSE(exporter::importCmake(cm, opts).toml.contains("conformance"));
+    opts.msvc = true;
+    CHECK(exporter::importCmake(cm, opts).toml.contains("conformance = false"));
+    cm.configurations[0].targets[0].compileGroups[0].fragments.push_back(own("/permissive-", "target_compile_options"));
+    CHECK_FALSE(exporter::importCmake(cm, opts).toml.contains("conformance"));
+}

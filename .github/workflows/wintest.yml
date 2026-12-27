@@ -8,7 +8,37 @@ permissions:
   contents: read
   actions: read
 jobs:
-  flags:
+  exe:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build --config Release --parallel --target cmakeplus ninja
+      - uses: actions/upload-artifact@v4
+        with: { name: new, path: "build/bin/Release/*.exe" }
+  builds:
+    needs: exe
+    strategy:
+      fail-fast: false
+      matrix: { project: [abseil, protobuf], config: [debug, release] }
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/download-artifact@v4
+        with: { name: cmakeplus-windows-x64, path: old, run-id: 52003670860, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: new, path: new }
+      - shell: cmd
+        run: |
+          echo y| old\cmakeplus.exe toolchain install >nul 2>&1
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          set CC=cl
+          set CXX=cl
+          python -u bench\wintest\builds.py ${{ matrix.project }} ${{ matrix.config }} 4
+  multi:
     strategy:
       fail-fast: false
       matrix: { project: [abseil, protobuf] }
@@ -25,21 +55,7 @@ jobs:
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           python -u bench\wintest\flags.py ${{ matrix.project }} tool\cmakeplus.exe
   scan:
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.13" }
-      - uses: actions/download-artifact@v4
-        with: { name: cmakeplus-windows-x64, path: tool, run-id: 52003670860, github-token: "${{ github.token }}" }
-      - shell: cmd
-        run: python -u bench\wintest\scan.py tool\cmakeplus.exe without
-      - uses: actions/upload-artifact@v4
-        with: { name: scans, path: scans-out }
-  scan-with:
-    needs: scan
-    strategy: { matrix: { n: [with, without] } }
+    strategy: { matrix: { n: [with, without], i: [1, 2, 3] } }
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -49,6 +65,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: cmakeplus-windows-x64, path: tool, run-id: 52003670860, github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
-        with: { name: scans, path: scans-in }
+        with: { name: scans, path: scans-in, run-id: 52031924464, github-token: "${{ github.token }}" }
       - shell: cmd
         run: python -u bench\wintest\scan.py tool\cmakeplus.exe ${{ matrix.n }}

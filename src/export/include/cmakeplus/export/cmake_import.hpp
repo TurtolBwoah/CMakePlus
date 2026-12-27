@@ -26,6 +26,7 @@ struct CmakeImportOptions {
     std::vector<ImportedTest> tests;          // from the CTestTestfile.cmake files
     std::vector<std::string> foreignTests;    // "name (program)": tests that run something else
     std::string compilerCxxStandard;          // the compiler's default C++ standard ("17"); empty: unknown
+    bool msvc = false;                        // CMake used cl or clang-cl
 };
 
 struct CmakeImport {

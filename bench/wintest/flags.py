@@ -46,7 +46,7 @@ V["all"] = dict(z7=True, add=("/utf-8", "/FC", "/diagnostics:caret", "/permissiv
 man.write_text(text.replace("std_pch = true", "std_pch = false").replace("project_pch = true", "project_pch = false"), encoding="utf-8")
 sh([exe, "-C", str(src), "graph"], env=env)
 def ours():
-    r = sh(["ninja", "-C", str(src / "out/debug"), "-t", "commands"]) if (src / "out/debug/build.ninja").exists() else None
+    r = sh([str(Path(exe).with_name("ninja.exe")), "-C", str(src), "-f", "out/debug/build.ninja", "-t", "commands"]) if (src / "out/debug/build.ninja").exists() else None
     ls = [l for l in (r.stdout.splitlines() if r else []) if "/showIncludes" in l]
     return ls
 mine = ours(); print("CMake+:", mine[:1])
@@ -56,7 +56,7 @@ for l in sel:
     for m in re.findall(r"/Fo\"?([^\s\"]+)", l): os.makedirs(os.path.dirname(os.path.join(src, m)), exist_ok=True)
 print(len(sel), "of ours")
 res = {}
-for rnd in range(4):
+for rnd in range(0):
     ks = list(V); random.shuffle(ks)
     for k in ks: res.setdefault(k, []).append(timed([base(e, i, **V[k]) for i, e in enumerate(db)]))
     if sel: res.setdefault("ours", []).append(timed([l for l in sel], cwd=src))
@@ -64,7 +64,7 @@ for k, v in sorted(res.items(), key=lambda x: min(x[1])): print(f"{k:22} min {mi
 
 # One tiny file, one at a time: what a start costs.
 tiny = work / "t.cpp"; tiny.write_text("int f(){return 1;}\n")
-for k, add in {"plain": [], "z7": ["/Z7"], "zi": ["/Zi", f"/Fd{out}\\t.pdb"], "z7+permissive-": ["/Z7", "/permissive-"], "z7+zcpre": ["/Z7", "/Zc:preprocessor"],
+for k, add in {} and {"plain": [], "z7": ["/Z7"], "zi": ["/Zi", f"/Fd{out}\\t.pdb"], "z7+permissive-": ["/Z7", "/permissive-"], "z7+zcpre": ["/Z7", "/Zc:preprocessor"],
                "z7+utf8": ["/Z7", "/utf-8"], "z7+caret": ["/Z7", "/diagnostics:caret"], "z7+FC": ["/Z7", "/FC"], "z7+std17": ["/Z7", "/std:c++17"]}.items():
     ts = []
     for _ in range(12):

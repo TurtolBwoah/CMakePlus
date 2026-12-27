@@ -193,18 +193,17 @@ void readTests(const fs::path& build, const fa::Codemodel& cm, exporter::CmakeIm
     }
 }
 
-// The C++ standard the compiler uses without a flag ("17"), which CMake
-// records in CMakeFiles/<version>/CMakeCXXCompiler.cmake; empty when unknown.
-std::string compilerCxxStandard(const fs::path& build) {
+// What CMake records about the C++ compiler in CMakeFiles/<version>/CMakeCXXCompiler.cmake; empty when unknown.
+std::string compilerVariable(const fs::path& build, std::string_view name) {
     std::error_code ec;
     for (fs::directory_iterator it(build / "CMakeFiles", ec), end; !ec && it != end; it.increment(ec)) {
         auto text = platform::readFile(it->path() / "CMakeCXXCompiler.cmake");
         if (!text) continue;
-        constexpr std::string_view key = "set(CMAKE_CXX_STANDARD_COMPUTED_DEFAULT \"";
+        const std::string key = std::format("set({} \"", name);
         const auto at = text->find(key);
         if (at == std::string::npos) continue;
         const auto from = at + key.size();
-        const std::string v = text->substr(from, text->find_first_not_of("0123456789", from) - from);
+        const std::string v = text->substr(from, text->find('"', from) - from);
         if (!v.empty()) return v;
     }
     return {};
@@ -264,7 +263,9 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
     }
     exporter::CmakeImportOptions opts;
     readTests(build, *cm, opts);
-    opts.compilerCxxStandard = compilerCxxStandard(build);
+    opts.compilerCxxStandard = compilerVariable(build, "CMAKE_CXX_STANDARD_COMPUTED_DEFAULT");
+    for (const char* id : {"CMAKE_CXX_COMPILER_ID", "CMAKE_CXX_SIMULATE_ID"})  // the second: clang-cl
+        if (compilerVariable(build, id) == "MSVC") opts.msvc = true;
     const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "cmakeplus.toml"));
     // -o in a folder above the CMake project: paths start there.
     if (out != "-") {

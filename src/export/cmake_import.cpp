@@ -294,6 +294,7 @@ private:
     VcpkgOwners owners_;
     std::map<std::string, std::vector<std::string>> todos_;  // "" = project-wide
     std::set<std::string> optimized_, max_, debugInfo_;      // configurations compiled with -O.., -O3, -g
+    bool permissiveOff_ = false;                             // anything compiled with /permissive-
     std::map<std::string, TargetData> first_;                // per target, from the first configuration
     std::set<std::string> ports_;
     model::DirListings listings_;                            // of the source tree, for the globs of all targets
@@ -349,6 +350,8 @@ void Importer::noteFlag(const std::string& config, const std::string& flag) {
         if (x == "-O3") max_.insert(config);
     } else if ((x.starts_with("-g") && x != "-g0") || x == "-Zi" || x == "-ZI" || x == "-Z7") {
         debugInfo_.insert(config);
+    } else if (x == "-permissive-") {
+        permissiveOff_ = true;
     }
 }
 
@@ -801,7 +804,10 @@ CmakeImport Importer::run() {
 
     // Off for a target: std_pch = false in its table.
     o += "[defaults]\nstd_pch = true  # precompiles the standard headers; set it to false in a target that does not build with it\n"
-         "project_pch = true  # and the project's own headers that many sources include\n\n";
+         "project_pch = true  # and the project's own headers that many sources include\n";
+    // The code may not compile with it, and it costs MSVC a quarter more time.
+    if (opts_.msvc && !permissiveOff_) o += "conformance = false  # as CMake built it; true adds /permissive-, which is stricter and compiles slower\n";
+    o += "\n";
 
     std::set<std::string> allPorts = ports_;
     for (const auto& [p, _] : assumedPorts) allPorts.insert(p);

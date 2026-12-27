@@ -1856,7 +1856,8 @@ private:
             if (tried.insert(users).second) options.push_back(optionFor(users));
         };
         for (const auto& [h, b] : usersOf) add(b);
-        std::vector<double> saved(sources.size(), target_.windows ? kUseCostWindows : 0);
+        const char* x = std::getenv("X_USECOST");
+        std::vector<double> saved(sources.size(), x ? std::atof(x) : target_.windows ? kUseCostWindows : 0);
         while (!options.empty()) {
             double best = 0;
             std::size_t at = 0;
