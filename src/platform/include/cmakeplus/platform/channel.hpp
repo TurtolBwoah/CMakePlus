@@ -52,7 +52,9 @@ private:
 class LocalServer {
 public:
     [[nodiscard]] static diag::Result<LocalServer> open();
-    LocalServer(LocalServer&& o) noexcept : fd_(std::exchange(o.fd_, -1)), address_(std::exchange(o.address_, {})) {}
+    LocalServer(LocalServer&& o) noexcept
+        : fd_(std::exchange(o.fd_, -1)), wake_(std::exchange(o.wake_, -1)), waker_(std::exchange(o.waker_, -1)),
+          address_(std::exchange(o.address_, {})) {}
     LocalServer& operator=(LocalServer&&) = delete;
     ~LocalServer();
     [[nodiscard]] const std::string& address() const { return address_; }
@@ -61,8 +63,9 @@ public:
     void stop() noexcept;
 
 private:
-    LocalServer(int fd, std::string address) : fd_(fd), address_(std::move(address)) {}
+    LocalServer(int fd, int wake, int waker, std::string address) : fd_(fd), wake_(wake), waker_(waker), address_(std::move(address)) {}
     int fd_ = -1;
+    int wake_ = -1, waker_ = -1;  // a pipe: a byte in it ends accept()
     std::string address_;
 };
 

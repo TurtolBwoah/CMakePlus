@@ -159,6 +159,23 @@ TEST_CASE("import cmake: extra configurations keep CMake's first one the default
     CHECK(msr != std::string::npos);
 }
 
+TEST_CASE("import cmake: many programs get component builds in debug") {
+    fa::Codemodel cm;
+    cm.sourceDir = fs::path(CMAKEPLUS_TEST_TMP) / "import-many";
+    cm.buildDir = cm.sourceDir / "build";
+    cm.configurations.push_back({"Debug", {}});
+    const std::string expected = "[configs.debug]\nlink_mode = \"auto\"";
+    for (int i = 0; i < 7; ++i) {
+        const std::string n = "t" + std::to_string(i);
+        touch(cm.sourceDir / (n + ".cpp"));
+        cm.configurations[0].targets.push_back(target(n, "EXECUTABLE", {n + ".cpp"}));
+    }
+    CHECK_FALSE(exporter::importCmake(cm, {}).toml.contains(expected));
+    touch(cm.sourceDir / "t7.cpp");
+    cm.configurations[0].targets.push_back(target("t7", "EXECUTABLE", {"t7.cpp"}));
+    CHECK(exporter::importCmake(cm, {}).toml.contains(expected));
+}
+
 TEST_CASE("import cmake: optimized configurations keep their optimization level and lack of debug info") {
     const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "import-release";
     touch(root / "a.cpp");

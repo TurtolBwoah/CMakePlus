@@ -10,6 +10,7 @@
 #include <format>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -181,26 +182,39 @@ diag::Result<LocalServer> LocalServer::open() {
         std::filesystem::remove_all(dir, ec);
         return e;
     }
-    closeOnExec(fd);
-    return LocalServer(fd, path);
+    int wake[2];
+    if (::pipe(wake) != 0) {
+        auto e = failed("pipe");
+        ::close(fd);
+        std::filesystem::remove_all(dir, ec);
+        return e;
+    }
+    for (const int f : {fd, wake[0], wake[1]}) closeOnExec(f);
+    ::fcntl(fd, F_SETFL, O_NONBLOCK);  // one that gave up between poll and accept
+    return LocalServer(fd, wake[0], wake[1], path);
 }
 
 std::optional<Channel> LocalServer::accept() {
     while (true) {
+        // Not shutdown() to end it: on macOS that does not wake accept().
+        pollfd ready[2] = {{fd_, POLLIN, 0}, {wake_, POLLIN, 0}};
+        if (::poll(ready, 2, -1) < 0 && errno != EINTR) return std::nullopt;
+        if (ready[1].revents) return std::nullopt;
         const int fd = ::accept(fd_, nullptr, nullptr);
         if (fd >= 0) {
             closeOnExec(fd);
+            ::fcntl(fd, F_SETFL, 0);  // macOS hands O_NONBLOCK on
             return Channel(fd, fd, -1);
         }
-        if (errno != EINTR && errno != ECONNABORTED) return std::nullopt;
+        if (errno != EINTR && errno != ECONNABORTED && errno != EAGAIN) return std::nullopt;
     }
 }
 
-void LocalServer::stop() noexcept { ::shutdown(fd_, SHUT_RDWR); }
+void LocalServer::stop() noexcept { (void)writeAll(waker_, "", 1); }
 
 LocalServer::~LocalServer() {
     if (fd_ < 0) return;
-    ::close(fd_);
+    for (const int f : {fd_, wake_, waker_}) ::close(f);
     std::error_code ec;
     std::filesystem::remove_all(std::filesystem::path(address_).parent_path(), ec);
 }

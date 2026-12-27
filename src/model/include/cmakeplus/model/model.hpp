@@ -71,6 +71,7 @@ struct Target {
     TargetId id;
     std::string name;
     TargetKind kind = TargetKind::Executable;
+    bool componentLibrary = false;  // a static library built as a shared one (component builds)
     bool exportAll = false;  // Windows: a static library built as a DLL (link_mode = "component")
     std::string outputName;
     diag::SourceLoc loc;
@@ -116,6 +117,8 @@ struct ResolvedConfig {
     // link_mode = "component" (Doc 19 P8): static libraries become shared
     // ones, and consumers relink only when an interface changes.
     bool component = false;
+    // link_mode = "auto": `component` where many programs use one library.
+    bool componentAuto = false;
     manifest::Lto lto = manifest::Lto::Off;
     bool ltoTests = false;  // link test programs with LTO too
 };
@@ -181,9 +184,10 @@ struct ProjectModel {
 // errors are returned (and also added to `diags`, so the caller can render all).
 // `packages` resolves the targets' `packages`/`public_packages` references
 // (Doc 9 §9.6); it may be null when no target uses packages.
+// `keepStatic`: link_mode = "auto" did not link with shared libraries here.
 [[nodiscard]] Result<ProjectModel> buildModel(const manifest::Manifest& m, const toolchain::Toolchain& tc,
                                               std::string_view configName, diag::Diagnostics& diags,
-                                              const pkg::PackageSet* packages = nullptr);
+                                              const pkg::PackageSet* packages = nullptr, bool keepStatic = false);
 
 [[nodiscard]] std::string_view toString(TargetKind k) noexcept;
 

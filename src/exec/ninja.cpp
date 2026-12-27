@@ -370,7 +370,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             o += std::format("  link_memory = {}\n", memory / atOnce);
         }
         if (nativePreserve(g, a, tools) && !(compile && a.restat)) o += "  preserve = 1\n";
-        if (a.unity || (unity && a.kind == ActionKind::Link)) o += "  unity = 1\n";
+        if (a.unity || ((unity || g.meta().componentAuto) && a.kind == ActionKind::Link)) o += "  unity = 1\n";
         else if (a.projectPch) o += "  unity = pch\n";
         if (a.removeOutputFirst && !kWindows && isVendoredNinja(tools)) o += "  remove_first = 1\n";
         // Ninja writes the archive itself where that needs no ar (PATCHES.md).
@@ -692,7 +692,7 @@ static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools
         spec.env->emplace_back(name, value);
         std::ranges::sort(*spec.env);
     };
-    if (opts.unityRetry) setVariable("CMAKEPLUS_UNITY_RETRY", "1");
+    if (opts.unityRetry) setVariable("CMAKEPLUS_UNITY_RETRY", g.meta().componentAuto ? "links" : "1");
     if (!opts.helpers.empty()) setVariable(kHelpersVariable, opts.helpers);
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
     return spec;
@@ -732,6 +732,7 @@ std::set<std::size_t> unityCulprits(std::string_view errors, const std::vector<s
 
 UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
     UnityFailures out;
+    std::size_t others = 0;
     const auto membersOf = [&](const graph::Action& a) {
         std::vector<std::string> members;
         for (auto id : a.implicitInputs)
@@ -782,10 +783,15 @@ UnityFailures takeUnityFailures(const graph::Graph& g, bool wholeChunks) {
                     culprits.insert(members.begin(), members.end());
             }
             out.fromLinks |= !culprits.empty();
+            out.links = true;
+            out.shared |= g.artifact(a.outputs.front()).kind != graph::ArtifactKind::Executable ||
+                          text->contains("referenced by DSO");  // a hidden symbol of the program (GNU ld, lld)
         }
-        if (culprits.empty()) out.otherErrors += std::format("FAILED: {}\n{}", a.description, *text);
+        // Ninja stops after the first errors, but here every program may have the same one.
+        if (culprits.empty() && ++others <= 5) out.otherErrors += std::format("FAILED: {}\n{}", a.description, *text);
         out.sources.merge(culprits);
     }
+    if (others > 5) out.otherErrors += std::format("... and {} more failed\n", others - 5);
     return out;
 }
 

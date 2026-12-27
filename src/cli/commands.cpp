@@ -1,6 +1,7 @@
 #include "cli.hpp"
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/ahead.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/export/export.hpp>
 #include <cmakeplus/fp/hash.hpp>
@@ -13,6 +14,8 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <iostream>
+#include <iterator>
 #include <thread>
 #include <map>
 #include <set>
@@ -399,6 +402,46 @@ int cmdWarm(Session& s, const BuildOptions& o) {
     const auto r = platform::runInteractive(spec);
     if (!r) s.report(r.error());
     return r ? *r : kInternal;
+}
+
+int cmdAhead(Session& s, const std::optional<std::string>& config, const std::string& file) {
+    const std::string text(std::istreambuf_iterator<char>(std::cin), {});
+    if (!findRoot(s)) return kUsage;
+    platform::lowerPriority();
+    // Only the plan of the last build is read: while someone types, speed counts, and a build
+    // takes the object only if its own plan has the same command.
+    const std::string source = fp::normalizePath(platform::toUtf8(fs::absolute(platform::fromUtf8(file))));
+    fs::path plan;
+    std::int64_t newest = 0;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(s.root / ".cmakeplus", ec)) {
+        if (config && platform::toUtf8(e.path().filename()) != *config) continue;
+        const auto log = platform::statFile(s.root / "out" / e.path().filename() / ".ninja_log");
+        const fs::path candidate = e.path() / "graph.bin";
+        if (!log.exists || log.mtimeNs <= newest || !platform::statFile(candidate).exists) continue;
+        newest = log.mtimeNs;
+        plan = candidate;
+    }
+    fp::Hash256 key;
+    const auto g = platform::readFile(plan).and_then([&](const std::string& bytes) { return graph::Graph::deserialize(bytes, key); });
+    if (!g) {
+        diag::info("nothing was built yet, so there is no command to compile {} with", file);
+        return kOk;
+    }
+    auto ninja = exec::findNinja();
+    if (!ninja) {
+        s.report(ninja.error());
+        return kUsage;
+    }
+    exec::Tools tools{*ninja, ""};
+    if (auto self = platform::executablePath()) tools.self = platform::toUtf8(*self);
+    const auto made = exec::compileAhead(*g, tools, source, text);
+    if (!made) {
+        s.report(made.error());
+        return kInternal;
+    }
+    diag::info("{} object{} compiled ahead", *made, *made == 1 ? "" : "s");
+    return kOk;
 }
 
 }  // namespace cmakeplus::cli

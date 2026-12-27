@@ -143,6 +143,8 @@ int cmdFetch(Session& s, std::optional<std::string> config);
 int cmdWatch(Session& s, const BuildOptions& o);
 // Builds origin's main branch (or o.targets[0]) in a checkout of its own, for the cache.
 int cmdWarm(Session& s, const BuildOptions& o);
+// Compiles the text on stdin as the content of `file`, for a later build to use.
+int cmdAhead(Session& s, const std::optional<std::string>& config, const std::string& file);
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);

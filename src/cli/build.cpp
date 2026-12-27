@@ -4,6 +4,7 @@
 #include <cmakeplus/cache/cache.hpp>
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/ahead.hpp>
 #include <cmakeplus/exec/component.hpp>
 #include <cmakeplus/exec/helpers.hpp>
 #include <cmakeplus/exec/ninja.hpp>
@@ -285,6 +286,10 @@ fs::path unityUnsafeFile(const Session& s, const std::string& config) {
 fs::path pchUnsafeFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "pch-unsafe.txt";
 }
+// Exists when the programs did not link with the shared libraries of link_mode = "auto".
+fs::path componentUnsafeFile(const Session& s, const std::string& config) {
+    return s.root / "out" / config / "component-unsafe.txt";
+}
 // Which headers project_pch precompiles for which sources.
 fs::path projectPchFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "project-pch.txt";
@@ -426,8 +431,10 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
         return all;
     };
     const std::set<std::string> pchUnsafe = readIsolated(pchUnsafeFile(s, config));
+    const bool keepStatic = platform::statFile(componentUnsafeFile(s, config)).exists;
     const auto exceptions = [&] {  // for the key
         std::set<std::string> all = alone();
+        if (keepStatic) all.insert("static");
         for (const auto& f : pchUnsafe) all.insert("pch " + f);
         return all;
     };
@@ -460,7 +467,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
 
     // ---- plan
     diag::Diagnostics diags;
-    auto pm = model::buildModel(*s.manifest, *p.toolchain, config, diags, &*packages);
+    auto pm = model::buildModel(*s.manifest, *p.toolchain, config, diags, &*packages, keepStatic);
     s.report(diags);
     if (!pm) return std::nullopt;
     if (pm->config.unity) {
@@ -528,8 +535,9 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
     }
     if (auto cc = exporter::writeCompileCommands(*g); !cc) s.report(cc.error());
     // Unity sources and PCH wrappers the new graph no longer writes (Ninja's
-    // cleandead only knows build outputs).
-    if (previous) {
+    // cleandead only knows build outputs). With another root they may be the new
+    // graph's files under another name: the same folder through a symbolic link.
+    if (previous && previous->meta().root == g->meta().root) {
         std::set<std::string> now;
         for (const auto& [path, content] : g->meta().files) now.insert(path);
         for (const auto& [path, content] : previous->meta().files)
@@ -700,6 +708,7 @@ struct UnityRetry {
     bool fromLinks = false;
     std::set<std::string> added;  // sources these rounds took out of their chunks
     std::set<std::string> pchAdded;  // or compile without their project PCH
+    bool keptStatic = false;  // link_mode = "auto" went back to static libraries
     bool replanned = false;  // an edit changed what the project PCHs depend on
 };
 
@@ -732,7 +741,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.verbose = o.verbose;
     ro.explain = o.explain;
     ro.outputs = std::move(outputs);
-    ro.unityRetry = hasUnity(*p.graph) || hasProjectPch(*p.graph);
+    ro.unityRetry = hasUnity(*p.graph) || hasProjectPch(*p.graph) || p.graph->meta().componentAuto;
     if (retry.round == 0 && !retry.replanned) diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
     // Phase timings for `--log=debug` (where CMake+'s own time goes around Ninja).
@@ -778,7 +787,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const std::int64_t startStamp = retry.startStamp;
     std::unique_ptr<exec::Helpers> helpers;
     // Doc 19 P5: take what is cached before Ninja starts.
-    if (p.graph->meta().ownCache && !ro.explain) {
+    if ((p.graph->meta().ownCache || exec::compiledAhead(*p.graph)) && !ro.explain) {
         const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
         diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
                     static_cast<double>(st.bytes) / (1024.0 * 1024.0));
@@ -821,10 +830,33 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         s.report(rc.error());
         return kInternal;
     }
+    const auto keepStatic = [&] {
+        (void)platform::writeIfChanged(componentUnsafeFile(s, config), "static\n");
+        retry.keptStatic = true;
+        ++retry.round;
+        auto again = prepare(s, config);
+        if (!again) return static_cast<int>(kUsage);
+        if (traceWriting.valid()) traceWriting.get();  // it reads the old graph
+        p = std::move(*again);
+        const int result = buildOutputs(s, p, config, o, std::move(ro.outputs), std::move(retry));
+        if (result == kOk)
+            diag::info("link_mode = \"auto\": some programs do not work with shared libraries, so the libraries stay static\n"
+                       "      (until `cmakeplus clean`; the next build with -v shows why)");
+        return result;
+    };
+    if (*rc == 0 && p.graph->meta().componentAuto) {
+        const bool found = exec::programsFindSymbols(*p.graph, ro.outputs);
+        phase("symbols");
+        if (!found) return keepStatic();
+    }
     if (*rc != 0 && ro.unityRetry) {
         // Compile what does not work in a unity chunk on its own. The errors name
         // the culprits; when that did not settle it twice, the whole chunk goes.
         const auto failures = exec::takeUnityFailures(*p.graph, retry.round >= 2);
+        if (p.graph->meta().componentAuto && (failures.shared || (failures.links && exec::sharedLinksMayFail(*p.graph)))) {
+            diag::verbose("link_mode = \"auto\": linking with shared libraries failed:\n{}", failures.otherErrors);
+            return keepStatic();
+        }
         if (!failures.otherErrors.empty()) diag::write(diag::Stream::Out, failures.otherErrors);
         if (!failures.pchSources.empty()) {
             auto unsafe = readIsolated(pchUnsafeFile(s, config));
@@ -881,6 +913,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
                     retry.pchAdded.contains(source) && !platform::statFile(platform::fromUtf8(p.graph->artifact(a.outputs.front()).path)).exists)
                     unsafe.erase(source);
         writeIsolated(pchUnsafeFile(s, config), unsafe);
+    }
+    if (*rc != 0 && retry.keptStatic) {
+        // The shared libraries were not the reason.
+        std::error_code ec;
+        fs::remove(componentUnsafeFile(s, config), ec);
     }
     if (*rc != 0) {
         for (const auto& v : exec::variablesUsedAcrossLibraries(*p.graph)) {
