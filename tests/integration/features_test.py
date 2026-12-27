@@ -349,22 +349,25 @@ def test_footprints(cmakeplus, work):
     check(ran()[0] == everything, "first run")
     check(ran()[0] == set(), "second run")
 
-    def edit(old, new, runs, expect=0, file="lib.cpp"):
-        """Changes the library: which tests run, and that the others still pass."""
+    # GCC and older Clangs put strings and tables of a source in one section, which counts as a whole.
+    constants = {"catches", "reads", "words"}
+
+    def edit(old, new, runs, expect=0, file="lib.cpp", also=frozenset()):
+        """Changes the library: which tests run (perhaps `also` these), and that the others still pass."""
         path = os.path.join(root, file)
         text = open(path).read()
         check(old in text, f"test bug: {old}")
         write(root, {file: text.replace(old, new)})
         names, out = ran(expect)
-        check(names == runs, f"{old} -> {new}: ran {sorted(names)}, not {sorted(runs)}:\n{out}")
+        check(runs <= names <= runs | also, f"{old} -> {new}: ran {sorted(names)}, not {sorted(runs)}:\n{out}")
         write(root, {file: text})
         ran()  # back to where everything passes
 
     edit("return x + 2;", "return x + 3;", set())
     edit("int entry(int i)", "int added(int x) { return x * 9; }\nint entry(int i)", set())
     edit("return x + 1;", "return x + 5;", {"calls", "forks"}, expect=4)
-    edit("{5, 6, 7}", "{5, 8, 7}", {"reads"}, expect=4)
-    edit('"word"', '"sword"', {"words"}, expect=4)
+    edit("{5, 6, 7}", "{5, 8, 7}", {"reads"}, expect=4, also=constants)
+    edit('"word"', '"sword"', {"words"}, expect=4, also=constants)
     edit("std::out_of_range&) { return 1; }", "std::bad_exception&) { return 2; }", {"catches"})  # still 1, by the other handler
     edit("return 4;", "return 5;", {"shapes"}, expect=4)
     # Same code at the same places, under swapped names.
@@ -405,22 +408,23 @@ def test_shared_passes(cmakeplus, work):
     if not WINDOWS:
         files["cmakeplus.toml"] = files["cmakeplus.toml"].replace('backend = "cmakeplus"', 'backend = "cmakeplus"\n            portable = true')
     env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "shared-passes-cache"), CMAKEPLUS_CACHE_VERIFY="0")
+    config = ["-c", "release"] if WINDOWS else []  # incremental links of debug builds differ each time
     write(root, files)
-    check("[1/1] PASS" in run(cmakeplus, root, "test", env=env), "first run")
+    check("[1/1] PASS" in run(cmakeplus, root, "test", *config, env=env), "first run")
     says = "passed before with the same program and inputs"
     shutil.rmtree(os.path.join(root, "out"))
-    check(says in run(cmakeplus, root, "test", env=env), "after a clean")
-    check("[1/1] PASS" in run(cmakeplus, root, "test", "--rerun", env=env), "--rerun")
+    check(says in run(cmakeplus, root, "test", *config, env=env), "after a clean")
+    check("[1/1] PASS" in run(cmakeplus, root, "test", *config, "--rerun", env=env), "--rerun")
     if not WINDOWS:  # MSVC's keys hold the folder
         other = os.path.join(work, "shared-passes-2")
         write(other, files)
-        out = run(cmakeplus, other, "test", env=dict(env, SOME_VARIABLE="that the test does not name"))
+        out = run(cmakeplus, other, "test", *config, env=dict(env, SOME_VARIABLE="that the test does not name"))
         check(says in out, f"another folder:\n{out}")
         shutil.rmtree(os.path.join(other, "out"))
-        check("1 failed" in run(cmakeplus, other, "test", env=dict(env, SHARED_TEST_FAILS="1"), expect=4), "a variable that the test reads")
+        check("1 failed" in run(cmakeplus, other, "test", *config, env=dict(env, SHARED_TEST_FAILS="1"), expect=4), "a variable that the test reads")
         shutil.rmtree(os.path.join(other, "out"))
         write(other, {"data/value.txt": "2\n"})
-        check("1 failed" in run(cmakeplus, other, "test", env=env, expect=4), "another input")
+        check("1 failed" in run(cmakeplus, other, "test", *config, env=env, expect=4), "another input")
     print("ok: test passes in the cache")
 
 
@@ -529,6 +533,7 @@ def test_against(cmakeplus, work):
                        check=True, capture_output=True)
 
     git("init", "-q")
+    git("config", "core.autocrlf", "true")  # as Git for Windows sets it; it warns
     git("add", "-A")
     git("commit", "-q", "-m", "first")
     check("no compile reads anything" in run(cmakeplus, root, "report", "--against", "HEAD"), "nothing changed")

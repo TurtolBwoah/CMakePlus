@@ -39,7 +39,8 @@ std::optional<std::string> git(const fs::path& dir, std::vector<std::string> arg
     }
     platform::ProcessSpec spec;
     spec.exe = *exe;
-    spec.args = {"-C", platform::toUtf8(dir)};
+    // Its warnings about line ends would mix with the output.
+    spec.args = {"-C", platform::toUtf8(dir), "-c", "core.safecrlf=false"};
     spec.args.insert(spec.args.end(), std::make_move_iterator(args.begin()), std::make_move_iterator(args.end()));
     spec.captureOutput = true;
     auto r = platform::runProcess(spec);
@@ -48,17 +49,29 @@ std::optional<std::string> git(const fs::path& dir, std::vector<std::string> arg
     return std::nullopt;
 }
 
+// A path for comparing: MSVC reports headers in the case that the source wrote.
+std::string folded(std::string path) {
+#ifdef _WIN32
+    std::ranges::transform(path, path.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
+#endif
+    return path;
+}
+
 struct Tree {
     Session s;
     std::string config;
     std::optional<Prepared> p;
-    std::map<std::string, std::vector<std::string>> deps;  // by output; all relative to the root
+    std::map<std::string, std::vector<std::string>> deps;  // by output, relative to the root; the inputs also folded
     std::map<std::string, const graph::Action*> compiles;  // by output
 
     [[nodiscard]] const graph::Graph& g() const { return *p->graph; }
     [[nodiscard]] std::string relative(std::string_view path) const {
         const std::string& root = g().meta().root;
+        #ifdef _WIN32
+        return std::string(fp::relativeTo(fp::joinPath(root, path), root, true));
+#else
         return std::string(fp::relativeTo(fp::joinPath(root, path), root, false));
+#endif
     }
     void index() {
         for (const auto& a : g().actions())
@@ -68,7 +81,7 @@ struct Tree {
         deps.clear();
         for (const auto& [out, in] : exec::readNinjaDeps(g().meta().buildDir + "/.ninja_deps")) {
             auto& list = deps[relative(out)];
-            for (const auto& i : in) list.push_back(relative(i));
+            for (const auto& i : in) list.push_back(folded(relative(i)));
             std::ranges::sort(list);
         }
     }
@@ -89,7 +102,7 @@ struct Tree {
             for (const auto* list : {&a->second->inputs, &a->second->implicitInputs})
                 for (const auto id : *list) {
                     const std::string path = relative(g().artifact(id).path);
-                    if (out.insert(path).second && compiles.contains(path)) self(self, path);
+                    if (out.insert(folded(path)).second && compiles.contains(path)) self(self, path);
                 }
         };
         visit(visit, output);
@@ -185,9 +198,12 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
         return outputs.empty() ? int{kOk} : buildOutputs(t.s, *t.p, t.config, build, std::move(outputs));
     };
 
-    std::set<std::string> changed;
+    std::map<std::string, std::string> changed;  // folded -> as git writes it
     if (const auto names = git(s.root, {"diff", "--name-only", "--relative", "-z", *commit}))
-        for (std::string_view rest = *names; rest.contains('\0'); rest.remove_prefix(rest.find('\0') + 1)) changed.emplace(rest.substr(0, rest.find('\0')));
+        for (std::string_view rest = *names; rest.contains('\0'); rest.remove_prefix(rest.find('\0') + 1)) {
+            const std::string name(rest.substr(0, rest.find('\0')));
+            changed.emplace(folded(name), name);
+        }
 
     std::vector<Pair> headers, edited, fresh, gone;  // precompiled headers first: their users wait for them
     std::set<std::string> dirtyPch;
@@ -206,13 +222,13 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
             bool reached = isNew || now.command(*a) != old.command(*was->second) || (pch && now.deps[out] != old.deps[out]);
             for (const auto& r : reads) {
                 reached |= dirtyPch.contains(r);
-                if (changed.contains(r)) {
+                if (const auto c = changed.find(r); c != changed.end()) {
                     reached = true;
-                    if (!isNew) ++readers[r];
+                    if (!isNew) ++readers[c->second];
                 }
             }
             if (!reached) continue;
-            if (pch) dirtyPch.insert(out);
+            if (pch) dirtyPch.insert(folded(out));
             (isNew ? fresh : pch ? headers : edited).push_back({out, isNew ? nullptr : was->second, a});
         }
     readers[kNew] = fresh.size();
@@ -285,7 +301,7 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
                 continue;
             }
             for (const auto& r : now.reads(pair.output))
-                if (changed.contains(r)) behind[r] += more;
+                if (const auto c = changed.find(r); c != changed.end()) behind[c->second] += more;
         }
 
     const double slower = total[1] - total[0];
