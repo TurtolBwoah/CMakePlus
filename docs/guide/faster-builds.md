@@ -405,10 +405,53 @@ When nothing changed since the last successful build of the same targets, `cmake
 does not start Ninja at all: it already checked every input, and also checks that every output
 is still there and unchanged.
 
+## Building while you type
+
+An editor can give CMake+ the text of a file before it is saved:
+
+```text
+cmakeplus ahead src/table.cpp < unsaved-text
+```
+
+This compiles the text at low priority, exactly as a build would after saving it, and keeps the object
+in `out/<config>/ahead`. When the next `cmakeplus build` finds that same text in the file, and the same headers
+and settings, it takes the object instead of compiling. Building after an edit then takes about as long as linking:
+
+| Edit in | `cmakeplus build` | after `ahead` |
+|---|---|---|
+| Arrow, `type.cc` | 3.5 s | 0.6 s |
+| abseil, `cord_test.cc` | 3.0 s | 0.2 s |
+| protobuf, `descriptor.cc` | 2.6 s | 0.2 s |
+
+`editors/vscode` in the CMake+ repository is a small extension for Visual Studio Code that does this after
+each pause of 0.3 s in typing. To install it, copy the folder to `~/.vscode/extensions/cmakeplus-ahead` and restart
+the editor. The setting `cmakeplus.ahead` turns it off, which saves battery power: most of what is
+compiled this way is thrown away at the next key press.
+
+It works with Clang and CMake+ Clang on Linux and macOS, for sources that are not in a unity chunk and not
+modules. Elsewhere it does nothing. Text of unsaved headers is not used. If you build before `ahead` is done,
+the build compiles the file as usual.
+
+## Changing a program while it runs
+
+CMake+ has no way of its own to do this. On Windows, [Live++](https://liveplusplus.tech) (a commercial tool) can
+put edited functions into a running program. Its
+[documentation](https://liveplusplus.tech/docs/documentation.html) asks for some compiler and linker options. CMake+'s debug
+builds with MSVC already use them (`/Z7`, `/DEBUG:FULL`, `/OPT:NOREF`, `/OPT:NOICF`) except one, which you add to the program:
+
+```toml
+[[target.game.when]]
+cfg = 'toolchain = "msvc"'
+link_options = ["/FUNCTIONPADMIN"]
+```
+
+Then start the Live++ agent in your program as its documentation shows. This page follows that documentation;
+the combination has not been tried with CMake+ yet.
+
 ## Linking
 
-On Linux, GCC and Clang link with the fastest linker that works: mold, then lld, then gold,
-then GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split DWARF
+On Linux, GCC and Clang link with the fastest linker that works: the lld of CMake+ Clang, then mold,
+lld, gold and GNU ld (see [`[toolchain]`](manifest.md#toolchain)). Debug builds use split DWARF
 (`debug_info = "split"`): most debug information stays in a `.dwo` file next to each object, so
 the linker reads far less. Linking CMake+ itself (Debug, GCC) went from 0.9 s with GNU ld to
 0.1 s with mold and split DWARF.
@@ -417,7 +460,9 @@ Links run side by side as long as memory allows: each counts with about three ti
 of the program it writes, and together they may use half of the machine's memory (or of the
 container's limit). LTO links are
 [limited further](manifest.md#link-time-optimization). At most two incremental links
-of MSVC run at once: with more, `link.exe` often links in full instead.
+of MSVC run at once: with more, `link.exe` often links in full instead. Where a project has 8 or more
+programs, mold and lld link its tests with one thread each, because starting threads costs a small
+link more than it gains.
 
 ## Debug information in release builds
 
@@ -447,6 +492,13 @@ After each shared library is linked, CMake+ records the symbols it exports, and 
 libraries that use it relink only when those change. An edit inside a function body relinks
 that one library; adding or removing a function relinks its users too. Release builds are not
 affected.
+
+With `link_mode = "auto"`, CMake+ does this on Linux by itself when at least 8 programs use one
+library, and leaves the libraries static otherwise. `cmakeplus import cmake` writes it for debug builds
+of projects with that many programs. If some program does not link that way, or would not find
+a symbol when it starts, CMake+ says so and keeps the libraries static until `cmakeplus clean`. In
+abseil (221 programs), a build after an edit in `raw_logging.cc` went from 2.3 s to 0.1 s. An edit in a
+test itself takes as long as before.
 
 Shared libraries behave a little differently from static ones: each has its own copy of a
 `static` variable in a header-only function, and global constructors run when the library is

@@ -78,7 +78,8 @@ constexpr std::array kCStd{EnumEntry<CStd>{"c11", CStd::C11}, EnumEntry<CStd>{"c
 constexpr std::array kDeterminism{EnumEntry<Determinism>{"off", Determinism::Off},
                                   EnumEntry<Determinism>{"strict", Determinism::Strict}};
 constexpr std::array kLinkMode{EnumEntry<LinkMode>{"static", LinkMode::Static},
-                               EnumEntry<LinkMode>{"component", LinkMode::Component}};
+                               EnumEntry<LinkMode>{"component", LinkMode::Component},
+                               EnumEntry<LinkMode>{"auto", LinkMode::Auto}};
 constexpr std::array kCodegen{EnumEntry<Codegen>{"standard", Codegen::Standard}, EnumEntry<Codegen>{"fast", Codegen::Fast}};
 constexpr std::array kLto{EnumEntry<Lto>{"off", Lto::Off}, EnumEntry<Lto>{"thin", Lto::Thin},
                           EnumEntry<Lto>{"full", Lto::Full}};
@@ -1045,9 +1046,9 @@ void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manife
     for (auto [kp, np] : ordered(*t)) {
         if (kp->str() == "linker") {
             m.toolchain.linker = getString(*kp, *np, "[toolchain]");
-            if (m.toolchain.linker && !std::set<std::string_view>{"auto", "bfd", "gold", "lld", "mold"}.contains(m.toolchain.linker->value))
+            if (m.toolchain.linker && !std::set<std::string_view>{"auto", "bfd", "gold", "lld", "mold", "wild"}.contains(m.toolchain.linker->value))
                 error("E0103",
-                      std::format("[toolchain].linker is \"{}\"; expected one of: auto, bfd, gold, lld, mold",
+                      std::format("[toolchain].linker is \"{}\"; expected one of: auto, bfd, gold, lld, mold, wild",
                                   m.toolchain.linker->value),
                       m.toolchain.linker->loc);
         } else if (kp->str() == "platform") {

@@ -40,7 +40,8 @@ struct DeployResult {
 // Component builds (Doc 19 P8): the exported interface of an ELF64 shared
 // library, the defined global and weak dynamic symbols with their type and
 // size, sorted, one per line. nullopt if `image` is not little-endian ELF64.
-[[nodiscard]] std::optional<std::string> elfInterface(std::string_view image);
+// `undefined`: gets the names it needs from elsewhere.
+[[nodiscard]] std::optional<std::string> elfInterface(std::string_view image, std::vector<std::string>* undefined = nullptr);
 
 // `cmakeplus __elf-interface <so> <out>`: writes the interface of `so` (or,
 // for an image it cannot read, its hash) to `out`, only when it changed.

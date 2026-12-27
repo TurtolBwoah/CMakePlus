@@ -382,6 +382,8 @@ public:
         if (o.debugInfo != DebugInfo::None && !intel()) args.push_back("-g");  // icpx remarks on -g without -O
         // A GDB index: debuggers then need not open every .dwo to start.
         if (o.debugInfo == DebugInfo::Split && !linker.empty() && format() == ObjectFormat::Elf) args.push_back("-Wl,--gdb-index");
+        // mold and lld start a thread per core, which costs a small link more than it gains.
+        if (r.oneOfMany && !lto && format() == ObjectFormat::Elf && (linker == "mold" || linker == "lld")) args.push_back("-Wl,--threads=1");
         args.insert(args.end(), o.extraFlags.begin(), o.extraFlags.end());
         args.push_back("-o");
         args.push_back(r.output);

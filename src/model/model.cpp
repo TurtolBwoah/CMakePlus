@@ -204,6 +204,7 @@ public:
     // Building for another platform: the programs of host_tool targets, by
     // name, which the build of the same config for this machine makes.
     std::map<std::string, std::string> hostTools_;
+    bool keepStatic_ = false;  // see buildModel()
 
     Result<ProjectModel> run(std::string_view configName);
 
@@ -273,6 +274,28 @@ private:
     }
 
     const Exported& exported(std::size_t t);
+    // Whether an edit in some static library links many programs again.
+    bool manyUseOneLibrary() const {
+        constexpr std::size_t kMany = 8;
+        std::vector<std::size_t> users(m_.targets.size());
+        for (const auto& program : m_.targets) {
+            if (program.type.value != mf::TargetType::Executable && program.type.value != mf::TargetType::Test) continue;
+            std::vector<bool> seen(m_.targets.size());
+            auto visit = [&](auto&& self, const mf::Target& t) -> void {
+                for (const auto* d : edgesOf(t)) {
+                    const std::size_t i = index_.at(d->value);
+                    if (seen[i]) continue;
+                    seen[i] = true;
+                    ++users[i];
+                    self(self, m_.targets[i]);
+                }
+            };
+            visit(visit, program);
+        }
+        for (std::size_t i = 0; i < users.size(); ++i)
+            if (users[i] >= kMany && m_.targets[i].type.value == mf::TargetType::Static && !m_.targets[i].sources.empty()) return true;
+        return false;
+    }
     // Targets `t` needs built first: deps, public deps and host tools it runs.
     std::vector<const mf::Located<std::string>*> edgesOf(const mf::Target& t) const {
         std::vector<const mf::Located<std::string>*> v;
@@ -835,6 +858,13 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         pm.config.fastCodegen = false;
     }
     const tc::Platform platform = tc_.platform();
+    if (pm.config.componentAuto) {
+        // Only on Linux and the like. On Windows each DLL would have its own copy of a header's static
+        // variables, and on a Mac nothing tells that an interface stayed the same. A build checks that the
+        // programs find every symbol (exec::programsFindSymbols), which needs the loader of this machine.
+        const bool works = platform.format == tc::ObjectFormat::Elf && platform.name.empty() && lto == tc::Lto::Off;
+        pm.config.component = pm.config.componentAuto = works && !keepStatic_ && manyUseOneLibrary();
+    }
     if (pm.config.component && (!platform.sharedLibraries() || platform.os == "android")) {
         // Android: every library would carry a C++ library of its own.
         diag::warn("link_mode = \"component\" does not work for {}; static libraries stay static", platform.name.empty() ? platform.os : platform.name);
@@ -879,7 +909,6 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             }
             t.test = std::move(ts);
         }
-        bool componentLibrary = false;
         t.outputName = mt.outputName ? mt.outputName->value : mt.name.value;
         expandSources(mt, t, dirs, ok);
         planGenerates(mt, t, ok);
@@ -888,7 +917,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             t.kind = TargetKind::SharedLibrary;
             // MinGW's linker exports everything by itself.
             t.exportAll = tc_.family() == tc::Family::Msvc || tc_.family() == tc::Family::ClangCl;
-            componentLibrary = true;
+            t.componentLibrary = true;
         }
         for (std::size_t g = 0; g < t.generates.size() && g < mt.generates.size(); ++g)
             if (isToolTarget(mt.generates[g].tool.value))
@@ -968,7 +997,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             l.extraFlags = eff.linkOptions;
             dedup(l.extraFlags, false);
             // A static library may use what only the program has, as on Linux.
-            if (componentLibrary && platform.apple()) l.extraFlags.insert(l.extraFlags.end(), {"-undefined", "dynamic_lookup"});
+            if (t.componentLibrary && platform.apple()) l.extraFlags.insert(l.extraFlags.end(), {"-undefined", "dynamic_lookup"});
 
             std::vector<std::size_t> seq;
             std::vector<std::string> libs;
@@ -1236,9 +1265,12 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view ful
         if (c->determinism) rc.determinism = c->determinism->value;
         for (const auto& d : c->defines) rc.defines.push_back(d.value);
         if (c->lto) rc.lto = c->lto->value;
+        if (c->linkMode) {
+            rc.component = c->linkMode->value == mf::LinkMode::Component;
+            rc.componentAuto = c->linkMode->value == mf::LinkMode::Auto;
+        }
         if (c->ltoTests) rc.ltoTests = c->ltoTests->value;
         if (c->codegen) rc.fastCodegen = c->codegen->value == mf::Codegen::Fast;
-        if (c->linkMode) rc.component = c->linkMode->value == mf::LinkMode::Component;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
             if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);
@@ -1295,7 +1327,7 @@ static std::set<std::string> expandForEach(mf::Manifest& m, diag::Diagnostics& d
 }
 
 Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, std::string_view configName,
-                                diag::Diagnostics& diags, const pkg::PackageSet* packages) {
+                                diag::Diagnostics& diags, const pkg::PackageSet* packages, bool keepStatic) {
     auto cfg = resolveConfig(m, configName);
     if (!cfg) return std::unexpected(cfg.error());
     const mf::CfgContext ctx = cfgContext(*cfg, tc);
@@ -1335,6 +1367,7 @@ Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, 
     const std::set<std::string> listed = expandForEach(applied, diags);
     Builder b(applied, tc, diags, packages);
     b.hostTools_ = std::move(hostTools);
+    b.keepStatic_ = keepStatic;
     auto pm = b.run(configName);
     if (pm) {
         std::set<std::string> dirs(pm->globDirs.begin(), pm->globDirs.end());

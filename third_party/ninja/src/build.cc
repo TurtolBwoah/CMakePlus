@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <climits>
 #include <fstream>
@@ -1153,7 +1154,7 @@ bool Builder::Build(string* err) {
     } else if (failures_allowed < config_.failures_allowed)
       *err = "cannot make progress due to previous errors";
     else if (unity_deferred_)
-      *err = "some sources do not compile together in a unity chunk";
+      *err = "some steps failed; cmakeplus looks at them now";
     else
       *err = "stuck [this is a bug]";
 
@@ -1224,7 +1225,10 @@ bool Builder::DeferUnityFailure(Edge* edge, const CommandRunner::Result& result)
       !edge->GetBindingBool("unity"))
     return false;
   const string& output = edge->outputs_[0]->path();
-  if (scan_.build_log() && edge->GetBinding("unity") != "shared") {
+  // "links": their libraries may be shared ones only by cmakeplus's choice.
+  const bool new_link = strcmp(getenv("CMAKEPLUS_UNITY_RETRY"), "links") == 0 &&
+                        edge->GetBinding("deps").empty() && edge->GetBinding("unity") == "1";
+  if (scan_.build_log() && !new_link && edge->GetBinding("unity") != "shared") {
     const BuildLog::LogEntry* entry = scan_.build_log()->LookupByOutput(output);
     if (entry && (edge->GetBinding("deps").empty() ||
                   edge->GetBinding("unity") == "pch" ||

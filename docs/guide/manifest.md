@@ -57,7 +57,7 @@ any, it is `debug`.
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
-| `link_mode` | string | `"static"` (default) or `"component"`: static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
+| `link_mode` | string | `"static"` (default), `"component"` or `"auto"` (`"component"` on Linux where 8 or more programs use one library): with `"component"`, static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
 | `codegen` | string | `"standard"` (default) or `"fast"`: generate unoptimized code with less work, see [faster builds](faster-builds.md#fast-code-generation) |
 | `lto_tests` | bool | With `lto`: optimize test programs at link time too (default `false`), see [below](#link-time-optimization) |
@@ -136,7 +136,7 @@ Applies to every target of this manifest.
 |---|---|---|
 | `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"intel"`, `"cmakeplus-clang"`; see [compilers](platforms.md#compilers) |
 | `platform` | string | The [system to build for](platforms.md) without `--platform`, e.g. `"android-arm64"` |
-| `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"` or `"bfd"` |
+| `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"`, `"bfd"` or `"wild"` |
 
 Without `prefer`, CMake+ uses CMake+ Clang, then GCC, then Clang on Linux, and CMake+ Clang, then MSVC
 on Windows (then GCC and Clang), and Xcode's Clang on macOS. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
@@ -147,8 +147,9 @@ variable `CMAKEPLUS_TOOLCHAIN` overrides it on one machine, e.g.
 `CMAKEPLUS_TOOLCHAIN=clang-cl`.
 
 With `linker = "auto"`, GCC and Clang link with the fastest linker that links a probe program:
-mold, then lld, then gold, then the compiler's default (GNU ld). mold and lld link 5 to 7 times
-faster than GNU ld. `CMAKEPLUS_LINKER=bfd` overrides the choice on one machine. `cmakeplus doctor`
+the lld that comes with CMake+ Clang, then mold, lld, gold, then the compiler's default (GNU ld). mold
+and lld link 5 to 7 times faster than GNU ld. [Wild](https://github.com/wild-linker/wild) (`"wild"`, with Clang and
+`ld.wild` on `PATH`) links debug builds another 12 to 35% faster, but is young, so it is never chosen by itself. `CMAKEPLUS_LINKER=bfd` overrides the choice on one machine. `cmakeplus doctor`
 shows which linker is used. Static libraries are thin archives: they list their objects instead
 of copying them.
 

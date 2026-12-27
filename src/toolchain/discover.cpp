@@ -305,16 +305,19 @@ std::optional<std::string> resolveTool(const char* envVar, std::string_view fall
     return platform::toUtf8(std::filesystem::absolute(*p));
 }
 
-// The -fuse-ld value to link with (Doc 19 P1): the first of mold, lld, gold
+// The -fuse-ld value to link with (Doc 19 P1): CMake+ Clang's own lld, which is
+// faster than mold up to 100 MB (bench/README.md), else the first of mold, lld, gold
 // that links and runs a probe program, or `want` itself; "" keeps the
 // compiler default (GNU ld). Probing costs a few compiles once per toolchain
 // cache refresh.
 // Only for ELF. `run`: whether the probe can run here (not when cross-compiling).
 std::string pickLinker(const std::string& cxx, const std::string& want, const std::filesystem::path& dir,
-                       const std::vector<std::string>& flags, bool run) {
+                       const std::vector<std::string>& flags, bool run, bool ownLld = false) {
     if (want == "bfd") return {};
     const bool pinned = !want.empty() && want != "auto";
-    const auto ld = probeLinker(cxx, pinned ? std::vector{want} : std::vector<std::string>{"mold", "lld", "gold"}, flags, dir, run);
+    std::vector<std::string> candidates{"mold", "lld", "gold"};
+    if (ownLld) std::swap(candidates[0], candidates[1]);
+    const auto ld = probeLinker(cxx, pinned ? std::vector{want} : candidates, flags, dir, run);
     if (!ld && pinned)
         diag::warn("[toolchain].linker = \"{}\" does not work with {}; using the compiler's default linker", want, cxx);
     return ld.value_or("");
@@ -494,6 +497,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     // The probes choose among the linkers on PATH: a new one is noticed.
     const auto sharedFile = [&] {
         std::vector<std::string> key{*cxx, *cc, *ar, wantLinker};
+        key.push_back("own lld first");
         for (const char* ld : {"ld.mold", "ld.lld", "ld.gold"}) key.push_back(resolveTool(nullptr, ld).value_or(""));
         return sharedCacheFile(cacheFile, key);
     };
@@ -512,7 +516,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
                                              rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker") && rec->fields.contains("pch-plugin") &&
-                                             rec->fields.contains("include-dirs") && rec->fields.contains("codegen-plugin")) {
+                                             rec->fields.contains("include-dirs") && rec->fields.contains("own-lld") && rec->fields.contains("codegen-plugin")) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -553,7 +557,8 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         return clang ? std::string() : buildPchPlugin(*cxx, *fph, cacheFile.parent_path(), probeDir / "plugin");
     });
     const bool elf = platformOfTriple(*target).format == ObjectFormat::Elf;
-    const std::string linker = elf ? pickLinker(*cxx, wantLinker, probeDir, {}, true) : std::string();
+    const bool ownLld = binDir && inBin("ld.lld");
+    const std::string linker = elf ? pickLinker(*cxx, wantLinker, probeDir, {}, true, ownLld) : std::string();
     const auto ltoLinker = pickLtoLinker(*cxx, clang, *version, linker, probeDir, {}, true);
     const std::string pchPlugin = plugin.get();
     std::filesystem::remove_all(probeDir, ec);
@@ -569,7 +574,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
     rec.fields = {{"cxx", *cxx}, {"cc", *cc}, {"ar", *ar}, {"version", *version},
                   {"target", *target}, {"fingerprint", fph->hex()},
-                  {"linker", linker}, {"linker-request", wantLinker},
+                  {"linker", linker}, {"linker-request", wantLinker}, {"own-lld", ownLld ? "1" : ""},
                   {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin},
                   {"include-dirs", includeDirs}, {"codegen-plugin", codegenPlugin}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);

@@ -176,6 +176,7 @@ struct LinkRequest {
     std::string pdb;        // MSVC only; empty: no PDB
     std::string soname;     // ELF shared libraries
     std::string ltoCache{};  // folder for ThinLTO's per-module results
+    bool oneOfMany = false;  // a small program that is linked together with many others
     std::string defFile{};  // MSVC: the symbols to export (component builds); empty: none
 };
 
