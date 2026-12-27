@@ -153,6 +153,19 @@ compile it for the others, writes the choice to `shared-functions.<config>.txt` 
 manifest, and builds again. Later builds use the file as long as it exists. See
 [one copy per function](faster-builds.md#one-copy-per-function).
 
+## `pgo`
+
+```text
+cmakeplus pgo [-c <config>] -- <command> [<argument>...]
+```
+
+Profile-guided optimization with Clang. It builds the configuration (default `release`) so that its
+programs record what runs, runs the command, writes the record to `profile.<config>.profdata`
+next to the manifest, and builds again with it. The command should use your program the way
+your users do, such as `cmakeplus pgo -- out/release/bin/protoc --cpp_out=gen all.proto`. Later builds of the
+configuration use the file as long as it exists. See
+[optimizing what runs](faster-builds.md#optimizing-what-runs).
+
 ## `check`
 
 ```text

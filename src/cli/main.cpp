@@ -91,6 +91,11 @@ commands:
       --flamegraph[=<file>]  also write the flame graph (.flamegraph) of step times
   pch <target>         show the precompiled header suggested for a target
       --apply                write it next to the sources and set pch = ...
+  pgo -- <command>     Clang: build programs that record what runs, run the command
+                       (a typical use of them), and optimize by what it recorded;
+                       faster programs, and faster compiles, because code that
+                       never ran is not optimized
+      -c, --config <name>    (default release)
   templates [target]   list template instantiations that many compiles repeat
                        (needs a Clang build with --time-trace)
       -c, --config <name>
@@ -448,6 +453,7 @@ int run(std::vector<std::string> argv) {
     bool checkUnity = false, checkStdPch = false, explainCache = false;
     bool apply = false;
     bool share = false;
+    std::vector<std::string> pgoCommand;
     std::optional<std::string> importOutput;
     bool importForce = false;
     bool force = false;
@@ -533,6 +539,8 @@ int run(std::vector<std::string> argv) {
             to.rerun = true;
         } else if (command == "test" && x == "--list") {
             to.list = true;
+        } else if (command == "pgo" && x == "--") {
+            while (a.more()) pgoCommand.push_back(a.next());
         } else if (command == "test" && x == "--") {
             while (a.more()) to.extraArgs.push_back(a.next());
         } else if (x.starts_with("-")) {
@@ -549,7 +557,7 @@ int run(std::vector<std::string> argv) {
             return usageError("usage: cmakeplus deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
+        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" && command != "pgo" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
         command != "watch" && command != "toolchain" && command != "show" && command != "options")
         return usageError(std::format("unknown command '{}'", command));
@@ -611,6 +619,10 @@ int run(std::vector<std::string> argv) {
         return cmdFetch(s, bo.config);
     }
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, apply);
+    if (command == "pgo") {
+        if (!bo.targets.empty() || pgoCommand.empty()) return usageError("usage: cmakeplus pgo [-c <config>] -- <command> [<argument>...]");
+        return cmdPgo(s, bo, pgoCommand);
+    }
     if (command == "templates") {
         if (share) {
             if (!bo.targets.empty() || apply) return usageError("usage: cmakeplus templates --share [-c <config>]");

@@ -286,6 +286,40 @@ fs::path pchUnsafeFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "pch-unsafe.txt";
 }
 
+// `cmakeplus pgo`: optimized targets record a profile, or use the one there is.
+bool applyProfile(const Session& s, const std::string& config, const toolchain::Toolchain& tc, model::ProjectModel& pm) {
+    const fs::path file = profileFile(s, config);
+    if (!s.recordProfile && !platform::statFile(file).exists) return true;
+    if (!tc.supportsPgo()) {
+        diag::verbose("{} is not used: {} cannot read it", platform::toUtf8(file.filename()), tc.describe());
+        return true;
+    }
+    std::string used;
+    if (!s.recordProfile) {
+        const auto bytes = platform::readFile(file);
+        if (!bytes) {
+            s.report(bytes.error());
+            return false;
+        }
+        // Compiled from a copy that is named by its content, so that another profile compiles again.
+        const fs::path copy = s.root / "out" / config / "pgo" / (fp::hashBytes(*bytes).hexPrefix(16) + ".profdata");
+        std::error_code ec;
+        fs::create_directories(copy.parent_path(), ec);
+        if (auto w = platform::writeIfChanged(copy, *bytes); !w) {
+            s.report(w.error());
+            return false;
+        }
+        used = fp::normalizePath(platform::toUtf8(fs::absolute(copy)));
+    }
+    for (auto& t : pm.targets) {
+        t.link.recordProfile = s.recordProfile;
+        if (t.compile.optimize == toolchain::Optimize::None) continue;
+        t.compile.pgo = s.recordProfile ? toolchain::Pgo::Record : toolchain::Pgo::Use;
+        t.compile.profile = used;
+    }
+    return true;
+}
+
 model::SharedFunctions readSharedFunctions(const Session& s, const std::string& config) {
     model::SharedFunctions f;
     if (const auto text = platform::readFile(sharedFunctionsFile(s, config))) {
@@ -441,6 +475,8 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
         for (const auto& f : pchUnsafe) all.insert("pch " + f);
         for (const auto& file : {sharedFunctionsFile(s, config), keptFunctionsFile(s, config)})
             if (const auto text = platform::readFile(file)) all.insert("shared functions " + fp::hashBytes(*text).hex());
+        if (s.recordProfile) all.insert("record a profile");
+        else if (const auto st = platform::statFile(profileFile(s, config)); st.exists) all.insert(std::format("profile {} {}", st.mtimeNs, st.size));
         return all;
     };
 
@@ -509,6 +545,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
         diag::debug("project PCHs: {} of {} files read, in {} ms", pm->projectPchs.size(), state.files.size(),
                     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count());
     }
+    if (!applyProfile(s, config, *p.toolchain, *pm)) return std::nullopt;
     if (auto shared = readSharedFunctions(s, config); !shared.owned.empty()) {
         if (p.toolchain->supportsSharedFunctions()) pm->sharedFunctions = std::move(shared);
         else diag::verbose("{} is not used: this compiler cannot leave functions out", platform::toUtf8(sharedFunctionsFile(s, config).filename()));
@@ -1025,6 +1062,11 @@ int buildHostTools(Session& s, const std::string& config, const BuildOptions& o)
 fs::path sharedFunctionsFile(const Session& s, std::string config) {
     std::ranges::replace(config, '/', '-');  // "android-arm64/debug"
     return s.root / platform::fromUtf8("shared-functions." + config + ".txt");
+}
+
+fs::path profileFile(const Session& s, std::string config) {
+    std::ranges::replace(config, '/', '-');
+    return s.root / platform::fromUtf8("profile." + config + ".profdata");
 }
 
 fs::path keptFunctionsFile(const Session& s, const std::string& config) {

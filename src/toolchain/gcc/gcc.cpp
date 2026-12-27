@@ -157,6 +157,18 @@ public:
                 a.push_back(std::format("-frandom-seed={}", seed));
             }
         }
+        // Precompiled headers do not depend on the profile either.
+        if (o.pgo != Pgo::Off && !(o.pch && o.pch->mode == PchOptions::Mode::Create)) {
+            if (o.pgo == Pgo::Record) {
+                a.push_back("-fprofile-generate");
+            } else {
+                a.push_back("-fprofile-use=" + o.profile);
+                // An edited function no longer matches, and is compiled as without a profile.
+                a.insert(a.end(), {"-Wno-profile-instr-out-of-date", "-Wno-profile-instr-unprofiled", "-Wno-backend-plugin"});
+                // Most code never runs, so optimizing it is wasted: this is what makes these compiles faster.
+                if (clangMajor() >= 18 && !appleClang()) a.insert(a.end(), {"-mllvm", "-pgo-cold-func-opt=optnone"});
+            }
+        }
         if (o.debugInfo != DebugInfo::None) {
             a.push_back(o.debugInfo == DebugInfo::Lines ? "-g1" : "-g");
             // No checksums of the sources in debug info, so that an edit to a
@@ -290,6 +302,10 @@ public:
         return install_.family == Family::Gcc || (clangMajor() >= 18 && *install_.ltoLinker == "lld");
     }
 
+    bool supportsPgo() const override {
+        return install_.family == Family::Clang && format() != ObjectFormat::Wasm && install_.platform.runnable;
+    }
+
     bool supportsSharedFunctions() const override {
         if (install_.family != Family::Clang || format() != ObjectFormat::Elf) return false;
         if (!sharedFunctions_) {
@@ -322,6 +338,7 @@ public:
         }
         args.insert(args.end(), install_.flags.begin(), install_.flags.end());
         args.insert(args.end(), install_.linkFlags.begin(), install_.linkFlags.end());
+        if (o.recordProfile) args.push_back("-fprofile-generate");
         const bool lto = o.lto != Lto::Off && supportsLto();
         const std::string& linker = lto ? *install_.ltoLinker : install_.linker;
         if (!linker.empty()) args.push_back("-fuse-ld=" + linker);

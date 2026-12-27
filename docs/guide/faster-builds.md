@@ -113,6 +113,32 @@ Things to know:
   `cmakeplus templates --share` again now and then.
 - To undo it, delete `shared-functions.<config>.txt`.
 
+## Optimizing what runs
+
+Most code of a program never runs in normal use, but an optimized build spends as much time on it as on the
+rest. With a profile, Clang optimizes what runs often better than before, and compiles functions
+that never ran without optimization. Make the profile with a typical run of your program:
+
+```text
+cmakeplus pgo -- out/release/bin/protoc --cpp_out=gen all.proto
+```
+
+A clean release build of protobuf then takes 12.0 instead of 14.0 seconds (4 cores, Clang 23), and
+`protoc` itself runs 8 to 11% faster.
+
+Things to know:
+
+- **Code that the command did not run is slow**, about as slow as in a debug build. Make the command use every
+  part of the program whose speed matters; it can be a script that runs several programs.
+- It needs Clang (not clang-cl) with its profile runtime and `llvm-profdata`: on Debian and Ubuntu the packages
+  `libclang-rt-<version>-dev` and `llvm-<version>`.
+  Other compilers ignore the file.
+- After an edit, changed and new functions are optimized as without a profile. Run `cmakeplus pgo`
+  again now and then.
+- Before Clang 18, functions that never ran are optimized all the same.
+- An older Clang than the one that made the profile may not read it.
+- Commit `profile.<config>.profdata` to use it everywhere, or delete it to stop.
+
 ## Precompiled headers
 
 A precompiled header (PCH) parses a set of headers once per target instead of once per

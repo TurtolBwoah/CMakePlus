@@ -98,6 +98,10 @@ struct ModuleOptions {
     std::string mapFile{};  // GCC: the file with moduleMap()
 };
 
+// Profile-guided optimization (`cmakeplus pgo`): make a program that records
+// what runs, or optimize by such a record.
+enum class Pgo : std::uint8_t { Off, Record, Use };
+
 struct CompileOptions {
     Language language = Language::Cxx;
     CxxStd cxxStd = CxxStd::Cxx20;
@@ -120,6 +124,8 @@ struct CompileOptions {
     std::vector<std::string> extraFlags;  // compile_options, appended last
     std::optional<PchOptions> pch;        // C++ only
     std::optional<ModuleOptions> modules;  // C++ only
+    Pgo pgo = Pgo::Off;    // only where supportsPgo()
+    std::string profile;   // Pgo::Use: the .profdata file
     // Portable cache mode (Doc 7 §7.6): paths under this folder are written
     // relative to it in the outputs (debug info, __FILE__). Empty: off.
     std::string pathMapRoot;
@@ -156,6 +162,7 @@ struct LinkOptions {
     bool defaultSystemLibs = true;
     Lto lto = Lto::Off;
     bool fatLto = false;  // some of the objects were compiled with fatLto
+    bool recordProfile = false;  // some of the objects were compiled with Pgo::Record
     std::string pathMapRoot;  // as in CompileOptions: LTO links write debug info
     std::vector<std::string> extraFlags;  // link_options
 };
@@ -270,6 +277,8 @@ public:
     // CMake+ Clang on ELF: can leave out functions that another object defines
     // (-cmakeplus-skip-functions). Runs the compiler on the first call.
     [[nodiscard]] virtual bool supportsSharedFunctions() const { return false; }
+    // shortcut: Clang's profiles only; GCC keeps one file per object, and clang-cl needs its runtime library on the link line.
+    [[nodiscard]] virtual bool supportsPgo() const { return false; }
     [[nodiscard]] virtual bool supportsModules() const { return true; }
     // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }

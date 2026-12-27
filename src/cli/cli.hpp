@@ -70,6 +70,7 @@ struct Session {
     // compile. Sticky per config (.cmakeplus/<config>/time-trace); unset keeps
     // what the last build used.
     std::optional<bool> timeTrace;
+    bool recordProfile = false;  // `pgo`: this run builds programs that record what runs
     std::string platform;  // the system to build for (toolchain::platformName); empty: this machine
     bool packagesInstalled = false;  // by this run: files that steps read are new
 
@@ -119,6 +120,9 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
 int cmdBuild(Session& s, const BuildOptions& o);
 // The list that `templates --share` writes, next to the manifest.
 [[nodiscard]] std::filesystem::path sharedFunctionsFile(const Session& s, std::string config);
+// The profile that `pgo` writes, next to the manifest; optimized builds of the config use it.
+[[nodiscard]] std::filesystem::path profileFile(const Session& s, std::string config);
+int cmdPgo(Session& s, const BuildOptions& o, const std::vector<std::string>& command);
 // Functions of it that this checkout could not share after an edit.
 [[nodiscard]] std::filesystem::path keptFunctionsFile(const Session& s, const std::string& config);
 // Clang -ftime-trace files of the graph's compiles (empty unless built with --time-trace).

@@ -2315,6 +2315,54 @@ def test_share_functions(cmakeplus, work):
     print("share_functions: ok")
 
 
+def test_pgo(cmakeplus, work):
+    """pgo -- <command>: functions that the command did not run are compiled
+    without optimization, the others with the profile."""
+    env = dict(os.environ, CMAKEPLUS_TOOLCHAIN="clang")
+    root = os.path.join(work, "pgo")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "pgo"
+            [target.app]
+            type = "executable"
+            sources = ["*.cpp"]
+        """,
+        "main.cpp": "int hot(int); int cold(int);\n"
+                    "int main(int n, char**) { int x = 0; for (int i = 0; i < 100000; ++i) x += hot(i); return n > 5 ? cold(x) : 0; }\n",
+        "work.cpp": "int hot(int n) { return n * 3; }\nint cold(int n) { int unused = n; return unused * 5; }\n",
+    })
+    app = os.path.join(root, "out/release/bin/app" + (".exe" if WINDOWS else ""))
+    clang = shutil.which("clang++") or os.path.join(os.environ.get("CMAKEPLUS_CLANG_DIR", "/nonexistent"), "bin", "clang++")
+    probe = os.path.join(root, "probe")
+    if WINDOWS or not os.path.exists(clang) or subprocess.run([clang, "-fprofile-generate", os.path.join(root, "work.cpp"),
+                                                               os.path.join(root, "main.cpp"), "-o", probe], capture_output=True).returncode:
+        print("pgo: skipped (needs Clang with its profile runtime)")
+        return
+    out = subprocess.run([cmakeplus, "pgo", "--", app], cwd=root, capture_output=True, text=True, env=env)
+    out = out.stdout + out.stderr
+    if "llvm-profdata was not found" in out:
+        print("pgo: skipped (needs llvm-profdata)")
+        return
+    check("wrote profile.release.profdata" in out, out)
+    subprocess.run([app], check=True)
+    check("no work to do" in run(cmakeplus, root, "build", "-c", "release", env=env), "a build after pgo does work")
+    with open(os.path.join(root, "out/release/build.ninja"), encoding="utf-8") as f:
+        ninja = f.read()
+    check("-fprofile-use=" in ninja and "-fprofile-generate" not in ninja, ninja)
+    # Without its profile it is an ordinary build again.
+    out = run(cmakeplus, root, "pgo", "--", sys.executable, "-c", "raise SystemExit(3)", env=env, expect=2)
+    check("exit code 3" in out, out)
+    os.remove(os.path.join(root, "profile.release.profdata"))
+    run(cmakeplus, root, "build", "-c", "release", env=env)
+    with open(os.path.join(root, "out/release/build.ninja"), encoding="utf-8") as f:
+        check("-fprofile" not in f.read(), "the profile is still used")
+    out = run(cmakeplus, root, "pgo", "-c", "debug", "--", app, env=env, expect=2)
+    check("does not optimize" in out, out)
+    print("pgo: ok")
+
+
 def test_cacheable_generate(cmakeplus, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""
