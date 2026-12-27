@@ -90,3 +90,4 @@ clean copy: re-apply these after updating.
     `ftell` per record, which is a system call. `src/manifest_parser.cc` moves
     the parsed paths instead of copying them. `src/eval_env.cc`: `preserve` and
     `dwo_link` are allowed in rules, so that not every edge has to repeat them.
+19. `src/build.cc`: includes `<unistd.h>` for `unlink` and `link` (macOS).

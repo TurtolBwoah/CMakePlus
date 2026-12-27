@@ -14,6 +14,9 @@ except vcpkg's own helper ports, which ship with the registry.
   cps       a header-only port with only a .cps file
   errors    E3110 (unknown target selector), E3102 (user vcpkg.json)
   manual    [dependencies.X] manual = {...} without the probe
+
+With platforms as arguments (`linux-arm64 emscripten`): only that the package
+is built for each of them and linked, next to the one for this machine.
 """
 import argparse
 import os
@@ -90,6 +93,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cmakeplus", required=True)
     ap.add_argument("--work", required=True)
+    ap.add_argument("platforms", nargs="*")
     args = ap.parse_args()
     vcpkg_root = os.environ.get("VCPKG_ROOT") or os.environ.get("VCPKG_INSTALLATION_ROOT")
     if not vcpkg_root or not os.path.exists(os.path.join(vcpkg_root, "vcpkg" + EXE)):
@@ -105,6 +109,17 @@ def main():
     write(os.path.join(root, "src", "main.cpp"), MAIN)
     manifest(root)
     try:
+        if args.platforms:
+            for config in ("debug", "release"):
+                run(cmakeplus, root, "build", "-c", config)
+            for platform in args.platforms:
+                for config in ("debug", "release"):
+                    run(cmakeplus, root, "build", "--platform", platform, "-c", config)
+                print(f"{platform}: ok")
+            out = run(cmakeplus, root, "build")
+            check("vcpkg:" not in out and "no work to do" in out, f"platforms must not disturb this machine's packages:\n{out}")
+            return 0
+
         # install
         out = run(cmakeplus, root, "build")
         check("vcpkg:" in out, f"expected vcpkg to run:\n{out}")

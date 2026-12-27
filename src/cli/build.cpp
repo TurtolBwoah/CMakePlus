@@ -52,10 +52,10 @@ bool findRoot(Session& s) {
     }
     const fs::path start = dir;
     while (true) {
-        if (fs::is_regular_file(dir / manifest::kManifestName, ec)) break;
+        if (manifest::hasManifest(dir)) break;
         if (!s.global.directory.empty() || !dir.has_parent_path() || dir.parent_path() == dir) {
             diag::Error e = diag::makeError(
-                "E0006", std::format("no {} found in '{}'{}", manifest::kManifestName, platform::toUtf8(start),
+                "E0006", std::format("no {} or {} found in '{}'{}", manifest::kManifestName, manifest::kScriptName, platform::toUtf8(start),
                                      s.global.directory.empty() ? " or any parent directory" : ""));
             e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
                              "    [target.hello]\n    type = \"executable\"\n    sources = [\"src/*.cpp\"]");
@@ -79,18 +79,79 @@ bool findRoot(Session& s) {
     return true;
 }
 
+namespace {
+
+fs::path optionsFile(const Session& s) { return s.root / ".cmakeplus" / "options"; }
+
+// Reports -D options that no script declares, and saves the others.
+bool saveOptions(const Session& s, const manifest::ScriptInputs& inputs) {
+    const auto& declared = s.manifest->options;
+    std::vector<std::string> names;
+    for (const auto& o : declared) names.push_back(o.name);
+    bool ok = true;
+    for (const auto& [name, value] : s.global.options) {
+        if (std::ranges::find(names, name) != names.end()) continue;
+        auto e = diag::makeError("E0907", std::format("this project has no option '{}'", name));
+        if (auto d = diag::didYouMean(name, names)) e.withHelp(std::format("did you mean '{}'?", *d));
+        e.withHelp(names.empty() ? std::format("options are declared in a {} script: option(\"{}\", false, \"what it does\")", manifest::kScriptName, name)
+                                 : "`cmakeplus options` lists them");
+        s.report(e);
+        ok = false;
+    }
+    if (!ok || s.global.options.empty()) return ok;
+    std::string text;
+    for (const auto& [name, value] : inputs.options)
+        if (std::ranges::find(names, name) != names.end()) text += name + "=" + value + "\n";
+    std::error_code ec;
+    fs::create_directories(optionsFile(s).parent_path(), ec);
+    if (auto w = platform::writeIfChanged(optionsFile(s), text); !w) {
+        s.report(w.error());
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+manifest::ScriptInputs scriptInputs(const Session& s) {
+    manifest::ScriptInputs in;
+    std::string target;
+    if (s.manifest)
+        for (const auto& p : s.manifest->platforms)
+            if (p.name.value == s.platform && p.target) target = p.target->value;
+    const auto system = toolchain::platformNamed(s.platform, target);
+    in.os = system.os;
+    in.arch = system.arch;
+    if (auto text = platform::readFile(optionsFile(s))) {
+        std::string_view rest = *text;
+        while (!rest.empty()) {
+            const auto line = rest.substr(0, rest.find('\n'));
+            rest.remove_prefix(std::min(rest.size(), line.size() + 1));
+            if (const auto eq = line.find('='); eq != std::string_view::npos) in.options[std::string(line.substr(0, eq))] = line.substr(eq + 1);
+        }
+    }
+    for (const auto& [name, value] : s.global.options) {
+        if (value.empty()) in.options.erase(name);
+        else in.options[name] = value;
+    }
+    return in;
+}
+
 bool loadProject(Session& s) {
     if (!findRoot(s)) return false;
     diag::Diagnostics diags;
     std::vector<manifest::LoadedFile> files;
-    s.manifest = manifest::loadWorkspace(s.root, diags, files);
+    const auto inputs = scriptInputs(s);
+    s.manifest = manifest::loadWorkspace(s.root, diags, files, inputs);
     s.manifestText.clear();
     for (const auto& f : files) {
         s.sources.add(f.displayPath, f.text);
         s.manifestText += std::format("{}\n{}\n{}\n", f.displayPath, f.text.size(), f.text);
     }
     s.report(diags);
-    return s.manifest.has_value();
+    if (!s.manifest) return false;
+    s.manifestText += s.manifest->scriptOutput;
+    return saveOptions(s, inputs);
 }
 
 std::vector<std::string> defaultTargets(const Session& s) {
@@ -313,12 +374,8 @@ void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
 std::optional<Prepared> prepare(Session& s, const std::string& config, bool replan) {
     const auto t0 = std::chrono::steady_clock::now();
     Prepared p;
-    toolchain::DiscoveryRequest req;
-    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
-    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
-    req.stateDir = stateDir(s);
-    req.refresh = s.global.refreshToolchain;
-    offerTunedClang(req.prefer);
+    const auto req = discoveryRequest(s, model::configPlatform(config));
+    if (req.platform.empty()) offerTunedClang(req.prefer);
     auto tc = toolchain::discover(req);
     if (!tc) {
         s.report(tc.error());
@@ -878,9 +935,65 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
     return st.remoteFailed ? kBuildFailed : kOk;
 }
 
+toolchain::DiscoveryRequest discoveryRequest(const Session& s, std::string_view platform) {
+    toolchain::DiscoveryRequest req;
+    for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
+    if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
+    req.stateDir = stateDir(s);
+    req.refresh = s.global.refreshToolchain;
+    req.platform = platform;
+    for (const auto& p : s.manifest->platforms) {
+        if (p.name.value != platform) continue;
+        const auto text = [](const std::optional<manifest::Located<std::string>>& v) { return v ? v->value : std::string(); };
+        // "tools/bin/gcc" is a file of the project, "arm-none-eabi-gcc" a program on PATH.
+        const auto path = [&](const std::string& v) { return fp::joinPath(platform::toUtf8(s.root), v); };
+        const auto program = [&](const std::string& v) { return v.find_first_of("/\\") == std::string::npos ? v : path(v); };
+        auto& to = req.settings;
+        to.target = text(p.target);
+        to.cc = program(text(p.cc));
+        to.cxx = program(text(p.cxx));
+        if (p.sysroot) to.sysroot = path(p.sysroot->value);
+        to.minVersion = text(p.minVersion);
+        for (const auto& [from, list] : {std::pair{&p.flags, &to.flags}, std::pair{&p.linkOptions, &to.linkOptions}, std::pair{&p.runner, &to.runner}})
+            for (const auto& v : *from) list->push_back(v.value);
+    }
+    return req;
+}
+
+int buildHostTools(Session& s, const std::string& config, const BuildOptions& o) {
+    if (model::configPlatform(config).empty()) return kOk;
+    std::set<std::string> tools;
+    for (const auto& t : s.manifest->targets)
+        for (const auto& g : t.generates) tools.insert(g.tool.value);
+    std::erase_if(tools, [&](const std::string& name) {
+        return std::ranges::none_of(s.manifest->targets, [&](const auto& t) { return t.name.value == name && t.hostTool && t.hostTool->value; });
+    });
+    if (tools.empty()) return kOk;
+    const std::string here(model::configBase(config));
+    // A script says something else for this machine.
+    Session own;
+    const bool script = !s.manifest->scriptOutput.empty();
+    if (script) {
+        own.global = s.global;
+        own.timeTrace = s.timeTrace;
+        if (!loadProject(own)) return kUsage;
+    }
+    Session& host = script ? own : s;
+    auto p = prepare(host, here);
+    if (!p) return kUsage;
+    std::vector<std::string> outputs;
+    for (const auto& t : p->graph->targets())
+        if (tools.contains(t.name))
+            for (auto out : t.outputs) outputs.push_back(p->graph->artifact(out).path);
+    BuildOptions quiet = o;
+    quiet.flamegraph.reset();
+    return buildOutputs(host, *p, here, quiet, std::move(outputs));
+}
+
 int cmdBuild(Session& s, const BuildOptions& o) {
     const auto names = model::configNames(*s.manifest);
     const std::string config = o.config.value_or(names.front());
+    if (const int rc = buildHostTools(s, config, o); rc != kOk) return rc;
     // The inputs are looked at while the graph loads.
     auto inputs = std::async(std::launch::async, exec::scanInputs, platform::toUtf8(s.root / "out" / config));
     // Not freed: the process ends soon, and taking a large graph apart takes time.

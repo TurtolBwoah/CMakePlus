@@ -1283,6 +1283,8 @@ bool WaitAtGate() {
   ssize_t n;
   while ((n = read(fd, &go, 1)) < 0 && errno == EINTR) {
   }
+  if (n < 0)
+    Fatal("CMAKEPLUS_NINJA_GATE: %s", strerror(errno));
   close(fd);
   open = n == 1;
 #endif

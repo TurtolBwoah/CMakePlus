@@ -24,6 +24,7 @@ struct ConfigureRequest {
     std::string templ, output;
     std::string cc;  // C compiler for the checks
     std::vector<std::string> defines, headers, functions, libraries;
+    std::vector<std::string> flags{};  // the platform's, for every check
 };
 
 // Runs the checks and writes the header. E0609: the compiler cannot run them.

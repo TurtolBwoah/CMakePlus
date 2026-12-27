@@ -1,6 +1,6 @@
 #include <cmakeplus/export/cmake_import.hpp>
 
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 #include <cmakeplus/model/modules.hpp>
 #include <cmakeplus/pkg/probe.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -296,7 +296,7 @@ private:
     std::set<std::string> optimized_, max_, debugInfo_;      // configurations compiled with -O.., -O3, -g
     std::map<std::string, TargetData> first_;                // per target, from the first configuration
     std::set<std::string> ports_;
-    model::DirListings listings_;                            // of the source tree, for the globs of all targets
+    fp::DirListings listings_;                            // of the source tree, for the globs of all targets
     mutable std::optional<std::set<std::string>> exportsNames_;
 };
 
@@ -413,8 +413,17 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
         bool standardFlag = false;
         for (const auto& f : g.fragments) {
             if (f.origin.command.empty() && f.value.find("cmake_pch") != std::string::npos) continue;
-            for (const auto& tok : pkg::splitFragment(f.value)) {
+            const auto toks = pkg::splitFragment(f.value);
+            for (std::size_t i = 0; i < toks.size(); ++i) {
+                const auto& tok = toks[i];
                 noteFlag(config, tok);
+                // On a Mac CMake names the processor and the SDK; CMake+ has its own.
+                // Several -arch make a universal binary, which it does not build by itself.
+                if (f.origin.command.empty() && i + 1 < toks.size() &&
+                    (tok == "-isysroot" || (tok == "-arch" && std::ranges::count(toks, "-arch") == 1))) {
+                    ++i;
+                    continue;
+                }
                 if (tok.starts_with("-std=") || tok.starts_with("/std:") || tok.starts_with("-std:")) {
                     standardFlag = true;
                     strict = tok.find("gnu") == std::string::npos;
@@ -1113,12 +1122,12 @@ std::string cmakeplusTargetName(std::string_view cmakeName) {
     return out;
 }
 
-std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::string> files, model::DirListings* listings) {
+std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::string> files, fp::DirListings* listings) {
     std::ranges::sort(files);
     files.erase(std::unique(files.begin(), files.end()), files.end());
     std::set<std::string> remaining(files.begin(), files.end());
     std::vector<std::string> out;
-    model::GlobOptions opts;
+    fp::GlobOptions opts;
 #ifdef _WIN32
     opts.caseInsensitive = true;
 #endif
@@ -1127,10 +1136,10 @@ std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::
         // A glob must stand for two files or more, all of this target: look
         // at the folders only if enough of its files match.
         if (std::ranges::count_if(remaining, [&](const std::string& f) {
-                return model::globMatch(pattern, f, opts.caseInsensitive);
+                return fp::globMatch(pattern, f, opts.caseInsensitive);
             }) < 2)
             return;
-        const auto r = model::expandGlob(root, pattern, opts, listings);
+        const auto r = fp::expandGlob(root, pattern, opts, listings);
         if (r.files.size() < 2) return;
         std::set<std::string> dirs;
         for (const auto& f : r.files) {
@@ -1147,7 +1156,7 @@ std::vector<std::string> collapseToGlobs(const fs::path& root, std::vector<std::
         const auto slash = f.rfind('/');
         const auto dot = f.rfind('.');
         if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) continue;
-        if (model::hasGlobChars(f)) continue;
+        if (fp::hasGlobChars(f)) continue;
         const std::string ext = f.substr(dot);
         const std::string dir = slash == std::string::npos ? "" : f.substr(0, slash);
         const std::string flatPattern = (dir.empty() ? "" : dir + "/") + "*" + ext;

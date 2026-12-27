@@ -5,7 +5,7 @@
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/explain.hpp>
 #include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 #include <cmakeplus/model/model.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
@@ -53,7 +53,7 @@ std::string matchingPattern(const Session& s, std::string_view target, const std
         const std::string rel = fp::relativeTo(abs, dir, kWindows);
         auto try_ = [&](const manifest::StringList& list) -> std::string {
             for (const auto& p : list)
-                if (model::globMatch(p.value, rel, kWindows))
+                if (fp::globMatch(p.value, rel, kWindows))
                     return std::format("\"{}\" ({}:{})", p.value, p.loc.file, p.loc.line);
             return {};
         };

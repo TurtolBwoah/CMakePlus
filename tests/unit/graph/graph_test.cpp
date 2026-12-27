@@ -29,6 +29,7 @@ std::unique_ptr<toolchain::Toolchain> fakeGcc() {
     gi.cc = "/usr/bin/gcc";
     gi.cxx = "/usr/bin/g++";
     gi.ar = "/usr/bin/ar";
+    gi.targetTriple = "x86_64-linux-gnu";
     gi.fingerprint = fp::hashBytes("gcc");
     return toolchain::makeGcc(gi);
 }

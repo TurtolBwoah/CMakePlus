@@ -14,6 +14,7 @@
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
   templates `cmakeplus templates <target> --apply` shares repeated instantiations
+  script   cmakeplus.build scripts: examples/script, options, what makes them run anew
 """
 import argparse
 import glob
@@ -30,6 +31,7 @@ import xml.etree.ElementTree as ET
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
+MAC = sys.platform == "darwin"
 
 
 class Failure(Exception):
@@ -473,8 +475,8 @@ def test_cache(cmakeplus, work):
 
 def cached_steps(out):
     """How many steps of two compiles, an archive and a Debug link the own cache
-    stores: not incremental links (link.exe), nor thin archives (elsewhere)."""
-    return 4 if WINDOWS and "with lld-link" in out else 3
+    stores: not incremental links (link.exe), nor thin archives (Linux)."""
+    return 4 if WINDOWS and "with lld-link" in out or MAC else 3
 
 
 def test_own_cache(cmakeplus, work):
@@ -533,7 +535,7 @@ def test_own_cache(cmakeplus, work):
             out = build()
             check("no work to do" in out, f"own cache: a build after a restored one should have nothing to do:\n{out}")
         # Split DWARF (Doc 19 P2): restored objects bring their .dwo, and a debugger finds it.
-        if os.name != "nt":
+        if os.name != "nt" and not MAC:
             objs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")) for f in fs]
             check(all(os.path.exists(o[:-2] + ".dwo") for o in objs if o.endswith(".o")), f"own cache: .dwo not restored: {objs}")
             if shutil.which("gdb"):
@@ -1424,7 +1426,7 @@ def test_project_pch(cmakeplus, work):
             """,
             "src/low.h": big("low"),
             "src/high.h": big("high"),
-            **{f"src/s{i}.cpp": "#include <signal.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
+            **{f"src/s{i}.cpp": "#include <fenv.h>\n#include \"low.h\"\n" + ("#include \"high.h\"\n" if i < 6 else "") +
                                 f"int s{i}() {{ return low{i}(); }}\n" for i in range(n)},
             "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n",
         })
@@ -1437,7 +1439,7 @@ def test_project_pch(cmakeplus, work):
             check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
             check("no work to do" in run(cmakeplus, root, "build"), "the build after a comment edit is not a no-op")
         run(cmakeplus, root, "clean")
-        append("src/low.h", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }\n")
+        append("src/low.h", "inline int env(int) { return FE_TONEAREST + int(sizeof(fenv_t)); }\n")
         out = run(cmakeplus, root, "build")
         check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
         unsafe = open(os.path.join(root, "out", "debug", "pch-unsafe.txt"), encoding="utf-8").read()
@@ -1555,6 +1557,19 @@ def test_modules(cmakeplus, work):
         version = re.search(r"\) (\d+)\.", out)
         if "clang" in out or not version or int(version.group(1)) < 14:
             found.remove("gcc")
+    if MAC and "clang" in found:
+        found.remove("clang")
+        root = os.path.join(work, "modules_xcode")
+        write(root, {"cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "modules"
+            cxx_std = "c++20"
+            [target.app]
+            type = "executable"
+            sources = ["*.cppm", "*.cpp"]
+        """, "m.cppm": "export module m;\n", "main.cpp": "int main() {}\n"})
+        check("E0428" in run(cmakeplus, root, "build", expect=2), "modules: Xcode's Clang has none, and nothing says so")
     for toolchain in found:
         print(f"modules: {toolchain}")
         check_modules(cmakeplus, os.path.join(work, "modules_" + toolchain), toolchain)
@@ -1707,7 +1722,7 @@ def test_shared_toolchain(cmakeplus, work):
     if WINDOWS or not real:
         print("shared toolchain cache: skipped (needs GCC or Clang)")
         return
-    clang = "clang" in os.path.basename(real)
+    clang = MAC or "clang" in os.path.basename(real)
     bindir = os.path.join(work, "shared_tc_bin")
     os.makedirs(bindir)
     cxx = os.path.join(bindir, "clang++" if clang else "g++")
@@ -1768,7 +1783,7 @@ def test_lto(cmakeplus, work):
     if WINDOWS:
         compilers = [None]
     else:
-        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe)]
+        compilers = [c for c, exe in (("gcc", "g++"), ("clang", "clang++")) if shutil.which(exe) and not (MAC and c == "gcc")]
     for compiler in compilers:
         root = os.path.join(work, f"lto-{compiler or 'default'}")
         write(root, {
@@ -1805,7 +1820,7 @@ def test_lto(cmakeplus, work):
         check(images[0] == images[1], f"lto ({compiler}): two clean builds differ")
         if not WINDOWS and "lto is off" not in out:
             code = subprocess.run(["objdump", "-d", exe], capture_output=True, text=True).stdout
-            check("<main>:" in code and not re.search(r"call.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
+            check("main>:" in code and not re.search(r"\b(call|bl)\w*\s.*lto_value", code), f"lto ({compiler}): lib was not inlined:\n{out}")
         print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
 
 
@@ -1915,7 +1930,8 @@ def test_component(cmakeplus, work):
     text = open(os.path.join(root, "core.cpp"), encoding="utf-8").read()
     write(root, {"core.cpp": text.replace("return 1;", "return 2;")})
     out = run(cmakeplus, root, "build")
-    check("core" in links(out) and not links(out) & {"mid", "gen", "quiet"}, f"component: an edit relinked users:\n{out}")
+    # Where there is no interface to compare yet (Mach-O), all users are linked again.
+    check("core" in links(out) and (MAC or not links(out) & {"mid", "gen", "quiet"}), f"component: an edit relinked users:\n{out}")
     check(program(root, "debug", "app") == "square+shape 4 6 5 20 20", f"component: after an edit: {program(root, 'debug', 'app')!r}\n{out}")
     write(root, {"core.cpp": text.replace("return 1;", "return 2;") + "int core_more() { return 3; }\n"})
     out = run(cmakeplus, root, "build")
@@ -1976,7 +1992,7 @@ def test_own_cache_portable(cmakeplus, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    n = 5 if WINDOWS else 4  # thin archives are not stored
+    n = 5 if WINDOWS or MAC else 4  # thin archives are not stored
     check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
     check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
@@ -2827,6 +2843,74 @@ def test_pkg_config(cmakeplus, work):
     out = run(cmakeplus, root, "build", expect=2, env={**os.environ, "PKG_CONFIG_PATH": ""})
     check("E3115" in out, f"pkg_config: missing module gave\n{out}")
     print("ok: pkg_config dependencies")
+
+
+def test_script(cmakeplus, work):
+    root = os.path.join(work, "script")
+    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "script")
+    shutil.copytree(example, root, ignore=shutil.ignore_patterns("out", ".cmakeplus", "compile_commands.json"))
+    run(cmakeplus, root, "build")
+    text = program(root, "debug", "shapes")
+    check(text == "hello from shapes 1.4.0: area 12, in color", f"unexpected output: {text}")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"an unchanged script was planned or built again:\n{out}")
+    # One script, every configuration.
+    run(cmakeplus, root, "build", "-c", "release")
+    check(program(root, "release", "shapes").endswith("in color, for release"), "the release-only define is missing")
+
+    # Options stay set, and go back with an empty value.
+    run(cmakeplus, root, "build", "-D", "color=off", "-Dgreeting=welcome")
+    check(program(root, "debug", "shapes") == "welcome from shapes 1.4.0: area 12", "-D did not reach the script")
+    out = run(cmakeplus, root, "build")
+    check("no work to do" in out, f"the options were not kept:\n{out}")
+    out = run(cmakeplus, root, "options")
+    check("color=false  (default: true)" in out and "greeting=welcome" in out and "[hello, welcome]" in out, f"options:\n{out}")
+    run(cmakeplus, root, "-D", "color=", "build")
+    check("in color" in program(root, "debug", "shapes"), "-D color= did not go back to the default")
+    check("E0907" in run(cmakeplus, root, "build", "-D", "colour=on", expect=2), "an unknown option was accepted")
+    check("E0907" in run(cmakeplus, root, "build", "-D", "greeting=bye", expect=2), "an invalid choice was accepted")
+    check("greeting=welcome" in run(cmakeplus, root, "options"), "a refused option was saved")
+
+    # glob(): a new file is a new test, without a word to CMake+.
+    out = run(cmakeplus, root, "test")
+    check("2 passed" in out, f"tests:\n{out}")
+    write(root, {"tests/third_test.cpp": "int main() { return 0; }\n"})
+    out = run(cmakeplus, root, "test")
+    check("3 passed" in out and "third_test" in out, f"the new test file was not found:\n{out}")
+
+    # Everything a script looks at counts: files, environment variables, programs.
+    with open(os.path.join(root, "cmakeplus.build"), "a", encoding="utf-8") as f:
+        f.write('print("configuring")\n'
+                'let tool = run(["%s", "-c", "print(open(\'tool.txt\').read())"])\n' % sys.executable.replace("\\", "/") +
+                'executable("info", sources = ["info.cpp"]) {\n'
+                '    defines = ["INFO=\\"${trim(read("info.txt"))} ${env("SCRIPT_TEST", "unset")} ${tool}\\""]\n}\n')
+    write(root, {"info.cpp": "#include <cstdio>\nint main() { std::puts(INFO); }\n", "info.txt": "one\n", "tool.txt": "t1"})
+    env = {k: v for k, v in os.environ.items() if k != "SCRIPT_TEST"}
+    out = run(cmakeplus, root, "build", env=env)
+    check(out.count("configuring") == 1, f"print() should show once:\n{out}")
+    check(program(root, "debug", "info") == "one unset t1", program(root, "debug", "info"))
+    write(root, {"info.txt": "two\n", "tool.txt": "t2"})
+    run(cmakeplus, root, "build", env={**env, "SCRIPT_TEST": "set"})
+    check(program(root, "debug", "info") == "two set t2", program(root, "debug", "info"))
+    check("no work to do" in run(cmakeplus, root, "build", env={**env, "SCRIPT_TEST": "set"}), "a stable script should cost nothing")
+
+    # `os` and the like are the system built for, wherever its name comes from.
+    system = 'project("p")\nexecutable("t", sources = ["${os}-${arch}-${android}-${linux}.cpp"])\n'
+    write(root, {"system/cmakeplus.build": system})
+    want = "android-aarch64-true-false.cpp"
+    check(want in run(cmakeplus, root + "/system", "show", "-p", "android", env=env), "--platform did not reach the script")
+    check(want in run(cmakeplus, root + "/system", "show", env={**env, "CMAKEPLUS_PLATFORM": "android-arm64"}), "CMAKEPLUS_PLATFORM did not reach the script")
+    write(root, {"system/cmakeplus.build": system + 'toolchain.platform = "android"\nplatform.board = { target = "riscv64-linux-gnu" }\n'})
+    check(want in run(cmakeplus, root + "/system", "show", env=env), "toolchain.platform did not reach the script")
+    check("-false-" in run(cmakeplus, root + "/system", "show", "-p", "native", env=env), "-p native is not this machine")
+    check("linux-riscv64-false-true.cpp" in run(cmakeplus, root + "/system", "show", "-p", "board", env=env), "the script's own platform did not reach it")
+
+    # An error shows the line of the script, and `clean` still works.
+    write(root, {"cmakeplus.build": 'project("shapes")\nexecutable("shapes") { sources = [nme] }\n'})
+    out = run(cmakeplus, root, "build", expect=2)
+    check("error[E0902]: 'nme' has no value" in out and "cmakeplus.build:2:" in out and "^^^" in out, f"error:\n{out}")
+    run(cmakeplus, root, "clean")
+    check(not os.path.exists(os.path.join(root, "out", "debug")), "clean left the outputs")
 
 
 def main():

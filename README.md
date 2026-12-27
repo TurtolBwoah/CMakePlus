@@ -1,6 +1,6 @@
 # CMake+
 
-**A simple, fast C++ build system for Windows/MSVC and vcpkg, with Linux to follow.**
+**A simple, fast C++ build system for Windows, Linux and macOS, with vcpkg. Builds for Android, iOS, WebAssembly and more.**
 
 > CMake+ is an independent project. It is not affiliated with or endorsed by Kitware, Inc.
 > "CMake" is a trademark of Kitware.
@@ -49,6 +49,8 @@ What works today:
   Editors complete and check the manifest with the JSON Schema in
   `schemas/cmakeplus-1.schema.json`: put `#:schema <path or URL of that file>` on the
   first line of `cmakeplus.toml` (Taplo, Even Better TOML in VS Code).
+- [Build scripts](docs/guide/scripting.md): a `cmakeplus.build` file in place of the TOML, or next to it,
+  with variables, functions, loops, conditions and `-D` options (`examples/script`).
 - vcpkg: cmakeplus writes `vcpkg.json` and a triplet matching the project's compiler and
   runtime, runs `vcpkg install` only when the dependencies changed, and reads each package's
   include dirs, defines and libraries from its CMake config once (cached), so no CMake is
@@ -89,8 +91,10 @@ What works today:
 - A no-op build skips resolve and plan entirely (one hash check).
 - Editing a DLL's implementation does not relink its consumers when the import library is
   unchanged (early cutoff).
-- GCC and Clang on Linux, so CMake+ can be developed and tested there (full Linux support
-  is milestone M4).
+- GCC, Clang and Intel's compiler on Linux, and Xcode's Clang on macOS.
+- `cmakeplus --platform android-arm64 build` (or `ios`, `linux-riscv64`, `emscripten`, `wasi`, ...)
+  builds for another system and `test` starts the tests in an emulator, a simulator or on a
+  device: see [other systems and compilers](docs/guide/platforms.md).
 
 Not yet: `[configs] link` options, `[toolchain]` version pins and `[pools]`. Using one
 of these keys gives error E0004 ("not implemented yet") rather than being ignored.
@@ -131,7 +135,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-On Linux: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build`.
+On Linux and macOS: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build`.
 The build produces `cmakeplus` and `ninja` side by side in `build/bin/`.
 
 Try it on the example: `build/bin/Release/cmakeplus -C examples/skeleton build`.

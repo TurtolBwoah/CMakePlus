@@ -30,6 +30,7 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #if defined(__SVR4) && defined(__sun)

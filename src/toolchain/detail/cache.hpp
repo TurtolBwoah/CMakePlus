@@ -58,8 +58,9 @@ void copyShared(const std::optional<std::filesystem::path>& shared, const std::f
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverMsvc(const DiscoveryRequest& req);
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest& req,
                                                                        const std::filesystem::path* binDir = nullptr);
+// `intel`: Intel's icpx and icx, which are Clang (Family::Clang).
 [[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const DiscoveryRequest& req,
-                                                                   const std::filesystem::path* binDir = nullptr);
+                                                                   const std::filesystem::path* binDir = nullptr, bool intel = false);
 
 // Builds GccInstall::pchPlugin in `dir`, using `tmp` for its files, and tries it
 // on a small precompiled header. Returns its file name; empty when that fails (a GCC without plugins, a noexec folder).
@@ -67,10 +68,12 @@ void copyShared(const std::optional<std::filesystem::path>& shared, const std::f
                                          const std::filesystem::path& dir, const std::filesystem::path& tmp);
 
 // The first -fuse-ld value of `candidates` ("" = the compiler default) that
-// links a program compiled with `flags` which then runs; nullopt if none does.
+// links a program compiled with `flags` which then runs (if it `runs` here); nullopt if none does.
 [[nodiscard]] std::optional<std::string> probeLinker(const std::string& cxx, const std::vector<std::string>& candidates,
                                                      const std::vector<std::string>& flags,
-                                                     const std::filesystem::path& dir);
+                                                     const std::filesystem::path& dir, bool runs = true);
+// The compiler for DiscoveryRequest::platform; without one, Xcode's for this Mac.
+[[nodiscard]] diag::Result<std::unique_ptr<Toolchain>> discoverPlatform(const DiscoveryRequest& req);
 
 // Parses a captured `set` listing ("KEY=VALUE" lines) into a sorted environment.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> parseSetOutput(std::string_view text);

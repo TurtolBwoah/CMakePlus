@@ -540,7 +540,7 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
     for (const auto& d : m.dependencies)
         if (d.releaseInDebug && d.releaseInDebug->value) set.releaseInDebug.push_back(d.name.value);
 
-    const fs::path instRoot = installRoot(req.root);
+    const fs::path instRoot = installRoot(req.root, req.tool.platform.name);
     const fs::path instDir = req.install.installedDir;
     set.debugBinDir = platform::toUtf8(instDir / "debug" / "bin");
     set.releaseBinDir = platform::toUtf8(instDir / "bin");
@@ -658,8 +658,10 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
                          "-DVCPKG_INSTALLED_DIR=" + platform::toUtf8(instRoot), "-DVCPKG_MANIFEST_MODE=OFF",
                          "-DVCPKG_MANIFEST_INSTALL=OFF", "-DVCPKG_APPLOCAL_DEPS=OFF",
                          "-DCMAKE_MAKE_PROGRAM=" + platform::toUtf8(req.ninja)};
-            if (!req.tool.cc.empty()) spec.args.push_back("-DCMAKE_C_COMPILER=" + req.tool.cc);
-            if (!req.tool.cxx.empty()) spec.args.push_back("-DCMAKE_CXX_COMPILER=" + req.tool.cxx);
+            const bool own = req.install.toolchainFile.empty();
+            if (!own) spec.args.push_back("-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=" + req.install.toolchainFile);
+            if (own && !req.tool.cc.empty()) spec.args.push_back("-DCMAKE_C_COMPILER=" + req.tool.cc);
+            if (own && !req.tool.cxx.empty()) spec.args.push_back("-DCMAKE_CXX_COMPILER=" + req.tool.cxx);
             spec.captureOutput = true;
             if (!req.toolEnv.empty()) {
                 platform::Environment env = platform::currentEnvironment();

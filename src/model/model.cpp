@@ -3,7 +3,7 @@
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 #include <cmakeplus/model/std_headers.hpp>
 #include <cmakeplus/pkg/compat.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -124,6 +124,9 @@ std::optional<std::pair<toolchain::Language, bool>> classify(std::string_view pa
     if (ext == ".c") return std::pair{tc::Language::C, true};
     if (ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++" || isModuleFile(path))
         return std::pair{tc::Language::Cxx, true};
+    if (ext == ".m") return std::pair{tc::Language::ObjC, true};
+    if (ext == ".mm") return std::pair{tc::Language::ObjCxx, true};
+    if (ext == ".s") return std::pair{tc::Language::Asm, true};  // and .S
     if (ext == ".h" || ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".inl" || ext == ".ipp")
         return std::pair{tc::Language::Cxx, false};
     return std::nullopt;
@@ -155,6 +158,10 @@ class Builder {
 public:
     Builder(const mf::Manifest& m, const tc::Toolchain& tc, diag::Diagnostics& d, const pkg::PackageSet* pkgs)
         : m_(m), tc_(tc), diags_(d), pkgs_(pkgs) {}
+
+    // Building for another platform: the programs of host_tool targets, by
+    // name, which the build of the same config for this machine makes.
+    std::map<std::string, std::string> hostTools_;
 
     Result<ProjectModel> run(std::string_view configName);
 
@@ -461,7 +468,7 @@ void Builder::collectLinkItems(std::size_t t, std::vector<std::size_t>& seq, std
 }
 
 void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::string>& dirs, bool& ok) {
-    GlobOptions gopts;
+    fp::GlobOptions gopts;
     gopts.caseInsensitive = kCaseInsensitive;
     std::set<std::string> files;
     for (const auto& pat : t.sources) {
@@ -487,7 +494,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
             ok = false;
             continue;
         }
-        auto r = expandGlob(dirOf(t), norm, gopts);
+        auto r = fp::expandGlob(dirOf(t), norm, gopts);
         for (const auto& d : r.directories) dirs.insert(absDir(t, d));
         if (r.files.empty()) {
             diag::Error w = diag::makeWarning(
@@ -498,17 +505,20 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
         for (auto& f : r.files) {
             bool excluded = false;
             for (const auto& ex : t.exclude)
-                if (globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive)) excluded = true;
+                if (fp::globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive)) excluded = true;
             if (!excluded) files.insert(std::move(f));
         }
     }
     for (const auto& f : files) {
         auto cls = classify(f);
-        if (!cls) {
+        // The Microsoft ABI toolchains have no compiler for these.
+        const bool gccOnly = cls && cls->first != tc::Language::C && cls->first != tc::Language::Cxx;
+        if (!cls || (gccOnly && (tc_.family() == tc::Family::Msvc || tc_.family() == tc::Family::ClangCl))) {
             diag::Error e = diag::makeError(
-                "E0312", std::format("[target.{}]: '{}' has a file type cmakeplus cannot compile yet",
+                "E0312", cls ? std::format("[target.{}]: {} cannot compile '{}'", t.name.value, tc_.describe(), f)
+                             : std::format("[target.{}]: '{}' has a file type cmakeplus cannot compile yet",
                                      t.name.value, f));
-            e.help.push_back("supported: .c, .cpp, .cc, .cxx, .cppm, .ixx (headers are allowed and ignored); "
+            e.help.push_back("supported: .c, .cpp, .cc, .cxx, .cppm, .ixx, and with GCC and Clang .m, .mm, .S, .s (headers are allowed and ignored); "
                              "add it to `exclude` or narrow the glob");
             if (!t.sources.empty()) e.loc = t.sources.front().loc;
             diags_.add(std::move(e));
@@ -519,7 +529,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
         // relPath is relative to the workspace root (object names, progress lines).
         std::string rel = t.origin ? t.origin->relDir + "/" + f : f;
         const bool noUnity = std::ranges::any_of(t.unityExclude, [&](const auto& ex) {
-            return globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive);
+            return fp::globMatch(fp::normalizePath(ex.value), f, kCaseInsensitive);
         });
         out.sources.push_back(SourceFile{absDir(t, f), std::move(rel), cls->first, noUnity});
     }
@@ -588,11 +598,13 @@ void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
             // shortcut: new system headers or libraries do not; `cmakeplus clean` does.
             ga.args = {ga.inputs.back(), fp::joinPath(t.genDir + "/.new", g.outputs.front().value),
                        tc_.packageBuildInfo().cc, tc_.fingerprint().hash.hexPrefix(16)};
+            for (const auto& f : tc_.platformFlags()) ga.args.push_back("-X" + f);
             for (const auto& [flag, list] : {std::pair{"-D", &c.defines}, std::pair{"-H", &c.checkHeaders},
                                              std::pair{"-F", &c.checkFunctions}, std::pair{"-L", &c.checkLibraries}})
                 for (const auto& v : *list) ga.args.push_back(flag + v.value);
         }
-        // host_tool targets: argv[0] is filled in by the planner from the target's output.
+        if (const auto host = hostTools_.find(g.tool.value); host != hostTools_.end() && decl == m_.tools.end()) ga.tool = host->second;
+        // Other host_tool targets: argv[0] is filled in by the planner from the target's output.
         for (const auto& o : g.outputs) ga.outputs.push_back(fp::joinPath(t.genDir, o.value));
         for (const auto& a : g.args) {
             auto ph = mf::findPlaceholders(a.value);
@@ -614,7 +626,7 @@ void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
                     case mf::Placeholder::Kind::GenDir:
                         out += platform::toUtf8(platform::fromUtf8(t.genDir).make_preferred());
                         break;
-                    case mf::Placeholder::Kind::Config: out += configName_; break;
+                    case mf::Placeholder::Kind::Config: out += configBase(configName_); break;
                 }
                 last = p.end;
             }
@@ -772,6 +784,12 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                    tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
         lto = tc::Lto::Off;
     }
+    const tc::Platform platform = tc_.platform();
+    if (pm.config.component && (!platform.sharedLibraries() || platform.os == "android")) {
+        // Android: every library would carry a C++ library of its own.
+        diag::warn("link_mode = \"component\" does not work for {}; static libraries stay static", platform.name.empty() ? platform.os : platform.name);
+        pm.config.component = false;
+    }
     if (pm.config.component && !posix) {
         // The exports are read from the objects, which hold no symbols with
         // LTO; and with a static runtime each DLL has a heap of its own.
@@ -811,13 +829,16 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             }
             t.test = std::move(ts);
         }
+        bool componentLibrary = false;
         t.outputName = mt.outputName ? mt.outputName->value : mt.name.value;
         expandSources(mt, t, dirs, ok);
         planGenerates(mt, t, ok);
         // Component builds (Doc 19 P8). link.exe cannot make a DLL of no objects.
         if (pm.config.component && t.kind == TargetKind::StaticLibrary && (posix || !t.sources.empty())) {
             t.kind = TargetKind::SharedLibrary;
-            t.exportAll = !posix;
+            // MinGW's linker exports everything by itself.
+            t.exportAll = tc_.family() == tc::Family::Msvc || tc_.family() == tc::Family::ClangCl;
+            componentLibrary = true;
         }
         for (std::size_t g = 0; g < t.generates.size() && g < mt.generates.size(); ++g)
             if (isToolTarget(mt.generates[g].tool.value))
@@ -895,6 +916,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                                                                                        : tc::Subsystem::Console;
             l.extraFlags = eff.linkOptions;
             dedup(l.extraFlags, false);
+            // A static library may use what only the program has, as on Linux.
+            if (componentLibrary && platform.apple()) l.extraFlags.insert(l.extraFlags.end(), {"-undefined", "dynamic_lookup"});
 
             std::vector<std::size_t> seq;
             std::vector<std::string> libs;
@@ -912,7 +935,10 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             t.linkDeps = std::move(ids);
             dedup(libs, false);
             t.linkLibraries = std::move(libs);
-            if (tc_.naming().hasImportLibs) t.runtimeSearchDirs = binDirs_;
+            if (tc_.naming().hasImportLibs) {
+                t.runtimeSearchDirs = binDirs_;
+                for (auto& dir : tc_.runtimeDllDirs()) t.runtimeSearchDirs.push_back(std::move(dir));
+            }
         }
         if (mt.pch) {
             const std::string header = absDir(mt, mt.pch->value);
@@ -1118,7 +1144,14 @@ std::vector<std::string> configNames(const mf::Manifest& m) {
     return names;
 }
 
-Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view name) {
+std::string_view configBase(std::string_view name) noexcept { return name.substr(name.find_last_of('/') + 1); }
+std::string_view configPlatform(std::string_view name) noexcept {
+    const auto slash = name.find_last_of('/');
+    return slash == std::string_view::npos ? std::string_view() : name.substr(0, slash);
+}
+
+Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view fullName) {
+    const std::string_view name = configBase(fullName);
     const auto names = configNames(m);
     if (std::ranges::find(names, name) == names.end()) {
         diag::Error e = diag::makeError("E0107", std::format("unknown config '{}'", name));
@@ -1155,25 +1188,16 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view nam
             if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);
         }
     }
-    rc.name = std::string(name);
+    rc.name = std::string(fullName);
     return rc;
 }
 
 mf::CfgContext cfgContext(const ResolvedConfig& cfg, const tc::Toolchain& tc) {
     mf::CfgContext ctx;
-#if defined(_WIN32)
-    ctx.os = "windows";
-#elif defined(__APPLE__)
-    ctx.os = "macos";
-#else
-    ctx.os = "linux";
-#endif
-#if defined(_M_ARM64) || defined(__aarch64__)
-    ctx.arch = "aarch64";
-#else
-    ctx.arch = "x86_64";
-#endif
-    ctx.config = cfg.name;
+    const tc::Platform platform = tc.platform();
+    ctx.os = platform.os;
+    ctx.arch = platform.arch;
+    ctx.config = std::string(configBase(cfg.name));
     ctx.toolchain = std::string(tc::toString(tc.family()));
     ctx.debugAssertions =
         cfg.runtime == mf::Runtime::DynamicDebug || cfg.runtime == mf::Runtime::StaticDebug;
@@ -1193,11 +1217,11 @@ static std::set<std::string> expandForEach(mf::Manifest& m, diag::Diagnostics& d
                 steps.push_back(g);
                 continue;
             }
-            GlobOptions gopts;
+            fp::GlobOptions gopts;
             gopts.caseInsensitive = kCaseInsensitive;
             std::set<std::string> files;
             for (const auto& pat : g.forEach) {
-                auto r = expandGlob(dir, fp::normalizePath(pat.value), gopts);
+                auto r = fp::expandGlob(dir, fp::normalizePath(pat.value), gopts);
                 for (const auto& d : r.directories) listed.insert(fp::joinPath(platform::toUtf8(dir), d));
                 files.insert(r.files.begin(), r.files.end());
                 if (r.files.empty()) {
@@ -1233,8 +1257,28 @@ Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, 
         t = std::move(*r);
     }
     if (firstError) return std::unexpected(std::move(*firstError));
+    // As CMake does where there are no shared libraries.
+    if (!tc.platform().sharedLibraries())
+        for (auto& t : applied.targets)
+            if (t.type.value == mf::TargetType::Shared) t.type.value = mf::TargetType::Static;
+    std::map<std::string, std::string> hostTools;
+    if (!configPlatform(configName).empty()) {
+        // They run here, so the build for this machine makes them.
+#ifdef _WIN32
+        constexpr std::string_view kExe = ".exe";
+#else
+        constexpr std::string_view kExe = "";
+#endif
+        std::erase_if(applied.targets, [&](const mf::Target& t) {
+            if (!t.hostTool || !t.hostTool->value) return false;
+            hostTools[t.name.value] = fp::joinPath(platform::toUtf8(m.dir), std::format("out/{}/bin/{}{}", configBase(configName),
+                                                                                        t.outputName ? t.outputName->value : t.name.value, kExe));
+            return true;
+        });
+    }
     const std::set<std::string> listed = expandForEach(applied, diags);
     Builder b(applied, tc, diags, packages);
+    b.hostTools_ = std::move(hostTools);
     auto pm = b.run(configName);
     if (pm) {
         std::set<std::string> dirs(pm->globDirs.begin(), pm->globDirs.end());

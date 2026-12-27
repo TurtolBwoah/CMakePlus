@@ -11,7 +11,26 @@
 
 #include <toml.hpp>
 
+#include "script.hpp"
+
 namespace cmakeplus::manifest {
+
+const std::vector<std::string>& rootKeys() {
+    static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
+                                                    "toolchain", "target", "workspace", "tools", "platform",
+                                                    "dependencies", "vcpkg", "cache"};
+    return kRootKeys;
+}
+
+const std::vector<std::string>& targetKeys() {
+    static const std::vector<std::string> kKeys{
+        "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
+        "includes", "defines", "compile_options", "link_options", "link_libraries",
+        "public", "private", "interface", "when", "test", "generate", "configure", "host_tool",
+        "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "project_pch", "import_std",
+        "unity_exclude"};
+    return kKeys;
+}
 
 namespace {
 
@@ -86,11 +105,12 @@ public:
         : path_(std::move(path)), diags_(diags), opts_(opts) {}
 
     std::optional<Manifest> run(std::string_view text);
+    std::optional<Manifest> run(const toml::table& root);
 
 private:
     SourceLoc loc(const toml::source_region& r, std::size_t length = 0) const {
         SourceLoc l;
-        l.file = path_;
+        l.file = r.path ? *r.path : path_;  // a script can include other files
         l.line = static_cast<std::uint32_t>(r.begin.line);
         l.col = static_cast<std::uint32_t>(r.begin.column);
         l.length = static_cast<std::uint32_t>(length);
@@ -133,6 +153,10 @@ private:
         std::vector<std::pair<const toml::key*, const toml::node*>> v;
         for (auto&& [k, n] : t) v.emplace_back(&k, &n);
         std::ranges::sort(v, [](const auto& a, const auto& b) {
+            // The tables of a script carry their order in `end` (ScriptResult::root).
+            const auto& ea = a.first->source().end;
+            const auto& eb = b.first->source().end;
+            if (ea.line == 0 && eb.line == 0) return ea.column < eb.column;
             const auto& sa = a.first->source().begin;
             const auto& sb = b.first->source().begin;
             if (sa.line != sb.line) return sa.line < sb.line;
@@ -259,6 +283,7 @@ private:
                          When* when);
     void parseWorkspace(const toml::key& key, const toml::node& node, Manifest& m);
     void parseTools(const toml::key& key, const toml::node& node, Manifest& m);
+    void parsePlatforms(const toml::key& key, const toml::node& node, Manifest& m);
     void parseGenerates(const toml::node& node, const std::string& where, Target& target);
     void parseConfigures(const toml::node& node, const std::string& where, Target& target);
     void parseDependencies(const toml::key& key, const toml::node& node, Manifest& m);
@@ -323,7 +348,10 @@ std::optional<Manifest> Parser::run(std::string_view text) {
         error("E0005", std::format("invalid TOML: {}", err.description()), l);
         return std::nullopt;
     }
-    const toml::table& root = result.table();
+    return run(result.table());
+}
+
+std::optional<Manifest> Parser::run(const toml::table& root) {
     Manifest m;
     m.path = path_;
 
@@ -344,9 +372,6 @@ std::optional<Manifest> Parser::run(std::string_view text) {
         m.format = i->get();
     }
 
-    static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
-                                                    "toolchain", "target", "workspace", "tools",
-                                                    "dependencies", "vcpkg", "cache"};
     bool haveProject = false;
     for (auto [kp, np] : ordered(root)) {
         const toml::key& k = *kp;
@@ -368,6 +393,8 @@ std::optional<Manifest> Parser::run(std::string_view text) {
             parseWorkspace(k, n, m);
         } else if (name == "tools") {
             parseTools(k, n, m);
+        } else if (name == "platform") {
+            parsePlatforms(k, n, m);
         } else if (name == "dependencies") {
             parseDependencies(k, n, m);
         } else if (name == "vcpkg") {
@@ -375,7 +402,7 @@ std::optional<Manifest> Parser::run(std::string_view text) {
         } else if (name == "cache") {
             parseCache(k, n, m);
         } else {
-            unknownKey(k, "the manifest root", kRootKeys, kFutureRootKeys);
+            unknownKey(k, "the manifest root", rootKeys(), kFutureRootKeys);
         }
     }
     if (!haveProject)
@@ -435,6 +462,33 @@ void Parser::parseTools(const toml::key& key, const toml::node& node, Manifest& 
             error("E0108", std::format("{} is missing the required key 'find'", where), d.name.loc,
                   "find = [\"python3\", \"python\"]");
         m.tools.push_back(std::move(d));
+    }
+}
+
+void Parser::parsePlatforms(const toml::key& key, const toml::node& node, Manifest& m) {
+    const toml::table* t = asTable(key, node, "the manifest root");
+    if (!t) return;
+    static const std::vector<std::string> kKeys{"target", "cc", "cxx", "sysroot", "min_version", "flags", "link_options", "runner"};
+    for (auto [kp, np] : ordered(*t)) {
+        const std::string where = std::format("[platform.{}]", kp->str());
+        const toml::table* tt = asTable(*kp, *np, "[platform]");
+        if (!tt) continue;
+        PlatformDecl d;
+        d.name = {std::string(kp->str()), keyLoc(*kp)};
+        if (!validName(d.name.value, true))
+            error("E0104", std::format("platform name '{}' is not valid; use letters, digits, '_' and '-'", d.name.value), d.name.loc);
+        for (auto [k2, n2] : ordered(*tt)) {
+            if (k2->str() == "target") d.target = getString(*k2, *n2, where);
+            else if (k2->str() == "cc") d.cc = getString(*k2, *n2, where);
+            else if (k2->str() == "cxx") d.cxx = getString(*k2, *n2, where);
+            else if (k2->str() == "sysroot") d.sysroot = getString(*k2, *n2, where);
+            else if (k2->str() == "min_version") d.minVersion = getString(*k2, *n2, where);
+            else if (k2->str() == "flags") getStringList(*k2, *n2, where, d.flags);
+            else if (k2->str() == "link_options") getStringList(*k2, *n2, where, d.linkOptions);
+            else if (k2->str() == "runner") getStringList(*k2, *n2, where, d.runner);
+            else unknownKey(*k2, where, kKeys, {});
+        }
+        m.platforms.push_back(std::move(d));
     }
 }
 
@@ -982,7 +1036,7 @@ void Parser::parseDefaults(const toml::key& key, const toml::node& node, Manifes
 void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manifest& m) {
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
-    static const std::vector<std::string> kKeys{"prefer", "linker"};
+    static const std::vector<std::string> kKeys{"prefer", "linker", "platform"};
     for (auto [kp, np] : ordered(*t)) {
         if (kp->str() == "linker") {
             m.toolchain.linker = getString(*kp, *np, "[toolchain]");
@@ -991,14 +1045,16 @@ void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manife
                       std::format("[toolchain].linker is \"{}\"; expected one of: auto, bfd, gold, lld, mold",
                                   m.toolchain.linker->value),
                       m.toolchain.linker->loc);
+        } else if (kp->str() == "platform") {
+            m.toolchain.platform = getString(*kp, *np, "[toolchain]");
         } else if (kp->str() == "prefer") {
             if (getStringList(*kp, *np, "[toolchain]", m.toolchain.prefer)) {
                 for (const auto& p : m.toolchain.prefer) {
                     if (p.value != "msvc" && p.value != "clang-cl" && p.value != "clang" &&
-                        p.value != "gcc" && p.value != "cmakeplus-clang")
+                        p.value != "gcc" && p.value != "intel" && p.value != "cmakeplus-clang")
                         error("E0103",
                               std::format("[toolchain].prefer contains \"{}\"; expected one of: msvc, "
-                                          "clang-cl, clang, gcc, cmakeplus-clang",
+                                          "clang-cl, clang, gcc, intel, cmakeplus-clang",
                                           p.value),
                               p.loc);
                 }
@@ -1097,12 +1153,6 @@ void Parser::parseTarget(const toml::key& key, const toml::table& t, Manifest& m
 }
 
 bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Target& target, When* when) {
-    static const std::vector<std::string> kKeys{
-        "type", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
-        "includes", "defines", "compile_options", "link_options", "link_libraries",
-        "public", "private", "interface", "when", "test", "generate", "configure", "host_tool",
-        "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "project_pch", "import_std",
-        "unity_exclude"};
     static const std::vector<std::string> kWhenKeys{
         "cfg", "sources", "exclude", "deps", "public_deps", "output_name", "subsystem",
         "includes", "defines", "compile_options", "link_options", "link_libraries",
@@ -1178,7 +1228,7 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
                                        "version of cmakeplus", where),
                   keyLoc(k));
         } else if (!parseUsageKey(s, k, n, where, target.privateUsage)) {
-            unknownKey(k, where, when ? kWhenKeys : kKeys, kFutureTargetKeys);
+            unknownKey(k, where, when ? kWhenKeys : targetKeys(), kFutureTargetKeys);
         }
     }
     return haveType;
@@ -1607,6 +1657,11 @@ std::optional<Manifest> parse(std::string_view text, std::string displayPath, di
                               ParseOptions options) {
     Parser p(std::move(displayPath), diags, options);
     return p.run(text);
+}
+
+std::optional<Manifest> parseTable(const toml::table& root, std::string displayPath, diag::Diagnostics& diags, ParseOptions options) {
+    Parser p(std::move(displayPath), diags, options);
+    return p.run(root);
 }
 
 void validateTargetReferences(const Manifest& m, diag::Diagnostics& diags) {

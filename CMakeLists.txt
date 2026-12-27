@@ -58,6 +58,12 @@ function(cmakeplus_module name)
   cmakeplus_warnings(cmakeplus_${lib})
 endfunction()
 
+# The script interpreter recurses (kMaxDepth in src/manifest/script.cpp) deeper than the 1 MiB
+# stack of a Windows program is sure to hold; Linux and macOS give 8 MiB. The same in cmakeplus.toml.
+if(MSVC)
+  add_link_options(/STACK:8388608)
+endif()
+
 function(cmakeplus_warnings target)
   if(MSVC)
     # /we4834: discarding a [[nodiscard]] value is an error (Doc 11 §11.5).
@@ -84,21 +90,22 @@ cmakeplus_module(platform
 if(WIN32)
   target_link_libraries(cmakeplus_platform PRIVATE winhttp)
 else()
-  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS})
+  find_package(Threads REQUIRED)
+  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
 cmakeplus_module(fp
-  SOURCES hash.cpp path.cpp sha256.cpp tokens.cpp decls.cpp
+  SOURCES decls.cpp glob.cpp hash.cpp path.cpp sha256.cpp tokens.cpp
   DEPS cmakeplus::platform
   PRIVATE_DEPS cmakeplus_third_party_blake3)
 
 cmakeplus_module(manifest
-  SOURCES manifest.cpp cfg.cpp workspace.cpp
+  SOURCES manifest.cpp cfg.cpp script.cpp script_parser.cpp workspace.cpp
   DEPS cmakeplus::fp
   PRIVATE_DEPS cmakeplus_third_party_tomlplusplus)
 
 cmakeplus_module(toolchain
-  SOURCES toolchain.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
+  SOURCES toolchain.cpp platform.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg
@@ -106,7 +113,7 @@ cmakeplus_module(pkg
   DEPS cmakeplus::manifest cmakeplus::toolchain)
 
 cmakeplus_module(model
-  SOURCES model.cpp modules.cpp glob.cpp std_headers.cpp project_pch.cpp scan_cache.cpp
+  SOURCES model.cpp modules.cpp std_headers.cpp project_pch.cpp scan_cache.cpp
   DEPS cmakeplus::manifest cmakeplus::toolchain cmakeplus::pkg)
 
 cmakeplus_module(graph

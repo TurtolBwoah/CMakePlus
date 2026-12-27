@@ -138,10 +138,15 @@
               "clang-cl",
               "gcc",
               "clang",
+              "intel",
               "cmakeplus-clang"
             ]
           },
           "description": "Toolchain families in order of preference"
+        },
+        "platform": {
+          "type": "string",
+          "description": "The system to build for unless --platform says otherwise, e.g. android-arm64"
         },
         "linker": {
           "enum": [
@@ -193,6 +198,64 @@
         "^x-": {
           "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
         }
+      }
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Target triple, e.g. aarch64-linux-gnu"
+          },
+          "cc": {
+            "type": "string",
+            "description": "C compiler: a name on PATH or a path"
+          },
+          "cxx": {
+            "type": "string",
+            "description": "C++ compiler: a name on PATH or a path"
+          },
+          "sysroot": {
+            "type": "string",
+            "description": "Folder with the platform's headers and libraries"
+          },
+          "min_version": {
+            "type": "string",
+            "description": "Oldest system the programs run on: the deployment target (Apple) or API level (Android)"
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Options for every compile and link"
+          },
+          "link_options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Options for every link"
+          },
+          "runner": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Command that starts a program of this platform on this machine"
+          }
+        },
+        "additionalProperties": false,
+        "patternProperties": {
+          "^x-": {
+            "description": "Extension key, ignored by cmakeplus (Doc 10 \u00a710.11)"
+          }
+        }
+      },
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
       }
     },
     "tools": {
