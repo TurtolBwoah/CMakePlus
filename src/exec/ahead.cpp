@@ -94,7 +94,7 @@ Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, cons
         std::string o = std::format("cmakeplus-ahead 1\n{:x}\n{}\n{}\n", ninjaCommandHash(ninjaCommand(g, a, tools)),
                                     fp::hashBytes(text).hex(), id);
         std::vector<std::string> reads = cache::parseDepfile(*deps);
-        for (auto id : a.implicitInputs) reads.push_back(g.artifact(id).path);
+        for (auto input : a.implicitInputs) reads.push_back(g.artifact(input).path);
         bool changed = false;
         for (const auto& r : reads) {
             if (fp::relativeTo(fp::joinPath(g.meta().root, r), g.meta().root, false) == rel(source)) continue;
