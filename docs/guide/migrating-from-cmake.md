@@ -97,10 +97,12 @@ Five things to know:
 ## What is different on purpose
 
 - **No configure step.** `cmakeplus build` reads the manifest every time it changes. There is
-  no cache of options to get out of date and no build folder to delete when things go wrong.
-- **No scripting.** There are no variables, functions or loops. Conditions are limited to
-  `[[when]]` blocks on platform, architecture, configuration and compiler. Logic that
-  generates files belongs in a program run by a generate step.
+  no `CMakeCache.txt` to get out of date and no build folder to delete when things go wrong.
+- **Settings first, a language when you need one.** `cmakeplus.toml` has no variables, functions or
+  loops; its conditions are `[[when]]` blocks on platform, architecture, configuration and
+  compiler. A [`cmakeplus.build` script](scripting.md) has all of them; its page lists
+  [what replaces what](scripting.md#coming-from-cmake). Logic that generates files belongs in a
+  program run by a generate step.
 - **One build folder, every configuration.** Outputs go to `out/<config>/`; switching
   configurations does not rebuild the others.
 - **Paths are relative to the manifest** and globs are re-expanded on every build, so adding

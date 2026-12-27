@@ -1,4 +1,4 @@
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 
 #include <cmakeplus/fp/path.hpp>
 #include <cmakeplus/platform/fs.hpp>
@@ -7,7 +7,7 @@
 #include <set>
 #include <span>
 
-namespace cmakeplus::model {
+namespace cmakeplus::fp {
 
 namespace {
 
@@ -98,7 +98,7 @@ const std::vector<DirListings::Entry>& DirListings::of(const std::filesystem::pa
 GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPattern, const GlobOptions& opts,
                       DirListings* listings) {
     GlobResult result;
-    const std::string pattern = fp::normalizePath(rawPattern);
+    const std::string pattern = normalizePath(rawPattern);
     if (!hasGlobChars(pattern)) {
         std::error_code ec;
         if (std::filesystem::is_regular_file(base / platform::fromUtf8(pattern), ec))
@@ -128,7 +128,7 @@ GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPat
         std::filesystem::path path;
         std::string rel;
     };
-    std::vector<Dir> stack{{root, fp::relativeTo(platform::toUtf8(root), platform::toUtf8(base), opts.caseInsensitive)}};
+    std::vector<Dir> stack{{root, relativeTo(platform::toUtf8(root), platform::toUtf8(base), opts.caseInsensitive)}};
     while (!stack.empty()) {
         const Dir dir = std::move(stack.back());
         stack.pop_back();
@@ -159,4 +159,4 @@ GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPat
     return result;
 }
 
-}  // namespace cmakeplus::model
+}  // namespace cmakeplus::fp

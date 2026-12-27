@@ -1,0 +1,14 @@
+project("p")
+let a = [x * 2 for x in range(5) if x % 2 == 0]
+let d = { k = "v", "q-r" = [1, { z = null }] }
+fn f(x, y = 2) { if x > 3 { return x } else if x == 1 { return y }
+    return f(x + 1, y = y) }
+while len(a) < 9 { a += [f(0)]; a -= 4 }
+for k, v in d { print("${k} ${len(a)}", -1 / 2, not true) }
+executable("t", defines = ['${raw}', "\${x}\n"]) {
+    generate { name = "g"; tool = "x"; args = ['${in:a}']; outputs = ["b"] }
+    if config != "debug" or compiler in ["gcc"] { public.defines = [] } else { defines -= "a" }
+    this.private { includes += "i" }
+}
+tools.x.find = ["x"]
+let v = option("o", 3, "help", choices = [3, 4]) ? 1 : compare_versions("1.2", "v3")
