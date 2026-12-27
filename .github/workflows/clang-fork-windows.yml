@@ -15,6 +15,9 @@ on:
       reuse_release:
         description: "Published clang release (e.g. 23.1.7-2) whose clang-cl to keep: builds only lld and the zip"
         default: ""
+      compare_release:
+        description: "Published clang release to measure against"
+        default: "23.1.7-3"
 permissions:
   contents: read
   actions: read
@@ -141,13 +144,18 @@ jobs:
                github-token: "${{ github.token }}"}
       - name: Measure
         shell: bash
+        env:
+          PREVIOUS: ${{ inputs.compare_release }}
         run: |
           (cd "$W" && sha256sum -c cmakeplus-clang-*-windows-x64.zip.sha256 && 7z x -y -opkg cmakeplus-clang-*-windows-x64.zip >/dev/null)
           curl -fsSL -o "$W/official.tar.xz" \
             https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz
           mkdir -p "$W/official"
           tar --force-local -xJf "$W/official.tar.xz" -C "$W/official" --strip-components=1 --wildcards '*/bin/clang-cl.exe' '*/lib/clang/*'
+          curl -fsSL -o "$W/previous.zip" "https://github.com/${{ github.repository }}/releases/download/clang-$PREVIOUS/cmakeplus-clang-$PREVIOUS-windows-x64.zip"
+          (cd "$W" && 7z x -y -oprevious previous.zip >/dev/null)
           python tools/clang-fork/bench-windows.py "$W/bench" 9 official="$W/official/bin" \
+            previous="$W/previous/cmakeplus-clang-$PREVIOUS-windows-x64/bin" \
             cmakeplus="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64/bin)" \
             vs="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"
       # The cmakeplus.exe that the measurement built, using the packaged compiler,
