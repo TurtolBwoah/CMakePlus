@@ -440,7 +440,7 @@ diag::Result<void> Footprint::save(const std::filesystem::path& file) const {
 bool Footprints::usable(const std::string& target) const {
     const auto targets = s_->g->targets();
     const auto t = std::ranges::find(targets, target, &graph::TargetInfo::name);
-    if (!platform::kHasBreakpoints || t == targets.end()) return false;
+    if (!platform::hasBreakpoints() || t == targets.end()) return false;
     const auto link = s_->g->producerOf(t->primaryOutput);
     return link.valid() && std::ranges::none_of(s_->g->action(link).argv, [](const std::string& a) { return a.starts_with("-fsanitize"); });
 }

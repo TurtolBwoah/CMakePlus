@@ -253,16 +253,16 @@ int cmdTest(Session& s, const TestOptions& o) {
             if (history.passStands(group[i], keys[i].local)) pass[i] = Pass::Unchanged;
         const auto found = shared.find(keys, [&](std::size_t i) { return pass[i] == Pass::None; });
         std::map<std::size_t, testrun::Footprint> before;
-        std::vector<std::string> names;
+        std::vector<std::string> programs;
         for (std::size_t i = 0; i < group.size(); ++i) {
             if (found[i]) pass[i] = Pass::Elsewhere;
             if (pass[i] != Pass::None || keys[i].rest.empty() || !history.passedLast(group[i])) continue;
             auto f = testrun::Footprint::load(footprintFile(group[i].name));
             if (f.state.empty() || f.rest != keys[i].rest) continue;
             before.emplace(i, std::move(f));
-            names.push_back(group[i].name);
+            programs.push_back(group[i].name);
         }
-        footprints.load(names);
+        footprints.load(programs);
         platform::forEachRange(group.size(), [&](std::size_t from, std::size_t to) {
             for (std::size_t i = from; i < to; ++i)
                 if (const auto f = before.find(i); f != before.end() && footprints.stateOf(group[i].name, f->second.functions) == f->second.state)
@@ -289,8 +289,8 @@ int cmdTest(Session& s, const TestOptions& o) {
             ++finished;
             reused.push_back(std::move(r));
         }
-        const auto say = [&](Pass p, std::string_view one, std::string_view many) {
-            if (const auto n = counts[static_cast<std::size_t>(p)]) diag::info("{} test{} (--rerun runs {} too)", n, n == 1 ? one : many, n == 1 ? "it" : "them");
+        const auto say = [&](Pass why, std::string_view one, std::string_view many) {
+            if (const auto n = counts[static_cast<std::size_t>(why)]) diag::info("{} test{} (--rerun runs {} too)", n, n == 1 ? one : many, n == 1 ? "it" : "them");
         };
         say(Pass::Unchanged, " unchanged since its last pass", "s unchanged since their last pass");
         say(Pass::Elsewhere, " passed before with the same program and inputs, says the cache", "s passed before with the same programs and inputs, says the cache");
@@ -332,9 +332,9 @@ int cmdTest(Session& s, const TestOptions& o) {
     };
     // Turns the names of the functions that the tests entered into footprints.
     const auto saveFootprints = [&] {
-        std::vector<std::string> names;
-        for (const auto& [test, rest] : entered) names.push_back(test);
-        footprints.load(names);
+        std::vector<std::string> programs;
+        for (const auto& [test, rest] : entered) programs.push_back(test);
+        footprints.load(programs);
         platform::forEachRange(entered.size(), [&](std::size_t from, std::size_t to) {
             for (std::size_t i = from; i < to; ++i) {
                 const auto file = footprintFile(entered[i].first);

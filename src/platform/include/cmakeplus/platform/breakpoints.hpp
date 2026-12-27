@@ -7,13 +7,13 @@
 namespace cmakeplus::platform {
 
 #if defined(__linux__) && defined(__x86_64__)
-inline constexpr bool kHasBreakpoints = true;
+[[nodiscard]] inline bool hasBreakpoints() { return true; }
 // `cmakeplus __footprint <names file> <program> [<argument>...]`: runs the
 // program, appends the names of the functions it entered to the file (one per
 // line, "?" when that is not known), and ends as the program did.
 [[nodiscard]] int runWithBreakpoints(const std::string& namesFile, const std::vector<std::string>& command);
 #else
-inline constexpr bool kHasBreakpoints = false;
+[[nodiscard]] inline bool hasBreakpoints() { return false; }
 inline int runWithBreakpoints(const std::string&, const std::vector<std::string>&) { return 127; }
 #endif
 
