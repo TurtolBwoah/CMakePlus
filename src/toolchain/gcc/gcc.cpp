@@ -88,6 +88,7 @@ public:
             {"lto linker", !install_.ltoLinker ? "none" : install_.ltoLinker->empty() ? standard : *install_.ltoLinker},
             {"version", install_.version},
             {"target", install_.targetTriple},
+            {"fast code generator", install_.codegenPlugin.empty() ? "none" : install_.codegenPlugin},
             {"pch plugin", install_.pchPlugin.empty() ? "none" : install_.pchPlugin},
             {"fingerprint", fp_.hash.hexPrefix(16)}};
         if (!install_.platform.name.empty()) {
@@ -157,6 +158,9 @@ public:
                 a.push_back(std::format("-frandom-seed={}", seed));
             }
         }
+        // Files that TPDE cannot compile fall back to LLVM with a warning. A precompiled header holds no code.
+        if (o.fastCodegen && !(o.pch && o.pch->mode == PchOptions::Mode::Create))
+            a.insert(a.end(), {"-fpass-plugin=" + install_.codegenPlugin, "-Wno-backend-plugin"});
         // Precompiled headers do not depend on the profile either.
         if (o.pgo != Pgo::Off && !(o.pch && o.pch->mode == PchOptions::Mode::Create)) {
             if (o.pgo == Pgo::Record) {
@@ -301,6 +305,8 @@ public:
         if (!supportsLto() || format() != ObjectFormat::Elf) return false;
         return install_.family == Family::Gcc || (clangMajor() >= 18 && *install_.ltoLinker == "lld");
     }
+
+    bool supportsFastCodegen() const override { return !install_.codegenPlugin.empty(); }
 
     bool supportsPgo() const override {
         return install_.family == Family::Clang && format() != ObjectFormat::Wasm && install_.platform.runnable;

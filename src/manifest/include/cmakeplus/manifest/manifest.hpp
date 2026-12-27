@@ -42,6 +42,7 @@ enum class Determinism : std::uint8_t { Off, Strict };
 enum class LinkMode : std::uint8_t { Static, Component };
 // Link-time optimization of a config's own targets.
 enum class Lto : std::uint8_t { Off, Thin, Full };
+enum class Codegen : std::uint8_t { Standard, Fast };
 enum class CacheBackend : std::uint8_t { None, Sccache, Ccache, Cmakeplus };
 // Who may write to a shared [cache] remote (Doc 7 §7.10): auto = CI writes, developers read.
 enum class CacheMode : std::uint8_t { Auto, ReadOnly, ReadWrite };
@@ -105,6 +106,7 @@ struct Config {
     std::optional<Located<LinkMode>> linkMode;
     std::optional<Located<Lto>> lto;
     std::optional<Located<bool>> ltoTests;
+    std::optional<Located<Codegen>> codegen;
 };
 
 struct Defaults {

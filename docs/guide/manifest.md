@@ -59,6 +59,7 @@ any, it is `debug`.
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
 | `link_mode` | string | `"static"` (default) or `"component"`: static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
+| `codegen` | string | `"standard"` (default) or `"fast"`: generate unoptimized code with less work, see [faster builds](faster-builds.md#fast-code-generation) |
 | `lto_tests` | bool | With `lto`: optimize test programs at link time too (default `false`), see [below](#link-time-optimization) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer: the average

@@ -2363,6 +2363,71 @@ def test_pgo(cmakeplus, work):
     print("pgo: ok")
 
 
+def test_fast_codegen(cmakeplus, work):
+    """codegen = "fast": TPDE where the compiler has it, the usual code elsewhere;
+    a file it cannot compile falls back without a warning."""
+    root = os.path.join(work, "fast-codegen")
+    manifest = """
+            format = 1
+            [project]
+            name = "fc"
+            [target.app]
+            type = "executable"
+            sources = ["*.cpp"]
+            [[target.app.when]]
+            cfg = 'not(toolchain = "msvc")'
+            compile_options = ["-Werror"]
+            [configs.debug]
+            debug_info = "none"
+            codegen = "fast"
+        """
+    write(root, {
+        "cmakeplus.toml": manifest,
+        "main.cpp": """
+            #include <cmath>
+            #include <cstdio>
+            #include <stdexcept>
+            int plus_one(int);
+            int main() {
+                long double sum = 0;
+                for (long double x : {0.75L, -3e300L, 0.0L}) {
+                    int e = 0;
+                    const long double m = std::frexp(x, &e);
+                    if (std::isfinite(x) && std::ldexp(m, e) == x) sum += 1;
+                }
+                if (std::isfinite(HUGE_VALL) || std::isfinite(-HUGE_VALL) || std::isfinite(std::nanl(""))) return 2;
+                try {
+                    throw std::runtime_error("x");
+                } catch (const std::exception&) {
+                    sum += plus_one(0);
+                }
+                std::printf("%d\\n", static_cast<int>(sum));
+                return sum == 4 ? 0 : 1;
+            }
+        """,
+        "asm.cpp": """
+            int plus_one(int n) {
+            #if defined(__GNUC__) && defined(__x86_64__)
+                __asm__("incl %0" : "+r"(n));
+                return n;
+            #else
+                return n + 1;
+            #endif
+            }
+        """,
+    })
+    run(cmakeplus, root, "build")
+    app = os.path.join(root, "out/debug/bin/app" + (".exe" if WINDOWS else ""))
+    subprocess.run([app], check=True)
+    with open(os.path.join(root, "out/debug/build.ninja"), encoding="utf-8") as f:
+        used = "-fpass-plugin=" in f.read()
+    check(used == ("tpde-plugin.so" in run(cmakeplus, root, "doctor")), "the plugin is there but not used")
+    check("no work to do" in run(cmakeplus, root, "build"), "the second build does work")
+    write(root, {"cmakeplus.toml": manifest.replace('debug_info = "none"', "")})
+    check('codegen = "fast" is off' in run(cmakeplus, root, "build"), "no warning about debug_info")
+    print("fast codegen: ok" + ("" if used else " (without TPDE)"))
+
+
 def test_cacheable_generate(cmakeplus, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""

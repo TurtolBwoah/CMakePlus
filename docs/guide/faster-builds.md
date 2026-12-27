@@ -139,6 +139,28 @@ Things to know:
 - An older Clang than the one that made the profile may not read it.
 - Commit `profile.<config>.profdata` to use it everywhere, or delete it to stop.
 
+## Fast code generation
+
+CMake+ Clang on Linux ships [TPDE](https://github.com/tpde2/tpde), which turns unoptimized code into machine code
+much faster than LLVM does. It writes no debug information, so it suits a configuration for
+building and running tests:
+
+```toml
+[configs.fast]
+inherits = "debug"
+debug_info = "none"
+codegen = "fast"
+```
+
+| Clean build, 4 cores | `standard` | `fast` |
+|---|---|---|
+| Arrow | 38.9 s | 27.3 s |
+| CMake+ | 20.2 s | 17.5 s |
+| protobuf | 5.7 s | 4.9 s |
+
+Files that TPDE cannot handle, such as those with inline assembly or vector instructions, are compiled the usual way.
+Other compilers ignore the setting; `cmakeplus doctor` tells whether yours has the "fast code generator".
+
 ## Precompiled headers
 
 A precompiled header (PCH) parses a set of headers once per target instead of once per

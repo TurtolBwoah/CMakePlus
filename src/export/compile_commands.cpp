@@ -45,6 +45,7 @@ std::string compileCommandsJson(const graph::Graph& g) {
                 ++i;
                 continue;
             }
+            if (a.argv[i].starts_with("-fpass-plugin=")) continue;
             if (i) o += ", ";
             o += "\"" + jsonEscape(a.argv[i] == replaces ? file : a.argv[i]) + "\"";
         }

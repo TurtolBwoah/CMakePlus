@@ -826,6 +826,14 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
                    tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
         lto = tc::Lto::Off;
     }
+    if (pm.config.fastCodegen && (cfg->optimize != mf::Optimize::None || cfg->debugInfo != mf::DebugInfo::None)) {
+        diag::warn("codegen = \"fast\" is off in '{}': it needs optimize = \"none\" and debug_info = \"none\"", cfg->name);
+        pm.config.fastCodegen = false;
+    }
+    if (pm.config.fastCodegen && !tc_.supportsFastCodegen()) {
+        diag::verbose("codegen = \"fast\" is not used: only CMake+ Clang on Linux has it, not {}", tc_.describe());
+        pm.config.fastCodegen = false;
+    }
     const tc::Platform platform = tc_.platform();
     if (pm.config.component && (!platform.sharedLibraries() || platform.os == "android")) {
         // Android: every library would carry a C++ library of its own.
@@ -923,6 +931,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         c.debugInfo = conv(cfg->debugInfo);
         c.runtime = conv(cfg->runtime);
         c.lto = lto;
+        c.fastCodegen = pm.config.fastCodegen;
         // With LTO the link writes the code and its debug info: no .dwo to split off.
         if (lto != tc::Lto::Off && c.debugInfo == tc::DebugInfo::Split) c.debugInfo = tc::DebugInfo::Embedded;
         c.deterministic = cfg->determinism == mf::Determinism::Strict;
@@ -1228,6 +1237,7 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view ful
         for (const auto& d : c->defines) rc.defines.push_back(d.value);
         if (c->lto) rc.lto = c->lto->value;
         if (c->ltoTests) rc.ltoTests = c->ltoTests->value;
+        if (c->codegen) rc.fastCodegen = c->codegen->value == mf::Codegen::Fast;
         if (c->linkMode) rc.component = c->linkMode->value == mf::LinkMode::Component;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
