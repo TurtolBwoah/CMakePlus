@@ -1,6 +1,6 @@
 # CMake+
 
-**A simple, fast C++ build system for Windows/MSVC and vcpkg, with Linux to follow.**
+**A simple, fast C++ build system for Windows, Linux and macOS, with vcpkg. Builds for Android, iOS, WebAssembly and more.**
 
 !!! note "Independent project"
     CMake+ is an independent project. It is not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
@@ -24,7 +24,7 @@ packages = ["fmt"]
 
 ## Goals
 
-- **Simple.** A declarative TOML manifest. No scripting language, and usage requirements (public/private) like modern CMake.
+- **Simple.** A declarative TOML manifest, an optional [script](guide/scripting.md) for projects that need functions and loops, and usage requirements (public/private) like modern CMake.
 - **A lot faster than CMake where it counts.** Near-instant configure, fast-by-default build settings, skipping work whose output did not change, and a team cache ([speed strategy](assessment/18-speed-strategy.md)).
 - **Correct first.** A skipped rebuild or a cache hit that could be wrong is a bug, not an optimization. A rebuild oracle tests this continuously.
 - **vcpkg-first.** It drives vcpkg, derives triplets, and uses packages without you writing `find_package`.

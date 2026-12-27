@@ -5,7 +5,7 @@
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 #include <cmakeplus/model/model.hpp>
 #include <cmakeplus/platform/fs.hpp>
 
@@ -24,7 +24,7 @@ std::string literalDir(std::string_view pattern) {
         const auto slash = pattern.find('/', start);
         if (slash == std::string_view::npos) break;
         const auto seg = pattern.substr(start, slash - start);
-        if (model::hasGlobChars(seg)) break;
+        if (fp::hasGlobChars(seg)) break;
         dir = std::string(pattern.substr(0, slash));
         start = slash + 1;
     }
@@ -83,7 +83,8 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
         return kUsage;
     }
 
-    auto text = platform::readFile(manifestFile);
+    // A project can have only a cmakeplus.build script, which is for its author to edit.
+    auto text = platform::statFile(manifestFile).exists ? platform::readFile(manifestFile) : diag::Result<std::string>("");
     if (!text) {
         s.report(text.error());
         return kUsage;
@@ -109,7 +110,7 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
     }
     if (!inserted) {
         diag::write(diag::Stream::Out, profile::pchReport({*sug}, 1));
-        diag::write(diag::Stream::Err, std::format("error: cannot find a [target.{}] line in {}; add pch yourself\n", name,
+        diag::write(diag::Stream::Err, std::format("error: cannot find a [target.{}] line in {}; set pch yourself\n", name,
                                                    platform::toUtf8(manifestFile)));
         return kUsage;
     }

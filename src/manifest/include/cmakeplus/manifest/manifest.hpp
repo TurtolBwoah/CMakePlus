@@ -10,6 +10,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -312,9 +313,31 @@ struct CacheSettings {
 };
 
 struct ToolchainPrefs {
-    StringList prefer;  // "msvc", "clang-cl", "clang", "gcc", "cmakeplus-clang"
+    StringList prefer;  // "msvc", "clang-cl", "clang", "gcc", "intel", "cmakeplus-clang"
     // GCC/Clang on ELF: "auto" (default: mold, then lld, then gold, then bfd), or one of them.
     std::optional<Located<std::string>> linker;
+    std::optional<Located<std::string>> platform;  // built for unless --platform says otherwise
+};
+
+// [platform.<name>]: a system CMake+ does not know, or changes to one it knows.
+struct PlatformDecl {
+    Located<std::string> name;
+    std::optional<Located<std::string>> target;      // triple
+    std::optional<Located<std::string>> cc, cxx;     // names on PATH, or paths relative to the root
+    std::optional<Located<std::string>> sysroot;     // relative to the root
+    std::optional<Located<std::string>> minVersion;  // Apple: deployment target; Android: API level
+    StringList flags;        // every compile and link
+    StringList linkOptions;  // every link
+    StringList runner;       // starts a program of this platform here
+};
+
+// An option("name", default, "help") of a cmakeplus.build script.
+struct ScriptOption {
+    std::string name;
+    std::string help;
+    std::string value;
+    std::string defaultValue;
+    std::vector<std::string> choices;  // empty: any value of the default's type
 };
 
 struct Manifest {
@@ -328,12 +351,18 @@ struct Manifest {
     std::vector<Target> targets;  // in declaration order (root first, then members)
     std::optional<WorkspaceDecl> workspace;
     std::vector<ToolDecl> tools;
+    std::vector<PlatformDecl> platforms;
     std::vector<Dependency> dependencies;  // in declaration order
     std::optional<VcpkgSettings> vcpkg;
     std::optional<CacheSettings> cache;
     // Filled by loadWorkspace:
     std::vector<Member> members;
     std::vector<std::string> listedDirs;  // absolute directories listed while expanding member globs
+    // Of the cmakeplus.build scripts: their options, and as TOML what they
+    // made. The TOML stands for everything a script looked at (files,
+    // variables, programs), so it is part of the no-op key.
+    std::vector<ScriptOption> options;
+    std::string scriptOutput;
 };
 
 struct ParseOptions {
@@ -356,14 +385,27 @@ struct LoadedFile {
     std::string text;
 };
 
-// Loads `<root>/cmakeplus.toml` and, if it has a [workspace], every member
+// What a cmakeplus.build script gets from outside.
+struct ScriptInputs {
+    std::map<std::string, std::string> options;  // -D name=value
+    std::string os, arch;  // of the system to build for, as in CfgContext; empty: this machine
+    bool quiet = false;  // no print(), and run() starts nothing (for a look at a project that is not being built)
+    std::size_t maxSteps = 5'000'000;
+};
+
+// The project of one folder is described by cmakeplus.toml, by a
+// cmakeplus.build script (docs/guide/scripting.md), or by both: then the script
+// starts from what the TOML says.
+[[nodiscard]] bool hasManifest(const std::filesystem::path& dir);
+
+// Loads the manifest of `root` and, if it has a [workspace], every member
 // manifest, and merges them into one Manifest: member targets are appended
 // with their origin set (Doc 10). `files` receives every manifest read, for
 // diagnostics rendering and the no-op key.
 [[nodiscard]] std::optional<Manifest> loadWorkspace(const std::filesystem::path& root, diag::Diagnostics& diags,
-                                                    std::vector<LoadedFile>& files);
+                                                    std::vector<LoadedFile>& files, const ScriptInputs& inputs = {});
 
-// Given the directory of the nearest cmakeplus.toml, returns the root of the
+// Given the directory of the nearest manifest, returns the root of the
 // workspace that lists it as a member (searching parent directories), or
 // nullopt when it is not a member of any workspace.
 [[nodiscard]] std::optional<std::filesystem::path> findWorkspaceRoot(const std::filesystem::path& manifestDir);
@@ -379,6 +421,7 @@ struct LoadedFile {
                                            std::string displayPath, diag::Diagnostics& diags);
 
 inline constexpr std::string_view kManifestName = "cmakeplus.toml";
+inline constexpr std::string_view kScriptName = "cmakeplus.build";
 inline constexpr std::int64_t kMaxFormat = 1;
 
 }  // namespace cmakeplus::manifest

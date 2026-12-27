@@ -24,6 +24,10 @@
 #include <unistd.h>
 #include <fcntl.h>
 
+#ifndef MSG_NOSIGNAL  // older macOS SDKs
+#define MSG_NOSIGNAL 0
+#endif
+
 namespace cmakeplus::platform {
 
 namespace {
@@ -257,7 +261,7 @@ public:
 private:
     LibCurl() {
         void* so = nullptr;
-        for (const char* name : {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.4.dylib"})
+        for (const char* name : {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.4.dylib", "libcurl.so"})
             if (!so) so = ::dlopen(name, RTLD_NOW | RTLD_LOCAL);
         if (!so) return;
         int (*globalInit)(long) = nullptr;

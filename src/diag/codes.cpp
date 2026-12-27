@@ -24,8 +24,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0005", "Invalid TOML",
      "cmakeplus.toml is not valid TOML (a missing quote or bracket, a duplicate key, ...). The message\n"
      "points at where the parser stopped. Fix the syntax there; see https://toml.io for the rules."},
-    {"E0006", "No cmakeplus.toml found",
-     "cmakeplus looks for cmakeplus.toml in the current folder and its parents (or in the folder given\n"
+    {"E0006", "No cmakeplus.toml or cmakeplus.build found",
+     "cmakeplus looks for one of them in the current folder and its parents (or in the folder given\n"
      "with -C). Fix: run it inside a project, pass -C <folder>, or create one with a cmakeplus.toml\n"
      "(`cmakeplus import cmake <build-dir>` drafts one from a CMake build)."},
     {"E0010", "Not part of the build",
@@ -101,7 +101,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "windows, linux, or config = \"release\"; strings are quoted."},
     {"E0402", "Unknown cfg key",
      "The cfg expression uses a key cmakeplus does not know. Known keys: os, arch, config, toolchain, and\n"
-     "the flags windows, linux, macos, unix, debug_assertions."},
+     "the flags windows, linux, macos, ios, android, apple, wasm, unix, debug_assertions."},
     {"E0411", "'type' in a conditional block",
      "A target's type is the same for every configuration and platform, so it cannot be set in a [[when]]\n"
      "block or a config override. Set it once, at the top of the target."},
@@ -128,6 +128,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0427", "A module declared twice",
      "Two sources of one target declare the same C++20 module or partition (`export module name;`). A name\n"
      "stands for one interface; rename one of them, or keep one out of the target with `exclude`."},
+    {"E0428", "C++20 modules with Apple's Clang",
+     "The Clang in Xcode is built without C++20 modules. Upstream Clang has them: `brew install llvm`."},
 
     // ---- E05xx: workspaces
     {"E0501", "Duplicate target name in a workspace",
@@ -137,7 +139,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "[workspace], [configs], [toolchain], [tools], [dependencies], [vcpkg] and [cache] are chosen once for\n"
      "the whole build, in the workspace root's manifest. Move the setting there."},
     {"E0503", "Workspace member has no manifest",
-     "A folder listed in [workspace] members has no cmakeplus.toml. Add one, or remove the folder from\n"
+     "A folder listed in [workspace] members has no cmakeplus.toml and no cmakeplus.build. Add one, or remove the folder from\n"
      "the list."},
     {"E0504", "Default member is not a member",
      "Every entry of [workspace] default_members must also be matched by 'members'."},
@@ -194,6 +196,33 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "The [cache] backend (sccache or ccache) or its 'program' was not found. Install it, fix the path,\n"
      "or use backend = \"cmakeplus\" (the built-in cache)."},
 
+    // ---- E09xx: cmakeplus.build scripts
+    {"E0901", "Syntax error in a script",
+     "A cmakeplus.build script cannot be read at the marked place. A statement ends with its line, except\n"
+     "inside ( ) and [ ]. A variable is created with `let x = 1` and written without a '$', except\n"
+     "inside \"...\", where ${x} puts it into the text."},
+    {"E0902", "Error in a script",
+     "A cmakeplus.build script did something that does not work: a name that does not exist, a value of the\n"
+     "wrong type, a missing argument. Values are never converted silently; str(x) and int(x) convert.\n"
+     "The notes of the message say which functions were being called."},
+    {"E0903", "The script stopped the build",
+     "The project's cmakeplus.build script called fail() with this message."},
+    {"E0904", "Depends on the configuration",
+     "One run of a script describes every configuration and compiler, so it does not know which one is being\n"
+     "built. `if config == \"release\" { ... }` and `if compiler == \"msvc\" { ... }` work inside a target,\n"
+     "where they change its settings only for that configuration. Variables, the list of targets and\n"
+     "messages cannot depend on them. The operating system (os, windows, linux) is known everywhere."},
+    {"E0905", "The script runs for too long",
+     "A script stopped at a safety limit: a loop or a function that calls itself does not end, or lists are\n"
+     "nested too deeply."},
+    {"E0906", "File or program of a script failed",
+     "read(), read_toml() or include() could not read a file, or the program of run() failed. Paths are\n"
+     "relative to the project folder, and for include() to the file that contains it.\n"
+     "run([...], default = \"...\") goes on with the default instead."},
+    {"E0907", "Unknown option or invalid value",
+     "-D <name>=<value> sets an option that the cmakeplus.build script declares with option(). The name is\n"
+     "not declared, or the value does not fit. `cmakeplus options` lists the options."},
+
     // ---- E2xxx: the build graph
     {"E2001", "Dependency cycle",
      "Targets (or build steps) depend on each other in a cycle, so there is no order to build them in.\n"
@@ -227,6 +256,18 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E3006", "Portable cache keys not supported by this toolchain",
      "[cache] portable = true needs reliable path mapping in the compiler (-ffile-prefix-map on GCC and\n"
      "Clang). It is refused for toolchains without it rather than silently falling back."},
+    {"E3010", "Unknown platform",
+     "--platform, [toolchain] platform or CMAKEPLUS_PLATFORM names a system that CMake+ does not know. Use a\n"
+     "system and an architecture (android-arm64, ios-simulator, linux-riscv64, emscripten), a target triple\n"
+     "(aarch64-linux-gnu), or describe the platform in [platform.<name>]."},
+    {"E3011", "No compiler for the platform",
+     "Building for another system needs its compiler or SDK: the Android NDK (ANDROID_NDK_HOME), Xcode on a\n"
+     "Mac, the Emscripten SDK (EMSDK), the WASI SDK (WASI_SDK_PATH), or a GCC or Clang for its target triple.\n"
+     "[platform.<name>] can name a compiler and sysroot."},
+    {"E3012", "Tests cannot run here",
+     "The tests are built for another system, and no emulator or device to run them on was found. Install one\n"
+     "(qemu-user for Linux, wine for Windows, adb for Android, node for Emscripten, wasmtime for WASI), or set\n"
+     "runner in [platform.<name>] to the command that starts a program."},
     {"E3100", "vcpkg not found",
      "Dependencies are installed with vcpkg. Set VCPKG_ROOT, or [vcpkg] root, to a vcpkg checkout."},
     {"E3101", "vcpkg install failed",

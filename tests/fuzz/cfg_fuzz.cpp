@@ -2,7 +2,7 @@
 #include <cstdlib>
 #include <cmakeplus/manifest/cfg.hpp>
 #include <cmakeplus/manifest/manifest.hpp>
-#include <cmakeplus/model/glob.hpp>
+#include <cmakeplus/fp/glob.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -22,8 +22,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     // Split into pattern and path at the first newline.
     const auto nl = text.find('\n');
     if (nl != std::string_view::npos) {
-        (void)model::globMatch(text.substr(0, nl), text.substr(nl + 1), false);
-        (void)model::globMatch(text.substr(0, nl), text.substr(nl + 1), true);
+        (void)fp::globMatch(text.substr(0, nl), text.substr(nl + 1), false);
+        (void)fp::globMatch(text.substr(0, nl), text.substr(nl + 1), true);
     }
     return 0;
 }

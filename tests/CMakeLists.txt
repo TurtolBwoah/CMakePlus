@@ -14,11 +14,11 @@ endfunction()
 
 cmakeplus_test(diag SOURCES diag_test.cpp DEPS cmakeplus::diag)
 cmakeplus_test(platform SOURCES platform_test.cpp DEPS cmakeplus::platform)
-cmakeplus_test(fp SOURCES fp_test.cpp tokens_test.cpp DEPS cmakeplus::fp)
-cmakeplus_test(manifest SOURCES manifest_test.cpp conformance_test.cpp cfg_test.cpp workspace_test.cpp DEPS cmakeplus::manifest)
+cmakeplus_test(fp SOURCES fp_test.cpp glob_test.cpp tokens_test.cpp DEPS cmakeplus::fp)
+cmakeplus_test(manifest SOURCES manifest_test.cpp conformance_test.cpp cfg_test.cpp workspace_test.cpp script_test.cpp DEPS cmakeplus::manifest)
 cmakeplus_test(toolchain SOURCES toolchain_test.cpp DEPS cmakeplus::toolchain)
 cmakeplus_test(pkg SOURCES pkg_test.cpp DEPS cmakeplus::pkg)
-cmakeplus_test(model SOURCES model_test.cpp glob_test.cpp std_headers_test.cpp project_pch_test.cpp modules_test.cpp DEPS cmakeplus::model)
+cmakeplus_test(model SOURCES model_test.cpp std_headers_test.cpp project_pch_test.cpp modules_test.cpp DEPS cmakeplus::model)
 cmakeplus_test(graph SOURCES graph_test.cpp DEPS cmakeplus::graph)
 cmakeplus_test(cache SOURCES cache_test.cpp DEPS cmakeplus::cache)
 cmakeplus_test(exec SOURCES ninja_test.cpp prepass_test.cpp checksums_test.cpp component_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS cmakeplus::exec cmakeplus::export)
@@ -51,6 +51,12 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-vcpkg)
   set_tests_properties(integration.vcpkg PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # `--platform`: every system whose compiler is installed; skipped (77) without one.
+  add_test(NAME integration.platforms
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/platform_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-platforms)
+  set_tests_properties(integration.platforms PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
   # `cmakeplus import cmake` on a configured CMake project; skipped (77) without cmake.
   add_test(NAME integration.import
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/import_test.py
@@ -178,13 +184,16 @@ if(Python3_FOUND)
               --cmakeplus $<TARGET_FILE:cmakeplus> --project-pch
               --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
               --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-project-pch-${_alt})
-    add_test(NAME oracle.modules.${_alt}
-      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
-              --cmakeplus $<TARGET_FILE:cmakeplus> --modules
-              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
-              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-modules-${_alt})
-    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt} oracle.project_pch.${_alt} oracle.modules.${_alt}
+    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt} oracle.project_pch.${_alt}
       PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")  # it has no modules
+      add_test(NAME oracle.modules.${_alt}
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+                --cmakeplus $<TARGET_FILE:cmakeplus> --modules
+                --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+                --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-modules-${_alt})
+      set_tests_properties(oracle.modules.${_alt} PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
+    endif()
   endif()
 endif()
 
@@ -218,3 +227,4 @@ cmakeplus_fuzz(cfg cfg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cfg cmak
 cmakeplus_fuzz(pkg pkg_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/pkg cmakeplus::pkg)
 cmakeplus_fuzz(ninja_deps ninja_deps_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/deps cmakeplus::exec cmakeplus::profile)
 cmakeplus_fuzz(cache cache_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cache cmakeplus::exec)
+cmakeplus_fuzz(script script_fuzz.cpp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/script cmakeplus::manifest)

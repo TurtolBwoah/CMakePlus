@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace cmakeplus::model {
+namespace cmakeplus::fp {
 
 // Matches a '/'-separated relative path against a glob pattern.
 //   *   any run of characters within one segment
@@ -54,4 +54,4 @@ private:
 [[nodiscard]] GlobResult expandGlob(const std::filesystem::path& base, std::string_view pattern,
                                     const GlobOptions& opts, DirListings* listings = nullptr);
 
-}  // namespace cmakeplus::model
+}  // namespace cmakeplus::fp
