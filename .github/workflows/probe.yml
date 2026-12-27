@@ -1,0 +1,25 @@
+name: probe
+on:
+  push:
+    branches: [claude/project-thread-0r7ok2]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build --config Release --parallel --target cmakeplus ninja
+      - run: python tests/integration/probe.py build/bin/Release/cmakeplus.exe trees
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trees
+          path: |
+            trees/**/*.ifc
+            trees/**/*.obj
+            trees/**/*.cppm
+            trees/**/*.txt
+            trees/**/*.sig
