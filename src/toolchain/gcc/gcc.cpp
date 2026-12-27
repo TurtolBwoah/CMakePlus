@@ -170,7 +170,7 @@ public:
                 // An edited function no longer matches, and is compiled as without a profile.
                 a.insert(a.end(), {"-Wno-profile-instr-out-of-date", "-Wno-profile-instr-unprofiled", "-Wno-backend-plugin"});
                 // Most code never runs, so optimizing it is wasted: this is what makes these compiles faster.
-                if (clangMajor() >= 18 && !appleClang()) a.insert(a.end(), {"-mllvm", "-pgo-cold-func-opt=optnone"});
+                if (clangMajor() >= 19 && !appleClang()) a.insert(a.end(), {"-mllvm", "-pgo-cold-func-opt=optnone"});
             }
         }
         if (o.debugInfo != DebugInfo::None) {

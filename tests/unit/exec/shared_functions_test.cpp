@@ -15,9 +15,15 @@ namespace {
 exec::ObjectCode object(const Names& names, std::vector<std::vector<std::uint32_t>> uses, bool initializers = false) {
     exec::ObjectCode o;
     o.initializers = initializers;
-    o.nodes.push_back({.uses = uses[0]});
-    for (std::size_t i = 0; i < names.size(); ++i)
-        o.nodes.push_back({.name = names[i], .functions = {names[i]}, .uses = uses[i + 1], .size = 10, .shareable = true});
+    o.nodes.emplace_back().uses = uses[0];
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        auto& n = o.nodes.emplace_back();
+        n.name = names[i];
+        n.functions = {names[i]};
+        n.uses = uses[i + 1];
+        n.size = 10;
+        n.shareable = true;
+    }
     return o;
 }
 

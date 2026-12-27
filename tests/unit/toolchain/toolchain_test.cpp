@@ -501,7 +501,10 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     c.pgo = Pgo::Use;
     c.profile = "pgo/1.profdata";
     CHECK(has(compiled(*makeGcc(gi)), " -fprofile-use=pgo/1.profdata"));
-    CHECK(has(compiled(*makeGcc(gi)), "-pgo-cold-func-opt=optnone"));
+    CHECK_FALSE(has(compiled(*makeGcc(gi)), "-pgo-cold-func-opt"));  // new in Clang 19
+    auto newer = gi;
+    newer.version = "19.1.0";
+    CHECK(has(compiled(*makeGcc(newer)), "-mllvm -pgo-cold-func-opt=optnone"));
     CHECK_FALSE(has(compiled(*msvc()), "1.profdata"));
     c.pgo = Pgo::Off;
     c.profile.clear();

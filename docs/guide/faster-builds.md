@@ -135,7 +135,7 @@ Things to know:
   Other compilers ignore the file.
 - After an edit, changed and new functions are optimized as without a profile. Run `cmakeplus pgo`
   again now and then.
-- Before Clang 18, functions that never ran are optimized all the same.
+- Before Clang 19, functions that never ran are optimized all the same.
 - An older Clang than the one that made the profile may not read it.
 - Commit `profile.<config>.profdata` to use it everywhere, or delete it to stop.
 
