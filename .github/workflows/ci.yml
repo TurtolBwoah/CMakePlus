@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths-ignore: ["docs/**", "mkdocs.yml", "requirements-docs.txt"]
+  pull_request:
+    paths-ignore: ["docs/**", "mkdocs.yml", "requirements-docs.txt"]
   workflow_dispatch:
   schedule:
     - cron: "17 3 * * *"  # nightly randomized rebuild oracle (Doc 6 §6.8)
