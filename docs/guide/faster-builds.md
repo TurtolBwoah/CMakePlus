@@ -301,7 +301,7 @@ compiles that read the file: fixing a doc comment in a header everything include
 milliseconds instead of a full rebuild. For an edit that moves code (a new line above it, a
 re-indent), see [the next section](#header-edits-compile-only-what-uses-the-change).
 
-This applies to the project's own C and C++ files, but not to module interfaces, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
+This applies to the project's own C and C++ files, module interfaces included, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
 later (CMake+ Clang is 23). Files that use `__TIMESTAMP__` turn it off. Set `CMAKEPLUS_TOKEN_CUTOFF=0`
 to always recompile.
 
@@ -332,6 +332,7 @@ their debug information, so a debugger still shows the right line.
 
 - A new function, class or comment that nobody uses yet compiles nothing.
 - A changed body of an inline function or template compiles, in a debug build, only the files whose objects contain it.
+- The same goes for module interfaces and the files that import them (GCC 14 or later, or CMake+ Clang).
 - A changed macro, `#if` or `#include` compiles everything that reads the header, unless it clearly has no effect.
 - The header itself is always checked first. If it has an error, the build stops there,
   and once you undo the mistake there is nothing to compile.

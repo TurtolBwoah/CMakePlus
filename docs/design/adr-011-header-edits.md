@@ -30,6 +30,11 @@ Almost all of those compiles give the same object as before, apart from line num
   sources or, if nobody uses the change, by nobody. The precompiled header or the smallest
   reader is checked with `-fsyntax-only`. On an error the build stops there and no
   object is touched, so undoing the mistake costs nothing.
+- **A module interface is a header to its importers.** The same comparison applies. The edited
+  interface is compiled, and Ninja then puts back the time stamp of its BMI, so only importers
+  that the pre-pass names run. BMIs refer to each other by position, so a compile must find
+  a matching set: interfaces between the edited one and a compile that runs are made again too. The rest are
+  noted as old, and made in the background (Clang) or before the next compile that reads them.
 - **Precompiled headers that nothing needs now are made after the build.** They keep their old
   time stamp until then, as after a comment edit. If a source is compiled first, they are made first.
   `CMAKEPLUS_BACKGROUND=0` turns the background step off. It is off when `CI` is set.
@@ -37,10 +42,13 @@ Almost all of those compiles give the same object as before, apart from line num
 ## What it does not cover
 
 - Windows and macOS: COFF, PDB and Mach-O have other line tables. There every reader compiles, as before.
-- LTO, sanitizers, coverage, profiles, `-g3`, plugins of the user, and module interfaces: as before.
+- LTO, sanitizers, coverage, profiles, `-g3`, plugins of the user, and module interfaces in files named `.cpp`: as before.
+- With MSVC, only comment edits in module interfaces are covered: the new checksum and line count go
+  into the `.ifc` files, which carry a checksum of themselves that shows whether their layout is the expected one.
 - An object can differ from a clean build's in form: with an entry whose line passes 255, the
   debug information gets an abbreviation of its own, and Clang's "is statement" flag may differ where two
-  files' lines meet. The meaning is the same, and code and symbols are identical.
+  files' lines meet. GCC numbers the addresses of split debug information in an order that unrelated
+  declarations change. The meaning is the same, and code and symbols are identical.
 
 ## How it was checked
 
@@ -49,6 +57,11 @@ of the build was compared with one from a clean build. The oracle (`op_header_pa
 
 ## Alternatives considered
 
+- **Start with the compiles that are likely to fail** (edited files, what failed last, the header's own source).
+  Built and measured: the first error came no sooner (protobuf, GCC: 6.1 s with it, 6.0 s without), because
+  the precompiled headers come first either way.
+- **Slim stand-ins for heavy headers.** With precompiled headers, reading the other headers takes 5 to 18% of the
+  compile of a large file (at most 0.14 s in protobuf and abseil), and the real compile would still have to follow.
 - **Keep every function body in one object** (compile bodies of inline functions once): changes what
   the compiler sees, and the symbol table already gives the same saving in debug builds.
 - **Ask Clang for the declarations a source uses.** Exact, but it works for one compiler and every
