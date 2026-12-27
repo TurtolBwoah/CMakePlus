@@ -11,7 +11,7 @@ Pick one backend in `[cache]`:
 | `"cmakeplus"` | Compiles, precompiled headers, links, archives (not the thin ones of Linux, which are quicker to write than to look up), `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
 | `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
 | `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
-| `"none"` | Nothing | | The default |
+| `"none"` | Only the precompiled standard headers of [`std_pch`](faster-builds.md#only-the-standard-library) | | The default |
 
 ## CMake+'s own cache
 

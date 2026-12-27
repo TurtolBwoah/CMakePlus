@@ -107,6 +107,9 @@ Five things to know:
   configurations does not rebuild the others.
 - **Paths are relative to the manifest** and globs are re-expanded on every build, so adding
   a file is enough.
+- **Strict C++ with MSVC.** CMake+ passes `/permissive-`, which CMake does not. It makes `cl` about 10% slower with
+  precompiled headers and 25% without, so `import cmake` writes `conformance = "clang-cl"`: only clang-cl, which is
+  faster with it, still gets it.
 - **Errors carry codes.** `cmakeplus explain <code>` explains each one.
 
 ## Things CMake+ does not do (yet)

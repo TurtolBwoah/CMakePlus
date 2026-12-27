@@ -208,6 +208,22 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(rel.find("/W4 -Wextra") != std::string::npos);
     CHECK(rel.find("/Wall") == std::string::npos);
 
+    // One that adds to another: /Yc would lose which of its headers have #pragma once.
+    CompileOptions chained = debugOpts();
+    chained.pch = PchOptions{PchOptions::Mode::Create, "p.hxx", "p.pch", false, "std.pch"};
+    const std::string made = join(tc->compile(chained, {"p.hxx", "p.pch", ""}).argv);
+    CHECK(made.contains("-Xclang -include-pch -Xclang std.pch -Xclang -emit-pch"));
+    CHECK_FALSE(made.contains("/Y"));
+    chained.pch->mode = PchOptions::Mode::Use;
+    CHECK(join(tc->compile(chained, {"a.cpp", "a.obj", ""}).argv).contains("-Xclang -include-pch -Xclang p.pch /c"));
+    // Templates that are parsed late crash Clang there.
+    chained.conformance = false;
+    chained.cxxStd = CxxStd::Cxx17;
+    CHECK_FALSE(tc->pchExtends(chained));
+    chained.cxxStd = CxxStd::Cxx20;
+    CHECK(tc->pchExtends(chained));
+    CHECK_FALSE(msvc()->pchExtends(chained));
+
     // A shared std PCH: without optimization its inline functions are compiled once, and a user's own
     // defines give no warning. cl knows none of the flags.
     for (const bool create : {true, false}) {

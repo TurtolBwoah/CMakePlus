@@ -176,7 +176,7 @@ libraries. `install` runs `vcpkg install` even when nothing changed.
 cmakeplus cache [stats|gc|clear]
 ```
 
-For `[cache] backend = "cmakeplus"`. `stats` (the default) shows the cache's size and any
+For CMake+'s own cache: `[cache] backend = "cmakeplus"`, and the precompiled standard headers of every project. `stats` (the default) shows the cache's size and any
 quarantined step kinds, `gc` trims it to its quota, and `clear` empties it.
 
 ## `watch`

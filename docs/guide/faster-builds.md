@@ -134,6 +134,12 @@ compile settings share one precompiled header (include folders and the project's
 defines don't count, since standard headers don't depend on them), so a project of many
 small libraries builds it once or twice, not once per target. On CMake+'s own code this cut
 a full debug build from 69 s to 51 s with Clang on Linux, and from 61 s to 41 s with MSVC.
+
+CMake+ keeps these precompiled headers in its [cache folder](caching.md#cmakes-own-cache), also in projects without a
+`[cache]`. So a build after `cmakeplus clean`, or after deleting `out`, does not wait for them again: that takes
+15% off abseil's full debug build with Clang and with GCC on Linux, and 5% off protobuf's. Clang and GCC write folder names into them, so
+another checkout makes its own.
+
 With `std_pch = true` in a target itself, check first that no source defines macros that should affect standard headers (such as
 `_USE_MATH_DEFINES` or `NOMINMAX`) before including them: `cmakeplus check --std-pch` lists
 them.
@@ -165,8 +171,9 @@ that clearly saves more than it costs. Targets with the same compile settings sh
 `defines` differ in names that the headers do not test. Full debug
 builds took 54% less time with it than with `std_pch` alone for rocksdb, and 40% less for protobuf. On
 Windows it was 58% and 47% with MSVC, and 25% and 18% or more with Clang.
-With Clang on Linux and macOS, each one adds to the precompiled standard headers instead of repeating them, so
-small headers pay off too: about 10% less time for abseil, re2 and CMake+ itself. With other compilers CMake+
+With Clang, each one adds to the precompiled standard headers instead of repeating them, so
+small headers pay off too: about 10% less time for abseil, re2 and CMake+ itself on Linux, and 14% for protobuf
+on Windows (not with `conformance = false` before C++20). With other compilers CMake+
 precompiles none in such projects.
 `cmakeplus import cmake` writes it for you. It needs `std_pch`, and a target can say
 `project_pch = false`.
