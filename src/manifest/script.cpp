@@ -242,6 +242,8 @@ public:
 #else
         arch_ = "x86_64";
 #endif
+        if (!in.os.empty()) os_ = in.os;
+        if (!in.arch.empty()) arch_ = in.arch;
     }
     ~Interpreter() {
         // A function and the scope it lives in refer to each other.
@@ -499,26 +501,28 @@ private:
 
     // ---- names
 
+    static constexpr std::array<std::string_view, 14> kConstants{"os",   "arch",  "windows", "linux",    "macos",            "ios",  "android",
+                                                                 "apple", "wasm", "unix",    "config", "compiler", "debug_assertions", "this"};
+
     static bool isConstant(std::string_view n) {
-        return n == "os" || n == "arch" || n == "windows" || n == "linux" || n == "macos" || n == "unix" || n == "config" ||
-               n == "compiler" || n == "debug_assertions" || n == "this";
+        return std::ranges::find(kConstants, n) != kConstants.end();
     }
 
     std::optional<Value> constant(std::string_view n, Pos p) const {
         if (n == "os") return make(os_, p);
         if (n == "arch") return make(arch_, p);
-        if (n == "windows" || n == "linux" || n == "macos") return make(os_ == n, p);
-        if (n == "unix") return make(os_ != "windows", p);
         if (n == "config") return make(ConfigValue{"config", "config"}, p);
         if (n == "compiler") return make(ConfigValue{"compiler", "toolchain"}, p);
-        if (n == "debug_assertions") {
-            CfgExpr e;
-            e.kind = CfgExpr::Kind::Flag;
-            e.key = n;
-            return make(std::make_shared<CfgExpr>(std::move(e)), p);
-        }
         if (n == "this") return Value{innermostTable(), p};
-        return std::nullopt;
+        if (!isConstant(n)) return std::nullopt;
+        CfgExpr e;
+        e.kind = CfgExpr::Kind::Flag;
+        e.key = n;
+        CfgContext system;
+        system.os = os_;
+        system.arch = arch_;
+        if (n != "debug_assertions") return make(evalCfg(e, system), p);
+        return make(std::make_shared<CfgExpr>(std::move(e)), p);
     }
 
     TablePtr innermostTable() const {
@@ -547,7 +551,7 @@ private:
             if (const auto it = s->vars.find(name); it != s->vars.end()) return it->second;
             if (s->table && (s->table->find(name) || dependsOnConfig(*s->table, name))) return readKey(*s->table, name, p);
         }
-        std::vector<std::string> known{"os", "arch", "windows", "linux", "macos", "unix", "config", "compiler", "debug_assertions"};
+        std::vector<std::string> known(kConstants.begin(), kConstants.end());
         for (const Scope* s = scope_.get(); s; s = s->parent.get())
             for (const auto& [k, v] : s->vars) known.push_back(k);
         std::string help;

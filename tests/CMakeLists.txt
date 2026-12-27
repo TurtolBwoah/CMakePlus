@@ -51,6 +51,12 @@ if(Python3_FOUND)
             --cmakeplus $<TARGET_FILE:cmakeplus>
             --work ${CMAKE_CURRENT_BINARY_DIR}/integration-vcpkg)
   set_tests_properties(integration.vcpkg PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # `--platform`: every system whose compiler is installed; skipped (77) without one.
+  add_test(NAME integration.platforms
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/platform_test.py
+            --cmakeplus $<TARGET_FILE:cmakeplus>
+            --work ${CMAKE_CURRENT_BINARY_DIR}/integration-platforms)
+  set_tests_properties(integration.platforms PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
   # `cmakeplus import cmake` on a configured CMake project; skipped (77) without cmake.
   add_test(NAME integration.import
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/import_test.py
@@ -178,13 +184,16 @@ if(Python3_FOUND)
               --cmakeplus $<TARGET_FILE:cmakeplus> --project-pch
               --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
               --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-project-pch-${_alt})
-    add_test(NAME oracle.modules.${_alt}
-      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
-              --cmakeplus $<TARGET_FILE:cmakeplus> --modules
-              --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
-              --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-modules-${_alt})
-    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt} oracle.project_pch.${_alt} oracle.modules.${_alt}
+    set_tests_properties(integration.skeleton.${_alt} integration.project_pch.${_alt} oracle.small.${_alt} oracle.project_pch.${_alt}
       PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")  # it has no modules
+      add_test(NAME oracle.modules.${_alt}
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+                --cmakeplus $<TARGET_FILE:cmakeplus> --modules
+                --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/small
+                --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-modules-${_alt})
+      set_tests_properties(oracle.modules.${_alt} PROPERTIES ENVIRONMENT CMAKEPLUS_TOOLCHAIN=${_alt})
+    endif()
   endif()
 endif()
 

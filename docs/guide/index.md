@@ -4,7 +4,7 @@ CMake+ builds C and C++ projects from one declarative file, `cmakeplus.toml`. Th
 configure step: you list targets, their sources and their dependencies, and `cmakeplus build`
 does the rest. Projects that need functions, loops or options can use a
 [script](scripting.md) instead. It is built for Windows with MSVC and
-vcpkg first, and also runs with GCC and Clang on Linux.
+vcpkg first, also runs on Linux and macOS, and builds for [Android, iOS, WebAssembly and more](platforms.md).
 
 | Page | What it covers |
 |---|---|
@@ -35,7 +35,8 @@ Check what it found:
 ```
 
 On Windows, CMake+ finds Visual Studio 2022 (or its Build Tools) through `vswhere`, so you
-don't need a developer command prompt. On Linux it uses `g++` or `clang++` from `PATH`.
+don't need a developer command prompt. On Linux it uses `g++` or `clang++` from `PATH`, and on macOS the compiler of Xcode or its
+command line tools.
 
 ### A first project
 
@@ -148,6 +149,7 @@ test result: ok. 1 passed, 0 failed (1 total) in 0.00s
 ### Next steps
 
 - Add packages from vcpkg: [Dependencies](dependencies.md).
+- Building for Android, iOS, WebAssembly and other systems: [platforms](platforms.md).
 - Different settings per platform or configuration: [`[[target.X.when]]`](manifest.md#when-blocks).
 - Several folders with their own manifests: [workspaces](manifest.md#workspace).
 - Make builds faster: [caching](caching.md) and [faster builds](faster-builds.md).

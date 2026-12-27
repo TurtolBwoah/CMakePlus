@@ -39,6 +39,7 @@ struct HeaderScan {
 };
 struct ScanTarget {
     bool windows = false, apple = false, msvc = false, clang = false;
+    std::string os{};  // as [[when]] names it; empty: not known
     std::string arch;  // as vcpkg names it ("x64", "arm64"); empty: not known
     std::optional<bool> debugRuntime{};  // Windows: whether the compiler defines _DEBUG; empty: not known
     // All macros that the project defines (macroId), if that is known: then

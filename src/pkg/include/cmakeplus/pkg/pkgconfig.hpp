@@ -17,6 +17,7 @@ namespace cmakeplus::pkg {
 // module is missing), E3116 (pkg-config not found).
 [[nodiscard]] diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest& m,
                                                                       const std::vector<std::string>& refs,
-                                                                      const manifest::CfgContext& ctx);
+                                                                      const manifest::CfgContext& ctx,
+                                                                      const toolchain::PackageBuildInfo& tool);
 
 }  // namespace cmakeplus::pkg

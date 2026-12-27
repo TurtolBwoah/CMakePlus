@@ -242,6 +242,7 @@ deps = ["math"]  # its sources can `import` the modules of math
 - After a comment edit in an interface nothing is compiled with GCC, CMake+ Clang and other
   Clangs from version 21 on. With MSVC and older clang-cl the files that import it are compiled
   again.
+- Xcode's Clang has no C++20 modules (E0428). On a Mac, `brew install llvm` and set `CXX` to its `clang++`.
 - It works with GCC 14 or later (a newer one when modules include large standard headers such as
   `<format>`, which GCC 14 can fail on), Clang 16 or later (17 for the comment edits), clang-cl 19 or
   later, and MSVC.

@@ -313,9 +313,22 @@ struct CacheSettings {
 };
 
 struct ToolchainPrefs {
-    StringList prefer;  // "msvc", "clang-cl", "clang", "gcc", "cmakeplus-clang"
+    StringList prefer;  // "msvc", "clang-cl", "clang", "gcc", "intel", "cmakeplus-clang"
     // GCC/Clang on ELF: "auto" (default: mold, then lld, then gold, then bfd), or one of them.
     std::optional<Located<std::string>> linker;
+    std::optional<Located<std::string>> platform;  // built for unless --platform says otherwise
+};
+
+// [platform.<name>]: a system CMake+ does not know, or changes to one it knows.
+struct PlatformDecl {
+    Located<std::string> name;
+    std::optional<Located<std::string>> target;      // triple
+    std::optional<Located<std::string>> cc, cxx;     // names on PATH, or paths relative to the root
+    std::optional<Located<std::string>> sysroot;     // relative to the root
+    std::optional<Located<std::string>> minVersion;  // Apple: deployment target; Android: API level
+    StringList flags;        // every compile and link
+    StringList linkOptions;  // every link
+    StringList runner;       // starts a program of this platform here
 };
 
 // An option("name", default, "help") of a cmakeplus.build script.
@@ -338,6 +351,7 @@ struct Manifest {
     std::vector<Target> targets;  // in declaration order (root first, then members)
     std::optional<WorkspaceDecl> workspace;
     std::vector<ToolDecl> tools;
+    std::vector<PlatformDecl> platforms;
     std::vector<Dependency> dependencies;  // in declaration order
     std::optional<VcpkgSettings> vcpkg;
     std::optional<CacheSettings> cache;
@@ -374,6 +388,7 @@ struct LoadedFile {
 // What a cmakeplus.build script gets from outside.
 struct ScriptInputs {
     std::map<std::string, std::string> options;  // -D name=value
+    std::string os, arch;  // of the system to build for, as in CfgContext; empty: this machine
     bool quiet = false;  // no print(), and run() starts nothing (for a look at a project that is not being built)
     std::size_t maxSteps = 5'000'000;
 };

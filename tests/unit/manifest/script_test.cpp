@@ -295,6 +295,15 @@ TEST_CASE("script: nesting is limited") {
     CHECK(script(blocks).code() == "E0901");
 }
 
+TEST_CASE("script: the system built for") {
+    ScriptInputs in;
+    in.os = "ios";
+    in.arch = "aarch64";
+    auto l = script(R"(executable("t") { defines = ["${os} ${arch} ${ios} ${apple} ${unix} ${macos} ${android} ${wasm}"] })", in);
+    REQUIRE(l.m);
+    CHECK(l.m->targets[0].privateUsage.defines[0].value == "ios aarch64 true true true false false false");
+}
+
 TEST_CASE("script: options") {
     const std::string text = R"(
 let gui = option("gui", true, "With windows")

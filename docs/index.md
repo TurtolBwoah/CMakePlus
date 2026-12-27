@@ -1,6 +1,6 @@
 # CMake+
 
-**A simple, fast C++ build system for Windows/MSVC and vcpkg, with Linux to follow.**
+**A simple, fast C++ build system for Windows, Linux and macOS, with vcpkg. Builds for Android, iOS, WebAssembly and more.**
 
 !!! note "Independent project"
     CMake+ is an independent project. It is not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.

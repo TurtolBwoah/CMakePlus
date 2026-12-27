@@ -413,8 +413,17 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
         bool standardFlag = false;
         for (const auto& f : g.fragments) {
             if (f.origin.command.empty() && f.value.find("cmake_pch") != std::string::npos) continue;
-            for (const auto& tok : pkg::splitFragment(f.value)) {
+            const auto toks = pkg::splitFragment(f.value);
+            for (std::size_t i = 0; i < toks.size(); ++i) {
+                const auto& tok = toks[i];
                 noteFlag(config, tok);
+                // On a Mac CMake names the processor and the SDK; CMake+ has its own.
+                // Several -arch make a universal binary, which it does not build by itself.
+                if (f.origin.command.empty() && i + 1 < toks.size() &&
+                    (tok == "-isysroot" || (tok == "-arch" && std::ranges::count(toks, "-arch") == 1))) {
+                    ++i;
+                    continue;
+                }
                 if (tok.starts_with("-std=") || tok.starts_with("/std:") || tok.starts_with("-std:")) {
                     standardFlag = true;
                     strict = tok.find("gnu") == std::string::npos;

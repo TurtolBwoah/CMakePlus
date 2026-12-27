@@ -158,7 +158,11 @@ CMake+ turns this into [`[[when]]` blocks](manifest.md#when-blocks). Only the se
 differ in this way. A variable, a new target or a `fail()` inside such an `if` is an error (E0904)
 rather than a guess. Settings of a configuration itself go into `configs.<name>`.
 
-`os`, `arch`, `windows`, `linux`, `macos` and `unix` are ordinary values and work everywhere.
+`os`, `arch`, `windows`, `linux`, `macos`, `ios`, `android`, `apple`, `wasm` and `unix` are
+ordinary values and work everywhere. They describe the system you build for: with
+[`--platform android-arm64`](platforms.md), `android` is true and `linux` is not. If the script itself chooses
+the platform (`toolchain.platform`, or the `target` of its own `platform.<name>`), CMake+ runs it for
+this machine first and then again for that system.
 
 ### Options
 

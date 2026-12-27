@@ -90,7 +90,8 @@ cmakeplus_module(platform
 if(WIN32)
   target_link_libraries(cmakeplus_platform PRIVATE winhttp)
 else()
-  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS})
+  find_package(Threads REQUIRED)
+  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
 cmakeplus_module(fp
@@ -104,7 +105,7 @@ cmakeplus_module(manifest
   PRIVATE_DEPS cmakeplus_third_party_tomlplusplus)
 
 cmakeplus_module(toolchain
-  SOURCES toolchain.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
+  SOURCES toolchain.cpp platform.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
   DEPS cmakeplus::fp)
 
 cmakeplus_module(pkg
