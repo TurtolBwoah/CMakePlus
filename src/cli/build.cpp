@@ -4,6 +4,7 @@
 #include <cmakeplus/cache/cache.hpp>
 
 #include <cmakeplus/diag/log.hpp>
+#include <cmakeplus/exec/ahead.hpp>
 #include <cmakeplus/exec/component.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/exec/prepass.hpp>
@@ -533,8 +534,9 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
     }
     if (auto cc = exporter::writeCompileCommands(*g); !cc) s.report(cc.error());
     // Unity sources and PCH wrappers the new graph no longer writes (Ninja's
-    // cleandead only knows build outputs).
-    if (previous) {
+    // cleandead only knows build outputs). With another root they may be the new
+    // graph's files under another name: the same folder through a symbolic link.
+    if (previous && previous->meta().root == g->meta().root) {
         std::set<std::string> now;
         for (const auto& [path, content] : g->meta().files) now.insert(path);
         for (const auto& [path, content] : previous->meta().files)
@@ -767,7 +769,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     }
     const std::int64_t startStamp = retry.startStamp;
     // Doc 19 P5: take what is cached before Ninja starts.
-    if (p.graph->meta().ownCache && !ro.explain) {
+    if ((p.graph->meta().ownCache || exec::compiledAhead(*p.graph)) && !ro.explain) {
         const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
         diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
                     static_cast<double>(st.bytes) / (1024.0 * 1024.0));

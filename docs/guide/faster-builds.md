@@ -329,6 +329,49 @@ When nothing changed since the last successful build of the same targets, `cmake
 does not start Ninja at all: it already checked every input, and also checks that every output
 is still there and unchanged.
 
+## Building while you type
+
+An editor can give CMake+ the text of a file before it is saved:
+
+```text
+cmakeplus ahead src/table.cpp < unsaved-text
+```
+
+This compiles the text at low priority, exactly as a build would after saving it, and keeps the object
+in `out/<config>/ahead`. When the next `cmakeplus build` finds that same text in the file, and the same headers
+and settings, it takes the object instead of compiling. Building after an edit then takes about as long as linking:
+
+| Edit in | `cmakeplus build` | after `ahead` |
+|---|---|---|
+| Arrow, `type.cc` | 3.5 s | 0.6 s |
+| abseil, `cord_test.cc` | 3.0 s | 0.2 s |
+| protobuf, `descriptor.cc` | 2.6 s | 0.2 s |
+
+`editors/vscode` in the CMake+ repository is a small extension for Visual Studio Code that does this after
+each pause of 0.3 s in typing. To install it, copy the folder to `~/.vscode/extensions/cmakeplus-ahead` and restart
+the editor. The setting `cmakeplus.ahead` turns it off, which saves battery power: most of what is
+compiled this way is thrown away at the next key press.
+
+It works with Clang and CMake+ Clang on Linux and macOS, for sources that are not in a unity chunk and not
+modules. Elsewhere it does nothing. Text of unsaved headers is not used. If you build before `ahead` is done,
+the build compiles the file as usual.
+
+## Changing a program while it runs
+
+CMake+ has no way of its own to do this. On Windows, [Live++](https://liveplusplus.tech) (a commercial tool) can
+put edited functions into a running program. Its
+[documentation](https://liveplusplus.tech/docs/documentation.html) asks for some compiler and linker options. CMake+'s debug
+builds with MSVC already use them (`/Z7`, `/DEBUG:FULL`, `/OPT:NOREF`, `/OPT:NOICF`) except one, which you add to the program:
+
+```toml
+[[target.game.when]]
+cfg = 'toolchain = "msvc"'
+link_options = ["/FUNCTIONPADMIN"]
+```
+
+Then start the Live++ agent in your program as its documentation shows. This page follows that documentation;
+the combination has not been tried with CMake+ yet.
+
 ## Linking
 
 On Linux, GCC and Clang link with the fastest linker that works: the lld of CMake+ Clang, then mold,

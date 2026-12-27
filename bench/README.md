@@ -196,8 +196,19 @@ Linking all 221 programs, static: mold 2.47 s, mold with one thread each 2.15 s,
 1.43 s. One link alone: cmakeplus (debug) 142 ms with mold, 121 ms with lld, 176 ms with lld on one thread, so only
 tests get one thread. Wild 0.11: 78 ms, and libarrow (75 MB) 153 ms against 196 ms with mold.
 
+`cmakeplus ahead` (unsaved text compiled while typing, Clang): the build after saving Arrow's `type.cc` 3.54 s to 0.63 s,
+protobuf's `descriptor.cc` 2.63 s to 0.24 s, abseil's `cord_test.cc` 3.0 s to
+0.2 s. The programs are the same byte for byte.
+
 Tried and left out:
 
+- A personal precompiled header with the headers of the file being edited: with Clang compiles get 0 to 35% faster, 10% in
+  the middle, but the objects are not the same as those of a normal build. With GCC 1 to 25%, for 3 to 5 s and 110 to 180 MB
+  per file. `ahead` hides the whole compile instead.
+- Starting the linker early: lld spends half of a link reading its inputs, which is 12 to 23% of the time from an edit to the
+  program. Output that does not depend on timing needs the inputs in order, so about half of that is left, and lld would have
+  to be changed for it.
+- Patching the program instead of linking it: Wild 0.11, the linker that aims at this, still links in full.
 - One program for all tests: an interface change links abseil's tests in 0.7 s instead of 1.4 s, but
   an edit in one test takes 0.68 s to link instead of 0.03 s, and test frameworks that register tests
   globally would run every test in each process.
