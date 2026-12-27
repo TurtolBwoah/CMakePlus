@@ -516,7 +516,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
                                              rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker") && rec->fields.contains("pch-plugin") &&
-                                             rec->fields.contains("include-dirs") && rec->fields.contains("own-lld")) {
+                                             rec->fields.contains("include-dirs") && rec->fields.contains("own-lld") && rec->fields.contains("codegen-plugin")) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -527,6 +527,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             gi.linker = rec->field("linker");
             if (const auto lto = rec->field("lto-linker"); lto != "none") gi.ltoLinker = lto;
             gi.pchPlugin = pluginArg(rec->field("pch-plugin"));
+            gi.codegenPlugin = rec->field("codegen-plugin");
             gi.includeDirs = splitLines(rec->field("include-dirs"));
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
@@ -543,7 +544,14 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     // Not part of the fingerprint: compiles do not depend on the linker, and
     // links name it in their arguments (-fuse-ld). Its binary is stamped, so
     // removing or updating it re-probes.
-    auto fph = fingerprintFiles({*cxx, *cc, *ar}, {{"version", *version}, {"target", *target}});
+    std::error_code ec;
+    std::string codegenPlugin;
+    if (const auto file = std::filesystem::canonical(platform::fromUtf8(*cxx), ec).parent_path().parent_path() / "lib/cmakeplus/tpde-plugin.so";
+        clang && platform::statFile(file).exists && runCapture(*cxx, {"-fpass-plugin=" + platform::toUtf8(file), "-fsyntax-only", "-x", "c++", "/dev/null"}))
+        codegenPlugin = platform::toUtf8(file);
+    std::vector<std::string> files{*cxx, *cc, *ar};
+    if (!codegenPlugin.empty()) files.push_back(codegenPlugin);
+    auto fph = fingerprintFiles(files, {{"version", *version}, {"target", *target}});
     if (!fph) return std::unexpected(fph.error());
     auto plugin = std::async(std::launch::async, [&] {
         return clang ? std::string() : buildPchPlugin(*cxx, *fph, cacheFile.parent_path(), probeDir / "plugin");
@@ -553,11 +561,9 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     const std::string linker = elf ? pickLinker(*cxx, wantLinker, probeDir, {}, true, ownLld) : std::string();
     const auto ltoLinker = pickLtoLinker(*cxx, clang, *version, linker, probeDir, {}, true);
     const std::string pchPlugin = plugin.get();
-    std::error_code ec;
     std::filesystem::remove_all(probeDir, ec);
 
     CacheRecord rec;
-    std::vector<std::string> files{*cxx, *cc, *ar};
     for (const auto& ld : std::set<std::string>{linker, ltoLinker.value_or("")})
         // Clang looks next to itself first (CMake+ Clang ships ld.lld there).
         if (auto p = binDir && !ld.empty() ? inBin(("ld." + ld).c_str()) : std::nullopt;
@@ -570,7 +576,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
                   {"target", *target}, {"fingerprint", fph->hex()},
                   {"linker", linker}, {"linker-request", wantLinker}, {"own-lld", ownLld ? "1" : ""},
                   {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin},
-                  {"include-dirs", includeDirs}};
+                  {"include-dirs", includeDirs}, {"codegen-plugin", codegenPlugin}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
     // Without the plugin, GCC's record may only fit this project's folder.
     if (const auto file = clang || !pchPlugin.empty() ? sharedFile() : std::nullopt)
@@ -586,6 +592,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.linker = linker;
     gi.ltoLinker = ltoLinker;
     gi.pchPlugin = pluginArg(pchPlugin);
+    gi.codegenPlugin = codegenPlugin;
     gi.includeDirs = splitLines(includeDirs);
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
