@@ -13,6 +13,7 @@
   project_pch  precompiled headers picked from the project's own headers
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
+  warm     `cmakeplus warm`, the main branch built ahead of a pull
   helpers  `cmakeplus build --with <host>`, compiles on another computer
   shard    `cmakeplus build --shard i/n`, one build on several machines
   templates `cmakeplus templates <target> --apply` shares repeated instantiations
@@ -2295,6 +2296,73 @@ def test_helpers(cmakeplus, work):
     check(re.search(r"desk: [1-9]\d* compiled there", out) and "nobody: not used" in out, f"after the edit:\n{out}")
     check(program(root, "debug", "app") == str(3 * n), "wrong output after the edit")
     print("ok: helpers")
+
+
+def test_warm(cmakeplus, work):
+    """warm builds origin's main branch in a checkout of its own; the build after a pull finds it all."""
+    git = shutil.which("git")
+    if WINDOWS or not git:
+        return  # MSVC's results name their folder
+    base = os.path.join(work, "warm")
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base)
+    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), CMAKEPLUS_CACHE_DIR=os.path.join(base, "store"), CMAKEPLUS_CACHE_VERIFY="0")
+
+    def g(where, *args):
+        return subprocess.run([git, "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True).stdout
+
+    theirs = os.path.join(base, "theirs")
+    write(theirs, {
+        ".gitignore": "out/\n.cmakeplus/\n",
+        "game/cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "warm"
+            [cache]
+            backend = "cmakeplus"
+            portable = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "game/src/part.h": "#pragma once\n#define VALUE 1\n",
+        "game/src/a.cpp": '#include "part.h"\nint a() { return VALUE; }\n',
+        "game/src/main.cpp": '#include <cstdio>\n#include "part.h"\nint a();\nint main() { std::printf("%d\\n", a() + VALUE); }\n',
+    })
+    g(theirs, "init", "-q", "-b", "trunk")
+    g(theirs, "add", "-A")
+    g(theirs, "commit", "-qm", "one")
+    g(base, "clone", "-q", theirs, "mine")
+    root = os.path.join(base, "mine", "game")
+    time.sleep(0.2)
+    run(cmakeplus, root, "build", env=env)
+    write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 2\n"})
+    g(theirs, "commit", "-qam", "two")
+    write(root, {"src/a.cpp": '#include "part.h"\nint a() { return VALUE; }  // mine\n'})
+    before = g(root, "status", "--porcelain"), g(root, "rev-parse", "--abbrev-ref", "HEAD"), g(root, "rev-parse", "HEAD")
+    # As from a git hook, which has GIT_DIR set.
+    run(cmakeplus, root, "warm", env=dict(env, GIT_DIR=os.path.join(base, "mine", ".git"), GIT_WORK_TREE=os.path.join(base, "mine")))
+    after = g(root, "status", "--porcelain"), g(root, "rev-parse", "--abbrev-ref", "HEAD"), g(root, "rev-parse", "HEAD")
+    check(before == after, f"warm changed the checkout: {before} {after}")
+    with open(os.path.join(root, "src", "a.cpp"), encoding="utf-8") as f:
+        check("mine" in f.read(), "warm took an edit away")
+    g(root, "checkout", "-q", "--", ".")
+    g(root, "pull", "-q")
+    time.sleep(0.2)
+    out = run(cmakeplus, root, "build", env=env)
+    check("CXX" not in out and re.search(r"cache: \d+ hits, 0 stored", out), f"the build after the pull compiles:\n{out}")
+    check(program(root, "debug", "app") == "4", "wrong output")
+    # Again, with another branch, and after somebody deleted the checkout.
+    g(theirs, "checkout", "-qb", "next")
+    write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 3\n"})
+    g(theirs, "commit", "-qam", "three")
+    out = run(cmakeplus, root, "warm", "next", env=env)
+    check("CXX src/a.cpp" in out, f"next was not built:\n{out}")
+    shutil.rmtree(os.path.join(base, "home", "cmakeplus", "warm"))
+    run(cmakeplus, root, "warm", env=env)
+    check("finding refs/remotes/origin/none failed" in run(cmakeplus, root, "warm", "none", env=env, expect=1), "no error for a branch that is not there")
+    print("ok: warm")
 
 
 def test_shard(cmakeplus, work):

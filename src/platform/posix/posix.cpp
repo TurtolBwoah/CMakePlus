@@ -533,4 +533,26 @@ std::uint64_t memoryMiB() noexcept {
 
 void lowerPriority() noexcept { (void)setpriority(PRIO_PROCESS, 0, 10); }
 
+bool onBattery() {
+#ifdef __APPLE__
+    ProcessSpec spec;
+    spec.exe = "/usr/bin/pmset";
+    spec.args = {"-g", "batt"};
+    spec.captureOutput = true;
+    const auto r = runProcess(spec);
+    return r && r->output.contains("'Battery Power'");
+#else
+    std::error_code ec;
+    for (const auto& supply : fs::directory_iterator("/sys/class/power_supply", ec)) {
+        auto is = [&](const char* name, std::string_view value) {
+            const auto text = readFile(supply.path() / name);
+            return text && text->starts_with(value);
+        };
+        // "Device": the battery of a mouse or a headset.
+        if (is("type", "Battery") && is("status", "Discharging") && !is("scope", "Device")) return true;
+    }
+    return false;
+#endif
+}
+
 }  // namespace cmakeplus::platform

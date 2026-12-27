@@ -69,6 +69,9 @@ commands:
                        show its size, trim it to the quota, or empty it
   watch [targets...]   build whenever a file of the project changes, at low
                        priority, until stopped (Ctrl+C); takes build's -c, -j, -k
+  warm [branch]        fetch origin's main branch (or another) and build it in a
+                       checkout of its own, so that the next pull finds it in
+                       the cache; does nothing on battery; takes -c, -j, -k
   fetch                download the remote cache's results for out-of-date
                        steps, without building (e.g. in a git post-merge hook)
       -c, --config <name>
@@ -563,7 +566,7 @@ int run(std::vector<std::string> argv) {
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch" && command != "toolchain" && command != "show" && command != "options")
+        command != "watch" && command != "warm" && command != "toolchain" && command != "show" && command != "options")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a cmakeplus.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
@@ -608,6 +611,10 @@ int run(std::vector<std::string> argv) {
         if (const auto in = scriptInputs(s); (in.os != assumed.os || in.arch != assumed.arch) && !loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
     if (command == "watch") return cmdWatch(s, bo);
+    if (command == "warm") {
+        if (bo.targets.size() > 1) return usageError("usage: cmakeplus warm [-c <config>] [-j N] [-k] [branch]");
+        return cmdWarm(s, bo);
+    }
     if (command == "test") {
         to.build = bo;
         return cmdTest(s, to);

@@ -666,7 +666,7 @@ private:
         const auto cacheDir = platform::userCacheDir();
         if (!cacheDir || !r.ok || id.empty() || !std::ranges::all_of(id, [](char c) { return std::isalnum(static_cast<unsigned char>(c)); }))
             return "no cache folder";
-        const fs::path all = *cacheDir / "cmakeplus" / "helper" / "projects", root = all / id;
+        const fs::path all = *cacheDir / "helper" / "projects", root = all / id;
         std::error_code ec;
         // Copies of projects that nobody built with for a month.
         for (fs::directory_iterator it(all, ec), end; !ec && it != end; it.increment(ec)) {

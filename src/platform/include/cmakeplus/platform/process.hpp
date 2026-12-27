@@ -100,6 +100,9 @@ private:
 // Lowers this process's CPU priority (background work that should give way).
 void lowerPriority() noexcept;
 
+// Running on a battery that nothing charges. False when it cannot be told.
+[[nodiscard]] bool onBattery();
+
 // True when stdin is an interactive terminal (so a prompt can be answered).
 [[nodiscard]] bool stdinIsTerminal() noexcept;
 

@@ -674,4 +674,9 @@ bool installConsoleSink() {
 
 void lowerPriority() noexcept { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
 
+bool onBattery() {
+    SYSTEM_POWER_STATUS power{};
+    return ::GetSystemPowerStatus(&power) && power.ACLineStatus == 0;
+}
+
 }  // namespace cmakeplus::platform

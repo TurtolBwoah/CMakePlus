@@ -81,6 +81,14 @@ Linux container with 4 cores, own cache on, seconds, one to three runs each. roc
 | protobuf, debug, a second checkout at another path (`portable`), GCC 13 | 20.9 | 0.49 |
 | the same with Clang 18 | 16.5 | 0.44 |
 
+The first build after pulling a change to a header that every file reads, protobuf in debug, with and without
+`cmakeplus warm` in the night before (seconds, 4 cores, one run each):
+
+| Compiler | without | with | the work in the night |
+|---|---|---|---|
+| GCC 13 | 29.2 | 0.43 | 26.6 |
+| Clang 18 | 17.3 | 0.18 | 15.8 |
+
 A second computer over SSH (`--with`): two network namespaces of one machine, 2 cores each, protobuf in debug,
 nothing cached here, one run each. The link between them is faster than a real network; 14 MB went over it with Clang, 111 MB
 with GCC (69 MB of it precompiled headers, once).

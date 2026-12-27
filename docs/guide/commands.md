@@ -193,6 +193,31 @@ round is an ordinary `cmakeplus build` run at low CPU priority, so a later `cmak
 finds the work done. Files in `out/` and in folders whose name starts with a dot are not
 watched. A save during a build starts another build once that one ends.
 
+## `warm`
+
+```text
+cmakeplus warm [-c <config>] [-j N] [-k] [<branch>]
+```
+
+Fetches `origin` and builds its main branch (or `<branch>`) in a checkout of its own, at low CPU
+priority. Run it at night, and the first build after the morning's `git pull` takes everything from
+the cache. Your checkout and its branches stay as they are. On battery it does nothing. It needs
+
+```toml
+[cache]
+backend = "cmakeplus"
+portable = true
+```
+
+and so GCC or Clang. Nothing runs by itself; add it to `crontab -e`, for example:
+
+```text
+0 5 * * 1-5  cd ~/project && ~/.local/bin/cmakeplus warm
+```
+
+The checkout is a `git worktree` in `~/.cache/cmakeplus/warm` (`%LOCALAPPDATA%\cmakeplus\warm` on Windows);
+`git worktree remove <folder>` takes it away.
+
 ## `fetch`
 
 ```text
