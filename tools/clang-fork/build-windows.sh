@@ -18,7 +18,7 @@
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=3   # matches build.sh's build number: the same release
+BUILD=4   # matches build.sh's build number: the same release
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cygpath -m "$(cd "$HERE/../.." && pwd)")
@@ -56,7 +56,7 @@ source_tree() {
     "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind" "$p/libc"
 }
 
-# The CMake+ build that trains the profiles (as train.sh, with clang-cl).
+# The CMake+ builds that train the profiles (as train.sh, with clang-cl).
 train() {
   local bin=$1 dir=$2
   mkdir -p "$dir"
@@ -66,6 +66,13 @@ train() {
       -DCMAKE_C_COMPILER="$bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="$bin/clang-cl.exe" >"$dir/$cfg.log" 2>&1 ||
       { tail -40 "$dir/$cfg.log"; return 1; }
     ninja -C "$dir/$cfg" -j"$JOBS" >"$dir/$cfg.log" 2>&1 || { tail -60 "$dir/$cfg.log"; return 1; }
+  done
+  # The CMake+ it just built builds a copy of CMake+: that uses precompiled headers, as users' builds do.
+  rm -rf "$dir/self" && git -C "$REPO" worktree add -f --detach "$dir/self" >/dev/null
+  for cfg in debug release; do
+    CMAKEPLUS_CLANG_DIR="${bin%/bin}" CMAKEPLUS_TOOLCHAIN=cmakeplus-clang CMAKEPLUS_CACHE_DIR="$dir/cache-$cfg" \
+      "$dir/Release/bin/cmakeplus.exe" -C "$dir/self" build -c "$cfg" >"$dir/self-$cfg.log" 2>&1 ||
+      { tail -60 "$dir/self-$cfg.log"; return 1; }
   done
 }
 
