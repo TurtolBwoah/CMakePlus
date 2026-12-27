@@ -31,7 +31,7 @@ jobs:
           ../tool/cmakeplus import cmake b --force
           grep -q '^\[cache\]' cmakeplus.toml || printf '\n[cache]\nbackend = "cmakeplus"\n' >> cmakeplus.toml
           grep -A3 '^\[cache\]' cmakeplus.toml; head -30 cmakeplus.toml | cut -c1-200
-          cd .. && tar -czf "$GITHUB_WORKSPACE/b.tgz" --exclude=.git tool rocksdb
+          cd .. && tar -czf b.tgz --exclude=.git tool rocksdb && mv b.tgz "$GITHUB_WORKSPACE/"
       - uses: actions/upload-artifact@v4
         with: { name: "b-${{ runner.os }}", path: b.tgz, retention-days: 1 }
   compile:
