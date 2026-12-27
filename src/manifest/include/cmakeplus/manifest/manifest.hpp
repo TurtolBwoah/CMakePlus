@@ -104,6 +104,7 @@ struct Config {
     std::optional<UnitySettings> unity;
     std::optional<Located<LinkMode>> linkMode;
     std::optional<Located<Lto>> lto;
+    std::optional<Located<bool>> ltoTests;
 };
 
 struct Defaults {
