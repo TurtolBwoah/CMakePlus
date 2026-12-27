@@ -2127,6 +2127,79 @@ def test_own_cache_pch(cmakeplus, work):
     print("ok: own cache with a PCH")
 
 
+def test_pch_elsewhere(cmakeplus, work):
+    """Portable cache keys with precompiled headers: a checkout at another path,
+    or on another machine, compiles nothing that the first one did. GCC's files
+    name no folder, so the first edit there does not precompile again either."""
+    if WINDOWS:
+        return  # E3006
+    server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "http_cache_server.py")],
+                              stdout=subprocess.PIPE, text=True)
+    base = os.path.join(work, "pch_elsewhere")
+    shutil.rmtree(base, ignore_errors=True)
+    big = "#pragma once\n#include <vector>\n" + "".join(f"inline int big{i}() {{ return {i}; }}\n" for i in range(14000))
+    files = {
+        "cmakeplus.toml": f"""
+            format = 1
+            [project]
+            name = "elsewhere"
+            [cache]
+            backend = "cmakeplus"
+            remote = "http://127.0.0.1:{int(server.stdout.readline())}"
+            [defaults]
+            std_pch = true
+            project_pch = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/big.h": big + "inline const char* here() { return __FILE__; }\n",
+        **{f"src/s{i}.cpp": f'#include "big.h"\nint s{i}() {{ return big{i}(); }}\n' for i in range(12)},
+        "src/main.cpp": '#include "big.h"\n#include <cstdio>\nint s1();\nint main() { std::printf("%d %s", s1(), here()); }\n',
+    }
+    clean_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "CMAKEPLUS_CACHE_MODE")}
+
+    def build(root, cache, **more):
+        env = dict(clean_env, CMAKEPLUS_CACHE_DIR=os.path.join(base, cache), CMAKEPLUS_CACHE_VERIFY="0", **more)
+        p = subprocess.run([cmakeplus, "build"], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"build in {root}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+
+    def edited_object(root, cache, **more):
+        write(root, {"src/s2.cpp": files["src/s2.cpp"] + "int more() { return 1; }\n"})
+        time.sleep(0.2)
+        out = build(root, cache, **more)
+        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out, f"after an edit in {root}:\n{out}")
+        with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
+            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and ".gch" in l]
+        name = next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj"))
+                    for f in fs if f.endswith("_s2.o"))
+        with open(name, "rb") as f:
+            return f.read(), made
+
+    try:
+        one, two, three = roots = [os.path.join(base, d) for d in ("one", os.path.join("deeper", "two"), "three")]
+        for root in roots:
+            write(root, files)
+        time.sleep(0.2)
+        out = build(one, "cache1", CI="true")
+        gcc = "with GCC " in out
+        check("PCH src/big.h" in out, f"big.h is not precompiled:\n{out}")
+        # (Nothing of these is uploaded: each cache has to compile it itself.)
+        expected, _ = edited_object(one, "cache2")
+        for root, cache in ((two, "cache1"), (three, "cache3")):
+            out = build(root, cache)
+            check(" 0 stored" in out and "CXX " not in out, f"{root} did not build from the cache:\n{out}")
+            check(program(root, "debug", "app").removeprefix("1 ").removeprefix("./") == "src/big.h", "__FILE__ in a precompiled header")
+            again, made = edited_object(root, cache)
+            check(again == expected, f"another object in {root}")
+            check(not (gcc and made), f"precompiled again in {root}: {made}")
+    finally:
+        server.kill()
+        server.wait()
+    print("ok: precompiled headers in other checkouts")
+
+
 def test_same_code(cmakeplus, work):
     """An optimized Clang compile whose code means the same after a header edit
     stops half way and reuses the object; one whose code changed does not."""

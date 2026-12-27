@@ -98,6 +98,9 @@ struct ModuleOptions {
     std::string mapFile{};  // GCC: the file with moduleMap()
 };
 
+// The way from `dir`, a folder under `root`, to the root: "../..".
+[[nodiscard]] std::string upFrom(std::string_view dir, std::string_view root);
+
 struct CompileOptions {
     Language language = Language::Cxx;
     CxxStd cxxStd = CxxStd::Cxx20;

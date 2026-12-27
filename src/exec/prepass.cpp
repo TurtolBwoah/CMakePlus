@@ -1,3 +1,4 @@
+#include "cache_step.hpp"
 #include <cmakeplus/exec/checksums.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 
@@ -708,7 +709,7 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<
             const auto r = platform::runProcess(spec);
             ok = r && r->exitCode == 0;
             // The mtimes it had: Ninja must not run its users.
-            for (const auto& [p, mtime] : outputs) ok = ok && platform::setMtime(p, mtime);
+            for (const auto& [p, mtime] : outputs) ok = ok && detail::setPchMtime(platform::toUtf8(p), mtime);
             std::error_code ec;
             if (!a.depfile.empty()) fs::remove(platform::fromUtf8(a.depfile), ec);
             // Left to Ninja, which also reports the error.

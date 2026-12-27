@@ -152,6 +152,8 @@ struct IrCompile {
 // step that made it, or its digest), with the size and mtime of the file it
 // speaks for.
 void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::ActionResult& result);
+// Changes a file's mtime; a key file that spoke for it still does.
+[[nodiscard]] bool setPchMtime(const std::string& path, std::int64_t mtime);
 
 // GCC's precompiled headers take hundreds of MB, and a build whose compiles are
 // all cached reads none of them. The restore phase then leaves a placeholder:
@@ -163,7 +165,7 @@ void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::Act
 [[nodiscard]] bool isPlaceholder(const std::string& path);
 // Also the headers it adds to. True if `path` can be read now; false when the
 // cache no longer has it: it must be made again.
-[[nodiscard]] bool fillPlaceholder(cache::Store& store, const std::string& path);
+[[nodiscard]] bool fillPlaceholder(cache::Store& store, const std::string& path, cache::Remote* remote = nullptr);
 
 // Keys (K1) the restore phase already asked the remote for, without success:
 // the wrappers of the same build need not ask again. Next to cache.log.

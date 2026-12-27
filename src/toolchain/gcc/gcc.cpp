@@ -177,6 +177,10 @@ public:
         if (!isDebugRuntime(o.runtime)) a.push_back("-DNDEBUG");
         if (o.positionIndependent && format() != ObjectFormat::Coff && format() != ObjectFormat::Wasm) a.push_back("-fPIC");
         if (!o.pathMapRoot.empty()) a.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
+        // Names from the wrapper's folder (upFrom) are those of the project's root too.
+        if (!o.pathMapRoot.empty() && o.pch && install_.family == Family::Gcc)
+            if (const std::string dir = o.pch->header.substr(0, o.pch->header.find_last_of('/')); dir.starts_with(o.pathMapRoot + "/"))
+                a.push_back(std::format("-ffile-prefix-map={}/{}=.", dir.substr(o.pathMapRoot.size() + 1), upFrom(dir, o.pathMapRoot)));
         if (o.timeTrace && install_.family == Family::Clang) a.push_back("-ftime-trace");
         for (const auto& d : o.defines) a.push_back("-D" + d);
         for (const auto& inc : o.includes) {

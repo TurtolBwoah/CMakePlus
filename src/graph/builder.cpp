@@ -188,6 +188,18 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         p.dir = std::move(dir);
         return p;
     };
+    // With portable cache keys GCC's precompiled headers name the project's files
+    // relative to the wrapper: other checkouts can then use them too. (Not when
+    // `out` is a link to another place.)
+    std::error_code linkEc;
+    const bool relativePchs = !nm.pchHasObject && !nm.pchExtends && meta.cachePortable &&
+                              std::filesystem::weakly_canonical(bd, linkEc) == std::filesystem::weakly_canonical(meta.root, linkEc) /
+                                                                                   fp::relativeTo(bd, meta.root, kCaseInsensitive);
+    const auto includeIn = [&](const PlannedPch& p, const std::string& header) {
+        if (relativePchs && header.starts_with(meta.root + "/"))
+            return std::format("#include \"{}{}\"\n", toolchain::upFrom(p.dir, meta.root), header.substr(meta.root.size()));
+        return std::format("#include \"{}\"\n", header);
+    };
     const auto buildPch = [&](const PlannedPch& p, std::uint32_t target, std::string text, const std::string& users,
                               std::string description, toolchain::CompileOptions opts, bool codegen,
                               const std::vector<ArtifactId>& headers, const std::vector<ArtifactId>& orderOnly, bool project) {
@@ -352,7 +364,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                         text += "// std_pch: the standard headers its sources include.\n";
                         text += quietIncludes(t.pch->quietMacros, t.pch->stdHeaders);
                     } else {
-                        text += std::format("#include \"{}\"\n", t.pch->header);
+                        text += includeIn(planned, t.pch->header);
                         headers.push_back(b.artifact(t.pch->header, ArtifactKind::Source));
                     }
                     description = t.pch->header.empty()
@@ -383,7 +395,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 } else {
                     text += quietIncludes(pp.quietMacros, pp.stdHeaders);
                 }
-                for (const auto& h : pp.roots) text += h.starts_with('<') ? std::format("#include {}\n", h) : std::format("#include \"{}\"\n", h);
+                for (const auto& h : pp.roots) text += h.starts_with('<') ? std::format("#include {}\n", h) : includeIn(*planned, h);
                 text += nm.pchEnd;
                 std::string description = std::format("PCH {}", fp::relativeTo(pp.roots.front(), meta.root, kCaseInsensitive));
                 if (pp.roots.size() > 1) description += std::format(" (+{})", pp.roots.size() - 1);

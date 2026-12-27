@@ -72,7 +72,7 @@ public:
 
 private:
     struct Response;
-    [[nodiscard]] std::optional<Response> call(std::string_view method, const std::string& path, std::string body);
+    [[nodiscard]] std::optional<Response> call(std::string_view method, const std::string& path, std::string body, std::uint64_t size = 0);
 
     platform::HttpClient http_;
     std::string base_, token_;

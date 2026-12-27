@@ -2,6 +2,7 @@
 
 #include <cmakeplus/platform/http.hpp>
 
+#include <algorithm>
 #include <format>
 
 #define ZSTD_STATIC_LINKING_ONLY  // ZSTD_decompressBound (vendored, statically linked)
@@ -205,13 +206,13 @@ Remote::Remote(std::string base, std::string token, bool writable)
     while (base_.ends_with('/')) base_.pop_back();
 }
 
-std::optional<Remote::Response> Remote::call(std::string_view method, const std::string& path, std::string body) {
+std::optional<Remote::Response> Remote::call(std::string_view method, const std::string& path, std::string body, std::uint64_t size) {
     if (failed_) return std::nullopt;
     platform::HttpRequest req;
     req.method = std::string(method);
     req.url = base_ + path;
+    req.timeout = std::chrono::seconds(15 + std::max<std::uint64_t>(size, body.size()) / 1'000'000);
     req.body = std::move(body);
-    req.timeout = std::chrono::milliseconds(15000);
     if (!token_.empty()) req.headers.emplace_back("Authorization", "Bearer " + token_);
     // bazel-remote stores blobs compressed and can send them that way.
     if (method == "GET" && path.starts_with("/cas/")) req.headers.emplace_back("Accept-Encoding", "zstd");
@@ -237,7 +238,7 @@ std::optional<RemoteResult> Remote::getAction(const fp::Hash256& key) {
 }
 
 std::optional<std::string> Remote::getBlob(const RemoteDigest& d) {
-    auto r = call("GET", "/cas/" + d.sha256.hex(), {});
+    auto r = call("GET", "/cas/" + d.sha256.hex(), {}, std::min<std::uint64_t>(d.size, 1'000'000'000));
     if (!r || r->status != 200) return std::nullopt;
     if (r->encoding == "zstd") {
         auto plain = decompress(r->body, d.size);

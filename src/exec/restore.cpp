@@ -349,7 +349,7 @@ private:
     }
 
     // Before a compile runs: its precompiled header in place of a placeholder.
-    void fill(const graph::Action& a, cache::Store& store) {
+    void fill(const graph::Action& a, cache::Store& store, cache::Remote* remote) {
         for (auto in : a.implicitInputs) {
             const auto p = g_.producerOf(in);
             if (!p.valid() || g_.action(p).kind != graph::ActionKind::Pch || steps_[p.v].runs) continue;
@@ -358,8 +358,8 @@ private:
             if (!fills_.insert(path).second) continue;  // done, or another thread is at it: before Ninja starts
             lock.unlock();
             if (!isPlaceholder(path)) continue;
-            if (!fillPlaceholder(store, path)) {
-                fill(g_.action(p), store);  // the one it adds to
+            if (!fillPlaceholder(store, path, remoteFailed_ ? nullptr : remote)) {
+                fill(g_.action(p), store, remote);  // the one it adds to
                 std::lock_guard again(resultMutex_);
                 unfilled_.insert(pathOf(g_.action(p).outputs.front()));
             }
@@ -371,7 +371,7 @@ private:
         const State state = lookUp(id, store, remote);
         if (state == State::Blocked && !o_.fetchOnly) {
             steps_[id.v].runs = true;
-            fill(g_.action(id), store);
+            fill(g_.action(id), store, remote);
         }
         return state;
     }
@@ -441,7 +441,7 @@ private:
             setFacts(*hit, run);
             return State::Changed;
         }
-        if (shouldVerify(run, hit->remote) && (fill(a, store), std::ranges::none_of(run.inputs, isPlaceholder)) && loadContents(store, *hit)) {
+        if (shouldVerify(run, hit->remote) && (fill(a, store, remote), std::ranges::none_of(run.inputs, isPlaceholder)) && loadContents(store, *hit)) {
             platform::ProcessResult ran;
             Slot slot(cores_);
             // `rm -f` in front of Ninja's command: ar would add to an old archive.

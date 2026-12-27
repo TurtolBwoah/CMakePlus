@@ -66,6 +66,24 @@ What this shows so far:
   scenarios (9), configure with vcpkg (10), the large projects of Doc 13 §13.6,
   peak memory and I/O.
 
+## The cache with large precompiled headers and several checkouts (27 December 2026)
+
+Linux container with 4 cores, own cache on, seconds, one to three runs each. rocksdb 8.9.1 and protobuf
+3.21.12 with `std_pch` and `project_pch`, imported from their CMake files.
+
+| Case | Before | Now |
+|---|---|---|
+| rocksdb, GCC 13, debug, everything cached, ext4 | 1.80 to 1.96 | 1.04 to 1.35 |
+| the same on XFS, where files share content with the cache | 1.68 (with the first change only) | 0.88 to 0.90 |
+| rocksdb, switch to a branch where a header that everything uses differs, and back | 3.4 | 1.43 to 1.47 |
+| protobuf, CMake+ Clang, release, unused function added to `message.h`, from the second edit on | 15.9 to 16.9 | 6.85 to 6.99 |
+| the same, first edit | 15.9 to 16.9 | 17.3 |
+| protobuf, debug, a second checkout at another path (`portable`), GCC 13 | 20.9 | 0.49 |
+| the same with Clang 18 | 16.5 | 0.44 |
+
+Tried and left out: a build folder and cache in memory (2 to 9% faster, Linux only) and placing long compiles on
+fast cores (at most 0.6%, simulated from recorded builds).
+
 ## Builds from the cache (December 2026)
 
 Clean build folder, everything cached. Linux container with 4 cores, GCC 13, Debug, median of
