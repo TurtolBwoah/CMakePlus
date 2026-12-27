@@ -93,7 +93,7 @@ struct Header {
     std::vector<Token> tokens;
     std::vector<Decl> decls;
 };
-// nullopt when the text does not have the shape of a header.
+// It refers to `text`. nullopt when that does not have the shape of a header.
 [[nodiscard]] std::optional<Header> parseHeader(std::string_view text);
 
 // Whether a header protects itself against a second inclusion.

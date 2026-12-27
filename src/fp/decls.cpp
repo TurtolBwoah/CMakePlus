@@ -1031,7 +1031,7 @@ void Macros::read(std::string_view text) {
         };
         if (any(kPositional)) {
             positional.insert(m.name);
-            if (m.name != "assert") positionalValue.insert(m.name);
+            positionalValue.insert(m.name);
         }
         // Pragmas other than those about warnings.
         const bool pragma = (body.contains("_Pragma") || body.contains("__pragma")) && !body.contains("diagnostic") && !body.contains("warning") &&
@@ -1056,7 +1056,8 @@ void Macros::merge(Macros&& other) {
 }
 
 void Macros::close() {
-    // Who uses a macro does what it does.
+    // Who uses a macro does what it does. (Only the value of assert() does not depend on the line.)
+    positionalValue.erase("assert");
     std::unordered_map<std::string_view, bool> names;
     for (const auto& m : text_) names.emplace(m.name, true);
     for (const auto& m : text_)
@@ -1069,7 +1070,7 @@ void Macros::close() {
             todo.pop_back();
             if (const auto it = users_.find(n); it != users_.end())
                 for (const auto& u : it->second)
-                    if (set->insert(u).second) todo.push_back(u);
+                    if (!(set == &positionalValue && u == "assert") && set->insert(u).second) todo.push_back(u);
         }
     }
 }

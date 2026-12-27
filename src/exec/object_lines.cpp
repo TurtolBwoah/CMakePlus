@@ -75,6 +75,14 @@ struct Cursor {
     }
 };
 
+std::string ulebBytes(std::uint64_t v) {
+    std::string out;
+    do {
+        out += static_cast<char>(static_cast<unsigned char>((v & 0x7f) | (v > 0x7f ? 0x80 : 0)));
+        v >>= 7;
+    } while (v);
+    return out;
+}
 std::string slebBytes(std::int64_t v) {
     std::string out;
     while (true) {
@@ -332,12 +340,7 @@ std::string moveProgram(std::string_view d, const LineUnit& u, bool& changed, st
                 byte(biased + (advance - most) * u.range);
             } else {
                 byte(2);
-                auto rest = advance;
-                do {
-                    const auto low = rest & 0x7f;
-                    rest >>= 7;
-                    byte(low | (rest ? 0x80 : 0));
-                } while (rest);
+                out += ulebBytes(advance);
                 byte(far ? 1 : biased);
             }
         }
@@ -402,21 +405,33 @@ struct Attribute {
     std::uint64_t name = 0, form = 0;
     std::int64_t constant = 0;
     std::size_t at = 0, length = 0;  // of an implicit constant, in the abbreviations
+    std::size_t start = 0, end = 0;  // of all of it, there
 };
 struct Abbreviation {
     std::vector<Attribute> attributes;
-    std::vector<std::int64_t> now;  // the new value of implicit constants, -1: none asked yet
+    std::size_t at = 0, end = 0;  // what follows its code
+};
+struct Abbreviations {
+    std::unordered_map<std::uint64_t, Abbreviation> byCode;
+    std::uint64_t last = 0;  // the highest code
+    std::size_t end = 0;     // where the 0 after the last one is
 };
 
-std::unordered_map<std::uint64_t, Abbreviation> abbreviations(std::string_view d, std::size_t at) {
-    std::unordered_map<std::uint64_t, Abbreviation> out;
+Abbreviations abbreviations(std::string_view d, std::size_t at) {
+    Abbreviations out;
     Cursor c{d, at};
-    while (const auto code = c.uleb()) {
+    while (true) {
+        out.end = c.at;
+        const auto code = c.uleb();
+        if (code == 0) return out;
+        out.last = std::max(out.last, code);
+        auto& a = out.byCode[code];
+        a.at = c.at;
         c.uleb();
         c.skip(1);
-        auto& a = out[code];
         while (true) {
             Attribute x;
+            x.start = c.at;
             x.name = c.uleb();
             x.form = c.uleb();
             if (x.form == 0x21) {
@@ -424,12 +439,142 @@ std::unordered_map<std::uint64_t, Abbreviation> abbreviations(std::string_view d
                 x.constant = c.sleb();
                 x.length = c.at - x.at;
             }
+            x.end = c.at;
             if (!x.name && !x.form) break;
             a.attributes.push_back(x);
         }
-        a.now.assign(a.attributes.size(), -1);
+        a.end = c.at;
     }
-    return out;
+}
+
+// Puts `now` in the place of a section; what follows moves along.
+void replaceSection(Elf& e, std::size_t section, const std::string& now) {
+    const auto& s = e.sections[section];
+    const std::size_t from = s.offset, to = from + s.size;
+    // By a multiple of every alignment, so that the rest stays aligned.
+    std::uint64_t align = 16;
+    for (const auto& o : e.sections) align = std::max(align, o.align);
+    if (align > 4096 || !std::has_single_bit(align)) throw Unknown{};
+    std::uint64_t grow = now.size() > s.size ? (now.size() - s.size + align - 1) / align * align : 0;
+    std::string out = e.bytes.substr(0, from) + now;
+    out.append(to + grow - out.size(), '\0');
+    out.append(e.bytes, to, std::string::npos);
+    std::size_t table = e.table;
+    if (table >= to) {
+        table += grow;
+        store<std::uint64_t>(out, 40, table);
+    } else if (table > from) {
+        throw Unknown{};
+    }
+    for (std::size_t i = 0; i < e.sections.size(); ++i) {
+        if (i == section) store<std::uint64_t>(out, table + i * 64 + 32, now.size());
+        else if (e.sections[i].offset >= to) store<std::uint64_t>(out, table + i * 64 + 24, e.sections[i].offset + grow);
+        else if (e.sections[i].type != 8 && e.sections[i].size && e.sections[i].offset + e.sections[i].size > from) throw Unknown{};
+    }
+    e = Elf(std::move(out));
+}
+
+// Reads an attribute: its value and size, where that is a plain number.
+std::pair<std::uint64_t, std::size_t> value(Cursor& c, const Attribute& x) {
+    std::uint64_t v = 0;
+    std::size_t size = 0;
+    switch (x.form) {
+        case 0x0b: case 0x11: case 0x0c: case 0x25: case 0x29: v = c.get<std::uint8_t>(); size = 1; break;
+        case 0x05: case 0x12: case 0x26: case 0x2a: v = c.get<std::uint16_t>(); size = 2; break;
+        case 0x27: case 0x2b: c.skip(3); break;
+        case 0x06: case 0x13: case 0x17: case 0x0e: case 0x1f: case 0x28: case 0x2c: case 0x10: v = c.get<std::uint32_t>(); size = 4; break;
+        case 0x07: case 0x14: case 0x20: case 0x01: c.skip(8); break;
+        case 0x1e: c.skip(16); break;
+        case 0x0d: c.sleb(); break;
+        case 0x0f: case 0x15: case 0x1a: case 0x1b: case 0x22: case 0x23: case 0x1f01: case 0x1f02: v = c.uleb(); break;
+        case 0x08: c.string(); break;
+        case 0x0a: c.skip(c.get<std::uint8_t>()); break;
+        case 0x03: c.skip(c.get<std::uint16_t>()); break;
+        case 0x04: c.skip(c.get<std::uint32_t>()); break;
+        case 0x09: case 0x18: c.skip(c.uleb()); break;
+        case 0x19: break;
+        case 0x21: v = static_cast<std::uint64_t>(x.constant); break;
+        default: throw Unknown{};
+    }
+    return {v, size};
+}
+
+// An entry whose new line needs another size or, being part of the
+// abbreviation that it shares, another value: gets an abbreviation of its own
+// that holds some of its coordinates, so that the entry keeps its size.
+struct Rewrite {
+    const Abbreviation* abbreviation;
+    std::map<std::size_t, std::uint64_t> lines;  // by attribute
+};
+void rewrite(Elf& e, std::size_t info, std::size_t abbrev, const std::map<std::size_t, Rewrite>& entries, std::uint64_t last) {
+    const std::size_t infoAt = e.sections[info].offset;
+    std::vector<std::uint64_t> relocated;
+    if (const auto r = e.relocations(info))
+        for (std::size_t at = e.sections[r].offset, end = at + e.sections[r].size; at + 24 <= end; at += 24) relocated.push_back(load<std::uint64_t>(e.bytes, at));
+    std::ranges::sort(relocated);
+    std::string more;
+    std::map<std::string, std::uint64_t> codes;
+    for (const auto& [at, x] : entries) {
+        const auto& a = *x.abbreviation;
+        const auto spelled = e.data(abbrev);
+        struct Part {
+            std::string bytes;  // in the entry
+            std::uint64_t v = 0;
+            bool coordinate = false;  // file, line or column, of the declaration or the call
+        };
+        std::vector<Part> parts;
+        std::vector<std::size_t> coordinates;
+        Cursor c{e.data(info), at};
+        c.uleb();
+        for (std::size_t k = 0; k < a.attributes.size(); ++k) {
+            const auto name = a.attributes[k].name;
+            const std::size_t start = c.at;
+            Part p;
+            p.v = value(c, a.attributes[k]).first;
+            p.bytes = c.d.substr(start, c.at - start);
+            p.coordinate = (name >= 0x39 && name <= 0x3b) || (name >= 0x57 && name <= 0x59);
+            if (p.coordinate) coordinates.push_back(k);
+            if (const auto line = x.lines.find(k); line != x.lines.end()) {
+                p.v = line->second;
+                if (p.v > 0xffff) throw Unknown{};
+                p.bytes = {static_cast<char>(p.v & 0xff), static_cast<char>(p.v >> 8)};
+            }
+            parts.push_back(std::move(p));
+        }
+        const std::size_t size = c.at - at;
+        const auto r = std::ranges::lower_bound(relocated, at);
+        if ((r != relocated.end() && *r < at + size) || coordinates.size() > 6) throw Unknown{};
+        // Which coordinates have to move into the abbreviation for the entry to keep its size.
+        std::string code, shape, kept;
+        bool fits = false;
+        for (std::uint32_t inside = 0; !fits && inside < (1U << coordinates.size()); ++inside) {
+            shape.clear();
+            kept.clear();
+            std::size_t from = a.at;
+            for (std::size_t k = 0; k < parts.size(); ++k) {
+                const auto n = std::ranges::find(coordinates, k) - coordinates.begin();
+                const bool in = parts[k].coordinate && (inside >> n & 1U);
+                if (!in) kept += parts[k].bytes;
+                if (!in && !x.lines.contains(k)) continue;
+                const auto& t = a.attributes[k];
+                shape += spelled.substr(from, t.start - from);
+                shape += ulebBytes(t.name) + (in ? '\x21' + slebBytes(static_cast<std::int64_t>(parts[k].v)) : std::string("\x05"));
+                from = t.end;
+            }
+            shape += spelled.substr(from, a.end - from);
+            const auto known = codes.find(shape);
+            code = ulebBytes(known == codes.end() ? last + 1 : known->second);
+            fits = code.size() + kept.size() == size;
+        }
+        if (!fits) throw Unknown{};
+        if (codes.try_emplace(shape, last + 1).second) {
+            ++last;
+            more += code + shape;
+        }
+        e.bytes.replace(infoAt + at, size, code + kept);
+    }
+    std::string table(e.data(abbrev));
+    replaceSection(e, abbrev, table.insert(table.size() - 1, more));
 }
 
 // Moves the DW_AT_decl_line and DW_AT_call_line of .debug_info[.dwo] in `e`.
@@ -446,6 +591,10 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
         bool isSigned;
     };
     std::vector<Edit> edits;
+    std::map<std::size_t, Rewrite> rewrites;  // by entry
+    std::uint64_t last = 0;
+    std::vector<Abbreviations> tables;
+    tables.reserve(64);  // rewrites point into them
     Cursor c{d, 0};
     while (c.at < d.size()) {
         const std::size_t start = c.at;
@@ -474,7 +623,15 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
         }
         std::uint64_t abbrevs = load<std::uint32_t>(d, abbrevField);
         if (const auto t = targets(e, info, abbrevField + 4); t.contains(abbrevField)) abbrevs = t.at(abbrevField);
-        auto table = abbreviations(ad, abbrevs);
+        if (tables.size() == tables.capacity()) throw Unknown{};
+        const auto& table = tables.emplace_back(abbreviations(ad, abbrevs));
+        // A line that is part of the abbreviation is one for all its entries.
+        // When they move to different ones, some get an abbreviation of their own.
+        struct Shared {
+            const Abbreviation* abbreviation;
+            std::vector<std::int64_t> lines;  // per attribute, -1: something else
+        };
+        std::map<std::uint64_t, std::map<std::size_t, Shared>> shared;  // by code and entry
 
         struct Coordinates {
             std::size_t die;
@@ -485,24 +642,25 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
             std::size_t die, origin;
             std::uint64_t line;
             Edit edit;
-            Abbreviation* abbreviation;
+            std::int64_t* now;
+            const Abbreviation* abbreviation;
             std::size_t index;
         };
         std::vector<Pending> pending;
         std::unordered_map<std::size_t, std::size_t> origins;
-        const auto settle = [&](std::uint64_t file, std::uint64_t line, Edit edit, Abbreviation* a, std::size_t index) {
+        const auto settle = [&](std::uint64_t file, std::uint64_t line, Edit edit, std::int64_t* now, std::size_t die, const Abbreviation* a, std::size_t index) {
             if (file >= files.size()) throw Unknown{};
             const std::uint64_t to = moved(files[file], line);
-            if (a->attributes[index].form == 0x21) {
-                // One number for all entries of this shape.
-                auto& now = a->now[index];
-                if (now >= 0 && now != static_cast<std::int64_t>(to)) throw Unknown{};
-                now = static_cast<std::int64_t>(to);
+            if (now) {
+                *now = static_cast<std::int64_t>(to);
                 return;
             }
             if (to == line) return;
-            if (edit.size == 1 && to > 0xff) throw Unknown{};
-            if (edit.size == 2 && to > 0xffff) throw Unknown{};
+            if ((edit.size == 1 && to > 0xff) || (edit.size == 2 && to > 0xffff)) {
+                const auto x = rewrites.try_emplace(start + die, Rewrite{a, {}}).first;
+                x->second.lines[index] = to;
+                return;
+            }
             edit.value = to;
             edits.push_back(edit);
         };
@@ -510,9 +668,9 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
             const std::size_t die = c.at - start;
             const auto code = c.uleb();
             if (code == 0) continue;
-            const auto it = table.find(code);
-            if (it == table.end()) throw Unknown{};
-            auto& a = it->second;
+            const auto it = table.byCode.find(code);
+            if (it == table.byCode.end()) throw Unknown{};
+            const auto& a = it->second;
             std::uint64_t file[2]{}, line[2]{};  // declared, called
             bool hasFile[2]{}, hasLine[2]{};
             Edit edit[2]{};
@@ -520,26 +678,7 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
             for (std::size_t k = 0; k < a.attributes.size(); ++k) {
                 const auto& x = a.attributes[k];
                 const std::size_t at = c.at;
-                std::uint64_t v = 0;
-                std::size_t size = 0;
-                switch (x.form) {
-                    case 0x0b: case 0x11: case 0x0c: case 0x25: case 0x29: v = c.get<std::uint8_t>(); size = 1; break;
-                    case 0x05: case 0x12: case 0x26: case 0x2a: v = c.get<std::uint16_t>(); size = 2; break;
-                    case 0x27: case 0x2b: c.skip(3); break;
-                    case 0x06: case 0x13: case 0x17: case 0x0e: case 0x1f: case 0x28: case 0x2c: case 0x10: v = c.get<std::uint32_t>(); size = 4; break;
-                    case 0x07: case 0x14: case 0x20: case 0x01: c.skip(8); break;
-                    case 0x1e: c.skip(16); break;
-                    case 0x0d: c.sleb(); break;
-                    case 0x0f: case 0x15: case 0x1a: case 0x1b: case 0x22: case 0x23: case 0x1f01: case 0x1f02: v = c.uleb(); break;
-                    case 0x08: c.string(); break;
-                    case 0x0a: c.skip(c.get<std::uint8_t>()); break;
-                    case 0x03: c.skip(c.get<std::uint16_t>()); break;
-                    case 0x04: c.skip(c.get<std::uint32_t>()); break;
-                    case 0x09: case 0x18: c.skip(c.uleb()); break;
-                    case 0x19: break;
-                    case 0x21: v = static_cast<std::uint64_t>(x.constant); break;
-                    default: throw Unknown{};
-                }
+                const auto [v, size] = value(c, x);
                 const int which = x.name == 0x58 || x.name == 0x59 ? 1 : 0;
                 if (x.name == 0x3a || x.name == 0x58) {
                     file[which] = v;
@@ -559,8 +698,14 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
             else if (origin) origins.emplace(die, origin);
             for (int w = 0; w < 2; ++w) {
                 if (!hasLine[w]) continue;
-                if (hasFile[w]) settle(file[w], line[w], edit[w], &a, index[w]);
-                else if (w == 0 && origin) pending.push_back({die, origin, line[w], edit[w], &a, index[w]});
+                std::int64_t* now = nullptr;
+                if (a.attributes[index[w]].form == 0x21) {
+                    auto& x = shared[code].try_emplace(start + die, Shared{&a, {}}).first->second;
+                    x.lines.resize(a.attributes.size(), -1);
+                    now = &x.lines[index[w]];
+                }
+                if (hasFile[w]) settle(file[w], line[w], edit[w], now, die, &a, index[w]);
+                else if (w == 0 && origin) pending.push_back({die, origin, line[w], edit[w], now, &a, index[w]});
                 else throw Unknown{};
             }
         }
@@ -574,12 +719,28 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
                 else break;
             }
             if (!found) throw Unknown{};
-            settle(found->file, p.line, p.edit, p.abbreviation, p.index);
+            settle(found->file, p.line, p.edit, p.now, p.die, p.abbreviation, p.index);
         }
-        for (const auto& [code, a] : table)
-            for (std::size_t k = 0; k < a.now.size(); ++k)
-                if (a.now[k] >= 0 && a.now[k] != a.attributes[k].constant)
-                    edits.push_back({abbrevAt + a.attributes[k].at, 0, a.attributes[k].length, static_cast<std::uint64_t>(a.now[k]), true});
+        last = table.last;
+        for (const auto& [code, entries] : shared) {
+            std::map<std::vector<std::int64_t>, std::vector<std::size_t>> groups;
+            for (const auto& [at, x] : entries) groups[x.lines].push_back(at);
+            // The most common lines stay with the code.
+            const auto main = std::ranges::max_element(groups, {}, [](const auto& g) { return g.second.size(); });
+            const auto* a = entries.begin()->second.abbreviation;
+            for (std::size_t k = 0; k < main->first.size(); ++k)
+                if (main->first[k] >= 0 && main->first[k] != a->attributes[k].constant)
+                    edits.push_back({abbrevAt + a->attributes[k].at, 0, a->attributes[k].length, static_cast<std::uint64_t>(main->first[k]), true});
+            for (auto g = groups.begin(); g != groups.end(); ++g)
+                for (auto at : g->second) {
+                    if (g == main && !rewrites.contains(at)) continue;
+                    auto& x = rewrites.try_emplace(at, Rewrite{a, {}}).first->second;
+                    for (std::size_t k = 0; k < g->first.size(); ++k)
+                        if (g->first[k] >= 0) x.lines[k] = static_cast<std::uint64_t>(g->first[k]);
+                }
+        }
+        // One unit and its abbreviations, in DWARF 5.
+        if (!rewrites.empty() && (version != 5 || start != 0 || end != d.size() || table.end + 1 != ad.size())) throw Unknown{};
         c.at = end;
     }
     for (const auto& x : edits) {
@@ -588,34 +749,8 @@ bool moveDeclarations(Elf& e, bool dwo, const FileMap& files) {
         else if (x.size == 4) store(e.bytes, x.at, static_cast<std::uint32_t>(x.value));
         else storeLeb(e.bytes, x.at, x.length, x.value, x.isSigned);
     }
-    return !edits.empty();
-}
-
-// Puts `now` in the place of a section; what follows moves along.
-void replaceSection(Elf& e, std::size_t section, const std::string& now) {
-    const auto& s = e.sections[section];
-    const std::size_t from = s.offset, to = from + s.size;
-    // By a multiple of every alignment, so that the rest stays aligned.
-    std::uint64_t align = 16;
-    for (const auto& o : e.sections) align = std::max(align, o.align);
-    if (align > 4096 || !std::has_single_bit(align)) throw Unknown{};
-    std::uint64_t grow = now.size() > s.size ? (now.size() - s.size + align - 1) / align * align : 0;
-    std::string out = e.bytes.substr(0, from) + now;
-    out.append(to + grow - out.size(), '\0');
-    out.append(e.bytes, to, std::string::npos);
-    std::size_t table = e.table;
-    if (table >= to) {
-        table += grow;
-        store<std::uint64_t>(out, 40, table);
-    } else if (table > from) {
-        throw Unknown{};
-    }
-    for (std::size_t i = 0; i < e.sections.size(); ++i) {
-        if (i == section) store<std::uint64_t>(out, table + i * 64 + 32, now.size());
-        else if (e.sections[i].offset >= to) store<std::uint64_t>(out, table + i * 64 + 24, e.sections[i].offset + grow);
-        else if (e.sections[i].type != 8 && e.sections[i].size && e.sections[i].offset + e.sections[i].size > from) throw Unknown{};
-    }
-    e.bytes = std::move(out);
+    if (!rewrites.empty()) rewrite(e, info, abbrev, rewrites, last);
+    return !edits.empty() || !rewrites.empty();
 }
 
 }  // namespace

@@ -1114,6 +1114,12 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     if (!worthIt(compiles.size() - static_cast<std::size_t>(std::ranges::count_if(compiles, [&](auto c) { return forced.contains(c); })))) return std::nullopt;
     auto plan = planHeaderEdits(edits, in);
     if (!plan.why.empty()) diag::debug("pre-pass: {}", plan.why);
+    for (std::size_t i = 0; i < headers.size(); ++i) {
+        std::string what;
+        for (const auto& n : plan.edits[i].names) what += " " + n;
+        for (const auto& b : plan.edits[i].bodies) what += std::format(" {}{}(){}", b.scope.empty() ? "" : b.scope + "::", b.name, b.constant || b.hidden ? "!" : "");
+        diag::debug("header edit: {}:{}", headers[i].in->path, what);
+    }
     const auto keptNow = [&] {
         std::size_t n = 0;
         for (std::size_t i = 0; i < compiles.size(); ++i) n += !plan.affected[i] && !forced.contains(compiles[i]);
