@@ -14,6 +14,7 @@ conf() { # dir cflags ldflags
   for x in "$@"; do case "$x" in
     -v|--enable-languages=*|--enable-bootstrap|--with-build-config=*|--enable-multilib|--enable-link-serialization*|--enable-libphobos*|--enable-objc-gc*) ;;
     *) a+=("$x") ;; esac; done
+  sed -i '/^gcc_cv_lto_plugin=0$/s/0/2/' "$SRC/gcc/configure"  # what it finds when lto-plugin is built first, as Ubuntu does
   CC="$L/clang" CXX="$L/clang++" AR="$L/llvm-ar" RANLIB="$L/llvm-ranlib" NM="$L/llvm-nm" \
   CFLAGS="$cf" CXXFLAGS="$cf" LDFLAGS="-fuse-ld=lld $lf" \
     "$SRC/configure" "${a[@]}" --enable-languages=c,c++ --disable-bootstrap --disable-multilib >conf.log 2>&1 || { tail -30 conf.log; exit 1; }
@@ -39,7 +40,7 @@ step plain;   (conf "$W/plain" "$B" "")
 step inst;    (conf "$W/inst" "$B -fprofile-generate" "-fprofile-generate")
 if [ ! -f "$W/gcc.profdata" ]; then
   step train; mkdir -p "$W/raw" "$W/i"; cp "$W/inst/gcc/"{cc1,cc1plus} "$W/i/"
-  LLVM_PROFILE_FILE="$W/raw/%m_%4m.profraw" train "$W/i" "$W/tr"
+  LLVM_PROFILE_FILE="$W/raw/%8m.profraw" train "$W/i" "$W/tr"
   "$L/llvm-profdata" merge -o "$W/gcc.profdata" "$W"/raw/*.profraw
 fi
 if [ ! -f "$W/mi/b/mimalloc.o" ]; then
