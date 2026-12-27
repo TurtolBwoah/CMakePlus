@@ -173,8 +173,10 @@ std::optional<Hit> tryLocalKey(cache::Store& store, const fp::Hash256& k, const 
     Hit h{k, std::move(*r), {}, {}};
     h.withPch = withPch;
     for (const auto& o : h.result.outputs) {
-        // An output that restore() would replace is compared with it first.
-        const bool compared = std::ranges::contains(run.preserve, o.path) && platform::statFile(platform::fromUtf8(o.path)).exists;
+        // An output that restore() would replace is compared with it first: one of
+        // another size is a different one, and only linkerWouldMiss looks at it.
+        const auto old = std::ranges::contains(run.preserve, o.path) ? platform::statFile(platform::fromUtf8(o.path)) : platform::FileStat{};
+        const bool compared = old.exists && (old.size == o.size || run.deps == CachedRun::Deps::Msvc);
         if (!o.content && o.path != run.depfile && !compared) {
             if (!store.hasBlob(o.digest)) return std::nullopt;
             h.contents.emplace_back();
@@ -383,6 +385,9 @@ Result<void> restore(cache::Store& store, const Hit& hit, const CachedRun& run, 
         if (isDepfile && !withDepfile) continue;
         if (!hit.withPch && mayWait(o.path)) continue;
         if (!hit.contents[i]) {
+            // Not renamed over the old one: ext4 then starts writing to the disk at once.
+            std::error_code ec;
+            fs::remove(p, ec);
             if (!store.writeBlob(o.digest, p, o.executable)) return diag::fail("", std::format("cannot restore {}", o.path));
             continue;
         }
