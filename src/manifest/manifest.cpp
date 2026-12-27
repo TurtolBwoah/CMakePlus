@@ -937,7 +937,7 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"inherits", "optimize", "debug_info", "runtime",
-                                                "determinism", "defines", "unity", "link_mode", "lto"};
+                                                "determinism", "defines", "unity", "link_mode", "lto", "lto_tests"};
     for (auto [ckp, cnp] : ordered(*t)) {
         const std::string where = std::format("[configs.{}]", ckp->str());
         const toml::table* ct = asTable(*ckp, *cnp, "[configs]");
@@ -972,6 +972,8 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
                 c.linkMode = getEnum(k, n, where, kLinkMode);
             else if (k.str() == "lto")
                 c.lto = getEnum(k, n, where, kLto);
+            else if (k.str() == "lto_tests")
+                c.ltoTests = getBool(k, n, where);
             else
                 unknownKey(k, where, kKeys, kFutureConfigKeys);
         }

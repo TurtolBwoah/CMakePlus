@@ -475,6 +475,18 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK_FALSE(has(compiled(*tc), "-frandom-seed"));
     rsp = tc->link(l, r, "x.rsp").rspContent;
     CHECK(has(rsp, "-fuse-ld=lld\n-flto=thin\n-O2\n-Xlinker\n--thinlto-cache-dir=lto-cache\n"));
+    CHECK_FALSE(tc->supportsFatLto());  // the version is unknown
+    gi.version = "18.1.3";
+    CHECK(makeGcc(gi)->supportsFatLto());
+    c.fatLto = l.fatLto = true;  // objects for links with and without LTO
+    CHECK(has(compiled(*tc), "-flto=thin -ffat-lto-objects"));
+    CHECK(has(tc->link(l, r, "x.rsp").rspContent, "-ffat-lto-objects\n"));
+    l.lto = Lto::Off;
+    CHECK(has(tc->link(l, r, "x.rsp").rspContent, "-fuse-ld=mold\n-fno-lto\n"));
+    c.pch = PchOptions{PchOptions::Mode::Create, "p.h", "p.h.gch"};
+    CHECK_FALSE(has(compiled(*tc), "-flto"));
+    c.pch.reset();
+    c.fatLto = l.fatLto = false;
     l.lto = Lto::Full;
     CHECK_FALSE(has(tc->link(l, r, "x.rsp").rspContent, "thinlto-cache-dir"));
     l.lto = Lto::Off;
