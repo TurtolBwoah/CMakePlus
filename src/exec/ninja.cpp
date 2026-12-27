@@ -365,7 +365,8 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             const bool incremental = std::ranges::any_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".ilk"); });
             // The more links of link.exe run at once, the more often it gives up on an
             // incremental link ("precompiled types found; performing full link").
-            const std::uint64_t atOnce = lto ? links : incremental ? std::min<std::uint64_t>(2, cores) : cores;
+            const bool ltoLink = lto && (msvcDeps || a.rspContent.find("\n-flto") != std::string::npos);
+            const std::uint64_t atOnce = ltoLink ? links : incremental ? std::min<std::uint64_t>(2, cores) : cores;
             o += std::format("  link_memory = {}\n", memory / atOnce);
         }
         if (nativePreserve(g, a, tools) && !(compile && a.restat)) o += "  preserve = 1\n";
