@@ -1176,12 +1176,20 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
         for (const auto& b : plan.edits[i].bodies) what += std::format(" {}{}(){}", b.scope.empty() ? "" : b.scope + "::", b.name, b.constant || b.hidden ? "!" : "");
         diag::debug("header edit: {}:{}", headers[i].in->path, what);
     }
+    // When all readers have to be compiled, that starts with a look at the
+    // headers themselves: an error in one shows at once, and once it is gone
+    // everything still fits.
+    const auto compileAll = [&]() -> std::optional<KeptCompiles> {
+        if (!onlyCompiles || compiles.size() < 4 * std::size_t{platform::hardwareConcurrency()}) return std::nullopt;
+        result.errors = checkHeaders(g, headers, filesRead);
+        return result.errors ? std::optional(std::move(result)) : std::nullopt;
+    };
     const auto keptNow = [&] {
         std::size_t n = 0;
         for (std::size_t i = 0; i < compiles.size(); ++i) n += !plan.affected[i] && !forced.contains(compiles[i]);
         return n;
     };
-    if (!worthIt(keptNow())) return std::nullopt;
+    if (!worthIt(keptNow())) return compileAll();
     const std::size_t used = compiles.size() - keptNow();
 
     // The new files are put next to the old ones first.
@@ -1289,6 +1297,47 @@ std::optional<KeptCompiles> keepCompiles(const graph::Graph& g, const Deps& deps
     }
     result.texts = std::move(now);
     return result;
+}
+
+// Where an error is likely comes first (.ninja_first): the sources that were
+// edited, what failed last time, the source that belongs to an edited header,
+// then what was edited last.
+void writeFirst(const graph::Graph& g, const std::vector<std::string>& changedFiles, const std::set<graph::ActionId>& affected) {
+    const fs::path file = platform::fromUtf8(g.meta().buildDir) / ".ninja_first";
+    std::set<std::string> failed;
+    if (const auto old = platform::readFile(file))
+        forEachLine(*old, [&](std::string_view line) {
+            if (line.starts_with('!')) failed.emplace(line.substr(1));
+        });
+    const auto stem = [](std::string_view path) {
+        const auto name = nameOf(path);
+        return name.substr(0, name.find('.'));
+    };
+    std::set<std::string_view> changed(changedFiles.begin(), changedFiles.end()), stems;
+    for (const auto& f : changedFiles) stems.insert(stem(f));
+    struct Candidate {
+        int rank;
+        std::int64_t mtime;
+        std::string output;
+    };
+    std::vector<Candidate> found;
+    for (std::uint32_t i = 0; i < g.actions().size(); ++i) {
+        const graph::ActionId id{i};
+        const auto& a = g.action(id);
+        if (a.kind != graph::ActionKind::Compile || a.inputs.empty() || a.outputs.empty()) continue;
+        std::string output = fp::relativeTo(g.artifact(a.outputs.front()).path, g.meta().root, kCaseInsensitive);
+        const bool again = failed.contains(output);
+        if (!again && !affected.contains(id) && std::ranges::none_of(pchChain(g, id), [&](auto p) { return affected.contains(p); })) continue;
+        const std::string& source = g.artifact(a.inputs.front()).path;
+        const int rank = changed.contains(source) ? 0 : again ? 1 : stems.contains(stem(source)) ? 2 : 3;
+        found.push_back({rank, platform::statFile(platform::fromUtf8(source)).mtimeNs, (again ? "!" : "") + std::move(output)});
+    }
+    std::ranges::sort(found, {}, [](const Candidate& c) { return std::tuple(c.rank, -c.mtime); });
+    // The rest starts in the order that takes the least time.
+    if (found.size() > 2 * platform::hardwareConcurrency()) found.resize(2 * platform::hardwareConcurrency());
+    std::string text;
+    for (const auto& c : found) text += c.output + "\n";
+    (void)platform::writeIfChanged(file, text);
 }
 
 // The precompiled headers that steps of this build may read, when the last
@@ -1557,6 +1606,7 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
         if (st.cutoff) diag::verbose("pre-pass: {} files changed only in comments; their readers are up to date", st.cutoff);
     }
     if (kept) fs::remove(platform::fromUtf8(g.meta().buildDir) / kMovingFile, ec);
+    if (keep && st.changed) writeFirst(g, st.changedFiles, affected);
     if (st.changed)
         diag::verbose("pre-pass: {} changed inputs; removed {} outputs", st.changed, st.invalidated);
     return st;

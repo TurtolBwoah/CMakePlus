@@ -228,6 +228,9 @@ struct Builder {
   std::unique_ptr<CommandRunner> command_runner_;
   Status* status_;
 
+  /// CMake+ patch: $builddir/.ninja_first, the outputs to make before all others.
+  std::string first_file_;
+
   BuildLog* build_log() const { return scan_.build_log(); }
 
  private:
