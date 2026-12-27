@@ -267,6 +267,9 @@ public:
     // True when one object can serve links with and without LTO, and
     // precompiled headers do not depend on LTO.
     [[nodiscard]] virtual bool supportsFatLto() const { return false; }
+    // CMake+ Clang on ELF: can leave out functions that another object defines
+    // (-cmakeplus-skip-functions). Runs the compiler on the first call.
+    [[nodiscard]] virtual bool supportsSharedFunctions() const { return false; }
     [[nodiscard]] virtual bool supportsModules() const { return true; }
     // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
     [[nodiscard]] virtual std::string bmiSuffix() const { return ".pcm"; }

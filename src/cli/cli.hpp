@@ -117,6 +117,10 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
 // Building for another platform: first the host_tool programs its steps run, for this machine.
 [[nodiscard]] int buildHostTools(Session& s, const std::string& config, const BuildOptions& o);
 int cmdBuild(Session& s, const BuildOptions& o);
+// The list that `templates --share` writes, next to the manifest.
+[[nodiscard]] std::filesystem::path sharedFunctionsFile(const Session& s, std::string config);
+// Functions of it that this checkout could not share after an edit.
+[[nodiscard]] std::filesystem::path keptFunctionsFile(const Session& s, const std::string& config);
 // Clang -ftime-trace files of the graph's compiles (empty unless built with --time-trace).
 std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g);
 // Writes the .flamegraph file when `requested` (see BuildOptions::flamegraph).
@@ -162,6 +166,7 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
 // Repeated template instantiations per target, or (apply) one target's moved
 // into one source file, if that is measurably faster and still builds.
 int cmdTemplates(Session& s, const BuildOptions& o, std::size_t top, bool apply);
+int cmdShareFunctions(Session& s, const BuildOptions& o);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 int cmdIde(Session& s, const std::vector<std::string>& args);
 int cmdCache(Session& s, const std::vector<std::string>& args);

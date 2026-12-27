@@ -2233,6 +2233,88 @@ def test_templates(cmakeplus, work):
     print("ok: templates --apply")
 
 
+def test_share_functions(cmakeplus, work):
+    """templates --share (Doc 19): one object defines a repeated function for the
+    others; an edit that ends the owner's own use repairs itself."""
+    clang = os.environ.get("CMAKEPLUS_SHARE_CLANG") or os.path.join(os.environ.get("CMAKEPLUS_CLANG_DIR", "/nonexistent"), "bin", "clang++")
+    probe = [clang, "-mllvm", "-cmakeplus-skip-functions=/dev/null", "-fsyntax-only", "-x", "c++", "/dev/null"]
+    if WINDOWS or not os.path.exists(clang) or subprocess.run(probe, capture_output=True).returncode:
+        print("share_functions: skipped (needs a CMake+ Clang that can leave functions out)")
+        return
+    env = dict(os.environ, CMAKEPLUS_TOOLCHAIN="clang", PATH=os.path.dirname(clang) + os.pathsep + os.environ["PATH"])
+    root = os.path.join(work, "share")
+    use = "#include <box.h>\nint {0}() {{ return Box<int>{{{1}}}.twice(); }}\n"
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "share"
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            public.includes = ["include"]
+            [target.plugin]
+            type = "shared"
+            sources = ["plugin/*.cpp"]
+            includes = ["include"]
+            [target.app]
+            type = "executable"
+            sources = ["app/main.cpp"]
+            deps = ["lib", "plugin"]
+        """,
+        "include/box.h": "#pragma once\ntemplate <class T> struct Box { T v; T get() const { return v; } "
+                         "T twice() const { return get() + get(); } };\n",
+        "lib/a.cpp": use.format("a", 1), "lib/b.cpp": use.format("b", 2), "lib/c.cpp": use.format("c", 3),
+        # No program needs this file, so its message must never show.
+        "lib/noise.cpp": "#include <cstdio>\n" + use.format("noise", 4) + "static int said = std::puts(\"noise\");\n",
+        "plugin/p.cpp": use.format("p", 5), "plugin/q.cpp": use.format("q", 6),
+        "app/main.cpp": "#include <cstdio>\nint a(); int b(); int c(); int p(); int q();\n"
+                        "int main() { std::printf(\"%d\\n\", a() + b() + c() + p() + q()); }\n",
+    })
+    app = os.path.join(root, "out/debug/bin/app")
+
+    def copies():
+        out = {}
+        for d, _, fs in os.walk(os.path.join(root, "out/debug/obj")):
+            for f in fs:
+                if f.endswith(".o"):
+                    nm = subprocess.run(["nm", os.path.join(d, f)], capture_output=True, text=True).stdout
+                    out[f.split("_", 1)[1]] = " W _ZNK3BoxIiE5twiceEv" in nm
+        return out
+
+    out = run(cmakeplus, root, "templates", "--share", env=env)
+    check("wrote shared-functions.debug.txt" in out, out)
+    check(subprocess.run([app], capture_output=True, text=True).stdout == "34\n", "wrong result with shared functions")
+    had = copies()
+    check(sum(had[f + ".o"] for f in ("a", "b", "c", "noise")) == 1 and not had["noise.o"], had)
+    check(sum(had[f + ".o"] for f in "pq") == 1, had)
+    check("no work to do" in run(cmakeplus, root, "build", env=env), "sharing broke the no-op build")
+    with open(os.path.join(root, "out/debug/compile_commands.json"), encoding="utf-8") as f:
+        check("-cmakeplus-" not in f.read(), "compile_commands.json has options that clangd does not know")
+    # The owners stop using it.
+    for folder, names in (("lib", "abc"), ("plugin", "pq")):
+        for f in names:
+            if had[f + ".o"]:
+                write(root, {f"{folder}/{f}.cpp": f"int {f}() {{ return 0; }}\n"})
+    out = run(cmakeplus, root, "build", env=env)
+    check("undefined" not in out, out)
+    subprocess.run([app], capture_output=True, check=True)
+    now = copies()
+    check(all(now[f + ".o"] != had[f + ".o"] for f in "abcpq"), (had, now))
+    # A new use of it, once nobody defines it for others.
+    write(root, {"lib/d.cpp": use.format("d", 7), "app/main.cpp": "int d();\nint main() { return d() - 14; }\n"})
+    run(cmakeplus, root, "build", env=env)
+    subprocess.run([app], check=True)
+    # A clean build with the list, and one after an error of the user's own.
+    shutil.rmtree(os.path.join(root, "out"))
+    run(cmakeplus, root, "build", env=env)
+    subprocess.run([app], check=True)
+    write(root, {"app/main.cpp": "int missing();\nint main() { return missing(); }\n"})
+    out = run(cmakeplus, root, "build", env=env, expect=1)
+    check("missing()" in out, out)
+    print("share_functions: ok")
+
+
 def test_cacheable_generate(cmakeplus, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""

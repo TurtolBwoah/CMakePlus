@@ -1217,12 +1217,14 @@ bool Builder::StartEdge(Edge* edge, string* err) {
 /// leaves its errors in <output>.unity-failed and does not stop the build.
 /// After a first success, a failure is a real error. The same goes for the
 /// precompiled headers that cmakeplus chose and their users (`unity = pch`).
+/// Links of objects that share functions (`unity = shared`) can fail after any
+/// edit, and cmakeplus repairs that.
 bool Builder::DeferUnityFailure(Edge* edge, const CommandRunner::Result& result) {
   if (result.status != ExitFailure || !getenv("CMAKEPLUS_UNITY_RETRY") ||
       !edge->GetBindingBool("unity"))
     return false;
   const string& output = edge->outputs_[0]->path();
-  if (scan_.build_log()) {
+  if (scan_.build_log() && edge->GetBinding("unity") != "shared") {
     const BuildLog::LogEntry* entry = scan_.build_log()->LookupByOutput(output);
     if (entry && (edge->GetBinding("deps").empty() ||
                   edge->GetBinding("unity") == "pch" ||

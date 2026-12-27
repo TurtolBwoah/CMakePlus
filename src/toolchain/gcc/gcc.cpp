@@ -290,6 +290,19 @@ public:
         return install_.family == Family::Gcc || (clangMajor() >= 18 && *install_.ltoLinker == "lld");
     }
 
+    bool supportsSharedFunctions() const override {
+        if (install_.family != Family::Clang || format() != ObjectFormat::Elf) return false;
+        if (!sharedFunctions_) {
+            platform::ProcessSpec spec;
+            spec.exe = platform::fromUtf8(install_.cxx);
+            spec.args = {"-mllvm", "-cmakeplus-skip-functions=/dev/null", "-fsyntax-only", "-x", "c++", "/dev/null"};
+            spec.captureOutput = true;
+            const auto r = platform::runProcess(spec);
+            sharedFunctions_ = r && r->exitCode == 0;
+        }
+        return *sharedFunctions_;
+    }
+
     // Apple builds its Clang without C++20 modules; Homebrew's has them.
     bool supportsModules() const override {
         return !appleClang();
@@ -436,6 +449,7 @@ private:
 
     GccInstall install_;
     mutable std::map<std::vector<std::string>, std::string> stdModuleJson_;  // the library's modules.json per compile_options
+    mutable std::optional<bool> sharedFunctions_;
     ToolFingerprint fp_;
     Naming naming_;
     std::vector<std::pair<std::string, std::string>> env_;
