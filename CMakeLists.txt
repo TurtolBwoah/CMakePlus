@@ -84,8 +84,8 @@ cmakeplus_module(diag
 
 cmakeplus_module(platform
   SOURCES fs_common.cpp quote.cpp http_common.cpp
-  WIN32_SOURCES win32/win32.cpp win32/http.cpp
-  POSIX_SOURCES posix/posix.cpp posix/http.cpp
+  WIN32_SOURCES win32/win32.cpp win32/http.cpp win32/channel.cpp
+  POSIX_SOURCES posix/posix.cpp posix/http.cpp posix/channel.cpp
   DEPS cmakeplus::diag)
 if(WIN32)
   target_link_libraries(cmakeplus_platform PRIVATE winhttp)
@@ -126,7 +126,7 @@ cmakeplus_module(cache
   PRIVATE_DEPS cmakeplus_third_party_zstd)
 
 cmakeplus_module(exec
-  SOURCES ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp configure.cpp
+  SOURCES ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
   DEPS cmakeplus::graph cmakeplus::cache)
 

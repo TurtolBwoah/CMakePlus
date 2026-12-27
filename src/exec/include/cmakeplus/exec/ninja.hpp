@@ -55,6 +55,7 @@ struct RunOptions {
     bool explain = false;       // -d explain: ninja prints why each step runs
     bool unityRetry = false;    // failed unity chunks are for takeUnityFailures, not an error yet
     std::vector<std::string> outputs;  // explicit outputs to build; empty: default (all)
+    std::string helpers;        // Helpers::address(), if other computers help
 };
 
 // After a runNinja with unityRetry: what to compile on its own because its unity
@@ -108,7 +109,7 @@ struct CachedRun {
     enum class Deps : std::uint8_t { None, Gcc, Msvc } deps = Deps::None;
     std::string depsPrefix;  // /showIncludes prefix
     std::string log;         // out/<cfg>/cache.log: one line per action (H hit, R remote hit, S stored,
-                             // I stored, half compiled (ir.cpp), U stored and uploaded, M not cacheable, F failed, V verification mismatch,
+                             // N compiled on another computer (helpers.hpp), I stored, half compiled (ir.cpp), U stored and uploaded, M not cacheable, F failed, V verification mismatch,
                              // Q not cached: quarantined rule class)
     std::string remote;      // [cache] remote: http(s) base URL, or empty
     bool remoteWritable = false;
@@ -154,6 +155,7 @@ struct RestoreStats {
     // compiles need but the cache does not have: for refreshStalePchs.
     bool filledPchs = false;
     std::set<std::string> pchsToMake{};
+    std::size_t compilesLeft = 0;  // for Ninja, as far as this phase knows
 };
 [[nodiscard]] RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const RestoreOptions& o);
 // restoreFromCache leaves a placeholder where a cached precompiled header would
@@ -176,6 +178,7 @@ struct RestoreStats {
 
 // Counts of out/<cfg>/cache.log, read (and emptied) after a build.
 struct CacheLogCounts {
+    std::size_t elsewhere = 0;     // came from another computer that helps with this build
     std::size_t hits = 0, remoteHits = 0, stored = 0, uploaded = 0, misses = 0, failed = 0, mismatches = 0;
     std::size_t remoteErrors = 0;  // actions whose remote lookup or upload failed
     std::size_t quarantined = 0;   // not cached: their rule class failed verification

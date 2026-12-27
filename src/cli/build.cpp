@@ -5,6 +5,7 @@
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/exec/component.hpp>
+#include <cmakeplus/exec/helpers.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/exec/prepass.hpp>
 #include <cmakeplus/export/export.hpp>
@@ -654,11 +655,12 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
 // One line about CMake+'s own cache after a build, and a garbage collection
 // at most once an hour when the build stored something (Doc 7 §7.4).
 void reportCache(const exec::CacheLogCounts& c) {
-    const std::size_t total = c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
+    const std::size_t total = c.elsewhere + c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
     if (total == 0) return;
     std::string line = std::format("cache: {} hit{}", c.hits, c.hits == 1 ? "" : "s");
     if (c.remoteHits) line += std::format(" ({} remote)", c.remoteHits);
     line += std::format(", {} stored", c.stored);
+    if (c.elsewhere) line += std::format(", {} done by other computers", c.elsewhere);
     if (c.sameCode) line += std::format(" ({} only half compiled: their code means the same)", c.sameCode);
     if (c.uploaded) line += std::format(" ({} uploaded)", c.uploaded);
     if (c.remoteErrors) line += std::format(", remote unreachable for {} step{}", c.remoteErrors, c.remoteErrors == 1 ? "" : "s");
@@ -700,6 +702,20 @@ struct UnityRetry {
     std::set<std::string> pchAdded;  // or compile without their project PCH
     bool replanned = false;  // an edit changed what the project PCHs depend on
 };
+
+std::vector<std::string> split(const std::string& text, char by) {
+    std::vector<std::string> parts;
+    for (std::size_t at = 0; at < text.size();) {
+        const auto end = std::min(text.find(by, at), text.size());
+        if (end > at) parts.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    return parts;
+}
+
+std::vector<std::string> helperHosts(const BuildOptions& o) {
+    return o.with.empty() ? split(platform::getEnv("CMAKEPLUS_WITH").value_or(""), ' ') : o.with;
+}
 
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
                  std::vector<std::string> outputs, UnityRetry retry) {
@@ -760,6 +776,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         retry.logSize = logBefore.exists ? logBefore.size : 0;
     }
     const std::int64_t startStamp = retry.startStamp;
+    std::unique_ptr<exec::Helpers> helpers;
     // Doc 19 P5: take what is cached before Ninja starts.
     if (p.graph->meta().ownCache && !ro.explain) {
         const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
@@ -768,12 +785,31 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         if (st.wroteLogs) early.reset();  // it read them as they were before
         if (exec::refreshStalePchs(*p.graph, tools, st.pchsToMake) || st.filledPchs) lastNote.clear();
         phase("restore");
+        // A few compiles are done here before another computer has answered.
+        const auto hosts = helperHosts(o);
+        if (!hosts.empty() && st.compilesLeft > (ro.jobs ? ro.jobs : platform::hardwareConcurrency())) {
+            auto h = exec::Helpers::start(*p.graph, tools, hosts, ro.jobs);
+            if (!h) {
+                s.report(h.error());
+                return kUsage;
+            }
+            helpers = std::move(*h);
+            ro.helpers = helpers->address();
+            ro.jobs = helpers->jobs();
+            early.reset();
+        }
     } else if (p.graph->meta().ownCache) {
         (void)exec::refreshStalePchs(*p.graph, tools, exec::fillPlaceholders(*p.graph));
         lastNote.clear();
     }
     auto rc = exec::runNinja(*p.graph, tools, ro, early ? &*early : nullptr);
     phase("ninja");
+    if (helpers) {
+        for (const auto& line : split(helpers->summary(), '\n')) diag::info("{}", line);
+        helpers.reset();  // the graph may go before the next round
+        ro.helpers.clear();
+        ro.jobs = o.jobs;
+    }
     exec::CacheLogCounts cacheLog;
     if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
     std::future<void> traceWriting;  // waits for the end of the writing when it goes

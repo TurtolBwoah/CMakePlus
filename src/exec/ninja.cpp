@@ -1,3 +1,4 @@
+#include <cmakeplus/exec/helpers.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 
 #include <cmakeplus/diag/log.hpp>
@@ -499,6 +500,7 @@ CacheLogCounts takeCacheLog(const graph::Graph& g) {
         switch ((*text)[pos]) {
             case 'H': ++c.hits; break;
             case 'R': ++c.hits, ++c.remoteHits; break;
+            case 'N': ++c.elsewhere; break;
             case 'S': ++c.stored; break;
             case 'I': ++c.stored, ++c.sameCode; break;
             case 'U': ++c.stored, ++c.uploaded; break;
@@ -684,11 +686,13 @@ static platform::ProcessSpec buildSpec(const graph::Graph& g, const Tools& tools
     if (opts.verbose) spec.args.push_back("-v");
     if (opts.explain) spec.args.insert(spec.args.end(), {"-d", "explain"});
     for (const auto& out : opts.outputs) spec.args.push_back(rel(g, out));
-    if (opts.unityRetry) {
+    const auto setVariable = [&](const char* name, const std::string& value) {
         if (!spec.env) spec.env = platform::currentEnvironment();
-        spec.env->emplace_back("CMAKEPLUS_UNITY_RETRY", "1");
+        spec.env->emplace_back(name, value);
         std::ranges::sort(*spec.env);
-    }
+    };
+    if (opts.unityRetry) setVariable("CMAKEPLUS_UNITY_RETRY", "1");
+    if (!opts.helpers.empty()) setVariable(kHelpersVariable, opts.helpers);
     diag::debug("running {} {}", tools.ninja, platform::joinCommandLine(spec.args));
     return spec;
 }

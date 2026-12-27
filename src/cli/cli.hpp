@@ -46,6 +46,8 @@ struct BuildOptions {
     // --install-flamegrapher: install Flamegrapher without asking when
     // --flamegraph needs it and it is missing.
     bool installFlamegrapher = false;
+    // --with <host>: other computers that compile for this build, over SSH.
+    std::vector<std::string> with;
     std::vector<std::string> targets;
 };
 

@@ -5,6 +5,7 @@
 #include <cmakeplus/exec/component.hpp>
 #include <cmakeplus/exec/deploy.hpp>
 #include <cmakeplus/exec/configure.hpp>
+#include <cmakeplus/exec/helpers.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/fp/tokens.hpp>
 #include <cmakeplus/model/model.hpp>
@@ -37,6 +38,8 @@ commands:
       --explain              print why each step runs
       --shard <i>/<n>        only the i-th of n parts of the compiles, on one of
                              several CI machines that share a cache
+      --with <host>          let another computer compile too, over SSH (or
+                             CMAKEPLUS_WITH="<host> <host>...")
       --flamegraph[=<file>]  after the build, write a flame graph of step
                              times for Flamegrapher (default:
                              out/<config>/build.flamegraph; .svg/.html/.png
@@ -252,6 +255,8 @@ int run(std::vector<std::string> argv) {
         }
         return *r;
     }
+
+    if (a.more() && a.peek() == "__helper") return exec::runHelper();
 
     if (a.more() && a.peek() == "__deploy-dlls") {
         a.next();
@@ -483,6 +488,10 @@ int run(std::vector<std::string> argv) {
             diag::setLevel(diag::Level::Verbose);
         } else if (command == "build" && x == "--explain") {
             bo.explain = true;
+        } else if (command == "build" && (x == "--with" || x.starts_with("--with="))) {
+            const std::string host = x.size() > 7 ? x.substr(7) : value("with").value_or("");
+            if (host.empty()) return usageError("--with needs a host that `ssh` can reach");
+            bo.with.push_back(host);
         } else if (command == "build" && (x == "--shard" || x.starts_with("--shard="))) {
             const std::string v = x.size() > 8 ? x.substr(8) : value("shard").value_or("");
             const char* const end = v.data() + v.size();

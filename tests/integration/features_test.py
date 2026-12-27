@@ -13,6 +13,7 @@
   project_pch  precompiled headers picked from the project's own headers
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
+  helpers  `cmakeplus build --with <host>`, compiles on another computer
   shard    `cmakeplus build --shard i/n`, one build on several machines
   templates `cmakeplus templates <target> --apply` shares repeated instantiations
   script   cmakeplus.build scripts: examples/script, options, what makes them run anew
@@ -2200,6 +2201,100 @@ def test_pch_elsewhere(cmakeplus, work):
         server.kill()
         server.wait()
     print("ok: precompiled headers in other checkouts")
+
+
+def test_helpers(cmakeplus, work):
+    """build --with <host>: another computer (here a stand-in for ssh with a home
+    of its own) compiles, too. Its objects are the ones made here, its cache is
+    used, and whatever goes wrong there is done here."""
+    if WINDOWS:
+        return  # not available there yet
+    base = os.path.join(work, "helpers")
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(os.path.join(base, "bin"))
+    fake = os.path.join(base, "bin", "ssh")
+    with open(fake, "w", encoding="utf-8") as f:
+        f.write(textwrap.dedent(f"""\
+            #!/bin/sh
+            while [ "$1" != -- ]; do shift; done
+            [ "$2" = desk ] || exit 255
+            export HOME={base}/desk CMAKEPLUS_CACHE_DIR={base}/desk/store
+            unset XDG_CACHE_HOME CMAKEPLUS_HELPERS
+            mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
+            """))
+    os.chmod(fake, 0o755)
+    root = os.path.join(base, "here")
+    n = 40
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "helped"
+            [cache]
+            backend = "cmakeplus"
+            portable = true
+            [tools.python]
+            find = ["python3"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            pch = "src/all.h"
+            [[target.app.generate]]
+            name = "value"
+            tool = "python"
+            args = ["${in:tools/gen.py}", "${out:value.h}"]
+            outputs = ["value.h"]
+        """,
+        "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 2\\n')\n",
+        "src/all.h": "#pragma once\n#include <map>\n#include <string>\n#include <vector>\n",
+        "src/part.h": "#pragma once\ninline const char* where() { return __FILE__; }\n",
+        **{f"src/s{i}.cpp": f'#include "all.h"\n#include "part.h"\n#include "value.h"\n'
+                            f'int s{i}() {{ std::map<int, std::string> m{{{{{i}, where()}}}}; return (int)m.size() * VALUE; }}\n' for i in range(n)},
+        "src/main.cpp": "#include <cstdio>\n" + "".join(f"int s{i}();\n" for i in range(n)) +
+                        "int main() { std::printf(\"%d\", " + " + ".join(f"s{i}()" for i in range(n)) + "); }\n",
+    })
+    time.sleep(0.2)
+    env = dict(os.environ, PATH=os.path.join(base, "bin") + os.pathsep + os.environ["PATH"], CMAKEPLUS_CACHE_VERIFY="0")
+
+    def build(store, *args, expect=0):
+        return run(cmakeplus, root, "build", "-j1", *args, expect=expect, env=dict(env, CMAKEPLUS_CACHE_DIR=os.path.join(base, store)))
+
+    def objects():
+        found = {}
+        for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")):
+            for name in fs:
+                if name.endswith(".o"):
+                    with open(os.path.join(d, name), "rb") as f:
+                        found[name] = f.read()
+        return found
+
+    build("store1")
+    expected = objects()
+    run(cmakeplus, root, "clean")
+    out = build("store2", "--with", "desk")
+    there = re.search(r"desk: (\d+) compiled there, 0 from its cache", out)
+    check(there and int(there[1]) > 0 and "done here after all" not in out, f"desk did not help:\n{out}")
+    check(objects() == expected, "the other computer made other objects")
+    check(program(root, "debug", "app") == str(2 * n), "wrong output")
+    check("no work to do" in build("store2", "--with", "desk"), "the second build does something")
+
+    # What it compiled is in its cache now.
+    run(cmakeplus, root, "clean")
+    out = build("store3", "--with", "desk")
+    check(int(re.search(r"(\d+) from its cache", out)[1]) >= int(there[1]), f"its cache was not used:\n{out}")
+
+    # A header edit goes there as well; an error is reported here.
+    write(root, {"src/part.h": "#pragma once\ninline const char* where() { return nullptr + 1; }\n"})
+    time.sleep(0.2)
+    out = build("store3", "--with", "desk", expect=1)
+    check("src/part.h:2" in out and "helper/projects" not in out, f"the error does not name this project's file:\n{out}")
+    write(root, {"src/part.h": "#pragma once\ninline const char* where() { return \"new\"; }\n",
+                 "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 3\\n')\n"})
+    time.sleep(0.2)
+    out = build("store3", "--with", "desk", "--with", "nobody")
+    check(re.search(r"desk: [1-9]\d* compiled there", out) and "nobody: not used" in out, f"after the edit:\n{out}")
+    check(program(root, "debug", "app") == str(3 * n), "wrong output after the edit")
+    print("ok: helpers")
 
 
 def test_shard(cmakeplus, work):

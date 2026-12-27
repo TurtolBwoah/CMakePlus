@@ -559,6 +559,11 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     return result;
 }
 
+unsigned hardwareConcurrency() noexcept {
+    const unsigned n = std::thread::hardware_concurrency();
+    return n == 0 ? 1 : n;
+}
+
 std::uint64_t memoryMiB() noexcept {
     MEMORYSTATUSEX m{};
     m.dwLength = sizeof m;

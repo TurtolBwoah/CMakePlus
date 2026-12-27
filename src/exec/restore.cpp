@@ -538,6 +538,8 @@ private:
     void finish() {
         stats_ = {candidates_, local_, fetched_, bytes_, remoteFailed_};
         stats_.filledPchs = filled_;
+        for (const auto id : g_.actions().empty() ? std::vector<graph::ActionId>{} : g_.topoOrder())
+            if (steps_[id.v].runs && g_.action(id).kind == graph::ActionKind::Compile) ++stats_.compilesLeft;
         stats_.pchsToMake = std::move(unfilled_);
         const fs::path dir = platform::fromUtf8(g_.meta().buildDir);
         if (o_.fetchOnly) return;

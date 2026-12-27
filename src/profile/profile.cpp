@@ -176,6 +176,7 @@ std::string_view cacheStatusText(char code) {
     switch (code) {
         case 'H': return "restored from the cache";
         case 'R': return "restored from the remote cache";
+        case 'N': return "done by another computer";
         case 'S': return "stored in the cache";
         case 'I': return "half compiled: the code means the same as before";
         case 'U': return "stored in the cache and uploaded";

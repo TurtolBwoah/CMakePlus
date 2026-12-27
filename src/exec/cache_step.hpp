@@ -7,6 +7,7 @@
 #include <cmakeplus/cache/remote.hpp>
 #include <cmakeplus/exec/ninja.hpp>
 #include <cmakeplus/fp/path.hpp>
+#include <cmakeplus/platform/channel.hpp>
 #include <cmakeplus/platform/process.hpp>
 
 #include <array>
@@ -19,6 +20,9 @@
 #include <vector>
 
 namespace cmakeplus::exec::detail {
+
+// The files graph::plan writes that include others by absolute path.
+[[nodiscard]] bool isOwnWrapper(std::string_view path, std::string_view content);
 
 // Content hashes and existence of files, each asked of the disk once. Safe to
 // share between threads. A precompiled header with a valid key file (see
@@ -75,6 +79,10 @@ struct Hit {
 [[nodiscard]] bool loadContents(cache::Store& store, Hit& hit);
 
 [[nodiscard]] fp::Hash256 firstKey(const CachedRun& r, FileFacts& files);
+// K2 for a candidate dependency set, or nullopt when a file is missing or a
+// header that would now shadow one of them exists (include resolution changed).
+[[nodiscard]] std::optional<fp::Hash256> secondKey(const fp::Hash256& k1, const cache::DepSet& set, const std::vector<std::string>& searchDirs,
+                                                   const RootMap& map, FileFacts& files);
 [[nodiscard]] std::vector<std::string> searchDirsFor(const CachedRun& run, const std::vector<std::string>& argv);
 // `withPch`: see Hit::withPch.
 [[nodiscard]] std::optional<Hit> lookupLocal(cache::Store& store, const fp::Hash256& k1, const CachedRun& run,
@@ -138,6 +146,10 @@ struct IrCompile {
 // object with the same stamp, compiled in that second in another checkout: a
 // miss then, since a new compile gets a new stamp.
 [[nodiscard]] bool linkerWouldMiss(const Hit& hit, const CachedRun& run);
+
+// Asks the build's Helpers (helpers.cpp) about a step that is not cached:
+// "stored" (look it up again) or anything else (run it).
+[[nodiscard]] std::string askForPlace(platform::Channel& helpers, const std::string& output, const fp::Hash256& k1);
 
 // "g++ -> .o": the tool and the kind of output.
 [[nodiscard]] std::string ruleClass(const CachedRun& run, const std::vector<std::string>& argv);

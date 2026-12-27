@@ -17,9 +17,11 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <thread>
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sched.h>
 #include <spawn.h>
 #if defined(__linux__)
 #include <linux/fs.h>
@@ -505,6 +507,16 @@ bool installConsoleSink() {
     // stdio is already UTF-8 on POSIX terminals; keep the default sink.
     const char* term = std::getenv("TERM");
     return ::isatty(2) && term && std::string_view(term) != "dumb" && !std::getenv("NO_COLOR");
+}
+
+unsigned hardwareConcurrency() noexcept {
+#ifdef __linux__
+    // Those this process may run on, as Ninja counts them.
+    cpu_set_t set;
+    if (::sched_getaffinity(0, sizeof set, &set) == 0 && CPU_COUNT(&set) > 0) return static_cast<unsigned>(CPU_COUNT(&set));
+#endif
+    const unsigned n = std::thread::hardware_concurrency();
+    return n == 0 ? 1 : n;
 }
 
 std::uint64_t memoryMiB() noexcept {

@@ -83,6 +83,33 @@ they do when CI and developers use the same setup. With MSVC, keys contain the p
 folder, so results are shared only between checkouts at the same path; `portable = true` is
 refused there (E3006).
 
+### Let another computer help
+
+```console
+> cmakeplus build --with me@desk
+desk: 84 compiled there, 0 from its cache
+cache: 0 hits, 98 stored, 84 done by other computers
+```
+
+`--with <host>` (more than once for several, or `CMAKEPLUS_WITH="desk laptop"` for every build) lends the
+cores and the cache of another computer to a build. All it needs is a login over SSH that asks for
+no password (a key), the same kind of system, and the same compiler. cmakeplus copies itself there; nothing has to be
+installed, no server runs, and nothing stays behind but files in `~/.cache/cmakeplus`. The project needs
+
+```toml
+[cache]
+backend = "cmakeplus"
+portable = true
+```
+
+- The other computer gets a copy of the project's files (of up to 8 MB each, without hidden folders and `out`), and
+  only what changed the next time. Only use computers that may have your source code.
+- What it has built before, by itself or for you, comes from its cache.
+- Its results count only if this computer finds the same content in every source and header that went
+  into them. Whatever does not match, fails or gets lost is compiled here.
+- It is asked only when more files need compiling than this computer has cores.
+- Linking, code generation and precompiled headers stay on this computer. Not on Windows yet.
+
 ### One build on several CI machines
 
 `cmakeplus build --shard 2/4` compiles the second of four parts and stores the results. Four machines

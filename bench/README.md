@@ -81,6 +81,15 @@ Linux container with 4 cores, own cache on, seconds, one to three runs each. roc
 | protobuf, debug, a second checkout at another path (`portable`), GCC 13 | 20.9 | 0.49 |
 | the same with Clang 18 | 16.5 | 0.44 |
 
+A second computer over SSH (`--with`): two network namespaces of one machine, 2 cores each, protobuf in debug,
+nothing cached here, one run each. The link between them is faster than a real network; 14 MB went over it with Clang, 111 MB
+with GCC (69 MB of it precompiled headers, once).
+
+| Compiler | 2 cores alone | with 2 cores of a second computer | when that one built the project before |
+|---|---|---|---|
+| GCC 13 | 47.8 | 30.3 | not measured |
+| Clang 18 | 27.9 | 15.9 | 3.1 (through a pipe instead of SSH) |
+
 Tried and left out: a build folder and cache in memory (2 to 9% faster, Linux only) and placing long compiles on
 fast cores (at most 0.6%, simulated from recorded builds).
 
