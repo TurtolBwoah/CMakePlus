@@ -18,7 +18,7 @@ jobs:
           sudo apt-get install -yq g++-13 quilt dpkg-dev flex bison ninja-build libgmp-dev libmpfr-dev libmpc-dev libisl-dev libzstd-dev >/dev/null
           sudo apt-get build-dep -yq --no-install-recommends gcc-13 >/dev/null
           gcc-13 --version | head -1
-          mkdir s && cd s && apt-get source -d gcc-13 >/dev/null && dpkg-source --no-check -x gcc-13_*.dsc src >/dev/null && cd src && debian/rules patch >../patch.log 2>&1 && cd ../..
+          mkdir s && cd s && apt-get source -d gcc-13 >/dev/null && dpkg-source --no-check -x gcc-13_*.dsc src >/dev/null && cd src && debian/rules patch >../patch.log 2>&1 && rm -rf src/lto-plugin && cd ../..
           curl -fsSL https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz -o l.tar.xz
           mkdir l && tar -xJf l.tar.xz -C l --strip-components=1 --wildcards '*/bin/clang*' '*/bin/lld' '*/bin/ld.lld' '*/bin/llvm-ar' '*/bin/llvm-ranlib' '*/bin/llvm-nm' '*/bin/llvm-profdata' '*/bin/llvm-bolt' '*/bin/merge-fdata' '*/lib/libbolt*' '*/lib/clang/23/include/*' '*/lib/clang/23/lib/*' && rm l.tar.xz
           sudo fallocate -l 12G /mnt/sw && sudo chmod 600 /mnt/sw && sudo mkswap /mnt/sw && sudo swapon /mnt/sw || true
