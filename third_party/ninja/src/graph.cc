@@ -36,10 +36,13 @@ using namespace std;
 
 namespace {
 std::map<std::string, std::pair<TimeStamp, TimeStamp> > g_mtime_overrides;
+// Outputs to make again unless that was done since the given time.
+std::map<std::string, TimeStamp> g_outdated;
 }  // namespace
 
 void LoadMtimeOverrides(const std::string& file) {
   g_mtime_overrides.clear();
+  g_outdated.clear();
   FILE* f = fopen(file.c_str(), "rb");
   if (!f)
     return;
@@ -55,7 +58,9 @@ void LoadMtimeOverrides(const std::string& file) {
     std::string path(end + 1);
     while (!path.empty() && (path.back() == '\n' || path.back() == '\r'))
       path.pop_back();
-    if (!path.empty() && real > 0 && reported > 0)
+    if (!path.empty() && real > 0 && reported == 0)
+      g_outdated[path] = real;
+    else if (!path.empty() && real > 0 && reported > 0)
       g_mtime_overrides[path] = std::make_pair(real, reported);
   }
   fclose(f);
@@ -366,6 +371,18 @@ bool DependencyScan::RecomputeOutputDirty(const Edge* edge,
   }
 
   BuildLog::LogEntry* entry = 0;
+
+  // CMake+ patch: named in .ninja_mtimes after a header edit that Ninja does not see.
+  if (!g_outdated.empty()) {
+    std::map<std::string, TimeStamp>::const_iterator o = g_outdated.find(output->path());
+    if (o != g_outdated.end() &&
+        (!build_log() || !(entry = build_log()->LookupByOutput(output->path())) ||
+         entry->mtime < o->second)) {
+      EXPLAIN("a header edit changes %s", output->path().c_str());
+      return true;
+    }
+    entry = 0;
+  }
 
   // If this is a restat rule, we may have cleaned the output in a
   // previous run and stored the command start time in the build log.

@@ -14,8 +14,10 @@
 
 #include <cmakeplus/fp/hash.hpp>
 
+#include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace cmakeplus::fp {
 
@@ -27,5 +29,15 @@ struct TokenHash {
 };
 
 [[nodiscard]] std::optional<TokenHash> tokenPositionHash(std::string_view text);
+
+// The tokens themselves; punctuation comes one character at a time.
+struct Token {
+    std::string_view text;  // in the lexed text
+    std::uint32_t line, col;
+    bool first;  // of its line, line splices and comments joined
+    bool word;   // an identifier or keyword
+};
+// nullopt also when a line splice cuts an identifier in two.
+[[nodiscard]] std::optional<std::vector<Token>> tokenize(std::string_view text);
 
 }  // namespace cmakeplus::fp

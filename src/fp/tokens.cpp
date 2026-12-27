@@ -21,13 +21,15 @@ bool isIdentChar(unsigned char c) { return isIdentStart(c) || (c >= '0' && c <= 
 bool isDigit(unsigned char c) { return c >= '0' && c <= '9'; }
 bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\f' || c == '\v' || c == '\r'; }
 
-}  // namespace
-
-std::optional<TokenHash> tokenPositionHash(std::string_view text) {
+// Calls `onToken(from, to, s)` with the characters of every token and
+// `onNewline(line)` for every newline that is not part of one; false when the
+// text cannot be lexed with certainty.
+template <class OnToken, class OnNewline>
+bool lex(std::string_view text, OnToken&& onToken, OnNewline&& onNewline) {
     // Trigraphs (C, or -trigraphs) can form splices and comment markers; give up.
     for (std::size_t i = 0; i + 2 < text.size(); ++i)
         if (text[i] == '?' && text[i + 1] == '?' && std::string_view("=/'()!<>-").find(text[i + 2]) != std::string_view::npos)
-            return std::nullopt;
+            return false;
 
     // Translation phase 2: a backslash, optional horizontal space (GCC and
     // Clang accept it with a warning) and a newline join two lines.
@@ -55,19 +57,6 @@ std::optional<TokenHash> tokenPositionHash(std::string_view text) {
         ++i;
     }
 
-    TokenHash result;
-    Hasher h;
-    h.field("kind", "token-positions-v1");
-    // A token: its position and its physical bytes (splices included).
-    std::vector<std::uint32_t> pendingNewlines;
-    auto emit = [&](std::size_t from, std::size_t to) {
-        for (auto l : pendingNewlines) h.field("n", l);
-        pendingNewlines.clear();
-        const std::uint64_t pos = (std::uint64_t{s[from].line} << 32) | s[from].col;
-        const std::size_t end = s[to - 1].at + 1;
-        h.field("t", pos);
-        h.field("b", text.substr(s[from].at, end - s[from].at));
-    };
     auto at = [&](std::size_t k) -> char { return k < s.size() ? s[k].c : '\0'; };
 
     bool headerArmed = false;  // a '<' now starts a header name
@@ -76,8 +65,7 @@ std::optional<TokenHash> tokenPositionHash(std::string_view text) {
         const char c = s[i].c;
         if (c == '\n') {
             // Real newlines end directives; one inside a comment does not.
-            // Hashed when a token follows (newlines after the last one change nothing).
-            pendingNewlines.push_back(s[i].line);
+            onNewline(s[i].line);
             headerArmed = false;
             ++i;
             continue;
@@ -93,7 +81,7 @@ std::optional<TokenHash> tokenPositionHash(std::string_view text) {
         if (c == '/' && at(i + 1) == '*') {
             std::size_t k = i + 2;
             while (k + 1 < s.size() && !(s[k].c == '*' && s[k + 1].c == '/')) ++k;
-            if (k + 1 >= s.size()) return std::nullopt;  // unterminated
+            if (k + 1 >= s.size()) return false;  // unterminated
             i = k + 2;
             continue;
         }
@@ -118,7 +106,6 @@ std::optional<TokenHash> tokenPositionHash(std::string_view text) {
             while (i < s.size() && isIdentChar(static_cast<unsigned char>(s[i].c))) ++i;
             std::string word;
             for (std::size_t k = start; k < i; ++k) word += s[k].c;
-            if (word == "__TIMESTAMP__") result.usesTimestamp = true;
             armNext = word == "include" || word == "include_next" || word == "import" || word == "embed" ||
                       word == "__has_include" || word == "__has_include_next" || word == "__has_embed";
             const bool raw = word == "R" || word == "u8R" || word == "uR" || word == "UR" || word == "LR";
@@ -142,7 +129,7 @@ std::optional<TokenHash> tokenPositionHash(std::string_view text) {
                             break;
                         }
                     }
-                    if (!found) return std::nullopt;
+                    if (!found) return false;
                     i = m + close.size();
                 } else {
                     quoted('"');
@@ -170,11 +157,59 @@ std::optional<TokenHash> tokenPositionHash(std::string_view text) {
             ++i;  // one punctuator character; every one is hashed with its position
             armNext = headerArmed && c == '(';
         }
-        emit(start, i);
+        onToken(start, i, s);
         headerArmed = armNext;
     }
+    return true;
+}
+
+// The bytes of a token as they are in the file, line splices included.
+std::string_view physical(std::string_view text, const std::vector<Ch>& s, std::size_t from, std::size_t to) {
+    return text.substr(s[from].at, s[to - 1].at + 1 - s[from].at);
+}
+
+}  // namespace
+
+std::optional<TokenHash> tokenPositionHash(std::string_view text) {
+    TokenHash result;
+    Hasher h;
+    h.field("kind", "token-positions-v1");
+    // Newlines are hashed when a token follows (those after the last one change nothing).
+    std::vector<std::uint32_t> pendingNewlines;
+    const bool ok = lex(
+        text,
+        [&](std::size_t from, std::size_t to, const std::vector<Ch>& s) {
+            for (auto l : pendingNewlines) h.field("n", l);
+            pendingNewlines.clear();
+            const std::string_view token = physical(text, s, from, to);
+            if (token.contains("__TIMESTAMP__") || token.contains('\\')) {
+                std::string word;
+                for (std::size_t k = from; k < to; ++k) word += s[k].c;
+                if (word == "__TIMESTAMP__") result.usesTimestamp = true;
+            }
+            h.field("t", (std::uint64_t{s[from].line} << 32) | s[from].col);
+            h.field("b", token);
+        },
+        [&](std::uint32_t line) { pendingNewlines.push_back(line); });
+    if (!ok) return std::nullopt;
     result.hash = h.finish();
     return result;
+}
+
+std::optional<std::vector<Token>> tokenize(std::string_view text) {
+    std::vector<Token> tokens;
+    bool first = true, spliced = false;
+    const bool ok = lex(
+        text,
+        [&](std::size_t from, std::size_t to, const std::vector<Ch>& s) {
+            const auto token = physical(text, s, from, to);
+            spliced |= token.size() != to - from && isIdentStart(static_cast<unsigned char>(token[0]));
+            tokens.push_back({token, s[from].line, s[from].col, first, isIdentStart(static_cast<unsigned char>(token[0])) && !token.ends_with('"') && !token.ends_with('\'')});
+            first = false;
+        },
+        [&](std::uint32_t) { first = true; });
+    if (!ok || spliced) return std::nullopt;
+    return tokens;
 }
 
 }  // namespace cmakeplus::fp

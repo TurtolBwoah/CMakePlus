@@ -673,9 +673,14 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const auto startEarly = [&] {
         if (!early) early = exec::startNinjaEarly(*p.graph, tools, ro);
     };
-    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly, p.inputs.valid() ? p.inputs.get() : nullptr);
+    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly, p.inputs.valid() ? p.inputs.get() : nullptr, true, ro.outputs);
     if (!pre) s.report(pre.error());
     phase("pre-pass");
+    if (pre && pre->headerErrors) {
+        // As Ninja prints a failed step.
+        diag::write(diag::Stream::Out, *pre->headerErrors);
+        return kBuildFailed;
+    }
     if (pre && !retry.replanned && (projectPchsOutdated(s, config, p, pre->changedFiles) || modulesOutdated(*p.graph, pre->changedFiles))) {
         early.reset();
         auto again = prepare(s, config, true);
@@ -695,7 +700,10 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         return kOk;
     }
     std::string lastNote = exec::forgetUpToDate(*p.graph);
-    if (exec::refreshStalePchs(*p.graph, tools)) lastNote.clear();  // look at every output again
+    // Look at every output again when some were written behind Ninja's back.
+    if (pre && pre->kept) lastNote.clear();
+    if (exec::refreshStalePchs(*p.graph, tools, pre && pre->usedPchs ? &*pre->usedPchs : nullptr)) lastNote.clear();
+    phase("precompiled headers");
     exec::syncLauncherServer(*p.graph);
     if (retry.round == 0) {
         retry.startStamp = exec::buildStartStamp(*p.graph);
