@@ -2386,6 +2386,7 @@ def test_fast_codegen(cmakeplus, work):
         "main.cpp": """
             #include <cmath>
             #include <cstdio>
+            #include <initializer_list>
             #include <stdexcept>
             int plus_one(int);
             int main() {
