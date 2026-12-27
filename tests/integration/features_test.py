@@ -13,6 +13,7 @@
   project_pch  precompiled headers picked from the project's own headers
   check    `cmakeplus check --unity` finds unity-unsafe code
   pchapply `cmakeplus pch <target> --apply` writes a pch.h and sets pch
+  shard    `cmakeplus build --shard i/n`, one build on several machines
   templates `cmakeplus templates <target> --apply` shares repeated instantiations
   script   cmakeplus.build scripts: examples/script, options, what makes them run anew
 """
@@ -2199,6 +2200,47 @@ def test_pch_elsewhere(cmakeplus, work):
         server.kill()
         server.wait()
     print("ok: precompiled headers in other checkouts")
+
+
+def test_shard(cmakeplus, work):
+    """build --shard i/n: every machine compiles its part, and a build with
+    their caches together compiles nothing."""
+    root = os.path.join(work, "shard")
+    write(root, {
+        "cmakeplus.toml": """
+            format = 1
+            [project]
+            name = "shard"
+            [cache]
+            backend = "cmakeplus"
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["lib"]
+        """,
+        **{f"lib/l{i}.cpp": f"int l{i}() {{ return {i}; }}\n" for i in range(5)},
+        "src/a.cpp": "int a() { return 40; }\n",
+        "src/main.cpp": "#include <cstdio>\nint a(); int l2();\nint main() { std::printf(\"%d\", a() + l2()); }\n",
+    })
+    time.sleep(0.2)
+    env = dict(os.environ, CMAKEPLUS_CACHE_DIR=os.path.join(work, "shard_store"))
+    shutil.rmtree(env["CMAKEPLUS_CACHE_DIR"], ignore_errors=True)
+    compiled = []
+    for i in (1, 2, 3):
+        run(cmakeplus, root, "clean")
+        out = run(cmakeplus, root, "build", "--shard", f"{i}/3", env=env)
+        compiled += re.findall(r"CXX (\S+)", out)
+        check("LINK" not in out, f"part {i} links:\n{out}")
+    check(len(compiled) == len(set(compiled)), f"compiled twice: {sorted(compiled)}")
+    run(cmakeplus, root, "clean")
+    out = run(cmakeplus, root, "build", env=env)
+    check("CXX" not in out and program(root, "debug", "app") == "42", f"the last build compiled something:\n{out}")
+    for bad in ("0/2", "3/2", "2", "a/b"):
+        run(cmakeplus, root, "build", "--shard", bad, expect=2)
+    print("ok: shard")
 
 
 def test_same_code(cmakeplus, work):

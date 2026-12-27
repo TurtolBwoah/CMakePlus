@@ -22,7 +22,7 @@ from any folder inside the project. `cmakeplus --help` prints the same list as t
 ## `build`
 
 ```text
-cmakeplus build [-c <config>] [-j N] [-k] [--explain] [--flamegraph[=<file>]] [--install-flamegrapher] [--time-trace[=off]] [targets...]
+cmakeplus build [-c <config>] [-j N] [-k] [--explain] [--shard i/n] [--flamegraph[=<file>]] [--install-flamegrapher] [--time-trace[=off]] [targets...]
 ```
 
 Builds the named targets, or every target. It is the default command, so `cmakeplus` alone
@@ -34,6 +34,7 @@ builds.
 | `-j`, `--jobs <n>` | Parallel jobs (default: Ninja's choice) |
 | `-k`, `--keep-going` | Keep building after a failure |
 | `--explain` | Print why each step runs |
+| `--shard <i>/<n>` | Compile only the i-th of n parts, for [one build on several CI machines](caching.md#one-build-on-several-ci-machines) |
 | `--flamegraph[=<file>]` | After the build, write a flame graph of step times as a [Flamegrapher](https://github.com/TurtolBwoah/Flamergrapher) file (default `out/<config>/build.flamegraph`; open it with `flamegrapher <file>` or by double-clicking). A `.svg`, `.html`, `.png` or `.json` name is converted with `flamegrapher convert`. If Flamegrapher is not installed, CMake+ asks to install it in the terminal before building, and does not build if you decline; without a terminal it stops with the install command |
 | `--install-flamegrapher` | With `--flamegraph`: install Flamegrapher without asking if it is missing (or set `FLAMEGRAPHER_AUTO_INSTALL=1`) |
 | `--time-trace[=off]` | Clang and clang-cl: trace every compile so `report` and the flame graph show the time per header. Stays on for this configuration until `--time-trace=off`. |

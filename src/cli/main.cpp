@@ -35,6 +35,8 @@ commands:
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
       -k, --keep-going       keep building after a failure
       --explain              print why each step runs
+      --shard <i>/<n>        only the i-th of n parts of the compiles, on one of
+                             several CI machines that share a cache
       --flamegraph[=<file>]  after the build, write a flame graph of step
                              times for Flamegrapher (default:
                              out/<config>/build.flamegraph; .svg/.html/.png
@@ -481,6 +483,13 @@ int run(std::vector<std::string> argv) {
             diag::setLevel(diag::Level::Verbose);
         } else if (command == "build" && x == "--explain") {
             bo.explain = true;
+        } else if (command == "build" && (x == "--shard" || x.starts_with("--shard="))) {
+            const std::string v = x.size() > 8 ? x.substr(8) : value("shard").value_or("");
+            const char* const end = v.data() + v.size();
+            const auto i = std::from_chars(v.data(), end, bo.shard);
+            const auto n = i.ptr != end && *i.ptr == '/' ? std::from_chars(i.ptr + 1, end, bo.shards) : i;
+            if (n.ec != std::errc() || n.ptr != end || bo.shard < 1 || bo.shard > bo.shards)
+                return usageError("--shard needs a part and a number of parts, such as 2/4");
         } else if ((command == "build" || command == "report") && (x == "--flamegraph" || x.starts_with("--flamegraph="))) {
             bo.flamegraph = x.size() > 12 ? x.substr(13) : std::string();
             if (x.size() > 12 && bo.flamegraph->empty()) return usageError("--flamegraph= needs a file name");

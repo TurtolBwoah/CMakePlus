@@ -83,6 +83,38 @@ they do when CI and developers use the same setup. With MSVC, keys contain the p
 folder, so results are shared only between checkouts at the same path; `portable = true` is
 refused there (E3006).
 
+### One build on several CI machines
+
+`cmakeplus build --shard 2/4` compiles the second of four parts and stores the results. Four machines
+do one part each, and a last job runs the plain `cmakeplus build`, which takes all of it from the cache
+and links. With a `remote` that the CI machines write to, nothing else is needed. Without one, pass each
+machine's cache folder on:
+
+```yaml
+jobs:
+  compile:
+    strategy: { matrix: { part: [1, 2, 3, 4] } }
+    runs-on: ubuntu-24.04
+    env: { CMAKEPLUS_CACHE_DIR: "${{ github.workspace }}/../cache" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmakeplus build --shard ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@v4
+        with: { name: "cache-${{ matrix.part }}", path: "${{ env.CMAKEPLUS_CACHE_DIR }}", compression-level: 0, retention-days: 1 }
+  link:
+    needs: compile
+    runs-on: ubuntu-24.04
+    env: { CMAKEPLUS_CACHE_DIR: "${{ github.workspace }}/../cache" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "cache-*", path: "${{ env.CMAKEPLUS_CACHE_DIR }}", merge-multiple: true }
+      - run: cmakeplus build && cmakeplus test
+```
+
+Every machine also starts, checks out and makes the precompiled headers it needs, so this pays off
+for builds of several minutes.
+
 ## sccache or ccache
 
 ```toml

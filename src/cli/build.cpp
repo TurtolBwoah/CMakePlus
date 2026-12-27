@@ -987,6 +987,55 @@ int buildHostTools(Session& s, const std::string& config, const BuildOptions& o)
     return buildOutputs(host, *p, here, quiet, std::move(outputs));
 }
 
+// The objects of part `shard` of `shards` of what `outputs` (all targets if
+// empty) are built from. Every machine cuts the same list: sources that share a
+// precompiled header stay together, and large sources count for more.
+static std::vector<std::string> shardOf(const graph::Graph& g, const std::vector<std::string>& outputs, unsigned shard, unsigned shards) {
+    std::vector<bool> needed(g.actions().size(), outputs.empty());
+    std::vector<graph::ActionId> stack;
+    const auto need = [&](graph::ArtifactId a) {
+        if (const auto id = g.producerOf(a); id.valid() && !needed[id.v]) {
+            needed[id.v] = true;
+            stack.push_back(id);
+        }
+    };
+    if (!outputs.empty()) {
+        const std::set<std::string_view> wanted(outputs.begin(), outputs.end());
+        for (std::uint32_t i = 0; i < g.artifacts().size(); ++i)
+            if (wanted.contains(g.artifacts()[i].path)) need(graph::ArtifactId{i});
+    }
+    while (!stack.empty()) {
+        const auto& a = g.action(stack.back());
+        stack.pop_back();
+        for (const auto* list : {&a.inputs, &a.implicitInputs, &a.orderOnly})
+            for (auto in : *list) need(in);
+    }
+    struct Compile {
+        std::string pch, object;
+        std::uint64_t cost = 0;
+        auto operator<=>(const Compile&) const = default;
+    };
+    std::vector<Compile> compiles;
+    for (std::uint32_t i = 0; i < g.actions().size(); ++i) {
+        const auto& a = g.actions()[i];
+        if (!needed[i] || a.kind != graph::ActionKind::Compile || a.outputs.empty() || a.inputs.empty()) continue;
+        Compile c{{}, g.artifact(a.outputs.front()).path, 60'000};  // its headers, about
+        c.cost += platform::statFile(platform::fromUtf8(g.artifact(a.inputs.front()).path)).size;
+        for (auto in : a.implicitInputs)
+            if (const auto p = g.producerOf(in); p.valid() && g.action(p).kind == graph::ActionKind::Pch) c.pch = g.artifact(in).path;
+        compiles.push_back(std::move(c));
+    }
+    std::ranges::sort(compiles);
+    std::uint64_t total = 0, before = 0;
+    for (const auto& c : compiles) total += c.cost;
+    std::vector<std::string> part;
+    for (const auto& c : compiles) {
+        if ((before + c.cost / 2) * shards / total == shard - 1) part.push_back(c.object);
+        before += c.cost;
+    }
+    return part;
+}
+
 int cmdBuild(Session& s, const BuildOptions& o) {
     const auto names = model::configNames(*s.manifest);
     const std::string config = o.config.value_or(names.front());
@@ -1019,6 +1068,15 @@ int cmdBuild(Session& s, const BuildOptions& o) {
             return kUsage;
         }
         for (auto out : it->outputs) outputs.push_back(p->graph->artifact(out).path);
+    }
+    if (o.shards) {
+        if (!p->graph->meta().ownCache) {
+            s.report(diag::makeError("", "--shard needs a cache that the machines share: set [cache] backend = \"cmakeplus\""));
+            return kUsage;
+        }
+        outputs = shardOf(*p->graph, outputs, o.shard, o.shards);
+        diag::info("part {} of {}: {} compile{}", o.shard, o.shards, outputs.size(), outputs.size() == 1 ? "" : "s");
+        if (outputs.empty()) return kOk;
     }
     return buildOutputs(s, *p, config, o, std::move(outputs));
 }

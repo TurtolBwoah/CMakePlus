@@ -37,6 +37,8 @@ struct BuildOptions {
     bool keepGoing = false;
     bool verbose = false;
     bool explain = false;  // ninja -d explain
+    // --shard <i>/<n>: only the i-th part of the compiles, for the cache.
+    unsigned shard = 0, shards = 0;
     // --flamegraph[=<file>]: write a flame graph of step times after the
     // build for Flamegrapher (an empty string means out/<config>/build.flamegraph;
     // a .svg/.html/.png/.json name is converted with `flamegrapher convert`).
