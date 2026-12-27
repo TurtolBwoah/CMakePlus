@@ -963,6 +963,10 @@
           ],
           "description": "Link-time optimization: functions are inlined across source files. thin is Clang's ThinLTO (parallel, incremental); GCC and MSVC have one mode"
         },
+        "lto_tests": {
+          "type": "boolean",
+          "description": "Link test programs with link-time optimization too (default false: GCC and Clang on Linux link them from ordinary code)"
+        },
         "defines": {
           "type": "array",
           "items": {

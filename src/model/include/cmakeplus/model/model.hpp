@@ -120,6 +120,7 @@ struct ResolvedConfig {
     // link_mode = "auto": `component` where many programs use one library.
     bool componentAuto = false;
     manifest::Lto lto = manifest::Lto::Off;
+    bool ltoTests = false;  // link test programs with LTO too
 };
 
 // A precompiled header of project headers (chooseProjectPchs), shared by the

@@ -145,8 +145,10 @@ public:
         }
         if (o.warningsAsErrors) a.push_back("-Werror");
         a.push_back(optimizeFlag(o.optimize));
-        if (o.lto != Lto::Off) {
+        // A precompiled header is the same with and without LTO: targets of both kinds share it.
+        if (o.lto != Lto::Off && !(o.pch && o.pch->mode == PchOptions::Mode::Create)) {
             a.push_back(ltoFlag(o.lto));
+            if (o.fatLto) a.push_back("-ffat-lto-objects");
             // GCC names its LTO sections with a random number; the object's
             // path instead keeps objects reproducible.
             if (install_.family == Family::Gcc) {
@@ -282,6 +284,12 @@ public:
         return install_.ltoLinker.has_value();
     }
 
+    // Clang writes such objects for ELF only, and lld reads them since version 18.
+    bool supportsFatLto() const override {
+        if (!supportsLto() || format() != ObjectFormat::Elf) return false;
+        return install_.family == Family::Gcc || (clangMajor() >= 18 && *install_.ltoLinker == "lld");
+    }
+
     // Apple builds its Clang without C++20 modules; Homebrew's has them.
     bool supportsModules() const override {
         return !appleClang();
@@ -308,12 +316,15 @@ public:
             // The link generates the code, so it gets the optimization level.
             args.push_back(ltoFlag(o.lto));
             args.push_back(optimizeFlag(o.optimize));
+            if (o.fatLto && install_.family == Family::Clang) args.push_back("-ffat-lto-objects");  // else lld takes the ordinary code
             if (!o.pathMapRoot.empty()) args.push_back("-ffile-prefix-map=" + o.pathMapRoot + "=.");
             if (o.lto == Lto::Thin && install_.family == Family::Clang && linker == "lld" && !r.ltoCache.empty())
                 // Not -Wl, which splits paths at commas.
                 args.insert(args.end(), {"-Xlinker", "--thinlto-cache-dir=" + r.ltoCache});
             else if (o.lto == Lto::Thin && format() == ObjectFormat::MachO && !r.ltoCache.empty())
                 args.insert(args.end(), {"-Xlinker", "-cache_path_lto", "-Xlinker", r.ltoCache});
+        } else if (o.fatLto) {
+            args.push_back("-fno-lto");  // else GCC optimizes the objects that hold both again
         }
         // Executables and shared libraries find sibling shared libraries.
         if (format() == ObjectFormat::Elf && install_.platform.os != "none") args.push_back("-Wl,-rpath,$ORIGIN");
