@@ -600,7 +600,8 @@ Cutoff cutoffMode(const graph::Graph& g) {
             else if (x.starts_with("-g") || x.starts_with("/Z7") || x.starts_with("/Zi") || x.starts_with("/ZI")) debugInfo = true;
         }
         if (g.meta().family == toolchain::Family::Gcc || !debugInfo || !checksums) continue;
-        if (!coff || a.cache != graph::ActionCache::None || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
+        // (Without [cache], only precompiled standard headers are cached: they read no file that is edited here.)
+        if (!coff || (a.cache != graph::ActionCache::None && g.meta().ownCache) || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
         mode = Cutoff::OnWithChecksums;
     }
     return mode;

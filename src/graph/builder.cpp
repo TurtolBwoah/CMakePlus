@@ -372,7 +372,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
                 }
                 if (t.pch->header.empty()) text += nm.pchEnd;
                 buildPch(planned, t.id.v, text, std::format("{} {}", shared ? "targets" : "target", users), std::move(description),
-                         shared ? model::stdPchOptions(t.compile) : t.compile, t.pch->header.empty(), headers, orderOnly, false, t.pch->header.empty());
+                         shared ? model::stdPchOptions(t.compile) : t.compile, t.pch->header.empty(), headers, orderOnly, false, shared != nullptr);
             }
             return planned;
         };

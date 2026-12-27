@@ -1153,6 +1153,11 @@ def test_std_pch(cmakeplus, work):
     check(log.count("\n") == 1 and log.startswith("H "), f"the std PCH was made again:\n{log}")
     check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 0, "app with the kept PCH")
     check("no work to do" in run(cmakeplus, root, "build"), "the build after the kept PCH is not a no-op")
+    if WINDOWS:  # not with older Clangs elsewhere, see test_project_pch
+        time.sleep(0.05)
+        with open(os.path.join(root, "src", "local.h"), "a", encoding="utf-8") as f:
+            f.write("// a comment\n")
+        check("no work to do" in run(cmakeplus, root, "build"), "a comment edit compiles something")
 
     out = run(cmakeplus, root, "check", "--std-pch")
     check("safe for all of them" in out, out)
