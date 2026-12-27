@@ -875,22 +875,28 @@ CmakeImport Importer::run() {
         if (v.second != base.second) keys += std::format("debug_info = \"{}\"{}\n", v.second, v.second == "none" ? "  # as CMake built it; \"lines\" for profilers and stack traces" : "");
         return keys;
     };
+    // Debug stays the default. link_mode: in projects with many programs, such as one per test, an edit
+    // in a library then links that library and not every program.
+    const bool manyPrograms = std::ranges::count_if(first_, [](const auto& t) { return t.second.type == "EXECUTABLE"; }) >= 8;
+    const std::string debug = std::format("[configs.debug]\n{}\n", manyPrograms ? "link_mode = \"auto\"  # static libraries become shared ones where many programs use them; \"static\" keeps them\n" : "");
+    const bool hasDebug = std::ranges::any_of(cm_.configurations, [](const auto& c2) { return configName(c2.name) == "debug"; });
+    if (!extraConfigs && (manyPrograms || !keysOf(release, kDefault).empty())) o += debug;
     for (const auto& c2 : cm_.configurations) {
         const std::string n = configName(c2.name);
         const std::string keys = keysOf(settingsOf(c2.name), n == "release" ? kDefault : release);
         if (n.empty()) continue;
         if (n == "debug" || n == "release") {
-            if (n == "release" && !extraConfigs && !keys.empty()) o += "[configs.debug]\n\n";  // stays the default
-            if (extraConfigs || (n == "release" && !keys.empty())) o += std::format("[configs.{}]\n{}\n", n, n == "release" ? keys : "");
+            if (n == "debug" && extraConfigs) o += debug;
+            if (n == "release" && (extraConfigs || !keys.empty())) o += std::format("[configs.release]\n{}\n", keys);
             continue;
         }
         o += std::format("[configs.{}]\ninherits = \"release\"\n", n);
         o += keys + "\n";
     }
     if (const std::string keys = keysOf(release, kDefault); !hasRelease && !keys.empty()) {
-        if (!extraConfigs) o += "[configs.debug]\n\n";  // stays the default
         o += "[configs.release]\n" + keys + "\n";
     }
+    if (extraConfigs && !hasDebug && manyPrograms) o += debug;
     if (!multiConfig) {
         const std::string n = cm_.configurations.front().name;
         todo("", std::format("only the {} configuration was configured, so per-configuration settings "

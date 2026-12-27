@@ -299,6 +299,9 @@ TEST_CASE("GCC compile, link and archive") {
 
     // A discovered fast linker (Doc 19 P1) goes first in the link arguments.
     CHECK(gcc("mold")->link(lo, r, "x.rsp").rspContent.starts_with("-shared\n-Wl,-soname,libr.so\n-fuse-ld=mold\n"));
+    r.oneOfMany = true;  // linked together with many others
+    CHECK(gcc("lld")->link(lo, r, "x.rsp").rspContent.contains("-Wl,--threads=1\n"));
+    CHECK_FALSE(gcc("")->link(lo, r, "x.rsp").rspContent.contains("--threads"));  // GNU ld has none
 }
 
 TEST_CASE("platforms: names and target triples") {

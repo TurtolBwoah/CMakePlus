@@ -81,6 +81,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     meta.compilerLauncher = pm.compilerLauncher;
     meta.launcherEnv = pm.launcherEnv;
     meta.ownCache = pm.ownCache;
+    meta.componentAuto = pm.config.componentAuto;
     meta.cacheRemote = pm.cacheRemote;
     meta.cacheRemoteWritable = pm.cacheRemoteWritable;
     meta.cachePortable = pm.cachePortable;
@@ -89,6 +90,8 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     const std::string bd = meta.buildDir;
     const auto& nm = tc.naming();
     GraphBuilder b(meta, kCaseInsensitive);
+
+    const bool manyPrograms = std::ranges::count(pm.targets, model::TargetKind::Executable, &model::Target::kind) >= 8;
 
     // The standard library module (Doc 18 L7), one per distinct set of
     // compile flags: key -> {BMI, object}.
@@ -774,6 +777,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         }
         req.libraries.insert(req.libraries.end(), t.linkLibraries.begin(), t.linkLibraries.end());
 
+        req.oneOfMany = manyPrograms && !shared && (t.test || pm.config.component);
         auto inv = tc.link(t.link, req, "");
         const bool incremental = std::ranges::any_of(inv.implicitOutputs, [](const std::string& x) { return x.ends_with(".ilk"); });
         if (incremental) {
