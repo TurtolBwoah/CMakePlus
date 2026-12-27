@@ -1,0 +1,94 @@
+Leave out inline functions and template instantiations that another object defines
+
+`cmakeplus templates --share` lists the functions that one object of a link
+compiles for the others. With -mllvm -cmakeplus-skip-functions=<file>, Clang only
+declares them; -cmakeplus-keep-functions=<file> names the exceptions. Without
+the options the objects are byte for byte those of upstream Clang.
+
+--- a/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -66,11 +66,13 @@
+ #include "llvm/ProfileData/InstrProfReader.h"
+ #include "llvm/ProfileData/SampleProf.h"
+ #include "llvm/Support/ARMBuildAttributes.h"
++#include "llvm/Support/BLAKE3.h"
+ #include "llvm/Support/CRC.h"
+ #include "llvm/Support/CodeGen.h"
+ #include "llvm/Support/CommandLine.h"
+ #include "llvm/Support/ConvertUTF.h"
+ #include "llvm/Support/ErrorHandling.h"
++#include "llvm/Support/MemoryBuffer.h"
+ #include "llvm/Support/TimeProfiler.h"
+ #include "llvm/TargetParser/AArch64TargetParser.h"
+ #include "llvm/TargetParser/RISCVISAInfo.h"
+@@ -80,6 +82,7 @@
+ #include "llvm/Transforms/Utils/BuildLibCalls.h"
+ #include "llvm/Transforms/Utils/KCFIHash.h"
+ #include "llvm/Transforms/Utils/ModuleUtils.h"
++#include <array>
+ #include <optional>
+ #include <set>
+ 
+@@ -90,6 +93,46 @@
+     "limited-coverage-experimental", llvm::cl::Hidden,
+     llvm::cl::desc("Emit limited coverage mapping information (experimental)"));
+ 
++// CMake+: inline functions and template instantiations that another object file
++// of the same link is known to define are only declared. A list holds the first
++// 8 bytes of the BLAKE3 hash of each mangled name.
++static llvm::cl::opt<std::string> CMakePlusSkipFunctions(
++    "cmakeplus-skip-functions", llvm::cl::Hidden, llvm::cl::value_desc("file"),
++    llvm::cl::desc("Do not emit the linkonce_odr functions listed in <file>"));
++static llvm::cl::opt<std::string> CMakePlusKeepFunctions(
++    "cmakeplus-keep-functions", llvm::cl::Hidden, llvm::cl::value_desc("file"),
++    llvm::cl::desc("Emit those listed in <file> all the same"));
++
++static bool isDefinedElsewhere(StringRef MangledName) {
++  using Hash = std::array<uint8_t, 8>;
++  static const std::vector<Hash> Skipped = [] {
++    auto Read = [](const std::string &File) {
++      std::vector<Hash> Hashes;
++      if (File.empty())
++        return Hashes;
++      auto Buffer = llvm::MemoryBuffer::getFile(File);
++      if (!Buffer)
++        llvm::report_fatal_error("cannot read '" + Twine(File) +
++                                     "': " + Buffer.getError().message(),
++                                 /*gen_crash_diag=*/false);
++      StringRef Data = (*Buffer)->getBuffer();
++      Hashes.resize(Data.size() / sizeof(Hash));
++      if (!Hashes.empty())
++        memcpy(Hashes.data(), Data.data(), Hashes.size() * sizeof(Hash));
++      llvm::sort(Hashes);
++      return Hashes;
++    };
++    std::vector<Hash> All = Read(CMakePlusSkipFunctions);
++    const std::vector<Hash> Kept = Read(CMakePlusKeepFunctions);
++    llvm::erase_if(
++        All, [&](const Hash &H) { return llvm::binary_search(Kept, H); });
++    return All;
++  }();
++  return llvm::binary_search(
++      Skipped,
++      llvm::BLAKE3::hash<sizeof(Hash)>(llvm::arrayRefFromStringRef(MangledName)));
++}
++
+ static const char AnnotationSection[] = "llvm.metadata";
+ static constexpr auto ErrnoTBAAMDName = "llvm.errno.tbaa";
+ 
+@@ -4988,6 +5031,15 @@
+     // linkage.
+     if (!shouldEmitFunction(GD))
+       return;
++    if (!CMakePlusSkipFunctions.empty() && !FD->hasAttr<AlwaysInlineAttr>() &&
++        getFunctionLinkage(GD) == llvm::Function::LinkOnceODRLinkage &&
++        isDefinedElsewhere(getMangledName(GD))) {
++      // Thunks belong to the vtables of this file.
++      if (const auto *Method = dyn_cast<CXXMethodDecl>(D);
++          Method && Method->isVirtual())
++        getVTables().EmitThunks(GD);
++      return;
++    }
+ 
+     llvm::TimeTraceScope TimeScope("CodeGen Function", [&]() {
+       std::string Name;
