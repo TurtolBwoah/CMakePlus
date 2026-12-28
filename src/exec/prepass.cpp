@@ -12,7 +12,6 @@
 #include <kestrel/platform/fs.hpp>
 #include <kestrel/platform/process.hpp>
 
-#include <cstdio>
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -1494,10 +1493,8 @@ Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::f
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (!differs[i] || lines[i].line[0] != 'F' || lines[i].sig.starts_with(kRacy) || !sigs[i].exists) continue;
         const auto it = inputs.find(key(lines[i].path));
-        std::fprintf(stderr, "PROBE differs %s in=%d cand=%d\n", std::string(lines[i].path).c_str(), it != inputs.end(), it != inputs.end() && cutoffCandidate(g, it->second));
         if (it == inputs.end() || !cutoffCandidate(g, it->second)) continue;
         const auto rec = tokens.find(it->second.path);
-        std::fprintf(stderr, "PROBE rec=%d hash=%s ts=%d mode=%d\n", !!rec, rec ? std::string(rec->hash).c_str() : "", rec && rec->usesTimestamp, int(cutoffMode(g)));
         if (!rec || rec->hash == "-" || rec->usesTimestamp) continue;
         const auto content = platform::readFile(platform::fromUtf8(it->second.path));
         const auto th = content ? fp::tokenPositionHash(*content) : std::nullopt;

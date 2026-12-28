@@ -6,7 +6,6 @@
 #include <kestrel/platform/fs.hpp>
 #include <kestrel/platform/process.hpp>
 
-#include <cstdio>
 #include <algorithm>
 #include <atomic>
 #include <fstream>
@@ -97,23 +96,23 @@ bool rewrite(const std::filesystem::path& file, const std::vector<Change>& chang
 
 bool sourceChecksums(std::string_view d, std::string_view file, std::vector<std::string>& out) {
     const bool big = rd(d, 0, 2) == 0 && rd(d, 2, 2) == 0xFFFF && d.size() >= 56;
-    if (!big && rd(d, 0, 2) != 0x8664 && rd(d, 0, 2) != 0xAA64 && rd(d, 0, 2) != 0x14C) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+    if (!big && rd(d, 0, 2) != 0x8664 && rd(d, 0, 2) != 0xAA64 && rd(d, 0, 2) != 0x14C) return false;
     const std::size_t sections = big ? rd(d, 44, 4) : rd(d, 2, 2);
     const std::size_t table = big ? 56 : 20 + rd(d, 16, 2);
-    if (table > d.size() || sections > (d.size() - table) / 40) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+    if (table > d.size() || sections > (d.size() - table) / 40) return false;
     std::string_view strings;
     std::vector<std::string_view> lists;
     for (std::size_t i = 0; i < sections; ++i) {
         const std::size_t at = table + 40 * i;
         if (d.substr(at, 8) != ".debug$S") continue;
         const std::size_t size = rd(d, at + 16, 4), from = rd(d, at + 20, 4);
-        if (from > d.size() || size > d.size() - from) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+        if (from > d.size() || size > d.size() - from) return false;
         const std::string_view s = d.substr(from, size);
-        if (rd(s, 0, 4) != 4) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }  // CV_SIGNATURE_C13
+        if (rd(s, 0, 4) != 4) return false;  // CV_SIGNATURE_C13
         for (std::size_t p = 4; p + 8 <= s.size();) {
             const std::uint32_t kind = rd(s, p, 4);
             const std::size_t length = rd(s, p + 4, 4);
-            if (length > s.size() - p - 8) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+            if (length > s.size() - p - 8) return false;
             if (kind == 0xF3) strings = s.substr(p + 8, length);
             if (kind == 0xF4) lists.push_back(s.substr(p + 8, length));
             p += 8 + ((length + 3) & ~std::size_t{3});
@@ -123,9 +122,9 @@ bool sourceChecksums(std::string_view d, std::string_view file, std::vector<std:
     for (const auto list : lists)
         for (std::size_t p = 0; p + 6 <= list.size();) {
             const std::size_t name = rd(list, p, 4), size = rd(list, p + 4, 1), kind = rd(list, p + 5, 1);
-            if (name >= strings.size() || size > list.size() - p - 6) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+            if (name >= strings.size() || size > list.size() - p - 6) return false;
             if (comparable(strings.substr(name, strings.find('\0', name) - name)) == wanted) {
-                if (kind != 3 || size != kSize) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+                if (kind != 3 || size != kSize) return false;
                 out.emplace_back(list.substr(p + 6, size));
             }
             p += (6 + size + 3) & ~std::size_t{3};
@@ -194,7 +193,7 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     std::vector<std::string> now(edits.size());
     for (std::size_t e = 0; e < edits.size(); ++e) {
         const auto content = platform::readFile(platform::fromUtf8(edits[e].file));
-        if (!content) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+        if (!content) return false;
         const auto hash = fp::sha256(*content);
         now[e].assign(reinterpret_cast<const char*>(hash.bytes.data()), kSize);
     }
@@ -213,18 +212,18 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
             auto& f = objectFiles[i];
             const auto bytes = platform::readFile(f.path);
             if (!bytes) {
-                { std::fprintf(stderr, "PROBE ok checksums.cpp:%d\n", __LINE__); ok = false; }
+                ok = false;
                 return;
             }
             for (auto e : editsOf[ids[i]]) {
                 std::vector<std::string> old;
-                if (!sourceChecksums(*bytes, edits[e].file, old)) { std::fprintf(stderr, "PROBE ok checksums.cpp:%d\n", __LINE__); ok = false; }
+                if (!sourceChecksums(*bytes, edits[e].file, old)) ok = false;
                 for (auto& c : old)
                     if (c != now[e]) f.changes.push_back({std::move(c), now[e]});
             }
         }
     }, kFilesPerThread);
-    if (!ok) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+    if (!ok) return false;
     for (const auto& f : objectFiles)
         for (const auto& c : f.changes)
             if (std::ranges::none_of(changes, [&](const Change& x) { return x.from == c.from && x.to == c.to; })) changes.push_back(c);
@@ -232,7 +231,7 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     // checksums cannot be told apart in a library or a PDB.
     for (std::size_t i = 0; i < changes.size(); ++i)
         for (std::size_t j = 0; j < i; ++j)
-            if (changes[i].from == changes[j].from) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+            if (changes[i].from == changes[j].from) return false;
 
     // cl does not look at the headers again when it uses a precompiled header:
     // their checksums come from there. (Clang does, so there it is made anew.)
@@ -240,12 +239,12 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
         for (const auto& [id, of] : pchs) {
             const auto file = platform::fromUtf8(g.artifact(graph::ArtifactId{id}).path);
             const auto bytes = platform::readFile(file);
-            if (!bytes) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+            if (!bytes) return false;
             for (const auto e : of)
                 if (findChecksum(*bytes, now[e]).empty() &&
                     std::ranges::none_of(changes, [&](const Change& c) { return c.to == now[e] && !findChecksum(*bytes, c.from).empty(); }))
-                    { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
-            if (!rewrite(file, changes)) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+                    return false;
+            if (!rewrite(file, changes)) return false;
         }
 
     // An importer that is an interface itself holds the checksums as well.
@@ -259,28 +258,28 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     for (const auto& [id, of] : inInterface) {
         const auto file = platform::fromUtf8(g.artifact(graph::ArtifactId{id}).path);
         const auto bytes = platform::readFile(file);
-        if (!bytes) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+        if (!bytes) return false;
         std::vector<InterfaceChange> todo;
         for (const auto e : of) {
             const auto after = platform::readFile(platform::fromUtf8(edits[e].file));
             const std::string& before = edits[e].before;
-            if (!after || !before.ends_with('\n') || !after->ends_with('\n')) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+            if (!after || !before.ends_with('\n') || !after->ends_with('\n')) return false;
             const auto old = std::ranges::find(changes, now[e], &Change::to);
             // Not in any object: nothing says what to look for.
             if (old == changes.end()) {
-                if (findChecksum(*bytes, now[e]).empty()) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+                if (findChecksum(*bytes, now[e]).empty()) return false;
                 continue;
             }
             const auto lines = [](std::string_view t) { return static_cast<std::uint32_t>(std::ranges::count(t, '\n')); };
             todo.push_back({old->from, old->to, lines(before), lines(*after)});
         }
         auto patched = patchInterface(*bytes, todo);
-        if (!patched) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+        if (!patched) return false;
         if (*patched != *bytes) interfaces.emplace_back(file, std::move(*patched));
     }
     for (const auto& [file, bytes] : interfaces) {
         const auto mtime = platform::statFile(file).mtimeNs;
-        if (!platform::atomicWriteUnflushed(file, bytes) || !platform::setMtime(file, mtime)) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+        if (!platform::atomicWriteUnflushed(file, bytes) || !platform::setMtime(file, mtime)) return false;
     }
 
     if (changes.empty()) return true;
@@ -302,13 +301,13 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     platform::forEachRange(made.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to && ok; ++i) {
             if (!platform::statFile(made[i]).exists) continue;  // not built yet
-            if (!rewrite(made[i], changes)) { std::fprintf(stderr, "PROBE ok checksums.cpp:%d\n", __LINE__); ok = false; }
+            if (!rewrite(made[i], changes)) ok = false;
         }
     }, 1);
-    if (!ok) { std::fprintf(stderr, "PROBE checksums.cpp:%d\n", __LINE__); return false; }
+    if (!ok) return false;
     platform::forEachRange(objectFiles.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to && ok; ++i)
-            if (!rewrite(objectFiles[i].path, objectFiles[i].changes)) { std::fprintf(stderr, "PROBE ok checksums.cpp:%d\n", __LINE__); ok = false; }
+            if (!rewrite(objectFiles[i].path, objectFiles[i].changes)) ok = false;
     }, kFilesPerThread);
     diag::debug("checksums: {} objects, {} libraries and PDBs", objectFiles.size(), made.size());
     return ok;
