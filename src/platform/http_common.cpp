@@ -1,8 +1,8 @@
-#include <cmakeplus/platform/http.hpp>
+#include <kestrel/platform/http.hpp>
 
 #include <charconv>
 
-namespace cmakeplus::platform {
+namespace kestrel::platform {
 
 std::optional<Url> parseUrl(std::string_view url) {
     Url u;
@@ -38,4 +38,4 @@ std::optional<Url> parseUrl(std::string_view url) {
     return u;
 }
 
-}  // namespace cmakeplus::platform
+}  // namespace kestrel::platform

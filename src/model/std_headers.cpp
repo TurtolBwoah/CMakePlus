@@ -1,11 +1,11 @@
-#include <cmakeplus/model/std_headers.hpp>
+#include <kestrel/model/std_headers.hpp>
 
-#include <cmakeplus/model/project_pch.hpp>
+#include <kestrel/model/project_pch.hpp>
 
 #include <algorithm>
 #include <array>
 
-namespace cmakeplus::model {
+namespace kestrel::model {
 
 namespace {
 
@@ -193,4 +193,4 @@ std::vector<StdPchHazard> stdPchHazards(std::string_view text) {
     return out;
 }
 
-}  // namespace cmakeplus::model
+}  // namespace kestrel::model

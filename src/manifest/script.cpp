@@ -1,6 +1,6 @@
-// The interpreter of cmakeplus.build scripts (docs/guide/scripting.md).
+// The interpreter of kestrel.build scripts (docs/guide/scripting.md).
 //
-// A script builds the same tree of tables that cmakeplus.toml describes, and the
+// A script builds the same tree of tables that kestrel.toml describes, and the
 // manifest parser then validates it, so both have the same keys, checks and
 // messages. The one thing a script cannot know is the configuration and the
 // compiler, because one manifest serves all of them: conditions on those stay
@@ -9,11 +9,11 @@
 
 #include "script_ast.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/fp/glob.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/fp/glob.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <variant>
 
-namespace cmakeplus::manifest {
+namespace kestrel::manifest {
 
 namespace script {
 namespace {
@@ -256,7 +256,7 @@ public:
         root_ = std::make_shared<Table>();
         root_->role = Table::Role::Root;
         if (base) {
-            const auto file = addFile(std::string(kManifestName), {});
+            const auto file = addFile(std::string(manifestName(dir_)), {});
             files_[file].display = base->source().path ? *base->source().path : files_[file].display;
             const Value v = fromToml(*base, file, 0);
             for (auto& e : (*v.as<TablePtr>())->entries) {
@@ -268,7 +268,7 @@ public:
         global_->table = root_;
         scope_ = global_;
         included_.insert(display);
-        runFile(dir_ / kScriptName, display, {});
+        runFile(dir_ / scriptName(dir_), display, {});
         if (!root_->find("format")) root_->set("format", {}, make(std::int64_t{1}, {}));
         ScriptResult r;
         r.root = toTable(*root_);
@@ -405,7 +405,7 @@ private:
         (*t)->target = target;
         (*t)->prefix = key + ".";
     }
-    // The keys that the [[when]] blocks of a cmakeplus.toml set.
+    // The keys that the [[when]] blocks of a kestrel.toml set.
     static void noteConditional(Table& target, const Value& whens) {
         const auto* l = whens.as<ListPtr>();
         if (!l) return;
@@ -1699,4 +1699,4 @@ diag::Result<ScriptResult> runScript(const std::filesystem::path& dir, const std
     }
 }
 
-}  // namespace cmakeplus::manifest
+}  // namespace kestrel::manifest

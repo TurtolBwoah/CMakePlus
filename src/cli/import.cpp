@@ -1,19 +1,19 @@
-// `cmakeplus import cmake <build-dir>` (Doc 10 §10.12).
+// `kestrel import cmake <build-dir>` (Doc 10 §10.12).
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/export/cmake_import.hpp>
-#include <cmakeplus/pkg/fileapi.hpp>
-#include <cmakeplus/pkg/json.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/export/cmake_import.hpp>
+#include <kestrel/pkg/fileapi.hpp>
+#include <kestrel/pkg/json.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
 #include <set>
 #include <sstream>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 namespace fa = pkg::fileapi;
@@ -226,7 +226,7 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
               bool force) {
     (void)s;
     if (args.size() != 2 || args.front() != "cmake") {
-        diag::write(diag::Stream::Err, "usage: cmakeplus import cmake <cmake-build-dir> [-o <file>|-] [--force]\n");
+        diag::write(diag::Stream::Err, "usage: kestrel import cmake <cmake-build-dir> [-o <file>|-] [--force]\n");
         return kUsage;
     }
     std::error_code ec;
@@ -275,7 +275,7 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
     exporter::CmakeImportOptions opts;
     readTests(build, *cm, opts);
     opts.compilerCxxStandard = compilerCxxStandard(build);
-    const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "cmakeplus.toml"));
+    const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "kestrel.toml"));
     // -o in a folder above the CMake project: paths start there.
     if (out != "-") {
         const fs::path dir = fs::absolute(platform::fromUtf8(out), ec).lexically_normal().parent_path();
@@ -302,4 +302,4 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

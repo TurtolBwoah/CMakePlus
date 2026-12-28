@@ -1,14 +1,14 @@
-#include <cmakeplus/exec/header_edits.hpp>
+#include <kestrel/exec/header_edits.hpp>
 
-#include <cmakeplus/exec/object_lines.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/exec/object_lines.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <map>
 #include <mutex>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace {
 
@@ -188,4 +188,4 @@ HeaderEditPlan planHeaderEdits(const std::vector<HeaderChange>& changes, const H
     return plan;
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

@@ -1,5 +1,5 @@
-// Fuzz target: a cmakeplus.build script must never crash or hang, whatever the bytes.
-#include <cmakeplus/manifest/manifest.hpp>
+// Fuzz target: a kestrel.build script must never crash or hang, whatever the bytes.
+#include <kestrel/manifest/manifest.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -7,9 +7,9 @@
 #include <fstream>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    using namespace cmakeplus;
+    using namespace kestrel;
     static const auto dir = [] {
-        auto d = std::filesystem::temp_directory_path() / "cmakeplus-script-fuzz";
+        auto d = std::filesystem::temp_directory_path() / "kestrel-script-fuzz";
         std::filesystem::create_directories(d);
         return d;
     }();

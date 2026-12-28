@@ -1,11 +1,11 @@
-#include <cmakeplus/exec/checksums.hpp>
-#include <cmakeplus/fp/hash.hpp>
+#include <kestrel/exec/checksums.hpp>
+#include <kestrel/fp/hash.hpp>
 
 #include <catch_amalgamated.hpp>
 
 #include <string>
 
-using namespace cmakeplus;
+using namespace kestrel;
 
 namespace {
 

@@ -1,11 +1,11 @@
 // MSVC discovery (Doc 8 §8.1): developer prompt, else vswhere + a cached
 // vcvarsall capture, then a /showIncludes probe and a fingerprint.
-#include <cmakeplus/toolchain/toolchain.hpp>
+#include <kestrel/toolchain/toolchain.hpp>
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include "../detail/cache.hpp"
 
@@ -13,7 +13,7 @@
 #include <format>
 #include <set>
 
-namespace cmakeplus::toolchain::detail {
+namespace kestrel::toolchain::detail {
 
 namespace {
 
@@ -132,13 +132,13 @@ diag::Result<ProbeResult> probeCl(const std::string& cl, const std::vector<std::
     const fs::path dir = workDir / "probe";
     std::error_code ec;
     fs::create_directories(dir, ec);
-    if (auto w = platform::atomicWrite(dir / "cmakeplus_probe.h", "#pragma once\n"); !w) return std::unexpected(w.error());
-    if (auto w = platform::atomicWrite(dir / "cmakeplus_probe.cpp", "#include \"cmakeplus_probe.h\"\nint main() { return 0; }\n"); !w)
+    if (auto w = platform::atomicWrite(dir / "kestrel_probe.h", "#pragma once\n"); !w) return std::unexpected(w.error());
+    if (auto w = platform::atomicWrite(dir / "kestrel_probe.cpp", "#include \"kestrel_probe.h\"\nint main() { return 0; }\n"); !w)
         return std::unexpected(w.error());
     platform::ProcessSpec spec;
     spec.exe = platform::fromUtf8(cl);
     // No /nologo: the banner carries the version.
-    spec.args = {"/showIncludes", "/c", "cmakeplus_probe.cpp", "/Focmakeplus_probe.obj"};
+    spec.args = {"/showIncludes", "/c", "kestrel_probe.cpp", "/Fokestrel_probe.obj"};
     spec.env = env;
     spec.cwd = dir;
     spec.captureOutput = true;
@@ -148,7 +148,7 @@ diag::Result<ProbeResult> probeCl(const std::string& cl, const std::vector<std::
         return diag::fail("E3004", std::format("the MSVC probe compile failed:\n{}", r->output));
     ProbeResult p;
     p.version = parseClVersion(r->output).value_or("");
-    p.prefix = parseShowIncludesPrefix(r->output, "cmakeplus_probe.h").value_or("Note: including file:");
+    p.prefix = parseShowIncludesPrefix(r->output, "kestrel_probe.h").value_or("Note: including file:");
     fs::remove_all(dir, ec);
     return p;
 }
@@ -318,7 +318,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
     return diag::fail("E3001", "clang-cl is only supported on Windows (it needs the MSVC headers and libraries)");
 #else
     if (tunedBin && !fs::exists(*tunedBin / "clang-cl.exe"))
-        return diag::fail("E3001", std::format("CMake+ Clang is not installed in {} (run `cmakeplus toolchain install`)",
+        return diag::fail("E3001", std::format("Kestrel Clang is not installed in {} (run `kestrel toolchain install`)",
                                                platform::toUtf8(tunedBin->parent_path())));
     // clang-cl compiles against the MSVC environment, so that comes first.
     auto msvc = discoverMsvcInstall(req);
@@ -326,7 +326,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
 
     // clang-cl.exe: on the MSVC environment's PATH (vcvars adds VS's bundled
     // LLVM), then on ours, then the LLVM installer's default location.
-    // tunedBin (CMake+ Clang): only the clang-cl in that folder.
+    // tunedBin (Kestrel Clang): only the clang-cl in that folder.
     std::optional<fs::path> clangCl;
     if (tunedBin) {
         clangCl = *tunedBin / "clang-cl.exe";
@@ -357,7 +357,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
     ci.linkerPath = ci.lldLink ? platform::toUtf8(lld.lexically_normal().make_preferred()) : msvc->linkPath;
     ci.archiverPath = fs::exists(llvmLib) ? platform::toUtf8(llvmLib.lexically_normal().make_preferred()) : msvc->libPath;
 
-    const fs::path cacheFile = req.stateDir / "toolchains" / (tunedBin ? "cmakeplus-clang.txt" : "clang-cl.txt");
+    const fs::path cacheFile = req.stateDir / "toolchains" / (tunedBin ? "kestrel-clang.txt" : "clang-cl.txt");
     const auto sharedFile = [&] {
         return sharedCacheFile(cacheFile, {ci.clangClPath, ci.linkerPath, ci.archiverPath, msvc->fingerprint.hex()});
     };
@@ -400,4 +400,4 @@ diag::Result<std::unique_ptr<Toolchain>> discoverClangCl(const DiscoveryRequest&
 #endif
 }
 
-}  // namespace cmakeplus::toolchain::detail
+}  // namespace kestrel::toolchain::detail

@@ -1,18 +1,18 @@
-// `cmakeplus test`: build the selected test targets, then run them.
+// `kestrel test`: build the selected test targets, then run them.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/testrun/history.hpp>
-#include <cmakeplus/testrun/testrun.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/testrun/history.hpp>
+#include <kestrel/testrun/testrun.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <format>
 #include <optional>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace {
 
@@ -102,7 +102,7 @@ int cmdTest(Session& s, const TestOptions& o) {
             const bool isTarget = std::ranges::any_of(ts, [&](const graph::TargetInfo& t) { return t.name == n; });
             diag::Error e = diag::makeError(
                 "E0201", isTarget ? std::format("'{}' is not a test target", n) : std::format("unknown test '{}'", n));
-            if (isTarget) e.help.push_back("set type = \"test\" on the target to run it with `cmakeplus test`");
+            if (isTarget) e.help.push_back("set type = \"test\" on the target to run it with `kestrel test`");
             else if (auto d = diag::didYouMean(n, tests)) e.help.push_back(std::format("did you mean '{}'?", *d));
             s.report(e);
         }
@@ -238,4 +238,4 @@ int cmdTest(Session& s, const TestOptions& o) {
     return bad.empty() ? kOk : kTestsFailed;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

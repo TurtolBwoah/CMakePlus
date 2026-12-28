@@ -1,21 +1,21 @@
 // Conformance corpus (Doc 16 §16.4): every valid manifest parses without
 // errors; every invalid one produces exactly the diagnostics in its golden
-// .expected file. Set CMAKEPLUS_UPDATE_GOLDEN=1 to rewrite the goldens.
+// .expected file. Set KESTREL_UPDATE_GOLDEN=1 to rewrite the goldens.
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/diag/render.hpp>
-#include <cmakeplus/manifest/manifest.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/render.hpp>
+#include <kestrel/manifest/manifest.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 
-using namespace cmakeplus;
+using namespace kestrel;
 namespace fs = std::filesystem;
 
 namespace {
 
-fs::path corpus() { return fs::path(CMAKEPLUS_SOURCE_DIR) / "tests" / "manifest" / "format-1"; }
+fs::path corpus() { return fs::path(KESTREL_SOURCE_DIR) / "tests" / "manifest" / "format-1"; }
 
 std::vector<fs::path> files(const fs::path& dir) {
     std::vector<fs::path> v;
@@ -49,7 +49,7 @@ TEST_CASE("conformance: valid manifests") {
 }
 
 TEST_CASE("conformance: invalid manifests match golden diagnostics") {
-    const bool update = platform::getEnv("CMAKEPLUS_UPDATE_GOLDEN").has_value();
+    const bool update = platform::getEnv("KESTREL_UPDATE_GOLDEN").has_value();
     const auto list = files(corpus() / "invalid");
     CHECK(list.size() >= 20);
     for (const auto& f : list) {

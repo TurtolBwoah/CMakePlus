@@ -1,9 +1,9 @@
 // Module options that Clang and clang-cl share.
 #pragma once
 
-#include <cmakeplus/toolchain/toolchain.hpp>
+#include <kestrel/toolchain/toolchain.hpp>
 
-namespace cmakeplus::toolchain {
+namespace kestrel::toolchain {
 
 // Everything but "-x c++-module", which has to come right before the source.
 inline void appendClangModuleFlags(std::vector<std::string>& a, const ModuleOptions& m, int version) {
@@ -24,4 +24,4 @@ inline void appendClangModuleFlags(std::vector<std::string>& a, const ModuleOpti
     for (const auto& [name, bmi] : m.imports) a.push_back("-fmodule-file=" + name + "=" + bmi);
 }
 
-}  // namespace cmakeplus::toolchain
+}  // namespace kestrel::toolchain

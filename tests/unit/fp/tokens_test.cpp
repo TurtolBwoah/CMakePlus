@@ -1,10 +1,10 @@
-#include <cmakeplus/fp/tokens.hpp>
+#include <kestrel/fp/tokens.hpp>
 
 #include "catch_amalgamated.hpp"
 
 #include <string>
 
-using cmakeplus::fp::tokenPositionHash;
+using kestrel::fp::tokenPositionHash;
 
 namespace {
 

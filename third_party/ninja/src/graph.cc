@@ -240,7 +240,7 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
 
   // Visit all inputs; we're dirty if any of the inputs are dirty.
   Node* most_recent_input = NULL;
-  bool only_kept = !dirty;  // CMake+: what is dirty keeps its mtime
+  bool only_kept = !dirty;  // Kestrel: what is dirty keeps its mtime
   for (vector<Node*>::iterator i = edge->inputs_.begin();
        i != edge->inputs_.end(); ++i) {
     // Visit this input.
@@ -301,7 +301,7 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
   return true;
 }
 
-// CMake+ patch: whether the edge runs only because of an edit that its
+// Kestrel patch: whether the edge runs only because of an edit that its
 // dependents do not see, unless they are named in .ninja_mtimes too.
 bool DependencyScan::KeepsMtimes(const Edge* edge, const Node* most_recent_input) const {
   if (g_kept.empty() || !build_log() || edge->outputs_.empty())
@@ -398,7 +398,7 @@ bool DependencyScan::RecomputeOutputDirty(const Edge* edge,
 
   BuildLog::LogEntry* entry = 0;
 
-  // CMake+ patch: named in .ninja_mtimes after a header edit that Ninja does not see.
+  // Kestrel patch: named in .ninja_mtimes after a header edit that Ninja does not see.
   if (!g_outdated.empty()) {
     std::map<std::string, TimeStamp>::const_iterator o = g_outdated.find(output->path());
     if (o != g_outdated.end() &&

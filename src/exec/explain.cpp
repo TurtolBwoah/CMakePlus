@@ -1,13 +1,13 @@
-#include <cmakeplus/exec/explain.hpp>
-#include <cmakeplus/exec/prepass.hpp>
+#include <kestrel/exec/explain.hpp>
+#include <kestrel/exec/prepass.hpp>
 
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/process.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/process.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <format>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace {
 
@@ -221,4 +221,4 @@ Result<CapturedRun> runNinjaCaptured(const graph::Graph& g, const Tools& tools, 
     return CapturedRun{r->exitCode, std::move(r->output)};
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

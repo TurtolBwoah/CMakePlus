@@ -2,8 +2,8 @@
 // What project_pch read in the headers of the system, kept for all projects of
 // the user: there are hundreds of them, and they change only with the toolchain.
 
-#include <cmakeplus/model/project_pch.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/model/project_pch.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <filesystem>
 #include <functional>
@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace cmakeplus::model {
+namespace kestrel::model {
 
 class ScanCache {
 public:
@@ -42,4 +42,4 @@ private:
     std::unordered_map<std::string, std::string> new_;
 };
 
-}  // namespace cmakeplus::model
+}  // namespace kestrel::model

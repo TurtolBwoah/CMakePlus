@@ -2,14 +2,14 @@
 """End-to-end acceptance test for the M1 walking skeleton (Doc 16 §16.10).
 
 Copies examples/skeleton to a scratch directory and drives the real
-cmakeplus binary through:
+kestrel binary through:
 
   A1  clean Debug and Release builds succeed and the program runs
   A2  a second build does no work
   A3  a header edit rebuilds exactly the TUs that include it; an
       implementation-only edit in the DLL does not relink the executable
       on Windows (import library restat), and does on ELF platforms
-  A4  changing a define in cmakeplus.toml rebuilds only that target
+  A4  changing a define in kestrel.toml rebuilds only that target
   +   adding and removing a source file is noticed (glob re-evaluation)
   +   compile_commands.json is written and lists every source
 """
@@ -53,16 +53,16 @@ def check(cond, msg):
 
 
 class Project:
-    def __init__(self, cmakeplus, root):
-        self.cmakeplus = cmakeplus
+    def __init__(self, kestrel, root):
+        self.kestrel = kestrel
         self.root = root
 
     def run(self, *args, expect=0):
-        p = subprocess.run([self.cmakeplus, *args], cwd=self.root, capture_output=True, text=True,
+        p = subprocess.run([self.kestrel, *args], cwd=self.root, capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
         out = p.stdout + p.stderr
         if p.returncode != expect:
-            raise Failure(f"cmakeplus {' '.join(args)} exited {p.returncode}, expected {expect}:\n{out}")
+            raise Failure(f"kestrel {' '.join(args)} exited {p.returncode}, expected {expect}:\n{out}")
         return out
 
     def build(self, *args):
@@ -88,15 +88,15 @@ class Project:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cmakeplus", required=True)
+    ap.add_argument("--kestrel", required=True)
     ap.add_argument("--example", required=True)
     ap.add_argument("--work", required=True)
     a = ap.parse_args()
 
     root = os.path.join(a.work, "skeleton")
     shutil.rmtree(root, ignore_errors=True)
-    shutil.copytree(a.example, root, ignore=shutil.ignore_patterns("out", ".cmakeplus", "compile_commands.json"))
-    p = Project(os.path.abspath(a.cmakeplus), root)
+    shutil.copytree(a.example, root, ignore=shutil.ignore_patterns("out", ".kestrel", "compile_commands.json"))
+    p = Project(os.path.abspath(a.kestrel), root)
 
     # A1: clean builds in both configs, and the program runs.
     for config in ("debug", "release"):
@@ -167,7 +167,7 @@ def main():
     else:
         check(all(s.startswith("CXX ") for s in steps), f"A3c: comment edit archived or linked: {steps}")
     patched = "with MSVC" in out or ("with clang-cl" in out and "23.1.7" not in out)
-    if "with GCC" in out or patched or "23.1.7" in out:  # CMake+ Clang
+    if "with GCC" in out or patched or "23.1.7" in out:  # Kestrel Clang
         check(not steps, f"A3c: comment edit compiled: {steps}")
     if patched:
         # The new checksum took the old one's place in every object, library
@@ -203,7 +203,7 @@ def main():
     check(p.program("debug") == "skeleton: (3, 4) |5|", "A3: wrong output after rebuild")
 
     # A4: changing a define in the manifest rebuilds exactly that target's objects.
-    manifest = os.path.join(root, "cmakeplus.toml")
+    manifest = os.path.join(root, "kestrel.toml")
     with open(manifest, encoding="utf-8") as f:
         text = f.read()
     text = text.replace('defines = ["RENDER_BUILDING"]', 'defines = ["RENDER_BUILDING", "RENDER_EXTRA=1"]')

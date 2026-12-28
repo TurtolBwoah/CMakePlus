@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The PGO training workload: a compiler in <bin-dir> builds CMake+ itself
+# The PGO training workload: a compiler in <bin-dir> builds Kestrel itself
 # (C++23 with the standard library, C in zstd/BLAKE3, the Catch2 amalgamation)
 # in Debug (-O0 -g, the edit-compile loop) and Release (-O2). Profiles land
 # where LLVM_PROFILE_FILE points.
-#   train.sh <bin-dir> <work-dir> <cmakeplus-repo>
+#   train.sh <bin-dir> <work-dir> <kestrel-repo>
 set -euo pipefail
 BIN=$1 W=$2 REPO=$3
 for cfg in Debug Release; do

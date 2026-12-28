@@ -10,10 +10,10 @@ For each step:
      executables, generated files) and the program output.
 
 Usage:
-  oracle.py --cmakeplus BIN --corpus DIR --work DIR [--seed N --steps N] [--cache]
+  oracle.py --kestrel BIN --corpus DIR --work DIR [--seed N --steps N] [--cache]
 
-With --cache, incremental builds use CMake+'s own cache ([cache] backend =
-"cmakeplus", Doc 7) in a cache folder kept across steps, so they restore
+With --cache, incremental builds use Kestrel's own cache ([cache] backend =
+"kestrel", Doc 7) in a cache folder kept across steps, so they restore
 earlier results; every clean reference build gets an empty cache folder of
 its own, so it compiles from scratch and a poisoned entry shows up as a
 divergence.
@@ -90,9 +90,9 @@ class Divergence(Exception):
 
 
 class Oracle:
-    def __init__(self, cmakeplus, corpus, work, config="debug", cache=False, component=False, lto=False,
+    def __init__(self, kestrel, corpus, work, config="debug", cache=False, component=False, lto=False,
                  project_pch=False, modules=False):
-        self.cmakeplus = cmakeplus
+        self.kestrel = kestrel
         self.cache = os.path.join(work, "cache") if cache else None
         self.work = work
         self.corpus = corpus
@@ -107,26 +107,26 @@ class Oracle:
         self.modules = modules
         if modules:  # the small corpus with C++20 modules on top
             shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "modules"), self.root, dirs_exist_ok=True)
-            with open(self.path("cmakeplus.toml"), encoding="utf-8") as f:
+            with open(self.path("kestrel.toml"), encoding="utf-8") as f:
                 text = f.read()
-            with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
+            with open(self.path("kestrel.toml"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(re.sub(r'"(\w+/src)/\*\.cpp"', r'"\1/*.cpp", "\1/*.cppm"', text))
         if cache:
-            with open(self.path("cmakeplus.toml"), "a", encoding="utf-8", newline="\n") as f:
-                f.write('\n[cache]\nbackend = "cmakeplus"\n')
+            with open(self.path("kestrel.toml"), "a", encoding="utf-8", newline="\n") as f:
+                f.write('\n[cache]\nbackend = "kestrel"\n')
         # Doc 19 P8: static libraries built as shared ones, interface cutoff.
         extra = ('link_mode = "component"\n' if component else "") + ('lto = "thin"\n' if lto else "")
         if extra:
-            text = open(self.path("cmakeplus.toml"), encoding="utf-8").read()
+            text = open(self.path("kestrel.toml"), encoding="utf-8").read()
             text = text.replace("[configs.debug]\n", "[configs.debug]\n" + extra, 1)
-            with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
+            with open(self.path("kestrel.toml"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
         if project_pch:
-            # The unity corpus with precompiled headers that CMake+ picks:
+            # The unity corpus with precompiled headers that Kestrel picks:
             # math.hpp is made large enough to be worth one.
-            text = open(self.path("cmakeplus.toml"), encoding="utf-8").read()
+            text = open(self.path("kestrel.toml"), encoding="utf-8").read()
             text = re.sub(r"(?m)^(pch|unity|unity_exclude) = .*\n", "", text)
-            with open(self.path("cmakeplus.toml"), "w", encoding="utf-8", newline="\n") as f:
+            with open(self.path("kestrel.toml"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text + "\n[defaults]\nstd_pch = true\nproject_pch = true\n")
             with open(self.path("core/include/core/math.hpp"), "a", encoding="utf-8", newline="\n") as f:
                 f.write("#include <string>\n#include <vector>\n")
@@ -151,8 +151,8 @@ class Oracle:
     def build(self, root, config=None, cache_dir=None):
         env = None
         if self.cache:
-            env = dict(os.environ, CMAKEPLUS_CACHE_DIR=cache_dir or self.cache)
-        p = subprocess.run([self.cmakeplus, "build", "--config", config or self.config], cwd=root,
+            env = dict(os.environ, KESTREL_CACHE_DIR=cache_dir or self.cache)
+        p = subprocess.run([self.kestrel, "build", "--config", config or self.config], cwd=root,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
         out = p.stdout + p.stderr
         if self.cache and not cache_dir:
@@ -203,7 +203,7 @@ class Oracle:
         return f"edit header {rel}"
 
     def op_touch(self, rng):
-        rel = rng.choice(["core/src/math.cpp", "core/include/core/math.hpp", "cmakeplus.toml"])
+        rel = rng.choice(["core/src/math.cpp", "core/include/core/math.hpp", "kestrel.toml"])
         self.touch_later(rel)
         return f"touch {rel}"
 
@@ -215,11 +215,11 @@ class Oracle:
 
     def op_change_define(self, rng):
         n = self.uid() % 4 + 1
-        with open(self.path("cmakeplus.toml"), encoding="utf-8") as f:
+        with open(self.path("kestrel.toml"), encoding="utf-8") as f:
             text = f.read()
         import re
         text = re.sub(r'"CORE_LEVEL=\d+"', f'"CORE_LEVEL={n}"', text)
-        self.write("cmakeplus.toml", text)
+        self.write("kestrel.toml", text)
         return f"set CORE_LEVEL={n}"
 
     def op_add_source(self, rng):
@@ -302,8 +302,8 @@ class Oracle:
         n = self.uid()
         for rel in ("core/src/math.cpp", "core/src/scale.cpp", "gfx/src/value.cpp", "app/src/main.cpp"):
             self.append(rel, f"\nint oracle_killed_{n}_{os.path.basename(rel)[:-4]}() {{ return {n}; }}\n")
-        env = dict(os.environ, CMAKEPLUS_CACHE_DIR=self.cache) if self.cache else None
-        p = subprocess.Popen([self.cmakeplus, "build", "--config", self.config], cwd=self.root, env=env,
+        env = dict(os.environ, KESTREL_CACHE_DIR=self.cache) if self.cache else None
+        p = subprocess.Popen([self.kestrel, "build", "--config", self.config], cwd=self.root, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              start_new_session=not WINDOWS)
         k = rng.randint(1, 6)
@@ -336,8 +336,8 @@ class Oracle:
         n = self.uid()
         for rel in ("core/src/scale.cpp", "gfx/src/value.cpp", "app/src/main.cpp"):
             self.append(rel, f"\nint oracle_during_{n}_{os.path.basename(rel)[:-4]}() {{ return {n}; }}\n")
-        env = dict(os.environ, CMAKEPLUS_CACHE_DIR=self.cache) if self.cache else None
-        p = subprocess.Popen([self.cmakeplus, "build", "--config", self.config], cwd=self.root, env=env,
+        env = dict(os.environ, KESTREL_CACHE_DIR=self.cache) if self.cache else None
+        p = subprocess.Popen([self.kestrel, "build", "--config", self.config], cwd=self.root, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         k = rng.randint(1, 3)
         started = 0
@@ -365,7 +365,7 @@ class Oracle:
         # Damage the tail of a state file, as a crash or full disk can
         # (Doc 6 §6.8 "log recovery"), together with a source edit.
         candidates = [os.path.join("out", self.config, n) for n in (".ninja_log", ".ninja_deps", "inputs.sig", "shadows.sig")]
-        candidates.append(os.path.join(".cmakeplus", self.config, "graph.bin"))
+        candidates.append(os.path.join(".kestrel", self.config, "graph.bin"))
         candidates = [c for c in candidates if os.path.exists(self.path(c))]
         if not candidates:
             return None
@@ -466,7 +466,7 @@ class Oracle:
     def sources(self):
         files = {}
         for dirpath, dirnames, names in os.walk(self.root):
-            dirnames[:] = [d for d in dirnames if d not in ("out", ".cmakeplus", ".git")]
+            dirnames[:] = [d for d in dirnames if d not in ("out", ".kestrel", ".git")]
             for name in names:
                 full = os.path.join(dirpath, name)
                 with open(full, "rb") as f:
@@ -615,10 +615,10 @@ class Oracle:
         shutil.rmtree(self.aside, ignore_errors=True)
         os.rename(self.root, self.aside)
         try:
-            shutil.copytree(self.aside, self.root, ignore=shutil.ignore_patterns("out", ".cmakeplus"))
+            shutil.copytree(self.aside, self.root, ignore=shutil.ignore_patterns("out", ".kestrel"))
             # Keep the discovered toolchain: capturing the MSVC environment again
             # for every clean build took most of this test's time on Windows.
-            found = os.path.join(".cmakeplus", "toolchains")
+            found = os.path.join(".kestrel", "toolchains")
             if os.path.isdir(os.path.join(self.aside, found)):
                 shutil.copytree(os.path.join(self.aside, found), os.path.join(self.root, found))
             # Unity edit isolation is build state: the clean build uses the
@@ -637,7 +637,7 @@ class Oracle:
                 raise Divergence(f"clean build failed after '{desc}':\n{out}")
             inc, clean = self.outputs(self.aside), self.outputs(self.root)
             # A killed tool leaves its temp file: lld-link app.pdb.tmp1234abc,
-            # Clang main-1234abcd.o.tmp, CMake+ core.interface.tmp1234.0. Nothing reads them.
+            # Clang main-1234abcd.o.tmp, Kestrel core.interface.tmp1234.0. Nothing reads them.
             # Also llvm-ar: libcore.a.temp-archive-e0caeee.a.
             inc = {k: v for k, v in inc.items() if not re.search(r"\.tmp[0-9a-f]+(\.\d+)?$|-[0-9a-f]{8}\.\w+\.tmp$|\.temp-archive-[0-9a-f]+\.a$", k)}
             if set(inc) != set(clean):
@@ -698,15 +698,15 @@ DETERMINISTIC_MODULES = ["op_module_inline", "op_module_comment", "op_module_com
 
 
 def main():
-    os.environ["CMAKEPLUS_BACKGROUND"] = "0"  # the trees are moved and deleted right after a build
+    os.environ["KESTREL_BACKGROUND"] = "0"  # the trees are moved and deleted right after a build
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cmakeplus", required=True)
+    ap.add_argument("--kestrel", required=True)
     ap.add_argument("--corpus", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--seed", type=int)
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--known-gaps", action="store_true", help="also run operators for unimplemented checks")
-    ap.add_argument("--cache", action="store_true", help="incremental builds use the cmakeplus cache")
+    ap.add_argument("--cache", action="store_true", help="incremental builds use the kestrel cache")
     ap.add_argument("--component", action="store_true", help='debug uses link_mode = "component"')
     ap.add_argument("--lto", action="store_true", help='debug uses lto = "thin"')
     ap.add_argument("--project-pch", action="store_true", help="the unity corpus with project_pch instead of unity builds")
@@ -719,7 +719,7 @@ def main():
     ops = DETERMINISTIC + (DETERMINISTIC_MODULES if a.modules else []) if a.seed is None else [rng.choice(pool) for _ in range(a.steps)]
     if a.known_gaps and a.seed is None:
         ops = ops + Oracle.KNOWN_GAPS
-    o = Oracle(os.path.abspath(a.cmakeplus), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache,
+    o = Oracle(os.path.abspath(a.kestrel), os.path.abspath(a.corpus), os.path.abspath(a.work), cache=a.cache,
                component=a.component, lto=a.lto, project_pch=a.project_pch, modules=a.modules)
     try:
         o.run(ops, rng)

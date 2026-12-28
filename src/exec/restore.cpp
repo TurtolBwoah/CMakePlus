@@ -1,14 +1,14 @@
-// Doc 19 P5: resolves a build against CMake+'s own cache before Ninja starts.
+// Doc 19 P5: resolves a build against Kestrel's own cache before Ninja starts.
 // A build whose results are all cached then starts no process per step.
 #include "cache_step.hpp"
 #include "../../third_party/ninja/src/thin_archive.h"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/ahead.hpp>
-#include <cmakeplus/exec/prepass.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/ahead.hpp>
+#include <kestrel/exec/prepass.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -22,7 +22,7 @@
 #include <system_error>
 #include <thread>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace fs = std::filesystem;
 using namespace detail;
@@ -293,7 +293,7 @@ private:
     void work() {
         cache::Store store(root_);
         std::optional<cache::Remote> remote;
-        if (remote_) remote.emplace(g_.meta().cacheRemote, platform::getEnv("CMAKEPLUS_CACHE_TOKEN").value_or(""),
+        if (remote_) remote.emplace(g_.meta().cacheRemote, platform::getEnv("KESTREL_CACHE_TOKEN").value_or(""),
                                     g_.meta().cacheRemoteWritable);
         std::unique_lock lock(mutex_);
         while (true) {
@@ -599,4 +599,4 @@ RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const R
     return Phase(g, tools, o, *root).run();
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

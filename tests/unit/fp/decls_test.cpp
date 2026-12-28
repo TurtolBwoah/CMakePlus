@@ -1,8 +1,8 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/fp/decls.hpp>
+#include <kestrel/fp/decls.hpp>
 
-using namespace cmakeplus;
+using namespace kestrel;
 using fp::Words;
 
 namespace {

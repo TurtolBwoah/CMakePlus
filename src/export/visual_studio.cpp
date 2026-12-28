@@ -1,15 +1,15 @@
 // Visual Studio "Open Folder" files (Doc 4 §4.C.6, Doc 17 Q6, spike S10):
-// .vs/tasks.vs.json builds through cmakeplus, .vs/launch.vs.json lists every
+// .vs/tasks.vs.json builds through kestrel, .vs/launch.vs.json lists every
 // program and test for F5, CppProperties.json feeds IntelliSense.
-#include <cmakeplus/export/export.hpp>
+#include <kestrel/export/export.hpp>
 
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <format>
 #include <set>
 
-namespace cmakeplus::exporter {
+namespace kestrel::exporter {
 
 namespace {
 
@@ -57,11 +57,11 @@ void collectIntelliSense(const graph::Graph& g, std::vector<std::string>& includ
 
 }  // namespace
 
-VisualStudioFiles visualStudioFiles(const std::vector<const graph::Graph*>& configs, std::string_view cmakeplusExe) {
+VisualStudioFiles visualStudioFiles(const std::vector<const graph::Graph*>& configs, std::string_view kestrelExe) {
     VisualStudioFiles f;
-    const std::string exe = windowsPath(std::string(cmakeplusExe));
+    const std::string exe = windowsPath(std::string(kestrelExe));
 
-    // tasks.vs.json: Build / Rebuild / Clean on the folder run cmakeplus, one
+    // tasks.vs.json: Build / Rebuild / Clean on the folder run kestrel, one
     // set per configuration (the first is the default).
     std::string tasks = "{\n  \"version\": \"0.2.1\",\n  \"tasks\": [";
     bool first = true;
@@ -80,9 +80,9 @@ VisualStudioFiles visualStudioFiles(const std::vector<const graph::Graph*>& conf
     for (std::size_t i = 0; i < configs.size(); ++i) {
         const auto& cfg = configs[i]->meta().config;
         const bool def = i == 0;  // Build/Rebuild/Clean bind to the default configuration
-        task(std::format("cmakeplus build ({})", cfg), {"build", "-c", cfg}, def ? "build" : "");
-        task(std::format("cmakeplus clean ({})", cfg), {"clean", "-c", cfg}, def ? "clean" : "");
-        task(std::format("cmakeplus test ({})", cfg), {"test", "-c", cfg}, "");
+        task(std::format("kestrel build ({})", cfg), {"build", "-c", cfg}, def ? "build" : "");
+        task(std::format("kestrel clean ({})", cfg), {"clean", "-c", cfg}, def ? "clean" : "");
+        task(std::format("kestrel test ({})", cfg), {"test", "-c", cfg}, "");
     }
     tasks += "\n  ]\n}\n";
     f.tasks = std::move(tasks);
@@ -129,4 +129,4 @@ VisualStudioFiles visualStudioFiles(const std::vector<const graph::Graph*>& conf
     return f;
 }
 
-}  // namespace cmakeplus::exporter
+}  // namespace kestrel::exporter

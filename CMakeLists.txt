@@ -1,4 +1,4 @@
-# Bootstrap build of CMake+ itself (stage B0, Doc 11 §11.2).
+# Bootstrap build of Kestrel itself (stage B0, Doc 11 §11.2).
 #
 #   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build
@@ -9,31 +9,31 @@
 # so an include that breaks the layering rules fails to compile. The full
 # rule set lives in tools/layers.toml and is checked by tools/check_layering.py.
 cmake_minimum_required(VERSION 3.25)
-project(cmakeplus VERSION 0.0.1 LANGUAGES C CXX)
+project(kestrel VERSION 0.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(CMAKEPLUS_WERROR "Treat warnings as errors when building CMake+ itself" OFF)
-option(CMAKEPLUS_BUILD_TESTS "Build the unit tests" ON)
-option(CMAKEPLUS_BUILD_NINJA "Build the vendored Ninja next to cmakeplus" ON)
-option(CMAKEPLUS_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
+option(KESTREL_WERROR "Treat warnings as errors when building Kestrel itself" OFF)
+option(KESTREL_BUILD_TESTS "Build the unit tests" ON)
+option(KESTREL_BUILD_NINJA "Build the vendored Ninja next to kestrel" ON)
+option(KESTREL_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT WIN32)
-  # cmakeplus and ninja start faster without shared C++ libraries to load.
+  # kestrel and ninja start faster without shared C++ libraries to load.
   add_link_options(-static-libstdc++ -static-libgcc)
 endif()
 # ---------------------------------------------------------------- third party
 add_subdirectory(third_party)
 
-# Options for CMake+'s own code (set after third_party, which keeps its own flags).
+# Options for Kestrel's own code (set after third_party, which keeps its own flags).
 if(MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/permissive-> /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus> /EHsc)
 endif()
-if(CMAKEPLUS_FUZZ)
+if(KESTREL_FUZZ)
   # Coverage feedback and sanitizers in every module, not only in the fuzz
   # drivers: otherwise libFuzzer cannot see the parsers it is meant to explore.
   add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -g)
@@ -41,7 +41,7 @@ if(CMAKEPLUS_FUZZ)
 endif()
 
 # ---------------------------------------------------------------- modules
-function(cmakeplus_module name)
+function(kestrel_module name)
   cmake_parse_arguments(M "" "" "SOURCES;WIN32_SOURCES;POSIX_SOURCES;DEPS;PRIVATE_DEPS" ${ARGN})
   set(srcs ${M_SOURCES})
   if(WIN32)
@@ -51,127 +51,127 @@ function(cmakeplus_module name)
   endif()
   list(TRANSFORM srcs PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/src/${name}/)
   string(REPLACE "/" "_" lib ${name})
-  add_library(cmakeplus_${lib} STATIC ${srcs})
-  add_library(cmakeplus::${lib} ALIAS cmakeplus_${lib})
-  target_include_directories(cmakeplus_${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/${name}/include)
-  target_link_libraries(cmakeplus_${lib} PUBLIC ${M_DEPS} PRIVATE ${M_PRIVATE_DEPS})
-  cmakeplus_warnings(cmakeplus_${lib})
+  add_library(kestrel_${lib} STATIC ${srcs})
+  add_library(kestrel::${lib} ALIAS kestrel_${lib})
+  target_include_directories(kestrel_${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/${name}/include)
+  target_link_libraries(kestrel_${lib} PUBLIC ${M_DEPS} PRIVATE ${M_PRIVATE_DEPS})
+  kestrel_warnings(kestrel_${lib})
 endfunction()
 
 # The script interpreter recurses (kMaxDepth in src/manifest/script.cpp) deeper than the 1 MiB
-# stack of a Windows program is sure to hold; Linux and macOS give 8 MiB. The same in cmakeplus.toml.
+# stack of a Windows program is sure to hold; Linux and macOS give 8 MiB. The same in kestrel.toml.
 if(MSVC)
   add_link_options(/STACK:8388608)
 endif()
 
-function(cmakeplus_warnings target)
+function(kestrel_warnings target)
   if(MSVC)
     # /we4834: discarding a [[nodiscard]] value is an error (Doc 11 §11.5).
     target_compile_options(${target} PRIVATE /W4 /we4834)
-    if(CMAKEPLUS_WERROR)
+    if(KESTREL_WERROR)
       target_compile_options(${target} PRIVATE /WX)
     endif()
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror=unused-result)
-    if(CMAKEPLUS_WERROR)
+    if(KESTREL_WERROR)
       target_compile_options(${target} PRIVATE -Werror)
     endif()
   endif()
 endfunction()
 
-cmakeplus_module(diag
+kestrel_module(diag
   SOURCES error.cpp render.cpp log.cpp codes.cpp)
 
-cmakeplus_module(platform
+kestrel_module(platform
   SOURCES fs_common.cpp quote.cpp http_common.cpp
   WIN32_SOURCES win32/win32.cpp win32/http.cpp
   POSIX_SOURCES posix/posix.cpp posix/http.cpp
-  DEPS cmakeplus::diag)
+  DEPS kestrel::diag)
 if(WIN32)
-  target_link_libraries(cmakeplus_platform PRIVATE winhttp)
+  target_link_libraries(kestrel_platform PRIVATE winhttp)
 else()
   find_package(Threads REQUIRED)
-  target_link_libraries(cmakeplus_platform PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+  target_link_libraries(kestrel_platform PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
-cmakeplus_module(fp
+kestrel_module(fp
   SOURCES decls.cpp glob.cpp hash.cpp path.cpp sha256.cpp tokens.cpp
-  DEPS cmakeplus::platform
-  PRIVATE_DEPS cmakeplus_third_party_blake3)
+  DEPS kestrel::platform
+  PRIVATE_DEPS kestrel_third_party_blake3)
 
-cmakeplus_module(manifest
+kestrel_module(manifest
   SOURCES manifest.cpp cfg.cpp script.cpp script_parser.cpp workspace.cpp
-  DEPS cmakeplus::fp
-  PRIVATE_DEPS cmakeplus_third_party_tomlplusplus)
+  DEPS kestrel::fp
+  PRIVATE_DEPS kestrel_third_party_tomlplusplus)
 
-cmakeplus_module(toolchain
+kestrel_module(toolchain
   SOURCES toolchain.cpp platform.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
-  DEPS cmakeplus::fp)
+  DEPS kestrel::fp)
 
-cmakeplus_module(pkg
+kestrel_module(pkg
   SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp fileapi.cpp pkgconfig.cpp
-  DEPS cmakeplus::manifest cmakeplus::toolchain)
+  DEPS kestrel::manifest kestrel::toolchain)
 
-cmakeplus_module(model
+kestrel_module(model
   SOURCES model.cpp modules.cpp std_headers.cpp project_pch.cpp scan_cache.cpp
-  DEPS cmakeplus::manifest cmakeplus::toolchain cmakeplus::pkg)
+  DEPS kestrel::manifest kestrel::toolchain kestrel::pkg)
 
-cmakeplus_module(graph
+kestrel_module(graph
   SOURCES graph.cpp builder.cpp serialize.cpp shared_functions.cpp
-  DEPS cmakeplus::model)
+  DEPS kestrel::model)
 
-cmakeplus_module(cache
+kestrel_module(cache
   SOURCES store.cpp remote.cpp
-  DEPS cmakeplus::fp
-  PRIVATE_DEPS cmakeplus_third_party_zstd)
+  DEPS kestrel::fp
+  PRIVATE_DEPS kestrel_third_party_zstd)
 
-cmakeplus_module(exec
+kestrel_module(exec
   SOURCES ahead.cpp ninja.cpp prepass.cpp header_edits.cpp object_lines.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp restore.cpp shared_functions.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
-  DEPS cmakeplus::graph cmakeplus::cache)
+  DEPS kestrel::graph kestrel::cache)
 
-cmakeplus_module(export
+kestrel_module(export
   SOURCES compile_commands.cpp dot.cpp visual_studio.cpp cmake_import.cpp
-  DEPS cmakeplus::graph)
+  DEPS kestrel::graph)
 
-cmakeplus_module(testrun
+kestrel_module(testrun
   SOURCES testrun.cpp history.cpp
-  DEPS cmakeplus::graph cmakeplus::exec)
+  DEPS kestrel::graph kestrel::exec)
 
-cmakeplus_module(profile
+kestrel_module(profile
   SOURCES profile.cpp templates.cpp
-  DEPS cmakeplus::graph cmakeplus::pkg
-  PRIVATE_DEPS cmakeplus_third_party_flamegrapher)
+  DEPS kestrel::graph kestrel::pkg
+  PRIVATE_DEPS kestrel_third_party_flamegrapher)
 
-add_executable(cmakeplus src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
-target_link_libraries(cmakeplus PRIVATE cmakeplus::exec cmakeplus::export cmakeplus::testrun cmakeplus::profile)
-target_compile_definitions(cmakeplus PRIVATE CMAKEPLUS_VERSION="${PROJECT_VERSION}")
-cmakeplus_warnings(cmakeplus)
+add_executable(kestrel src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
+target_link_libraries(kestrel PRIVATE kestrel::exec kestrel::export kestrel::testrun kestrel::profile)
+target_compile_definitions(kestrel PRIVATE KESTREL_VERSION="${PROJECT_VERSION}")
+kestrel_warnings(kestrel)
 
-if(CMAKEPLUS_BUILD_NINJA AND TARGET ninja)
-  # Ship ninja next to cmakeplus; cmakeplus looks there first.
-  add_dependencies(cmakeplus ninja)
+if(KESTREL_BUILD_NINJA AND TARGET ninja)
+  # Ship ninja next to kestrel; kestrel looks there first.
+  add_dependencies(kestrel ninja)
 endif()
 
 # ---------------------------------------------------------------- install
-# The release layout (Doc 17 Q12): bin/cmakeplus and bin/ninja side by side,
+# The release layout (Doc 17 Q12): bin/kestrel and bin/ninja side by side,
 # the license and the notices of what is compiled in. tools/package.py zips
 # it and writes the scoop and winget manifests.
 include(GNUInstallDirs)
-install(TARGETS cmakeplus RUNTIME DESTINATION bin)
-if(CMAKEPLUS_BUILD_NINJA AND TARGET ninja)
+install(TARGETS kestrel RUNTIME DESTINATION bin)
+if(KESTREL_BUILD_NINJA AND TARGET ninja)
   # third_party/ninja is EXCLUDE_FROM_ALL, which drops its own install rules.
   install(TARGETS ninja RUNTIME DESTINATION bin)
   install(FILES third_party/ninja/COPYING DESTINATION licenses RENAME ninja.txt)
 endif()
 install(FILES LICENSE README.md DESTINATION .)
-install(FILES schemas/cmakeplus-1.schema.json DESTINATION schemas)
+install(FILES schemas/kestrel-1.schema.json DESTINATION schemas)
 install(FILES third_party/blake3/LICENSE DESTINATION licenses RENAME blake3.txt)
 install(FILES third_party/tomlplusplus/LICENSE DESTINATION licenses RENAME tomlplusplus.txt)
 install(FILES third_party/zstd/LICENSE DESTINATION licenses RENAME zstd.txt)
 
 # ---------------------------------------------------------------- tests
-if(CMAKEPLUS_BUILD_TESTS)
+if(KESTREL_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
 endif()

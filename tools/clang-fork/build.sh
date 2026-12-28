@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds CMake+ Clang: upstream Clang, unmodified source, built with
+# Builds Kestrel Clang: upstream Clang, unmodified source, built with
 # instrumented PGO plus context-sensitive PGO (both trained on real C++ builds),
 # ThinLTO, hot/cold code splitting, and the mimalloc allocator linked in, then
 # packaged as cmakeplus-clang-<version>-<build>-linux-x64.tar.xz for
-# `cmakeplus toolchain install`.
+# `kestrel toolchain install`.
 # See README.md for the numbers.
 #
 #   tools/clang-fork/build.sh <work-dir>      # ~4 h on 4 cores, ~40 GB disk
@@ -12,9 +12,9 @@
 #   s1    plain Release clang + lld + compiler-rt, built by the host clang;
 #         also the "stock Clang" baseline in bench.sh
 #   s2    s1-built clang with IR instrumentation
-#   train s2 compiles CMake+ (Debug and Release) -> clang.profdata
+#   train s2 compiles Kestrel (Debug and Release) -> clang.profdata
 #   s2cs  PGO + ThinLTO clang with context-sensitive (post-inlining) instrumentation
-#   trcs  s2cs compiles CMake+ again -> clang-cs.profdata (both profiles merged)
+#   trcs  s2cs compiles Kestrel again -> clang-cs.profdata (both profiles merged)
 #   mi    mimalloc (static, overrides malloc: clang allocates a lot)
 #   s3    CS-PGO + ThinLTO clang, cold code split out, with mimalloc
 #   lld   LLVM's linker with mimalloc, plain Release, built by s3: LTO needs the
@@ -86,7 +86,7 @@ fi
 # ---- train
 PROF="$W/clang.profdata"
 if [ ! -f "$PROF" ]; then
-  step "train: instrumented clang builds CMake+"
+  step "train: instrumented clang builds Kestrel"
   rm -rf "$W/profraw"
   LLVM_PROFILE_FILE="$W/profraw/%m-%p.profraw" "$HERE/train.sh" "$S2/bin" "$W/train-pgo" "$REPO"
   "$S1/bin/llvm-profdata" merge -o "$PROF" "$W"/profraw/*.profraw

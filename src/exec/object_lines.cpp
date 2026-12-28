@@ -1,7 +1,7 @@
-#include <cmakeplus/exec/object_lines.hpp>
+#include <kestrel/exec/object_lines.hpp>
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -11,7 +11,7 @@
 #include <string_view>
 #include <unordered_map>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace {
 
@@ -847,4 +847,4 @@ std::optional<std::vector<std::pair<std::string, std::string>>> moveLines(const 
     }
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec
