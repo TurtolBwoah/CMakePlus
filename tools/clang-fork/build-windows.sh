@@ -18,7 +18,7 @@
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=3   # matches build.sh's build number: the same release
+BUILD=3   # our build number of this LLVM version, the release tag's
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cygpath -m "$(cd "$HERE/../.." && pwd)")

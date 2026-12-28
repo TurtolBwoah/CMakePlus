@@ -30,7 +30,7 @@ constexpr std::string_view kSpeedup = "about 20% faster than the official LLVM r
 constexpr std::string_view kCompiler = "clang-cl.exe";
 #else
 constexpr std::string_view kUrl =
-    "https://github.com/TurtolBwoah/Kestrel/releases/download/clang-{0}/cmakeplus-clang-{0}-linux-x64.tar.xz";
+    "https://github.com/TurtolBwoah/Kestrel/releases/download/clang-{0}/kestrel-clang-{0}-linux-x64.tar.xz";
 constexpr std::string_view kSha256 = "a4008c033675d70882db091209bc760d8dd37055a713ef0364c2b628026a6c4c";
 constexpr std::string_view kSize = "47 MB";
 constexpr std::string_view kSpeedup = "about twice as fast as GCC and 30% faster than a plain Clang build";

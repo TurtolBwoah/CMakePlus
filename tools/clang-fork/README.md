@@ -1,8 +1,8 @@
 # Kestrel Clang
 
 Kestrel Clang is the compiler Kestrel uses by default on Linux x64 and Windows x64. It is upstream
-LLVM/Clang 23.1.7 with the small patches in `patches/`, each of which does nothing unless Kestrel
-passes its option, built so that it compiles faster:
+LLVM/Clang 23.1.7 with the small patches in `patches/` (Linux, since build 4), each of which does nothing
+unless Kestrel passes its option, built so that it compiles faster:
 
 - **PGO**: an instrumented Clang builds Kestrel itself (Debug and Release; C++23, the
   standard library, C in zstd and BLAKE3, the Catch2 amalgamation) and, since build 4, Kestrel
@@ -25,8 +25,8 @@ passes its option, built so that it compiles faster:
 - **X86 target only**, which gives a smaller binary.
 - **lld included** (since build 3), from the same LLVM version, with mimalloc. Link-time
   optimization needs it (an older lld rejects Clang 23's LTO objects), and few systems have it.
-- **For Kestrel's other features** (since build 4): the profile runtime and `llvm-profdata`, and on
-  Linux the [TPDE](https://github.com/tpde2/tpde) code generator as a plugin (`lib/kestrel/`,
+- **For Kestrel's other features** (since build 4, Linux): the profile runtime and `llvm-profdata`, and
+  the [TPDE](https://github.com/tpde2/tpde) code generator as a plugin (`lib/kestrel/`,
   with the patches in `tpde/`).
 
 Without those options the code it produces is the same as upstream Clang 23.1.7's (checked below),
@@ -133,14 +133,16 @@ BOLT and the fixed address (Linux only). The `clang-fork-windows` GitHub workflo
 chained jobs (`s1`, `pgo`, `cs`, `final`; each must fit in the 6-hour job limit), then times the
 result against the official LLVM release and Visual Studio's clang-cl with `bench-windows.py`, and
 checks that the objects match the official release. It uploads
-`kestrel-clang-23.1.7-4-windows-x64.zip` (`clang-cl.exe`, the resource headers, since build 4 the profile
-runtime and `llvm-profdata.exe`, and since build 3
-`lld-link.exe` and `llvm-lib.exe`) as a workflow artifact, which goes into the same GitHub release as the
-Linux archive. Its checksum goes in the Windows `kSha256` in `src/cli/clang.cpp`. Dispatching
+`cmakeplus-clang-23.1.7-3-windows-x64.zip` (`clang-cl.exe`, the resource headers, and since build 3
+`lld-link.exe` and `llvm-lib.exe`) as a workflow artifact, which goes into the GitHub release of its
+build number. Its checksum goes in the Windows `kSha256` in `src/cli/clang.cpp`. Dispatching
 the workflow with `resume_run=<run id>` starts at the `cs` stage with that run's artifacts,
-`final_run=<run id>` at the `final` stage, and
+and
 `measure_run=<run id>` only measures that run's zip again. `reuse_release=23.1.7-2` keeps the
 clang-cl of that release and builds only lld and the zip.
+
+Windows stays at build 3: training on builds with precompiled headers as well changed single compiles by
+0.6% and clean builds by 0.3%, and BOLT, the fixed address and TPDE are for Linux.
 
 Windows results (GitHub `windows-2022` runner, 4 vCPUs, two measuring runs; clean Release build
 of Kestrel with CMake, and four heavy Kestrel files compiled alone, best of 9):
@@ -168,6 +170,7 @@ runtime DLLs (static CRT, which rpmalloc requires).
   with it off.
 - **Per-CPU (AVX2) builds**: no measurable gain (table above); Clang's hot code is branchy
   and does not vectorize.
+
 ## Not done yet
 
 - macOS builds.

@@ -26,7 +26,7 @@
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=4   # our build number of this LLVM version; bump when the recipe changes
+BUILD=4   # our build number of this LLVM version; bump when the recipe changes (Windows is at 3)
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 S1_SHA256=18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
 MIMALLOC_TAG=v2.2.4
