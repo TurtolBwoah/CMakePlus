@@ -89,7 +89,7 @@ TEST_CASE("patchInterface writes a source's checksum and line count, and the fil
     };
     // Two files, 14 and 22; their tables after the names of the tables.
     const auto ifc = [&](std::uint32_t lines, const std::string& hash) {
-        const std::string names = std::string(".msvc.trait.file-hash") + '\0' + ".msvc.trait.file-boundary" + '\0';
+        const std::string names(".msvc.trait.file-hash\0.msvc.trait.file-boundary", 22 + 26);  // with the last zero
         const std::uint32_t start = 36 + 40, hashes = start + static_cast<std::uint32_t>(names.size()), ends = hashes + 80, toc = ends + 24;
         std::string rest = le(0) + le(0) + le(start) + le(static_cast<std::uint32_t>(names.size())) + le(0) + le(0) + le(0) + le(toc) + le(2) + le(0);
         rest += names;
