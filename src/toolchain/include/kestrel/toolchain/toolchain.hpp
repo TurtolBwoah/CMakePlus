@@ -312,7 +312,11 @@ struct DiscoveryRequest {
 // upstream Clang source, built with CS-PGO + ThinLTO and the mimalloc allocator, so it compiles
 // faster and produces the same code. Family Clang; toolchain name
 // "kestrel-clang". It comes first in the default order where it is offered.
+#ifdef _WIN32
 inline constexpr std::string_view kTunedClangVersion = "23.1.7-3";
+#else
+inline constexpr std::string_view kTunedClangVersion = "23.1.7-4";
+#endif
 // True on hosts with a published Kestrel Clang (Linux x64).
 [[nodiscard]] bool tunedClangOffered() noexcept;
 // Its install folder (holding bin/clang++): $KESTREL_CLANG_DIR, else

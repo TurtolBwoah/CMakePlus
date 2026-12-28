@@ -18,7 +18,7 @@ if sys.platform != "linux":
 import pty  # noqa: E402
 import tarfile
 
-VERSION = "23.1.7-3"
+VERSION = "23.1.7-4"
 
 
 class Failure(Exception):
@@ -58,7 +58,7 @@ def run_tty(cmd, env, cwd, answers):
 
 
 def make_archive(work):
-    root = os.path.join(work, "pkg", f"cmakeplus-clang-{VERSION}")
+    root = os.path.join(work, "pkg", f"kestrel-clang-{VERSION}")
     os.makedirs(os.path.join(root, "bin"))
     tools = {"clang": shutil.which("clang"), "clang++": shutil.which("clang++"),
              "llvm-ar": shutil.which("llvm-ar") or shutil.which("ar")}
@@ -67,7 +67,7 @@ def make_archive(work):
         with open(path, "w") as f:
             f.write(f'#!/bin/sh\nexec "{real}" "$@"\n')
         os.chmod(path, 0o755)
-    archive = os.path.join(work, f"cmakeplus-clang-{VERSION}-linux-x64.tar.xz")
+    archive = os.path.join(work, f"kestrel-clang-{VERSION}-linux-x64.tar.xz")
     with tarfile.open(archive, "w:xz") as t:
         t.add(root, arcname=os.path.basename(root))
     with open(archive, "rb") as f:
