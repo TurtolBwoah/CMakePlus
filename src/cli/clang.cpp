@@ -31,8 +31,8 @@ constexpr std::string_view kCompiler = "clang-cl.exe";
 #else
 constexpr std::string_view kUrl =
     "https://github.com/TurtolBwoah/Kestrel/releases/download/clang-{0}/kestrel-clang-{0}-linux-x64.tar.xz";
-constexpr std::string_view kSha256 = "a4008c033675d70882db091209bc760d8dd37055a713ef0364c2b628026a6c4c";
-constexpr std::string_view kSize = "47 MB";
+constexpr std::string_view kSha256 = "792fc1d8d2e552b4fa64cb935ec4f7cd0f3fd13b403a452a68600962fe91703e";
+constexpr std::string_view kSize = "65 MB";
 constexpr std::string_view kSpeedup = "about twice as fast as GCC and 30% faster than a plain Clang build";
 constexpr std::string_view kCompiler = "clang++";
 #endif

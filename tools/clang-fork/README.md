@@ -38,12 +38,24 @@ See `docs/guide/commands.md`.
 
 ## Results
 
-### Build 4 (not released yet)
+### Build 4 (23.1.7-4) vs build 3
 
-First measurements of a Clang built like build 4, against build 3: single compiles of 7 files of fmt,
-protobuf and Kestrel, `-O0 -g` and `-O2`, interleaved, CPU seconds, fastest of 2 rounds, geometric mean:
--7.4% over all, -8.7% for debug compiles with a precompiled header; an empty file takes 4.9 instead of
-6.9 ms. The one object compared is identical. Full builds are not measured yet.
+Build 3 has build 2's clang. 4-core Linux VM; the VM's speed drifts by 10% and more, so builds alternate
+or run side by side, and the fastest run counts.
+
+| | Build 3 | **Build 4** | |
+|---|---|---|---|
+| protobuf 33.2 with Kestrel (precompiled headers), clean debug build, best of 4, wall | 45.6 s | **41.6 s** | -9% |
+| the same, CPU | 167.0 s | **152.9 s** | -8% |
+| fmt's tests with CMake, Debug, all compiles, CPU, best of 2 | 39.3 s | **38.3 s** | -2.5% |
+| fmt's tests with CMake, Release, all compiles, CPU, best of 2 | 81.2 s | **79.3 s** | -2.3% |
+| Kestrel with CMake, Debug, all compiles, CPU, best of 2 | 169.0 s | **168.7 s** | -0.2% |
+| an empty file | 6.3 ms | **5.3 ms** | -16% |
+
+7 files of fmt, protobuf and Kestrel compiled one at a time (`-O0 -g` and `-O2`, 5 and 4 rounds) take 4.5 to 5.1%
+less CPU time, debug compiles with a precompiled header 6 to 8% less. protobuf is in the training, fmt is not.
+
+Same output: all 183 Release objects of Kestrel and all 50 of fmt are byte-identical between the two builds.
 
 ### Build 2 (23.1.7-2) vs build 1 (23.1.7)
 
