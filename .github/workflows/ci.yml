@@ -12,7 +12,7 @@ permissions:
   contents: read
 env:
   # integration.features builds with --flamegraph, which needs Flamegrapher:
-  # let cmakeplus install it (public install script) on runners that lack it.
+  # let kestrel install it (public install script) on runners that lack it.
   FLAMEGRAPHER_AUTO_INSTALL: "1"
 concurrency:
   group: ci-${{ github.ref }}
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   # Doc 11 §11.4: B0 build + unit + integration tests on Windows with the
-  # newest VS 2022. cmakeplus discovers MSVC itself (vswhere + vcvarsall
+  # newest VS 2022. kestrel discovers MSVC itself (vswhere + vcvarsall
   # capture), so the tests do not run inside a developer prompt.
   windows:
     runs-on: windows-2022
@@ -29,38 +29,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKEPLUS_WERROR=ON
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DKESTREL_WERROR=ON
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure --timeout 1500 -LE slow
       - name: Doctor
-        run: build\bin\Release\cmakeplus.exe -C examples\skeleton doctor
+        run: build\bin\Release\kestrel.exe -C examples\skeleton doctor
       # M4: the runner image ships LLVM, so ctest above also ran the
       # *.clang-cl acceptance and oracle tests; show what was discovered.
       - name: Doctor (clang-cl)
         env:
-          CMAKEPLUS_TOOLCHAIN: clang-cl
-        run: build\bin\Release\cmakeplus.exe -C examples\skeleton doctor
+          KESTREL_TOOLCHAIN: clang-cl
+        run: build\bin\Release\kestrel.exe -C examples\skeleton doctor
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cmakeplus-windows-x64
+          name: kestrel-windows-x64
           path: |
-            build/bin/Release/cmakeplus.exe
+            build/bin/Release/kestrel.exe
             build/bin/Release/ninja.exe
 
   # Linux is a full target from M4; until then this job keeps the code
-  # portable and lets CMake+ build itself on GCC and Clang.
+  # portable and lets Kestrel build itself on GCC and Clang.
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # cmakeplus-clang: built with GCC, tested with the compiler that
-        # `cmakeplus toolchain install` downloads, the default for users.
-        compiler: [gcc, clang, cmakeplus-clang]
+        # kestrel-clang: built with GCC, tested with the compiler that
+        # `kestrel toolchain install` downloads, the default for users.
+        compiler: [gcc, clang, kestrel-clang]
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
@@ -73,20 +73,20 @@ jobs:
           else
             export CC=gcc-14 CXX=g++-14
           fi
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKEPLUS_WERROR=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKESTREL_WERROR=ON
       - name: Build
         run: cmake --build build
-      - name: Install CMake+ Clang
-        if: matrix.compiler == 'cmakeplus-clang'
+      - name: Install Kestrel Clang
+        if: matrix.compiler == 'kestrel-clang'
         run: |
-          build/bin/cmakeplus toolchain install
-          build/bin/cmakeplus -C examples/skeleton doctor | tee doctor.txt
+          build/bin/kestrel toolchain install
+          build/bin/kestrel -C examples/skeleton doctor | tee doctor.txt
           grep -q "Clang 23" doctor.txt
       - name: Test
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow
       # The self-host job covers GCC.
       - name: Self-host
-        if: matrix.compiler == 'cmakeplus-clang'
+        if: matrix.compiler == 'kestrel-clang'
         run: ctest --test-dir build --output-on-failure --timeout 1800 -L slow
 
   macos:
@@ -99,12 +99,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKEPLUS_WERROR=ON
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKESTREL_WERROR=ON
       - name: Build
         id: build
         run: cmake --build build -- -k 0
       - name: Doctor
-        run: build/bin/cmakeplus -C examples/skeleton doctor
+        run: build/bin/kestrel -C examples/skeleton doctor
       - name: Test
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow
       - name: iOS, tvOS, watchOS and visionOS simulators
@@ -116,7 +116,7 @@ jobs:
             device=$(xcrun simctl list devices available | grep -E "^ +${system#*:}" | grep -oE "[0-9A-F-]{36}" | head -1 || true)
             [ -n "$device" ] || { echo "no simulator for ${system%%:*}"; continue; }
             xcrun simctl bootstatus "$device" -b
-            python3 tests/integration/platform_test.py --cmakeplus build/bin/cmakeplus --work "$RUNNER_TEMP/simulators" \
+            python3 tests/integration/platform_test.py --kestrel build/bin/kestrel --work "$RUNNER_TEMP/simulators" \
               --require-run "${system%%:*}-simulator" || failed="$failed ${system%%:*}"
             xcrun simctl shutdown "$device"
             tested="$tested ${system%%:*}"
@@ -150,16 +150,16 @@ jobs:
       - name: Build
         run: |
           CC=gcc-14 CXX=g++-14 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target cmakeplus
+          cmake --build build --target kestrel
       - name: Linux on other processors, Windows and WebAssembly
         run: |
           WINEDEBUG=-all wineboot -i
-          python3 tests/integration/platform_test.py --cmakeplus build/bin/cmakeplus --work "$RUNNER_TEMP/platforms" --require-run \
+          python3 tests/integration/platform_test.py --kestrel build/bin/kestrel --work "$RUNNER_TEMP/platforms" --require-run \
             linux-arm64 linux-arm linux-riscv64 linux-ppc64le linux-s390x windows-x86_64 emscripten wasi
       - name: vcpkg packages
         if: "!cancelled()"
         run: |
-          VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT" python3 tests/integration/vcpkg_test.py --cmakeplus build/bin/cmakeplus \
+          VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT" python3 tests/integration/vcpkg_test.py --kestrel build/bin/kestrel \
             --work "$RUNNER_TEMP/vcpkg" linux-arm64 android-arm64 windows-x86_64 emscripten wasi
       - name: Android emulator
         if: "!cancelled()"
@@ -174,9 +174,9 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           adb="$ANDROID_HOME/platform-tools/adb"
           timeout 300 "$adb" wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done' || { cat emulator.log; exit 1; }
-          python3 tests/integration/platform_test.py --cmakeplus build/bin/cmakeplus --work "$RUNNER_TEMP/android" --require-run android-x86_64
+          python3 tests/integration/platform_test.py --kestrel build/bin/kestrel --work "$RUNNER_TEMP/android" --require-run android-x86_64
 
-  # Doc 11 §11.2 stage B2: the B0 binary builds CMake+ from cmakeplus.toml,
+  # Doc 11 §11.2 stage B2: the B0 binary builds Kestrel from kestrel.toml,
   # that binary builds it again, and the two must be bitwise identical.
   self-host:
     strategy:
@@ -222,13 +222,13 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y ninja-build
           CC=gcc-14 CXX=g++-14 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target cmakeplus
+          cmake --build build --target kestrel
       - name: Randomized sequences
         run: |
           base=$RANDOM
           for seed in $(seq $base $((base + 49))); do
             for corpus in small unity; do
-              python3 tests/oracle/oracle.py --cmakeplus build/bin/cmakeplus --corpus tests/oracle/$corpus \
+              python3 tests/oracle/oracle.py --kestrel build/bin/kestrel --corpus tests/oracle/$corpus \
                 --work "$RUNNER_TEMP/oracle" --seed "$seed" --steps 40 || exit 1
             done
           done

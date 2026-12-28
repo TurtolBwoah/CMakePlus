@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Windows x64 build of CMake+ Clang (clang-cl), the same recipe as build.sh:
-# upstream Clang plus the patches in patches/, instrumented PGO plus context-sensitive
-# PGO trained on CMake+ builds, ThinLTO, and a faster allocator. Differences:
+# Windows x64 build of Kestrel Clang (clang-cl), the same recipe as build.sh:
+# upstream Clang, unmodified source, instrumented PGO plus context-sensitive
+# PGO trained on Kestrel builds, ThinLTO, and a faster allocator. Differences:
 # rpmalloc (LLVM's in-tree LLVM_ENABLE_RPMALLOC) replaces the Windows CRT heap
 # instead of mimalloc, and there is no hot/cold function splitting (ELF only).
 #
 # Runs in Git Bash inside a Visual Studio x64 developer environment, one stage
 # per call so each fits a CI job (.github/workflows/clang-fork-windows.yml):
 #   build-windows.sh <work-dir> s1     plain clang-cl + lld + profile runtime, built by VS's clang-cl
-#   build-windows.sh <work-dir> pgo    instrumented clang-cl builds CMake+ -> clang.profdata
+#   build-windows.sh <work-dir> pgo    instrumented clang-cl builds Kestrel -> clang.profdata
 #   build-windows.sh <work-dir> cs     PGO + ThinLTO, context-sensitive training -> clang-cs.profdata
 #   build-windows.sh <work-dir> final  CS-PGO + ThinLTO + rpmalloc clang-cl, lld, then the .zip
 #   build-windows.sh <work-dir> lld    only lld and the .zip, around the clang-cl of a published
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=4   # matches build.sh's build number: the same release
+BUILD=3   # matches build.sh's build number: the same release
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cygpath -m "$(cd "$HERE/../.." && pwd)")
@@ -54,11 +54,9 @@ source_tree() {
   tar --force-local -xJf "$tarball" -C "$W/src" --strip-components=1 --exclude='*/test/*' --exclude='*/unittests/*' \
     --exclude="$m/combine_training_corpus.py" --exclude="$m/extract_ir.py" --exclude="$m/make_corpus.py" \
     "$p/llvm" "$p/clang" "$p/lld" "$p/compiler-rt" "$p/cmake" "$p/third-party" "$p/runtimes" "$p/libunwind" "$p/libc"
-  # tr: Git may have checked the patches out with CRLF line ends.
-  for p in "$HERE"/patches/*.patch; do tr -d '\r' < "$p" | patch -d "$W/src" -p1; done
 }
 
-# The CMake+ builds that train the profiles (as train.sh, with clang-cl).
+# The Kestrel build that trains the profiles (as train.sh, with clang-cl).
 train() {
   local bin=$1 dir=$2
   mkdir -p "$dir"
@@ -69,17 +67,10 @@ train() {
       { tail -40 "$dir/$cfg.log"; return 1; }
     ninja -C "$dir/$cfg" -j"$JOBS" >"$dir/$cfg.log" 2>&1 || { tail -60 "$dir/$cfg.log"; return 1; }
   done
-  # The CMake+ it just built builds a copy of CMake+: that uses precompiled headers, as users' builds do.
-  rm -rf "$dir/self" && git -C "$REPO" worktree add -f --detach "$dir/self" >/dev/null
-  for cfg in debug release; do
-    CMAKEPLUS_CLANG_DIR="${bin%/bin}" CMAKEPLUS_TOOLCHAIN=cmakeplus-clang CMAKEPLUS_CACHE_DIR="$dir/cache-$cfg" \
-      "$dir/Release/bin/cmakeplus.exe" -C "$dir/self" build -c "$cfg" >"$dir/self-$cfg.log" 2>&1 ||
-      { tail -60 "$dir/self-$cfg.log"; return 1; }
-  done
 }
 
 # lld-link and llvm-lib (LTO needs the ones of clang's own LLVM version), built
-# by CMake+ Clang ($1: folder with bin/clang-cl.exe), then the release zip.
+# by Kestrel Clang ($1: folder with bin/clang-cl.exe), then the release zip.
 lld_and_package() {
   local clang=$1
   local host; host="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"
@@ -94,21 +85,14 @@ lld_and_package() {
   rm -rf "$W/pkg" && mkdir -p "$root/bin" "$root/lib/clang/$MAJOR"
   cp "$clang/bin/clang-cl.exe" "$W/blld/bin/lld-link.exe" "$W/blld/bin/llvm-lib.exe" "$root/bin/"
   cp -r "$clang/lib/clang/$MAJOR/include" "$root/lib/clang/$MAJOR/"
-  # For profile-guided builds of users' programs.
-  if [ -d "$S1" ]; then
-    mkdir -p "$root/lib/clang/$MAJOR/lib/windows"
-    cp "$S1/lib/clang/$MAJOR/lib/windows/clang_rt.profile-x86_64.lib" "$root/lib/clang/$MAJOR/lib/windows/"
-    cp "$S1/bin/llvm-profdata.exe" "$root/bin/"
-  fi
   cp "$W/src/llvm/LICENSE.TXT" "$root/LICENSE.TXT"
   cat > "$root/README.txt" <<TXT
-CMake+ Clang $VERSION-$BUILD for Windows: clang-cl from upstream LLVM/Clang $VERSION,
-with small patches that do nothing unless CMake+ asks for them, built with
-profile-guided optimization (plain and context-sensitive), ThinLTO and the
-rpmalloc allocator, so it compiles faster, with the lld-link, llvm-lib,
-llvm-profdata and profile runtime of the same version.
+Kestrel Clang $VERSION-$BUILD for Windows: clang-cl from upstream LLVM/Clang $VERSION,
+source unmodified, built with profile-guided optimization (plain and
+context-sensitive), ThinLTO and the rpmalloc allocator, so it compiles faster,
+with the lld-link and llvm-lib of the same version.
 It uses the Visual Studio (or Build Tools) headers and libraries.
-Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/CMakePlus
+Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/Kestrel
 TXT
   "$root/bin/clang-cl.exe" --version | head -1
   "$root/bin/lld-link.exe" --version
@@ -142,7 +126,7 @@ pgo)
   cmake -S "$W/src/llvm" -B "$W/b2" "${COMMON[@]}" "${WITH_S1[@]}" -DLLVM_ENABLE_PROJECTS=clang \
     -DLLVM_BUILD_INSTRUMENTED=IR
   ninja -C "$W/b2" -j"$JOBS" clang
-  step "train: instrumented clang-cl builds CMake+"
+  step "train: instrumented clang-cl builds Kestrel"
   rm -rf "$W/profraw"
   LLVM_PROFILE_FILE="$W/profraw/%m-%p.profraw" train "$W/b2/bin" "$W/train-pgo"
   "$S1/bin/llvm-profdata.exe" merge -o "$W/clang.profdata" "$W"/profraw/*.profraw

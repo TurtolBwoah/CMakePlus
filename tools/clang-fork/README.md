@@ -1,12 +1,12 @@
-# CMake+ Clang
+# Kestrel Clang
 
-CMake+ Clang is the compiler CMake+ uses by default on Linux x64 and Windows x64. It is upstream
-LLVM/Clang 23.1.7 with the small patches in `patches/`, each of which does nothing unless CMake+
+Kestrel Clang is the compiler Kestrel uses by default on Linux x64 and Windows x64. It is upstream
+LLVM/Clang 23.1.7 with the small patches in `patches/`, each of which does nothing unless Kestrel
 passes its option, built so that it compiles faster:
 
-- **PGO**: an instrumented Clang builds CMake+ itself (Debug and Release; C++23, the
-  standard library, C in zstd and BLAKE3, the Catch2 amalgamation) and, since build 4, CMake+
-  and protobuf the way users build: with CMake+ and its precompiled headers (`train.sh`).
+- **PGO**: an instrumented Clang builds Kestrel itself (Debug and Release; C++23, the
+  standard library, C in zstd and BLAKE3, the Catch2 amalgamation) and, since build 4, Kestrel
+  and protobuf the way users build: with Kestrel and its precompiled headers (`train.sh`).
   Clang is then rebuilt with that profile.
 - **Context-sensitive PGO** (since build 2): that PGO-optimized Clang is instrumented again
   after inlining, does the same builds once more, and the two profiles are merged. Branch and
@@ -25,14 +25,14 @@ passes its option, built so that it compiles faster:
 - **X86 target only**, which gives a smaller binary.
 - **lld included** (since build 3), from the same LLVM version, with mimalloc. Link-time
   optimization needs it (an older lld rejects Clang 23's LTO objects), and few systems have it.
-- **For CMake+'s other features** (since build 4): the profile runtime and `llvm-profdata`, and on
-  Linux the [TPDE](https://github.com/tpde2/tpde) code generator as a plugin (`lib/cmakeplus/`,
+- **For Kestrel's other features** (since build 4): the profile runtime and `llvm-profdata`, and on
+  Linux the [TPDE](https://github.com/tpde2/tpde) code generator as a plugin (`lib/kestrel/`,
   with the patches in `tpde/`).
 
 Without those options the code it produces is the same as upstream Clang 23.1.7's (checked below),
 so switching compilers changes build time and nothing else.
 
-Users get it with `cmakeplus toolchain install`, or by answering yes when a build offers it.
+Users get it with `kestrel toolchain install`, or by answering yes when a build offers it.
 A no is asked once more ("are you sure? it is heavily recommended") and then remembered.
 See `docs/guide/commands.md`.
 
@@ -41,14 +41,14 @@ See `docs/guide/commands.md`.
 ### Build 4 (not released yet)
 
 First measurements of a Clang built like build 4, against build 3: single compiles of 7 files of fmt,
-protobuf and CMake+, `-O0 -g` and `-O2`, interleaved, CPU seconds, fastest of 2 rounds, geometric mean:
+protobuf and Kestrel, `-O0 -g` and `-O2`, interleaved, CPU seconds, fastest of 2 rounds, geometric mean:
 -7.4% over all, -8.7% for debug compiles with a precompiled header; an empty file takes 4.9 instead of
 6.9 ms. The one object compared is identical. Full builds are not measured yet.
 
 ### Build 2 (23.1.7-2) vs build 1 (23.1.7)
 
 This VM's run-to-run noise on a full build is 5-8%, larger than the differences between
-the candidates, so they were compared on single compiles instead: 4 heavy files (CMake+'s
+the candidates, so they were compared on single compiles instead: 4 heavy files (Kestrel's
 `manifest.cpp` and the Catch2 amalgamation, fmt's `chrono-test.cc` and `format-test.cc`,
 which training never saw), each at `-O3` and at `-O0 -g`, one compile at a time, all
 compilers interleaved, 15 rounds. CPU seconds, minimum over rounds, geometric mean over the
@@ -70,34 +70,34 @@ Full clean builds, build 1 vs build 2, best of 3, wall seconds (noisy, see above
 |---|---|---|---|---|
 | fmt 12.1.0 (tests) | Debug | 16.0 | **15.9** | -1% |
 | fmt 12.1.0 (tests) | Release | 30.9 | **29.5** | -5% |
-| CMake+ | Debug | 39.5 | **37.5** | -5% |
-| CMake+ | Release | 56.6 | **52.3** | -8% |
+| Kestrel | Debug | 39.5 | **37.5** | -5% |
+| Kestrel | Release | 56.6 | **52.3** | -8% |
 
-Same output: all 152 Release objects of CMake+ and all 50 of fmt are byte-identical
+Same output: all 152 Release objects of Kestrel and all 50 of fmt are byte-identical
 between the two builds.
 
 ### Build 1 vs other compilers
 
 Same 4-core Linux VM, clean builds with Ninja, best of 2 runs, wall seconds.
 
-| Project | Config | Plain Clang 23 | Official LLVM 23 release | **CMake+ Clang** | vs plain | vs official |
+| Project | Config | Plain Clang 23 | Official LLVM 23 release | **Kestrel Clang** | vs plain | vs official |
 |---|---|---|---|---|---|---|
 | fmt 12.1.0 (tests) | Debug | 20.8 | 16.0 | **14.6** | -30% | -9% |
 | fmt 12.1.0 (tests) | Release | 41.4 | 31.7 | **28.7** | -31% | -10% |
-| CMake+ | Debug | 53.2 | 41.2 | **38.8** | -27% | -6% |
-| CMake+ | Release | 85.7 | 59.9 | **55.3** | -35% | -8% |
+| Kestrel | Debug | 53.2 | 41.2 | **38.8** | -27% | -6% |
+| Kestrel | Release | 85.7 | 59.9 | **55.3** | -35% | -8% |
 
-For scale, GCC 13.3 (what CMake+ falls back to on Linux) builds the fmt tests in 29.5 s
-(Debug) and 58.1 s (Release): CMake+ Clang is about twice as fast.
+For scale, GCC 13.3 (what Kestrel falls back to on Linux) builds the fmt tests in 29.5 s
+(Debug) and 58.1 s (Release): Kestrel Clang is about twice as fast.
 
 - *Plain Clang 23* is a Release build of the same source with the host compiler (stage `s1` of builds 1 to 3):
   what you get when you build Clang yourself or from many distributions.
 - *Official LLVM 23 release* is `LLVM-23.1.7-Linux-X64.tar.xz` from the LLVM GitHub
   release, which LLVM itself already builds with PGO and BOLT. It is the hardest bar.
 - *fmt 12.1.0* (its tests) was never used for training, so it shows that the gain is not
-  specific to CMake+.
+  specific to Kestrel.
 - **Same output**: all 50 Release objects of fmt are byte-identical between plain Clang, the
-  official release and CMake+ Clang (ignoring the `.comment` version string). For CMake+,
+  official release and Kestrel Clang (ignoring the `.comment` version string). For Kestrel,
   139 of 154 are identical; the other 15 are 13 test objects that embed their build
   folder's path (each compiler built in its own folder in that run; `bench.sh` now uses one
   folder) and 2 LLVM-bitcode probes from CMake's LTO check.
@@ -106,13 +106,13 @@ For scale, GCC 13.3 (what CMake+ falls back to on Linux) builds the fmt tests in
 
 ```sh
 tools/clang-fork/build.sh /tmp/llvm      # ~3 h on 4 cores, ~50 GB disk, 15 GB RAM
-tools/clang-fork/bench.sh /tmp/bench 2 official=/tmp/llvm/s1/bin mine=/tmp/llvm/pkg/cmakeplus-clang-23.1.7-4-linux-x64/bin
+tools/clang-fork/bench.sh /tmp/bench 2 official=/tmp/llvm/s1/bin mine=/tmp/llvm/pkg/kestrel-clang-23.1.7-4-linux-x64/bin
 BENCH_SRC=/path/to/fmt tools/clang-fork/bench.sh /tmp/bench-fmt 2 ...
 ```
 
 `build.sh` runs resumable stages (`s1` the official LLVM release as the tools, `s2` instrumented,
 training, `s2cs` context-sensitive instrumented, second training, mimalloc, `s3` CS-PGO + ThinLTO +
-mimalloc, `bolt`, lld, TPDE, packaging) and writes `cmakeplus-clang-23.1.7-4-linux-x64.tar.xz`
+mimalloc, `bolt`, lld, TPDE, packaging) and writes `kestrel-clang-23.1.7-4-linux-x64.tar.xz`
 and its `.sha256`. The `-4` is our build number of LLVM 23.1.7 (`BUILD` in `build.sh`);
 bump it whenever the recipe changes, so installs of the old build are not reused. The archive holds `clang`
 (also as `clang++` and `clang-cpp`), `lld`/`ld.lld`, `llvm-ar`/`llvm-ranlib`, `llvm-profdata`, Clang's
@@ -121,19 +121,19 @@ libstdc++, like the official release.
 
 Publishing a new version: upload the archive to a GitHub release named
 `clang-<version>-<build>` (e.g. `clang-23.1.7-2`),
-then set `kTunedClangVersion` (`src/toolchain/include/cmakeplus/toolchain/toolchain.hpp`)
-and `kSha256` (`src/cli/clang.cpp`). `CMAKEPLUS_CLANG_URL` and `CMAKEPLUS_CLANG_SHA256`
+then set `kTunedClangVersion` (`src/toolchain/include/kestrel/toolchain/toolchain.hpp`)
+and `kSha256` (`src/cli/clang.cpp`). `KESTREL_CLANG_URL` and `KESTREL_CLANG_SHA256`
 override both for testing.
 
 ## Windows
 
-`build-windows.sh` is the same recipe for Windows x64 (CS-PGO + ThinLTO, trained on CMake+
+`build-windows.sh` is the same recipe for Windows x64 (CS-PGO + ThinLTO, trained on Kestrel
 builds with clang-cl), with LLVM's built-in rpmalloc allocator instead of mimalloc and without
 BOLT and the fixed address (Linux only). The `clang-fork-windows` GitHub workflow runs it as four
 chained jobs (`s1`, `pgo`, `cs`, `final`; each must fit in the 6-hour job limit), then times the
 result against the official LLVM release and Visual Studio's clang-cl with `bench-windows.py`, and
 checks that the objects match the official release. It uploads
-`cmakeplus-clang-23.1.7-4-windows-x64.zip` (`clang-cl.exe`, the resource headers, since build 4 the profile
+`kestrel-clang-23.1.7-4-windows-x64.zip` (`clang-cl.exe`, the resource headers, since build 4 the profile
 runtime and `llvm-profdata.exe`, and since build 3
 `lld-link.exe` and `llvm-lib.exe`) as a workflow artifact, which goes into the same GitHub release as the
 Linux archive. Its checksum goes in the Windows `kSha256` in `src/cli/clang.cpp`. Dispatching
@@ -143,9 +143,9 @@ the workflow with `resume_run=<run id>` starts at the `cs` stage with that run's
 clang-cl of that release and builds only lld and the zip.
 
 Windows results (GitHub `windows-2022` runner, 4 vCPUs, two measuring runs; clean Release build
-of CMake+ with CMake, and four heavy CMake+ files compiled alone, best of 9):
+of Kestrel with CMake, and four heavy Kestrel files compiled alone, best of 9):
 
-| | official LLVM 23.1.7 | CMake+ Clang 23.1.7-2 | VS 2022 clang-cl 19.1.5 |
+| | official LLVM 23.1.7 | Kestrel Clang 23.1.7-2 | VS 2022 clang-cl 19.1.5 |
 |---|---|---|---|
 | clean build (s) | 127.8 / 186.1 | 103.0 / 138.3 (-19% / -26%) | 118.2 / 165.7 |
 | single compiles (s) | 22.0 / 28.4 | 18.0 / 22.3 (-18% / -22%) | 20.9 / 26.6 |

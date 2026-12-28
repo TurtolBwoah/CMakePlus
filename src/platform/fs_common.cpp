@@ -1,4 +1,4 @@
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include "detail/sys.hpp"
 
@@ -12,7 +12,7 @@
 #include <thread>
 #include <vector>
 
-namespace cmakeplus::platform {
+namespace kestrel::platform {
 
 // Nanoseconds since the Unix epoch as a file time. MSVC's file clock counts
 // 100 ns ticks from 1601 (int64 ns from 1601 overflows) and has no from_sys.
@@ -107,4 +107,4 @@ Result<void> setMtime(const fs::path& p, std::int64_t mtimeNs) {
     return {};
 }
 
-}  // namespace cmakeplus::platform
+}  // namespace kestrel::platform

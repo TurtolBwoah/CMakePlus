@@ -1,10 +1,10 @@
-#include <cmakeplus/diag/error.hpp>
+#include <kestrel/diag/error.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <numeric>
 
-namespace cmakeplus::diag {
+namespace kestrel::diag {
 
 Error makeError(std::string code, std::string message) {
     Error e;
@@ -58,4 +58,4 @@ std::optional<std::string> didYouMean(std::string_view word,
     return best;
 }
 
-}  // namespace cmakeplus::diag
+}  // namespace kestrel::diag

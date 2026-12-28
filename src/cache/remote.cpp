@@ -1,13 +1,13 @@
-#include <cmakeplus/cache/remote.hpp>
+#include <kestrel/cache/remote.hpp>
 
-#include <cmakeplus/platform/http.hpp>
+#include <kestrel/platform/http.hpp>
 
 #include <format>
 
 #define ZSTD_STATIC_LINKING_ONLY  // ZSTD_decompressBound (vendored, statically linked)
 #include <zstd.h>
 
-namespace cmakeplus::cache {
+namespace kestrel::cache {
 
 namespace {
 
@@ -188,7 +188,7 @@ std::optional<RemoteResult> decodeProto(std::string_view bytes) {
 
 fp::Hash256 manifestKey(const fp::Hash256& k1) {
     fp::Hasher h;
-    h.field("cmakeplus-manifest", k1);
+    h.field("kestrel-manifest", k1);
     return h.finish();
 }
 
@@ -277,4 +277,4 @@ bool Remote::putAction(const fp::Hash256& key, const RemoteResult& r) {
     return resp && (resp->status == 200 || resp->status == 201 || resp->status == 204);
 }
 
-}  // namespace cmakeplus::cache
+}  // namespace kestrel::cache

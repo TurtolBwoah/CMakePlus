@@ -1,8 +1,8 @@
-#include <cmakeplus/exec/deploy.hpp>
+#include <kestrel/exec/deploy.hpp>
 
-#include <cmakeplus/fp/hash.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/hash.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -12,7 +12,7 @@
 #include <set>
 #include <system_error>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace fs = std::filesystem;
 
@@ -256,4 +256,4 @@ Result<void> writeElfInterface(const std::string& so, const std::string& out) {
     return platform::atomicWrite(platform::fromUtf8(out), *text);
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

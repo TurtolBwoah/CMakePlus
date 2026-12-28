@@ -1,10 +1,10 @@
-#include <cmakeplus/toolchain/toolchain.hpp>
+#include <kestrel/toolchain/toolchain.hpp>
 
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <charconv>
 
-namespace cmakeplus::toolchain {
+namespace kestrel::toolchain {
 
 int majorVersion(std::string_view version) {
     int v = 0;
@@ -30,6 +30,7 @@ std::vector<std::string> CompileOptions::differencesFrom(const CompileOptions& o
     cmp(debugInfo == o.debugInfo, "debug info");
     cmp(runtime == o.runtime, "runtime library");
     cmp(lto == o.lto, "link-time optimization");
+    cmp(pgo == o.pgo && profile == o.profile, "the profile");
     cmp(warnings == o.warnings && warningsAsErrors == o.warningsAsErrors, "warnings");
     cmp(exceptions == o.exceptions, "exceptions");
     cmp(rtti == o.rtti, "RTTI");
@@ -106,4 +107,4 @@ std::string rspQuote(std::string_view arg, Family family) {
     return out;
 }
 
-}  // namespace cmakeplus::toolchain
+}  // namespace kestrel::toolchain

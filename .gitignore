@@ -4,5 +4,5 @@ spikes/s2/work/
 __pycache__/
 /build/
 /out/
-.cmakeplus/
+.kestrel/
 compile_commands.json

@@ -1,4 +1,4 @@
-site_name: CMake+
+site_name: Kestrel
 site_description: A simple, fast, MSVC- and vcpkg-first C++ build system. Independent project, not affiliated with Kitware.
 docs_dir: docs
 site_dir: site

@@ -1,4 +1,4 @@
-error[E0004]: [configs.debug].debug_info = "separate" is part of the format but not implemented yet in this version of cmakeplus
+error[E0004]: [configs.debug].debug_info = "separate" is part of the format but not implemented yet in this version of kestrel
  --> 21-debug-info-separate.toml:7:14
   |
 7 | debug_info = "separate"

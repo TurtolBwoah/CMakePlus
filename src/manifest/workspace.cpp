@@ -1,9 +1,9 @@
 // Workspaces: a root manifest with [workspace] members, each member a
-// directory with its own cmakeplus.toml (Doc 10 §10.3).
-#include <cmakeplus/manifest/manifest.hpp>
+// directory with its own kestrel.toml (Doc 10 §10.3).
+#include <kestrel/manifest/manifest.hpp>
 
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
@@ -12,10 +12,28 @@
 
 #include "script.hpp"
 
-namespace cmakeplus::manifest {
+namespace kestrel::manifest {
 
 namespace fs = std::filesystem;
 using diag::SourceLoc;
+
+namespace {
+std::string_view presentName(const fs::path& dir, std::string_view name, std::string_view oldName) {
+    std::error_code ec;
+    return !fs::is_regular_file(dir / name, ec) && fs::is_regular_file(dir / oldName, ec) ? oldName : name;
+}
+}  // namespace
+
+std::string_view manifestName(const fs::path& dir) {
+    // An old manifest next to a new script is a leftover, and the other way round.
+    std::error_code ec;
+    return fs::is_regular_file(dir / kScriptName, ec) ? kManifestName : presentName(dir, kManifestName, kOldManifestName);
+}
+
+std::string_view scriptName(const fs::path& dir) {
+    std::error_code ec;
+    return fs::is_regular_file(dir / kManifestName, ec) ? kScriptName : presentName(dir, kScriptName, kOldScriptName);
+}
 
 namespace {
 
@@ -78,12 +96,13 @@ Defaults mergeDefaults(const Defaults& member, const Defaults& root) {
 // The manifest of one folder; `prefix` is the folder in display names ("libs/core/" or "").
 std::optional<Manifest> loadFolder(const fs::path& dir, const std::string& prefix, diag::Diagnostics& diags,
                                    std::vector<LoadedFile>& files, ParseOptions opts, const ScriptInputs& inputs) {
-    const std::string tomlName = prefix + std::string(kManifestName);
+    const std::string_view manifest = manifestName(dir), script = scriptName(dir);
+    const std::string tomlName = prefix + std::string(manifest);
     std::error_code ec;
-    const bool haveScript = fs::is_regular_file(dir / kScriptName, ec);
+    const bool haveScript = fs::is_regular_file(dir / script, ec);
     std::optional<std::string> text;
-    if (!haveScript || fs::is_regular_file(dir / kManifestName, ec)) {
-        auto t = platform::readFile(dir / kManifestName);
+    if (!haveScript || fs::is_regular_file(dir / manifest, ec)) {
+        auto t = platform::readFile(dir / manifest);
         if (!t) {
             diags.add(t.error());
             return std::nullopt;
@@ -97,22 +116,22 @@ std::optional<Manifest> loadFolder(const fs::path& dir, const std::string& prefi
     if (!haveScript) {
         m = parse(*text, tomlName, local, opts);
     } else {
-        const std::string scriptName = prefix + std::string(kScriptName);
+        const std::string display = prefix + std::string(script);
         toml::table base;
         if (text) {
             toml::parse_result r = toml::parse(*text, tomlName);
             if (!r) return parse(*text, tomlName, diags, opts);  // reports the syntax error
             base = std::move(r).table();
         }
-        auto script = runScript(dir, scriptName, text ? &base : nullptr, inputs, files);
-        if (!script) {
-            diags.add(std::move(script.error()));
+        auto result = runScript(dir, display, text ? &base : nullptr, inputs, files);
+        if (!result) {
+            diags.add(std::move(result.error()));
             return std::nullopt;
         }
-        m = parseTable(script->root, scriptName, local, opts);
+        m = parseTable(result->root, display, local, opts);
         if (m) {
-            m->options = std::move(script->options);
-            m->scriptOutput = std::format("# {}\n{}", scriptName, script->toml);
+            m->options = std::move(result->options);
+            m->scriptOutput = std::format("# {}\n{}", display, result->toml);
         }
     }
     for (const auto& e : local.items()) diags.add(e);
@@ -124,7 +143,7 @@ std::optional<Manifest> loadFolder(const fs::path& dir, const std::string& prefi
 
 bool hasManifest(const fs::path& dir) {
     std::error_code ec;
-    return fs::is_regular_file(dir / kManifestName, ec) || fs::is_regular_file(dir / kScriptName, ec);
+    return fs::is_regular_file(dir / manifestName(dir), ec) || fs::is_regular_file(dir / scriptName(dir), ec);
 }
 
 std::vector<std::string> expandMembers(const fs::path& root, const StringList& patterns, diag::Diagnostics& diags,
@@ -188,13 +207,14 @@ std::vector<std::string> expandMembers(const fs::path& root, const StringList& p
 std::optional<Manifest> loadWorkspace(const fs::path& root, diag::Diagnostics& diags, std::vector<LoadedFile>& files,
                                       const ScriptInputs& inputs) {
     std::error_code ec;
-    const std::string rootDisplay(fs::is_regular_file(root / kScriptName, ec) ? kScriptName : kManifestName);
+    const bool haveScript = fs::is_regular_file(root / scriptName(root), ec);
+    const std::string rootDisplay(haveScript ? scriptName(root) : manifestName(root));
     // The deps of a workspace root may name targets of members, so references
     // are checked after merging; a plain project's are checked at once, to report them together with
     // the other errors.
-    bool maybeWorkspace = rootDisplay == kScriptName;
+    bool maybeWorkspace = haveScript;
     if (!maybeWorkspace)
-        if (auto text = platform::readFile(root / kManifestName)) maybeWorkspace = text->find("workspace") != std::string::npos;
+        if (auto text = platform::readFile(root / manifestName(root))) maybeWorkspace = text->find("workspace") != std::string::npos;
     auto merged = loadFolder(root, "", diags, files, ParseOptions{!maybeWorkspace}, inputs);
     if (!merged) return std::nullopt;
     if (!merged->workspace) {
@@ -303,7 +323,7 @@ std::optional<fs::path> findWorkspaceRoot(const fs::path& manifestDir) {
             const auto text = fs::is_regular_file(dir / name, ec) ? platform::readFile(dir / name) : diag::Result<std::string>("");
             return text && text->find("workspace") != std::string::npos;
         };
-        if (!mentions(kManifestName) && !mentions(kScriptName)) continue;
+        if (!mentions(manifestName(dir)) && !mentions(scriptName(dir))) continue;
         diag::Diagnostics quiet;
         std::vector<LoadedFile> files;
         // shortcut: a script that needs the real output of run() fails here, and its members then build
@@ -326,4 +346,4 @@ std::optional<fs::path> findWorkspaceRoot(const fs::path& manifestDir) {
     return std::nullopt;
 }
 
-}  // namespace cmakeplus::manifest
+}  // namespace kestrel::manifest

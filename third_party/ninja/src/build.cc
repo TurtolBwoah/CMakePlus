@@ -474,7 +474,7 @@ int64_t EdgeWeightHeuristic(Edge *edge) {
 
 }  // namespace
 
-/// CMake+ patch: the size of a source and of the sources it includes itself
+/// Kestrel patch: the size of a source and of the sources it includes itself
 /// ("all.cc" files). Those are looked up from its folder and the ones above.
 static int64_t SourceSize(const std::string& path, int depth) {
   std::ifstream file(path.c_str(), std::ios::binary);
@@ -503,7 +503,7 @@ static int64_t SourceSize(const std::string& path, int depth) {
   return bytes;
 }
 
-/// CMake+ patch: a guess for a build without any record: a compile takes longer
+/// Kestrel patch: a guess for a build without any record: a compile takes longer
 /// the bigger its sources are, on top of the headers that they all read.
 static int64_t FirstBuildWeight(const Edge* edge) {
   int64_t bytes = 10000;
@@ -578,7 +578,7 @@ void Plan::ComputeCriticalPath() {
 
   const auto& sorted_edges = topo_sort.result();
 
-  // CMake+ (PATCHES.md): an edge weighs what it took last time (.ninja_log,
+  // Kestrel (PATCHES.md): an edge weighs what it took last time (.ninja_log,
   // in ms), so long compiles and links on the critical path start first.
   // Edges without a record weigh the mean of those with one; with no
   // records at all, big sources count as long compiles.
@@ -685,7 +685,7 @@ struct RealCommandRunner : public CommandRunner {
   SubprocessSet subprocs_;
   map<const Subprocess*, Edge*> subproc_to_edge_;
 
-  /// CMake+ patch (Doc 19 P4b): an edge with `preserve = 1` keeps the mtime
+  /// Kestrel patch (Doc 19 P4b): an edge with `preserve = 1` keeps the mtime
   /// of each explicit output whose bytes the command did not change, so a
   /// restat edge cuts off its dependents (early cutoff) without a wrapper
   /// process. Old contents and mtimes, per running edge.
@@ -698,7 +698,7 @@ struct RealCommandRunner : public CommandRunner {
   };
   map<const Subprocess*, vector<Preserved> > preserved_;
 
-  /// CMake+ patch: edges that StartCommand already did itself (thin_archive).
+  /// Kestrel patch: edges that StartCommand already did itself (thin_archive).
   vector<Edge*> done_;
 };
 
@@ -732,7 +732,7 @@ bool InPastSecond(const FILETIME& written) {
 }
 
 /// Equal but for the time in the header of a COFF object (without /Brepro,
-/// cl writes the time of the compile there). As outputsEquivalent in cmakeplus.
+/// cl writes the time of the compile there). As outputsEquivalent in kestrel.
 bool SameObject(const std::string& a, const std::string& b) {
   if (a.size() != b.size())
     return false;
@@ -788,7 +788,7 @@ size_t RealCommandRunner::CanRunMore() const {
 
 bool RealCommandRunner::StartCommand(Edge* edge) {
   string command = edge->EvaluateCommand();
-  // CMake+ patch: `wrapper` is the start of the command that only matters when
+  // Kestrel patch: `wrapper` is the start of the command that only matters when
   // an output already exists (keep its mtime, delete it first). In a build
   // from scratch the tool starts directly: one process less per step.
   const string wrapper = edge->GetBinding("wrapper");
@@ -801,7 +801,7 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
   }
   vector<Preserved> keep;
 #ifdef _WIN32
-  // CMake+ patch: when there are outputs, Ninja does what the wrapper is for.
+  // Kestrel patch: when there are outputs, Ninja does what the wrapper is for.
   const bool wrapped = !wrapper.empty() && command.compare(0, wrapper.size() + 1, wrapper + " ") == 0;
   if (wrapped && edge->GetBindingBool("remove_first")) {
     for (size_t i = 0; i < edge->outputs_.size(); ++i)
@@ -837,7 +837,7 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
         keep.push_back(p);
     }
   }
-  // CMake+ patch: `remove_first = 1` deletes the outputs before the command
+  // Kestrel patch: `remove_first = 1` deletes the outputs before the command
   // runs (ar adds to an existing archive), without a shell and an rm.
   if (edge->GetBindingBool("remove_first")) {
     for (size_t i = 0; i < edge->outputs_.size() - edge->implicit_outs_; ++i) {
@@ -849,7 +849,7 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
     }
   }
 #endif
-  // CMake+ patch: `thin_archive = 1` says that the command is `ar` making a
+  // Kestrel patch: `thin_archive = 1` says that the command is `ar` making a
   // thin archive of the explicit inputs, `coff_library = 1` that it is lib.exe
   // or llvm-lib making a library of them. Small ones take less time than
   // starting the tool does; large ones would hold up the other commands.
@@ -898,7 +898,7 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
   subproc_to_edge_.erase(e);
 
 #ifndef _WIN32
-  // CMake+ patch: with `dwo_link = 1` the object holds its split debug
+  // Kestrel patch: with `dwo_link = 1` the object holds its split debug
   // information itself; the .dwo that debuggers look for is the same file.
   if (result->success() && result->edge->GetBindingBool("dwo_link")) {
     const string& object = result->edge->outputs_[0]->path();
@@ -1154,7 +1154,7 @@ bool Builder::Build(string* err) {
     } else if (failures_allowed < config_.failures_allowed)
       *err = "cannot make progress due to previous errors";
     else if (unity_deferred_)
-      *err = "some steps failed; cmakeplus looks at them now";
+      *err = "some steps failed; kestrel looks at them now";
     else
       *err = "stuck [this is a bug]";
 
@@ -1212,21 +1212,23 @@ bool Builder::StartEdge(Edge* edge, string* err) {
   return true;
 }
 
-/// CMake+ patch: cmakeplus sets CMAKEPLUS_UNITY_RETRY and compiles the sources
+/// Kestrel patch: kestrel sets KESTREL_UNITY_RETRY and compiles the sources
 /// that do not work in a unity chunk on their own afterwards, so a chunk
 /// (`unity = 1`) that never compiled, or a link with chunks that never worked,
 /// leaves its errors in <output>.unity-failed and does not stop the build.
 /// After a first success, a failure is a real error. The same goes for the
-/// precompiled headers that cmakeplus chose and their users (`unity = pch`).
+/// precompiled headers that kestrel chose and their users (`unity = pch`).
+/// Links of objects that share functions (`unity = shared`) can fail after any
+/// edit, and kestrel repairs that.
 bool Builder::DeferUnityFailure(Edge* edge, const CommandRunner::Result& result) {
-  if (result.status != ExitFailure || !getenv("CMAKEPLUS_UNITY_RETRY") ||
+  if (result.status != ExitFailure || !getenv("KESTREL_UNITY_RETRY") ||
       !edge->GetBindingBool("unity"))
     return false;
   const string& output = edge->outputs_[0]->path();
-  // "links": their libraries may be shared ones only by cmakeplus's choice.
-  const bool new_link = strcmp(getenv("CMAKEPLUS_UNITY_RETRY"), "links") == 0 &&
+  // "links": their libraries may be shared ones only by kestrel's choice.
+  const bool new_link = strcmp(getenv("KESTREL_UNITY_RETRY"), "links") == 0 &&
                         edge->GetBinding("deps").empty() && edge->GetBinding("unity") == "1";
-  if (scan_.build_log() && !new_link) {
+  if (scan_.build_log() && !new_link && edge->GetBinding("unity") != "shared") {
     const BuildLog::LogEntry* entry = scan_.build_log()->LookupByOutput(output);
     if (entry && (edge->GetBinding("deps").empty() ||
                   edge->GetBinding("unity") == "pch" ||
@@ -1337,7 +1339,7 @@ bool Builder::FinishCommand(CommandRunner::Result* result, string* err) {
 
   if (!deps_type.empty() && !config_.dry_run) {
     assert(!edge->outputs_.empty() && "should have been rejected by parser");
-    // CMake+ patch: deps are read back only for outputs_[0] (graph.cc
+    // Kestrel patch: deps are read back only for outputs_[0] (graph.cc
     // LoadDepsFromLog), so record them only there. Split-DWARF compiles have
     // a .dwo second output; recording it too doubled the log.
     for (std::vector<Node*>::const_iterator o = edge->outputs_.begin();

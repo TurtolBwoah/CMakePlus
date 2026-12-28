@@ -1,9 +1,9 @@
-#include <cmakeplus/fp/tokens.hpp>
+#include <kestrel/fp/tokens.hpp>
 
 #include <cstdint>
 #include <vector>
 
-namespace cmakeplus::fp {
+namespace kestrel::fp {
 
 namespace {
 
@@ -177,4 +177,4 @@ std::optional<TokenHash> tokenPositionHash(std::string_view text) {
     return result;
 }
 
-}  // namespace cmakeplus::fp
+}  // namespace kestrel::fp

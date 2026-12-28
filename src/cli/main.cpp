@@ -1,15 +1,15 @@
-// cmakeplus command-line entry point.
+// kestrel command-line entry point.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/component.hpp>
-#include <cmakeplus/exec/deploy.hpp>
-#include <cmakeplus/exec/configure.hpp>
-#include <cmakeplus/exec/ninja.hpp>
-#include <cmakeplus/fp/tokens.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/component.hpp>
+#include <kestrel/exec/deploy.hpp>
+#include <kestrel/exec/configure.hpp>
+#include <kestrel/exec/ninja.hpp>
+#include <kestrel/fp/tokens.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <charconv>
 #include <cstdio>
@@ -22,12 +22,12 @@
 #include <cwchar>
 #endif
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 namespace {
 
-constexpr std::string_view kUsageText = R"(cmakeplus - a simple, fast C++ build system
+constexpr std::string_view kUsageText = R"(kestrel - a simple, fast C++ build system
 
-usage: cmakeplus [-C <dir>] [-v] <command> [options]
+usage: kestrel [-C <dir>] [-v] <command> [options]
 
 commands:
   build [targets...]   build the project (default command)
@@ -57,10 +57,10 @@ commands:
       -- <args...>           pass the remaining arguments to every test
   clean                remove build outputs of one config
       -c, --config <name>    configuration to clean
-      --all                  remove out/ and .cmakeplus/ entirely
+      --all                  remove out/ and .kestrel/ entirely
   ide vs               write Visual Studio Open Folder files (.vs/tasks.vs.json,
                        .vs/launch.vs.json, CppProperties.json)
-  cache [stats|gc|clear]  CMake+'s own build cache ([cache] backend = "cmakeplus"):
+  cache [stats|gc|clear]  Kestrel's own build cache ([cache] backend = "kestrel"):
                        show its size, trim it to the quota, or empty it
   watch [targets...]   build whenever a file of the project changes, at low
                        priority, until stopped (Ctrl+C); takes build's -c, -j, -k
@@ -69,15 +69,15 @@ commands:
   fetch                download the remote cache's results for out-of-date
                        steps, without building (e.g. in a git post-merge hook)
       -c, --config <name>
-  import cmake <dir>   draft a cmakeplus.toml from a configured CMake build
+  import cmake <dir>   draft a kestrel.toml from a configured CMake build
                        folder (CMake File API); TODOs mark what needs review
       -o, --output <file>    where to write it (- for stdout; default:
-                             cmakeplus.toml in the CMake source folder)
+                             kestrel.toml in the CMake source folder)
       --force                overwrite an existing file
   graph                print the planned actions
       --dot                  print the target graph in Graphviz DOT format
       -c, --config <name>
-  explain --cache       what CMake+'s own cache stores, and which paths make its
+  explain --cache       what Kestrel's own cache stores, and which paths make its
                        keys specific to this machine
   explain <code>       what an error code such as E0101 means and how to fix it
   explain <file|target> what a file is in the build and why building it
@@ -93,6 +93,11 @@ commands:
       --flamegraph[=<file>]  also write the flame graph (.flamegraph) of step times
   pch <target>         show the precompiled header suggested for a target
       --apply                write it next to the sources and set pch = ...
+  pgo -- <command>     Clang: build programs that record what runs, run the command
+                       (a typical use of them), and optimize by what it recorded;
+                       faster programs, and faster compiles, because code that
+                       never ran is not optimized
+      -c, --config <name>    (default release)
   templates [target]   list template instantiations that many compiles repeat
                        (needs a Clang build with --time-trace)
       -c, --config <name>
@@ -100,6 +105,9 @@ commands:
       --apply                instantiate them in one source file of the target,
                              declare them `extern template` in its headers,
                              if that measurably saves compile time, and build
+      --share                Kestrel Clang, unoptimized code: choose one source file per
+                             inline function and template instantiation to compile it
+                             for all, write the list next to kestrel.toml, and build
   check --unity        compile every unity chunk, and every chunk member on
                        its own, and report code that is not unity-safe
   check --std-pch      list #define/#undef/#pragma pack lines that come before
@@ -107,18 +115,18 @@ commands:
       -c, --config <name>
   deps [show|install]  vcpkg dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
-  toolchain install    download CMake+ Clang, the tuned Clang that CMake+ uses
-                       by default (Linux x64), into ~/.local/share/cmakeplus
+  toolchain install    download Kestrel Clang, the tuned Clang that Kestrel uses
+                       by default (Linux x64), into ~/.local/share/kestrel
       --force                reinstall it
-  options              list the options of the project's cmakeplus.build script
+  options              list the options of the project's kestrel.build script
                        with their values
-  show                 print what the cmakeplus.build script describes, as TOML
+  show                 print what the kestrel.build script describes, as TOML
   doctor               show the selected toolchain and environment
   version              print the version
 
 global options:
   -C <dir>             run as if started in <dir>
-  -D <name>=<value>    set an option of the project's cmakeplus.build script; it
+  -D <name>=<value>    set an option of the project's kestrel.build script; it
                        stays set until -D <name>= goes back to the default
   -p, --platform <name>  build for another system, e.g. android-arm64, ios,
                        ios-simulator, linux-riscv64, emscripten, or a target
@@ -129,29 +137,29 @@ global options:
   -h, --help           show this help
 
 environment:
-  CMAKEPLUS_TOOLCHAIN  toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
-                       the default is cmakeplus-clang,gcc,clang on Linux,
-                       cmakeplus-clang,msvc,gcc,clang on Windows, clang,gcc on macOS
-  CMAKEPLUS_PLATFORM   the system to build for when --platform is not given
-  CMAKEPLUS_CLANG_DIR  where CMake+ Clang is installed
-  CMAKEPLUS_CLANG_AUTO_INSTALL=1  install CMake+ Clang without asking when it is missing
-  CMAKEPLUS_CACHE_MODE read-only or read-write for a [cache] remote (default: write on CI only)
-  CMAKEPLUS_NINJA      ninja to use when none sits next to cmakeplus
-  CMAKEPLUS_CACHE_DIR  folder of the cmakeplus cache (default: the user cache folder)
-  CMAKEPLUS_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
-  CMAKEPLUS_CACHE_VERIFY    share of cache hits to rebuild and compare (default 0.01, remote 0.05)
-  CMAKEPLUS_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the cmakeplus backend
-  CMAKEPLUS_LINKER     GCC/Clang linker: auto, mold, lld, gold, bfd or wild (overrides [toolchain] linker)
-  CMAKEPLUS_TOKEN_CUTOFF    0 recompiles after comment-only edits too (default: skip them)
+  KESTREL_TOOLCHAIN    toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
+                       the default is kestrel-clang,gcc,clang on Linux,
+                       kestrel-clang,msvc,gcc,clang on Windows, clang,gcc on macOS
+  KESTREL_PLATFORM     the system to build for when --platform is not given
+  KESTREL_CLANG_DIR    where Kestrel Clang is installed
+  KESTREL_CLANG_AUTO_INSTALL=1  install Kestrel Clang without asking when it is missing
+  KESTREL_CACHE_MODE   read-only or read-write for a [cache] remote (default: write on CI only)
+  KESTREL_NINJA        ninja to use when none sits next to kestrel
+  KESTREL_CACHE_DIR    folder of the kestrel cache (default: the user cache folder)
+  KESTREL_CACHE_MAX_SIZE    its quota, e.g. 20G (default 10G)
+  KESTREL_CACHE_VERIFY      share of cache hits to rebuild and compare (default 0.01, remote 0.05)
+  KESTREL_CACHE_TOKEN       bearer token for an http(s) [cache] remote of the kestrel backend
+  KESTREL_LINKER       GCC/Clang linker: auto, mold, lld, gold, bfd or wild (overrides [toolchain] linker)
+  KESTREL_TOKEN_CUTOFF      0 recompiles after comment-only edits too (default: skip them)
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
 )";
 
-// The platform that this run names: --config <platform>/<config>, --platform or CMAKEPLUS_PLATFORM.
+// The platform that this run names: --config <platform>/<config>, --platform or KESTREL_PLATFORM.
 std::string namedPlatform(const Session& s, const std::optional<std::string>& config) {
     if (config && config->contains('/')) return std::string(model::configPlatform(*config));
-    return s.global.platform ? *s.global.platform : platform::getEnv("CMAKEPLUS_PLATFORM").value_or("");
+    return s.global.platform ? *s.global.platform : platform::getEnv("KESTREL_PLATFORM").value_or("");
 }
 
 // Works out the platform (namedPlatform, else [toolchain] platform) and
@@ -304,7 +312,7 @@ int run(std::vector<std::string> argv) {
             spec.captureOutput = capture;
             return platform::runProcess(spec);
         };
-        const std::string dir = std::format("/data/local/tmp/cmakeplus-{}", std::chrono::system_clock::now().time_since_epoch().count());
+        const std::string dir = std::format("/data/local/tmp/kestrel-{}", std::chrono::system_clock::now().time_since_epoch().count());
         std::vector<std::string> push{"push", f[1]};
         std::error_code ec;
         for (const auto& e : std::filesystem::directory_iterator(program.parent_path(), ec))
@@ -421,7 +429,7 @@ int run(std::vector<std::string> argv) {
             diag::write(diag::Stream::Out, kUsageText);
             return kOk;
         } else if (x == "--version") {
-            diag::write(diag::Stream::Out, std::format("cmakeplus {}\n", CMAKEPLUS_VERSION));
+            diag::write(diag::Stream::Out, std::format("kestrel {}\n", KESTREL_VERSION));
             return kOk;
         } else {
             break;
@@ -431,7 +439,7 @@ int run(std::vector<std::string> argv) {
     if (a.more() && !a.peek().starts_with("-")) command = a.next();
 
     if (command == "version") {
-        diag::write(diag::Stream::Out, std::format("cmakeplus {}\n", CMAKEPLUS_VERSION));
+        diag::write(diag::Stream::Out, std::format("kestrel {}\n", KESTREL_VERSION));
         return kOk;
     }
     if (command == "help") {
@@ -446,6 +454,8 @@ int run(std::vector<std::string> argv) {
     bool reportPch = false;
     bool checkUnity = false, checkStdPch = false, explainCache = false;
     bool apply = false;
+    bool share = false;
+    std::vector<std::string> pgoCommand;
     std::optional<std::string> importOutput;
     bool importForce = false;
     bool force = false;
@@ -492,6 +502,8 @@ int run(std::vector<std::string> argv) {
             s.timeTrace = x != "--time-trace=off";
         } else if ((command == "pch" || command == "templates") && x == "--apply") {
             apply = true;
+        } else if (command == "templates" && x == "--share") {
+            share = true;
         } else if (command == "import" && (x == "-o" || x == "--output")) {
             auto v = value("output");
             if (!v) return usageError(x + " needs a file name (or - for stdout)");
@@ -529,6 +541,8 @@ int run(std::vector<std::string> argv) {
             to.rerun = true;
         } else if (command == "test" && x == "--list") {
             to.list = true;
+        } else if (command == "pgo" && x == "--") {
+            while (a.more()) pgoCommand.push_back(a.next());
         } else if (command == "test" && x == "--") {
             while (a.more()) to.extraArgs.push_back(a.next());
         } else if (x.starts_with("-")) {
@@ -542,23 +556,23 @@ int run(std::vector<std::string> argv) {
     if (command == "deps" && !bo.targets.empty()) {
         depsAction = bo.targets.front();
         if (bo.targets.size() > 1 || (depsAction != "show" && depsAction != "install"))
-            return usageError("usage: cmakeplus deps [show|install]");
+            return usageError("usage: kestrel deps [show|install]");
     }
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" &&
+        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" && command != "pgo" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
         command != "watch" && command != "ahead" && command != "toolchain" && command != "show" && command != "options")
         return usageError(std::format("unknown command '{}'", command));
-    // Migration works without a cmakeplus.toml (it writes one).
+    // Migration works without a kestrel.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
     if (command == "cache") return cmdCache(s, bo.targets);
     if (command == "ahead") {
-        if (bo.targets.size() != 1) return usageError("usage: cmakeplus ahead [-c <config>] <file>  (the text on stdin)");
+        if (bo.targets.size() != 1) return usageError("usage: kestrel ahead [-c <config>] <file>  (the text on stdin)");
         return cmdAhead(s, bo.config, bo.targets.front());
     }
     if (command == "toolchain") {
         if (bo.targets.size() != 1 || bo.targets.front() != "install")
-            return usageError("usage: cmakeplus toolchain install [--force]");
+            return usageError("usage: kestrel toolchain install [--force]");
         return installTunedClang(force);
     }
     if (command == "clean") {
@@ -569,8 +583,8 @@ int run(std::vector<std::string> argv) {
         auto inputs = scriptInputs(s);
         inputs.quiet = true;
         auto m = manifest::loadWorkspace(s.root, ignored, files, inputs);
-        if (const auto text = platform::readFile(s.root / manifest::kManifestName); !m && text)
-            m = manifest::parse(*text, "cmakeplus.toml", ignored, {.checkReferences = false});
+        if (const auto text = platform::readFile(s.root / manifest::manifestName(s.root)); !m && text)
+            m = manifest::parse(*text, "kestrel.toml", ignored, {.checkReferences = false});
         if (!selectPlatform(s, m ? &*m : nullptr, bo.config)) return kUsage;
         return cmdClean(s, bo.config, all);
     }
@@ -578,7 +592,7 @@ int run(std::vector<std::string> argv) {
     if (command == "explain" && bo.targets.size() == 1 && diag::looksLikeCode(bo.targets.front())) {
         const auto* c = diag::findCode(bo.targets.front());
         if (!c) {
-            s.report(diag::makeError("", std::format("'{}' is not a cmakeplus error code", bo.targets.front())));
+            s.report(diag::makeError("", std::format("'{}' is not a kestrel error code", bo.targets.front())));
             return kUsage;
         }
         diag::write(diag::Stream::Out, std::format("{}: {}\n\n{}\n", c->code, c->title, c->text));
@@ -607,18 +621,26 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "deps") return cmdDeps(s, depsAction);
     if (command == "fetch") {
-        if (!bo.targets.empty()) return usageError("usage: cmakeplus fetch [-c <config>]");
+        if (!bo.targets.empty()) return usageError("usage: kestrel fetch [-c <config>]");
         return cmdFetch(s, bo.config);
     }
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, apply);
+    if (command == "pgo") {
+        if (!bo.targets.empty() || pgoCommand.empty()) return usageError("usage: kestrel pgo [-c <config>] -- <command> [<argument>...]");
+        return cmdPgo(s, bo, pgoCommand);
+    }
     if (command == "templates") {
+        if (share) {
+            if (!bo.targets.empty() || apply) return usageError("usage: kestrel templates --share [-c <config>]");
+            return cmdShareFunctions(s, bo);
+        }
         if (bo.targets.size() > 1 || (apply && bo.targets.empty()))
-            return usageError("usage: cmakeplus templates [<target> [--apply]] [--top <n>] [-c <config>]");
+            return usageError("usage: kestrel templates [<target> [--apply]] [--top <n>] [-c <config>]");
         return cmdTemplates(s, bo, top, apply);
     }
     if (command == "check") {
         if (checkUnity == checkStdPch || !bo.targets.empty())
-            return usageError("usage: cmakeplus check --unity|--std-pch [-c <config>]");
+            return usageError("usage: kestrel check --unity|--std-pch [-c <config>]");
         if (checkStdPch) return cmdCheckStdPch(s, bo.config);
         return cmdCheckUnity(s, bo.config, bo.jobs);
     }
@@ -627,7 +649,7 @@ int run(std::vector<std::string> argv) {
         return cmdReport(s, bo.config, top, reportPch, bo.flamegraph);
     }
     if (command == "explain" && explainCache) {
-        if (!bo.targets.empty()) return usageError("usage: cmakeplus explain --cache [-c <config>]");
+        if (!bo.targets.empty()) return usageError("usage: kestrel explain --cache [-c <config>]");
         return cmdExplainCache(s, bo.config);
     }
     if (command == "explain") return cmdExplain(s, bo.config, bo.targets);
@@ -637,17 +659,17 @@ int run(std::vector<std::string> argv) {
 
 void writeCrashReport(const char* what) {
     diag::write(diag::Stream::Err,
-                std::format("internal error: {}\nThis is a bug in cmakeplus. Please report it.\n", what));
+                std::format("internal error: {}\nThis is a bug in kestrel. Please report it.\n", what));
     if (auto dir = platform::userCacheDir()) {
         const auto now = std::chrono::system_clock::now().time_since_epoch().count();
         const auto file = *dir / "crash" / std::format("crash-{}.txt", now);
-        if (platform::atomicWrite(file, std::format("cmakeplus {}\n{}\n", CMAKEPLUS_VERSION, what)))
+        if (platform::atomicWrite(file, std::format("kestrel {}\n{}\n", KESTREL_VERSION, what)))
             diag::write(diag::Stream::Err, std::format("crash report: {}\n", platform::toUtf8(file)));
     }
 }
 
 }  // namespace
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli
 
 #ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
@@ -661,17 +683,17 @@ int main(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
 #endif
     try {
-        const int rc = cmakeplus::cli::run(std::move(args));
-        if (const auto& code = cmakeplus::cli::firstIndexedCode(); !code.empty())
-            cmakeplus::diag::write(cmakeplus::diag::Stream::Err,
-                                   std::format("\nFor more about this error, run `cmakeplus explain {}`.\n", code));
+        const int rc = kestrel::cli::run(std::move(args));
+        if (const auto& code = kestrel::cli::firstIndexedCode(); !code.empty())
+            kestrel::diag::write(kestrel::diag::Stream::Err,
+                                   std::format("\nFor more about this error, run `kestrel explain {}`.\n", code));
         // Without the destructors of what is left: the system frees it faster.
         std::fflush(nullptr);
         std::_Exit(rc);
     } catch (const std::exception& e) {
-        cmakeplus::cli::writeCrashReport(e.what());
+        kestrel::cli::writeCrashReport(e.what());
     } catch (...) {
-        cmakeplus::cli::writeCrashReport("unknown exception");
+        kestrel::cli::writeCrashReport("unknown exception");
     }
-    return cmakeplus::cli::kInternal;
+    return kestrel::cli::kInternal;
 }

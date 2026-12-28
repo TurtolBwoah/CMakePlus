@@ -1,10 +1,10 @@
-#include <cmakeplus/exec/component.hpp>
+#include <kestrel/exec/component.hpp>
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/deploy.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/deploy.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -15,7 +15,7 @@
 #include <optional>
 #include <ranges>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace {
 
@@ -188,7 +188,7 @@ Result<void> writeExportDefinitions(const std::string& list, const std::string& 
         if (!all.exported.contains(v) && !kKeywords.contains(v)) names += std::format("\t{}{}\n", v, kDataSuffix);
     // The linker writes no import library for a DLL without exports; users
     // name it on their command line all the same.
-    if (names.empty() && all.exported.empty()) names = "\tcmakeplus_no_exports=_DllMainCRTStartup\n";
+    if (names.empty() && all.exported.empty()) names = "\tkestrel_no_exports=_DllMainCRTStartup\n";
     if (auto w = platform::writeIfChanged(platform::fromUtf8(def), "EXPORTS\n" + names); !w) return std::unexpected(w.error());
     return {};
 }
@@ -307,4 +307,4 @@ bool programsFindSymbols(const graph::Graph& g, const std::vector<std::string>& 
     return found;
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

@@ -1,8 +1,8 @@
-#include <cmakeplus/diag/render.hpp>
+#include <kestrel/diag/render.hpp>
 
 #include <format>
 
-namespace cmakeplus::diag {
+namespace kestrel::diag {
 
 const std::string* SourceMap::find(std::string_view file) const {
     auto it = files_.find(file);
@@ -87,4 +87,4 @@ std::string render(const Error& e, const SourceMap* sources, const RenderOptions
     return out;
 }
 
-}  // namespace cmakeplus::diag
+}  // namespace kestrel::diag

@@ -1,9 +1,9 @@
-// What `cmakeplus test` remembers between runs, and when a pass still stands.
-#include <cmakeplus/testrun/history.hpp>
+// What `kestrel test` remembers between runs, and when a pass still stands.
+#include <kestrel/testrun/history.hpp>
 
-#include <cmakeplus/exec/deploy.hpp>
-#include <cmakeplus/fp/hash.hpp>
-#include <cmakeplus/fp/path.hpp>
+#include <kestrel/exec/deploy.hpp>
+#include <kestrel/fp/hash.hpp>
+#include <kestrel/fp/path.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -11,13 +11,13 @@
 #include <format>
 #include <set>
 
-namespace cmakeplus::testrun {
+namespace kestrel::testrun {
 
 namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view kHeader = "cmakeplus-tests 1\n";
+constexpr std::string_view kHeader = "kestrel-tests 1\n";
 
 std::string signatureText(const std::string& path) {
     const auto s = platform::fileSignature(platform::fromUtf8(path));
@@ -239,7 +239,7 @@ bool addLibraries(fp::Hasher& h, const TestCase& tc, const platform::Environment
                 h.field("library", name);
                 continue;
             }
-            // CMake+ gives programs one rpath: their own folder.
+            // Kestrel gives programs one rpath: their own folder.
             for (const std::string_view prefix : {"@rpath/", "@loader_path/", "@executable_path/"})
                 if (name.starts_with(prefix)) name = platform::toUtf8(platform::fromUtf8(tc.exe).parent_path() / platform::fromUtf8(std::string_view(name).substr(prefix.size())));
             if (!seen.insert(name).second) continue;
@@ -276,4 +276,4 @@ std::string passKey(const TestCase& tc, const platform::Environment& env) {
     return h.finish().hex();
 }
 
-}  // namespace cmakeplus::testrun
+}  // namespace kestrel::testrun

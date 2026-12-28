@@ -2,15 +2,15 @@
 // discovery parsers. No installed compiler is needed.
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/toolchain/toolchain.hpp>
+#include <kestrel/toolchain/toolchain.hpp>
 
 #include "../../../src/toolchain/detail/cache.hpp"
 
 #include <algorithm>
 #include <fstream>
 
-using namespace cmakeplus;
-using namespace cmakeplus::toolchain;
+using namespace kestrel;
+using namespace kestrel::toolchain;
 
 namespace {
 
@@ -269,11 +269,11 @@ TEST_CASE("GCC compile, link and archive") {
     CHECK(tc->naming().pchEnd.empty());
     GccInstall withPlugin;
     withPlugin.cxx = "/usr/bin/g++";
-    withPlugin.pchPlugin = ".cmakeplus/toolchains/p.so";
+    withPlugin.pchPlugin = ".kestrel/toolchains/p.so";
     const auto plugin = makeGcc(withPlugin);
-    CHECK(plugin->naming().pchEnd.find("#pragma cmakeplus instantiate\n") != std::string::npos);
+    CHECK(plugin->naming().pchEnd.find("#pragma kestrel instantiate\n") != std::string::npos);
     o.pch = PchOptions{PchOptions::Mode::Create, "h.hxx", "h.hxx.gch"};
-    CHECK(join(plugin->compile(o, {"h.hxx", "h.hxx.gch", "h.d"}).argv).find(" -fplugin=.cmakeplus/toolchains/p.so ") != std::string::npos);
+    CHECK(join(plugin->compile(o, {"h.hxx", "h.hxx.gch", "h.d"}).argv).find(" -fplugin=.kestrel/toolchains/p.so ") != std::string::npos);
     o.pch->mode = PchOptions::Mode::Use;
     CHECK(join(plugin->compile(o, {"a.cpp", "a.o", "a.d"}).argv).find("-fplugin") == std::string::npos);
     // GCC wants the defines that a precompiled header was not made with after it.
@@ -407,11 +407,11 @@ TEST_CASE("discovery parsers") {
     CHECK(env[1].first == "PATH");
 
     const std::string probe =
-        "cmakeplus_probe.cpp\r\nNote: including file: C:\\Users\\x\\probe\\cmakeplus_probe.h\r\n";
-    CHECK(detail::parseShowIncludesPrefix(probe, "cmakeplus_probe.h") == "Note: including file:");
-    const std::string french = "Remarque : inclusion du fichier :  C:\\p\\cmakeplus_probe.h\n";
-    CHECK(detail::parseShowIncludesPrefix(french, "cmakeplus_probe.h") == "Remarque : inclusion du fichier :");
-    CHECK_FALSE(detail::parseShowIncludesPrefix("nothing", "cmakeplus_probe.h"));
+        "kestrel_probe.cpp\r\nNote: including file: C:\\Users\\x\\probe\\kestrel_probe.h\r\n";
+    CHECK(detail::parseShowIncludesPrefix(probe, "kestrel_probe.h") == "Note: including file:");
+    const std::string french = "Remarque : inclusion du fichier :  C:\\p\\kestrel_probe.h\n";
+    CHECK(detail::parseShowIncludesPrefix(french, "kestrel_probe.h") == "Remarque : inclusion du fichier :");
+    CHECK_FALSE(detail::parseShowIncludesPrefix("nothing", "kestrel_probe.h"));
 
     CHECK(detail::parseClVersion("Microsoft (R) C/C++ Optimizing Compiler Version 19.44.35207 for x64\n") ==
           "19.44.35207");
@@ -425,7 +425,7 @@ TEST_CASE("discovery parsers") {
 
 TEST_CASE("toolchain cache round trip and stamp validation") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(CMAKEPLUS_TEST_TMP) / "cache";
+    const fs::path dir = fs::path(KESTREL_TEST_TMP) / "cache";
     fs::remove_all(dir);
     fs::create_directories(dir);
     const fs::path tool = dir / "tool";
@@ -489,6 +489,28 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(has(rsp, "-fuse-ld=lld\n-flto=thin\n-O2\n-Xlinker\n--thinlto-cache-dir=lto-cache\n"));
     CHECK_FALSE(tc->supportsFatLto());  // the version is unknown
     gi.version = "18.1.3";
+    CHECK_FALSE(makeGcc(gi)->supportsFastCodegen());
+    gi.codegenPlugin = "/c/lib/kestrel/tpde-plugin.so";
+    CHECK(makeGcc(gi)->supportsFastCodegen());
+    c.fastCodegen = true;
+    CHECK(has(compiled(*makeGcc(gi)), " -fpass-plugin=/c/lib/kestrel/tpde-plugin.so"));
+    c.fastCodegen = false;
+    CHECK_FALSE(has(compiled(*makeGcc(gi)), "-fpass-plugin"));
+    c.pgo = Pgo::Record;
+    CHECK(has(compiled(*makeGcc(gi)), " -fprofile-generate"));
+    l.recordProfile = true;
+    CHECK(has(makeGcc(gi)->link(l, r, "x.rsp").rspContent, "-fprofile-generate\n"));
+    l.recordProfile = false;
+    c.pgo = Pgo::Use;
+    c.profile = "pgo/1.profdata";
+    CHECK(has(compiled(*makeGcc(gi)), " -fprofile-use=pgo/1.profdata"));
+    CHECK_FALSE(has(compiled(*makeGcc(gi)), "-pgo-cold-func-opt"));  // new in Clang 19
+    auto newer = gi;
+    newer.version = "19.1.0";
+    CHECK(has(compiled(*makeGcc(newer)), "-mllvm -pgo-cold-func-opt=optnone"));
+    CHECK_FALSE(has(compiled(*msvc()), "1.profdata"));
+    c.pgo = Pgo::Off;
+    c.profile.clear();
     CHECK(makeGcc(gi)->supportsFatLto());
     c.fatLto = l.fatLto = true;  // objects for links with and without LTO
     CHECK(has(compiled(*tc), "-flto=thin -ffat-lto-objects"));

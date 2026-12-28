@@ -1,21 +1,21 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/exec/ninja.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/export/export.hpp>
+#include <kestrel/exec/ninja.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/export/export.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 
-using namespace cmakeplus;
+using namespace kestrel;
 namespace fs = std::filesystem;
 
 namespace {
 
 graph::Graph skeleton(bool msvc, const char* deployFrom = nullptr, bool cache = false, bool ownCache = false,
                       bool clang = false) {
-    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) /
+    const fs::path root = fs::path(KESTREL_TEST_TMP) /
                           (std::string(msvc ? "sk-msvc" : "sk-gcc") + (cache ? "-cache" : "") + (ownCache ? "-own" : "") + (clang ? "-clang" : ""));
     fs::remove_all(root);
     for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "a/main.cpp", "a/with space.cpp", "tools/sccache"}) {
@@ -38,9 +38,9 @@ type = "executable"
 sources = ["a/*.cpp"]
 deps = ["render"]
 )";
-    if (ownCache) toml += "[cache]\nbackend = \"cmakeplus\"\n";
+    if (ownCache) toml += "[cache]\nbackend = \"kestrel\"\n";
     if (cache) toml += "[cache]\nbackend = \"sccache\"\nprogram = \"tools/sccache\"\nremote = \"redis://cache.example\"\nmode = \"read-only\"\n";
-    auto m = manifest::parse(toml, "cmakeplus.toml", d);
+    auto m = manifest::parse(toml, "kestrel.toml", d);
     REQUIRE(m);
     m->dir = root;
     std::unique_ptr<toolchain::Toolchain> tc;
@@ -76,15 +76,15 @@ bool contains(const std::string& hay, std::string_view needle) { return hay.find
 
 }  // namespace
 
-TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links") {
-    const exec::Tools tools{"/usr/bin/ninja", "/opt/cmakeplus"};
+TEST_CASE("emitNinja: Kestrel's own cache wraps compiles, archives and full links") {
+    const exec::Tools tools{"/usr/bin/ninja", "/opt/kestrel"};
     {
         const auto g = skeleton(false, nullptr, false, true);
         CHECK(g.meta().ownCache);
         const std::string text = exec::emitNinja(g, tools);
         INFO(text);
         // Compiles: two-level keys, the depfile stored with the object.
-        CHECK(contains(text, "/opt/cmakeplus __cache --key "));
+        CHECK(contains(text, "/opt/kestrel __cache --key "));
         CHECK(contains(text, "--direct --in m/vec.cpp --out out/debug/obj/mathlib/"));
         CHECK(contains(text, "--deps gcc --depfile out/debug/obj/mathlib/"));
         CHECK(contains(text, "--log out/debug/cache.log"));
@@ -136,7 +136,7 @@ TEST_CASE("emitNinja: CMake+'s own cache wraps compiles, archives and full links
         }
     }
     {
-        // Without [cache] backend = "cmakeplus" nothing changes.
+        // Without [cache] backend = "kestrel" nothing changes.
         const auto g = skeleton(false);
         for (const auto& a : g.actions()) CHECK(a.cache == graph::ActionCache::None);
         CHECK_FALSE(contains(exec::emitNinja(g, tools), "__cache"));
@@ -150,7 +150,7 @@ TEST_CASE("ninja escaping") {
 
 TEST_CASE("emitNinja: MSVC rules, restat and order-only edges") {
     const auto g = skeleton(true);
-    const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
+    const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/kestrel"});
     CHECK(contains(n, "builddir = out/debug\n"));
     CHECK(contains(n, "  deps = msvc\n  msvc_deps_prefix = Note: including file:\n"));
     CHECK(contains(n, "rule link_restat\n  command = $cmd\n  description = $desc\n  restat = 1\n"));
@@ -164,14 +164,14 @@ TEST_CASE("emitNinja: MSVC rules, restat and order-only edges") {
     // Spaces in paths are escaped on build lines.
     CHECK(contains(n, "a/with$ space.cpp"));
     // Deterministic.
-    CHECK(exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"}) == n);
+    CHECK(exec::emitNinja(g, {"/opt/ninja", "/opt/kestrel"}) == n);
 }
 
 TEST_CASE("emitNinja: GCC depfiles") {
     const auto g = skeleton(false);
-    const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
+    const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/kestrel"});
     CHECK(contains(n, "  deps = gcc\n  depfile = $out.d\n"));
-    // Early cutoff: restat compiles; the vendored Ninja next to cmakeplus keeps
+    // Early cutoff: restat compiles; the vendored Ninja next to kestrel keeps
     // unchanged objects' mtimes itself (Doc 19 P4b).
     CHECK(contains(n, "rule compile_restat\n  command = $cmd\n  description = CXX $in\n  deps = gcc\n  depfile = $out.d\n  restat = 1\n"));
 #ifdef _WIN32
@@ -190,10 +190,10 @@ TEST_CASE("emitNinja: GCC depfiles") {
 #endif
     CHECK(contains(n, "  pool = link\n  link_memory = "));
     // Another Ninja: the mtime-preserving wrapper.
-    const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/cmakeplus"});
-    CHECK(contains(other, "  cmd = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    const std::string other = exec::emitNinja(g, {"/usr/bin/ninja", "/opt/kestrel"});
+    CHECK(contains(other, "  cmd = /opt/kestrel __preserve-mtime out/debug/obj/"));
     // Our Ninja leaves the wrapper out when no output exists yet.
-    CHECK(contains(other, "  wrapper = /opt/cmakeplus __preserve-mtime out/debug/obj/"));
+    CHECK(contains(other, "  wrapper = /opt/kestrel __preserve-mtime out/debug/obj/"));
     CHECK(contains(other, ".o --\n"));
     CHECK_FALSE(contains(other, "preserve = 1"));
     CHECK_FALSE(contains(other, "remove_first"));
@@ -225,7 +225,7 @@ TEST_CASE("compile_commands.json lists every compile with arguments") {
 
 TEST_CASE("compile_commands.json leaves out what older Clang tools reject") {
     const auto g = skeleton(false, nullptr, false, false, /*clang=*/true);
-    CHECK(contains(exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"}), "-Xclang -gsrc-hash=none"));
+    CHECK(contains(exec::emitNinja(g, {"/opt/ninja", "/opt/kestrel"}), "-Xclang -gsrc-hash=none"));
     const std::string j = exporter::compileCommandsJson(g);
     CHECK(contains(j, "\"-g\""));
     CHECK_FALSE(contains(j, "-Xclang"));
@@ -237,7 +237,7 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
         const auto g = skeleton(msvc, nullptr, true);
         const std::string launcher = g.meta().compilerLauncher;
         REQUIRE(launcher.ends_with("/tools/sccache"));
-        const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
+        const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/kestrel"});
         std::size_t compiles = 0, prefixed = 0;
         for (std::size_t p = 0; (p = n.find("\n  cmd = ", p)) != std::string::npos; ++p) {
             const std::size_t eol = n.find('\n', p + 1);
@@ -276,21 +276,21 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
     CHECK_FALSE(exec::ninjaEnvironment(skeleton(false)));  // nothing to add: inherit
 }
 
-TEST_CASE("ninjaEnvironment: CMake+'s own variables come from now, not the saved toolchain environment") {
+TEST_CASE("ninjaEnvironment: Kestrel's own variables come from now, not the saved toolchain environment") {
     graph::GraphMeta meta;
-    meta.env = {{"CMAKEPLUS_STALE_SETTING", "1"}, {"PATH", "C:/msvc/bin"}};
+    meta.env = {{"KESTREL_STALE_SETTING", "1"}, {"CMAKEPLUS_STALE_SETTING", "1"}, {"PATH", "C:/msvc/bin"}};
     auto g = graph::GraphBuilder(meta, false).freeze();
     REQUIRE(g);
     const auto env = exec::ninjaEnvironment(*g);
     REQUIRE(env);
-    CHECK(std::ranges::none_of(*env, [](const auto& e) { return e.first == "CMAKEPLUS_STALE_SETTING"; }));
+    CHECK(std::ranges::none_of(*env, [](const auto& e) { return e.first.ends_with("_STALE_SETTING"); }));
     CHECK(std::ranges::count(*env, std::pair<std::string, std::string>{"PATH", "C:/msvc/bin"}) == 1);
 }
 
 TEST_CASE("Visual Studio Open Folder files") {
     const auto g = skeleton(true);
-    const auto f = exporter::visualStudioFiles({&g}, "C:/tools/cmakeplus.exe");
-    CHECK(contains(f.tasks, "\"command\": \"C:\\\\tools\\\\cmakeplus.exe\""));
+    const auto f = exporter::visualStudioFiles({&g}, "C:/tools/kestrel.exe");
+    CHECK(contains(f.tasks, "\"command\": \"C:\\\\tools\\\\kestrel.exe\""));
     CHECK(contains(f.tasks, "\"contextType\": \"build\""));
     CHECK(contains(f.tasks, "\"contextType\": \"clean\""));
     CHECK(contains(f.launch, "\"project\": \"out\\\\debug\\\\bin\\\\app.exe\""));
@@ -387,7 +387,7 @@ TEST_CASE("objects compare equal modulo the COFF timestamp (early cutoff)") {
 }
 
 TEST_CASE("waitForNewSecond: the next write gets a later second") {
-    const auto f = fs::path(CMAKEPLUS_TEST_TMP) / "new-second.obj";
+    const auto f = fs::path(KESTREL_TEST_TMP) / "new-second.obj";
     fs::create_directories(f.parent_path());
     REQUIRE(platform::atomicWrite(f, "x"));
     const auto before = platform::statFile(f).mtimeNs;
@@ -397,7 +397,7 @@ TEST_CASE("waitForNewSecond: the next write gets a later second") {
 }
 
 TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent") {
-    const fs::path dir = fs::path(CMAKEPLUS_TEST_TMP) / "preserve";
+    const fs::path dir = fs::path(KESTREL_TEST_TMP) / "preserve";
     fs::remove_all(dir);
     fs::create_directories(dir);
     const fs::path f = dir / "x.lib";
@@ -423,7 +423,7 @@ TEST_CASE("__preserve-mtime keeps the old mtime when the content is equivalent")
 
 TEST_CASE("emitNinja: DLL deployment edges") {
     const auto g = skeleton(true, "C:/vcpkg/installed/x64/debug/bin");
-    const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/cmakeplus"});
+    const std::string n = exec::emitNinja(g, {"/opt/ninja", "/opt/kestrel"});
     CHECK(contains(n, "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n"));
     CHECK(contains(n, "build out/debug/obj/app/deploy.stamp: deploy out/debug/bin/app.exe\n"));
     CHECK(contains(n, "__deploy-dlls out/debug/bin/app.exe out/debug/obj/app/deploy.stamp "

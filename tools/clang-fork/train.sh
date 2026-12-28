@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The training workload: a compiler in <bin-dir> builds CMake+ itself (C++23
+# The training workload: a compiler in <bin-dir> builds Kestrel itself (C++23
 # with the standard library, C in zstd/BLAKE3, the Catch2 amalgamation) in
 # Debug (-O0 -g, the edit-compile loop) and Release. CMake builds it first,
-# without precompiled headers; then the CMake+ from that build builds a copy of
-# CMake+ and protobuf, with the precompiled headers that users' builds have.
+# without precompiled headers; then the Kestrel from that build builds a copy of
+# Kestrel and protobuf, with the precompiled headers that users' builds have.
 # Profiles land where LLVM_PROFILE_FILE (or BOLT's instrumentation) points.
-#   train.sh <bin-dir> <work-dir> <cmakeplus-repo>
+#   train.sh <bin-dir> <work-dir> <kestrel-repo>
 set -euo pipefail
 BIN=$1 W=$2 REPO=$3
 PROTOBUF=v33.2
@@ -16,16 +16,16 @@ for cfg in Debug Release; do
   ninja -C "$W/$cfg" -j"${JOBS:-$(nproc)}" >/dev/null
 done
 
-CP="$W/Release/bin/cmakeplus"
-export CMAKEPLUS_CLANG_DIR="${BIN%/bin}" CMAKEPLUS_TOOLCHAIN=cmakeplus-clang
+CP="$W/Release/bin/kestrel"
+export KESTREL_CLANG_DIR="${BIN%/bin}" KESTREL_TOOLCHAIN=kestrel-clang
 # Tracked files only: a build folder in the checkout would be copied along.
-mkdir "$W/cmakeplus" && git -C "$REPO" ls-files -z | tar -C "$REPO" --null -T - -cf - | tar -C "$W/cmakeplus" -xf -
+mkdir "$W/kestrel" && git -C "$REPO" ls-files -z | tar -C "$REPO" --null -T - -cf - | tar -C "$W/kestrel" -xf -
 git -c advice.detachedHead=false clone -q --depth 1 -b "$PROTOBUF" https://github.com/protocolbuffers/protobuf "$W/protobuf"
 cmake -S "$W/protobuf" -B "$W/protobuf-cmake" -G Ninja -DCMAKE_BUILD_TYPE=Debug -Dprotobuf_BUILD_TESTS=OFF \
   -Dprotobuf_FORCE_FETCH_DEPENDENCIES=ON -DCMAKE_C_COMPILER="$BIN/clang" -DCMAKE_CXX_COMPILER="$BIN/clang++" >/dev/null
 "$CP" import cmake "$W/protobuf-cmake" >/dev/null
-for p in cmakeplus protobuf; do for cfg in debug release; do
+for p in kestrel protobuf; do for cfg in debug release; do
   # An own cache folder each: a cached object would not run the compiler.
-  CMAKEPLUS_CACHE_DIR="$W/cache-$p-$cfg" "$CP" -C "$W/$p" build -c "$cfg" >"$W/$p-$cfg.log" 2>&1 ||
+  KESTREL_CACHE_DIR="$W/cache-$p-$cfg" "$CP" -C "$W/$p" build -c "$cfg" >"$W/$p-$cfg.log" 2>&1 ||
     { tail -40 "$W/$p-$cfg.log"; exit 1; }
 done; done

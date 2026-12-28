@@ -1,8 +1,8 @@
-# CMake+ Assessment — Index
+# Kestrel Assessment — Index
 
-This folder is a critical technical assessment and implementation plan for the build system that was proposed as "CMake+". It contains no implementation code: only configuration examples, data-structure sketches and interface declarations.
+This folder is a critical technical assessment and implementation plan for the build system that was proposed as "Kestrel". It contains no implementation code: only configuration examples, data-structure sketches and interface declarations.
 
-> **Name.** The owner has decided the product name is **CMake+**. The CLI is `cmakeplus` (a `+` in an executable name is awkward in shells and scripts), and the manifest is a fixed file name, **`cmakeplus.toml`**. There is no `.cpm` extension, to avoid colliding with CPM.cmake. The trademark risk of using "CMake" is recorded as an accepted risk (Doc 2, assumption 8; Doc 14, R4).
+> **Name.** The product is named **Kestrel**, after the small falcon; until December 2026 it was called CMake+. The CLI is `kestrel`, and the manifest is a fixed file name, **`kestrel.toml`**. There is no `.cpm` extension, to avoid colliding with CPM.cmake. The new name removes the trademark risk that the old one had (Doc 2, assumption 8; Doc 14, R4).
 
 ## Table of contents
 
@@ -25,8 +25,8 @@ This folder is a critical technical assessment and implementation plan for the b
 | 15 | [Hardest problems and de-risking spikes](15-hardest-problems.md) | Deep |
 | 16 | [First-milestone implementation checklist](16-first-milestone-checklist.md) | Standard |
 | 17 | [Open questions for the project owner](17-open-questions.md) | Standard |
-| 18 | [Speed strategy: how CMake+ gets a lot faster than CMake](18-speed-strategy.md) | Deep (addendum, added after the owner set the speed goal) |
-| 19 | [Performance plan: flame graphs of CMake+, CMake and Meson, and what to build next](19-performance-plan.md) | Measured (2026-12-14) |
+| 18 | [Speed strategy: how Kestrel gets a lot faster than CMake](18-speed-strategy.md) | Deep (addendum, added after the owner set the speed goal) |
+| 19 | [Performance plan: flame graphs of Kestrel, CMake and Meson, and what to build next](19-performance-plan.md) | Measured (2026-12-14) |
 
 ## Assumptions (the Context fields were left blank)
 

@@ -1,7 +1,7 @@
-// Private to the manifest module: the syntax tree of a cmakeplus.build script.
+// Private to the manifest module: the syntax tree of a kestrel.build script.
 #pragma once
 
-#include <cmakeplus/diag/error.hpp>
+#include <kestrel/diag/error.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace cmakeplus::manifest::script {
+namespace kestrel::manifest::script {
 
 // A position in one of the files the interpreter has read.
 struct Pos {
@@ -67,4 +67,4 @@ using NodePtr = std::unique_ptr<Node>;
 // names the file in errors. Throws ScriptError.
 [[nodiscard]] NodePtr parseScript(std::string_view text, std::uint32_t file, const std::string& display);
 
-}  // namespace cmakeplus::manifest::script
+}  // namespace kestrel::manifest::script
