@@ -7,7 +7,7 @@
 ## Context
 
 Bazel, Buck2 and Gradle keep a server process alive between builds so that the next build
-starts from a loaded graph. Doc 2 (assumption 3) rejects this for v1: CMake+ has no
+starts from a loaded graph. Doc 2 (assumption 3) rejects this for v1: Kestrel has no
 expensive rule-analysis phase, because the manifest is declarative and loading the cached
 graph is a single read of `graph.bin`. A daemon
 adds staleness risk: `ReadDirectoryChangesW` drops events on buffer overflow, has trouble with
@@ -16,7 +16,7 @@ processes and version skew between the CLI and the server.
 
 ## Decision
 
-Every `cmakeplus` invocation is a fresh process. Speed comes from persistent files
+Every `kestrel` invocation is a fresh process. Speed comes from persistent files
 instead: `graph.bin` with an inputs key (Doc 3 §3.5), the input pre-pass that stats only
 recorded files (Doc 6 §6.4), the toolchain capture cache, the probe cache and the action
 cache.

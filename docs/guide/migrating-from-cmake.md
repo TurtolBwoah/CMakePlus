@@ -1,17 +1,17 @@
 # Migrating from CMake
 
-## Start with `cmakeplus import cmake`
+## Start with `kestrel import cmake`
 
-CMake+ can draft a `cmakeplus.toml` from a CMake build folder that has been configured. It
+Kestrel can draft a `kestrel.toml` from a CMake build folder that has been configured. It
 reads CMake's File API, so it sees the targets as CMake resolved them, after every
 `if()` and function call.
 
 ```console
 > cmake -S . -B build -G Ninja             # any generator; a multi-config one is best
 > cmake --build build                      # only if CMake generates sources or headers
-> cmakeplus import cmake build
-wrote cmakeplus.toml: 12 targets, 3 TODOs
-> cmakeplus build
+> kestrel import cmake build
+wrote kestrel.toml: 12 targets, 3 TODOs
+> kestrel build
 ```
 
 The draft has:
@@ -27,7 +27,7 @@ The draft has:
   `[dependencies]`. Packages that came from elsewhere, such as the system, are listed as
   commented-out `[dependencies]` lines with the vcpkg port they probably match;
 - the optimization level of each optimized configuration, and `debug_info = "none"` where CMake built
-  without `-g`. (CMake+'s own release default has line numbers for stack traces and profilers.)
+  without `-g`. (Kestrel's own release default has line numbers for stack traces and profilers.)
   Release settings come from CMake's cache when the build folder has no Release configuration;
 - `[[target.X.when]] cfg = 'config = "..."'` blocks for `$<CONFIG:...>` values, when the
   build folder is multi-config.
@@ -40,13 +40,13 @@ draft for `TODO`, fix each one, and delete the comment.
 Five things to know:
 
 - Options that a project picks per compiler are the ones for the compiler CMake used. Use the
-  same one for CMake+ (`CMAKEPLUS_TOOLCHAIN=gcc cmakeplus build` after a GCC configure), or
-  configure CMake with Clang before you import, if you build with CMake+ Clang.
+  same one for Kestrel (`KESTREL_TOOLCHAIN=gcc kestrel build` after a GCC configure), or
+  configure CMake with Clang before you import, if you build with Kestrel Clang.
 - Sources and headers that CMake generated are used from the CMake build folder, so the draft
   builds right away. Keep that folder until a `[[target.X.generate]]` step replaces it.
 - When `CMakeLists.txt` lies below the sources (`build/cmake/CMakeLists.txt`), put the manifest
-  in the folder above them all: `cmakeplus import cmake build -o ../../cmakeplus.toml`.
-- CTest runs a test in its build folder, CMake+ in the manifest's folder. If a test does not
+  in the folder above them all: `kestrel import cmake build -o ../../kestrel.toml`.
+- CTest runs a test in its build folder, Kestrel in the manifest's folder. If a test does not
   find its files, set `test.working_dir`. Tests that CMake judged by their output
   (`PASS_REGULAR_EXPRESSION`) or expected to fail (`WILL_FAIL`) are left out, with a TODO.
 - A program whose cases CTest finds with `gtest_discover_tests` or `catch_discover_tests` becomes
@@ -54,7 +54,7 @@ Five things to know:
 
 ## How CMake concepts map
 
-| CMake | CMake+ |
+| CMake | Kestrel |
 |---|---|
 | `project(app CXX)` + `set(CMAKE_CXX_STANDARD 20)` | `[project] name = "app"`, `cxx_std = "c++20"` |
 | `-DCMAKE_TOOLCHAIN_FILE=...`, `CMAKE_SYSTEM_NAME` | [`--platform <name>`](platforms.md) or `[platform.<name>]` |
@@ -73,7 +73,7 @@ Five things to know:
 | `target_link_libraries(t PRIVATE user32)` | `link_libraries = ["user32.lib"]` |
 | `target_link_options` | `link_options` |
 | `find_package(fmt CONFIG REQUIRED)` + `fmt::fmt` | `[dependencies] fmt = "*"` and `packages = ["fmt"]` |
-| `CMAKE_BUILD_TYPE` / `--config Release` | `cmakeplus build -c release` |
+| `CMAKE_BUILD_TYPE` / `--config Release` | `kestrel build -c release` |
 | Custom build type | `[configs.profile] inherits = "release"` |
 | `if(WIN32)` around target settings | `[[target.X.when]] cfg = "windows"` |
 | `$<CONFIG:Debug>` | `[[target.X.when]] cfg = 'config = "debug"'` |
@@ -92,27 +92,27 @@ Five things to know:
 | `set_target_properties(t PROPERTIES OUTPUT_NAME x)` | `output_name = "x"` |
 | `WIN32_EXECUTABLE` | `subsystem = "windows"` |
 | `CMAKE_MSVC_RUNTIME_LIBRARY` | `[configs.X] runtime = "static"` |
-| `ctest -L fast -j8` | `cmakeplus test -l fast -j 8` |
+| `ctest -L fast -j8` | `kestrel test -l fast -j 8` |
 
 ## What is different on purpose
 
-- **No configure step.** `cmakeplus build` reads the manifest every time it changes. There is
+- **No configure step.** `kestrel build` reads the manifest every time it changes. There is
   no `CMakeCache.txt` to get out of date and no build folder to delete when things go wrong.
-- **Settings first, a language when you need one.** `cmakeplus.toml` has no variables, functions or
+- **Settings first, a language when you need one.** `kestrel.toml` has no variables, functions or
   loops; its conditions are `[[when]]` blocks on platform, architecture, configuration and
-  compiler. A [`cmakeplus.build` script](scripting.md) has all of them; its page lists
+  compiler. A [`kestrel.build` script](scripting.md) has all of them; its page lists
   [what replaces what](scripting.md#coming-from-cmake). Logic that generates files belongs in a
   program run by a generate step.
 - **One build folder, every configuration.** Outputs go to `out/<config>/`; switching
   configurations does not rebuild the others.
 - **Paths are relative to the manifest** and globs are re-expanded on every build, so adding
   a file is enough.
-- **Strict C++ with MSVC.** CMake+ passes `/permissive-`, which CMake does not. It makes `cl` about 10% slower with
+- **Strict C++ with MSVC.** Kestrel passes `/permissive-`, which CMake does not. It makes `cl` about 10% slower with
   precompiled headers and 25% without, so `import cmake` writes `conformance = "clang-cl"`: only clang-cl, which is
   faster with it, still gets it.
-- **Errors carry codes.** `cmakeplus explain <code>` explains each one.
+- **Errors carry codes.** `kestrel explain <code>` explains each one.
 
-## Things CMake+ does not do (yet)
+## Things Kestrel does not do (yet)
 
 - Install rules and packaging (`install()`, CPack), and exporting targets for other CMake
   projects.
@@ -123,5 +123,5 @@ Five things to know:
 
 If your build depends on one of these, keep CMake for that part for now.
 
-`examples/gargantuan` in the CMake+ repository is a complete migration: a game engine with
+`examples/gargantuan` in the Kestrel repository is a complete migration: a game engine with
 SDL, Luau and other libraries built from source.

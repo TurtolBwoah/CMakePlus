@@ -7,4 +7,5 @@ tests/fuzz/corpus/deps/** -text binary
 tests/unit/exec/pe/*.dll binary
 tests/unit/exec/pe/*.exe binary
 tests/unit/exec/coff/*.obj binary
+tests/unit/exec/elf/*.o binary
 tests/fuzz/corpus/pkg/lib* binary

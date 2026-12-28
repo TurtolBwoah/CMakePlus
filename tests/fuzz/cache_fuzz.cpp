@@ -4,12 +4,12 @@
 // files, size strings, cache URLs and graph.bin. Each entry format must
 // round-trip once it decodes.
 #include <cstdlib>
-#include <cmakeplus/cache/cache.hpp>
-#include <cmakeplus/cache/remote.hpp>
-#include <cmakeplus/exec/ninja.hpp>
-#include <cmakeplus/fp/hash.hpp>
-#include <cmakeplus/graph/graph.hpp>
-#include <cmakeplus/platform/http.hpp>
+#include <kestrel/cache/cache.hpp>
+#include <kestrel/cache/remote.hpp>
+#include <kestrel/exec/ninja.hpp>
+#include <kestrel/fp/hash.hpp>
+#include <kestrel/graph/graph.hpp>
+#include <kestrel/platform/http.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +17,7 @@
 #include <string_view>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    using namespace cmakeplus;
+    using namespace kestrel;
     const std::string_view bytes(reinterpret_cast<const char*>(data), size);
     // Blob files: any bytes decode or are refused; encode/decode round-trips.
     if (auto b = cache::decodeBlob(bytes)) {

@@ -1,23 +1,23 @@
-// `cmakeplus cache [stats|gc|clear]`: CMake+'s own cache (Doc 7).
+// `kestrel cache [stats|gc|clear]`: Kestrel's own cache (Doc 7).
 #include "cli.hpp"
 
-#include <cmakeplus/cache/cache.hpp>
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/cache/cache.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <format>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 int cmdCache(Session& s, const std::vector<std::string>& args) {
     const std::string action = args.empty() ? "stats" : args.front();
     if (args.size() > 1 || (action != "stats" && action != "gc" && action != "clear")) {
-        diag::write(diag::Stream::Err, "usage: cmakeplus cache [stats|gc|clear]\n");
+        diag::write(diag::Stream::Err, "usage: kestrel cache [stats|gc|clear]\n");
         return kUsage;
     }
     const auto root = cache::defaultRoot();
     if (!root) {
-        s.report(diag::makeError("E7001", "no cache folder: set CMAKEPLUS_CACHE_DIR"));
+        s.report(diag::makeError("E7001", "no cache folder: set KESTREL_CACHE_DIR"));
         return kUsage;
     }
     cache::Store store(*root);
@@ -44,7 +44,7 @@ int cmdCache(Session& s, const std::vector<std::string>& args) {
     if (const auto q = store.quarantined(); !q.empty()) {
         diag::write(diag::Stream::Out,
                     "\nNot cached after a verification mismatch (a cached output differed from a fresh build;\n"
-                    "please report it with the two copies; `cmakeplus cache clear` turns caching back on):\n");
+                    "please report it with the two copies; `kestrel cache clear` turns caching back on):\n");
         for (const auto& e : q)
             diag::write(diag::Stream::Out, std::format("  {}  first seen on {}\n    copies: {}\n", e.ruleClass, e.output,
                                                        platform::toUtf8(e.dir)));
@@ -52,4 +52,4 @@ int cmdCache(Session& s, const std::vector<std::string>& args) {
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

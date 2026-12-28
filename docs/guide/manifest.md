@@ -1,9 +1,9 @@
 # Manifest reference
 
-A project is described by `cmakeplus.toml` at its root. This page lists every key of format 1.
+A project is described by `kestrel.toml` at its root. This page lists every key of format 1.
 A [build script](scripting.md) sets the same keys, with functions, loops and conditions around them.
 The same information, in machine-readable form, is the JSON Schema
-`schemas/cmakeplus-1.schema.json`.
+`schemas/kestrel-1.schema.json`.
 
 General rules:
 
@@ -45,7 +45,7 @@ General rules:
 ## `[configs.<name>]`
 
 `debug` and `release` always exist. You only declare a configuration to change it or to add
-a new one. The first declared configuration is the default of `cmakeplus build`; without
+a new one. The first declared configuration is the default of `kestrel build`; without
 any, it is `debug`.
 
 | Key | Type | Meaning |
@@ -59,6 +59,7 @@ any, it is `debug`.
 | `unity` | table | Unity builds, see [faster builds](faster-builds.md#unity-builds) |
 | `link_mode` | string | `"static"` (default), `"component"` or `"auto"` (`"component"` on Linux where 8 or more programs use one library): with `"component"`, static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
+| `codegen` | string | `"standard"` (default) or `"fast"`: generate unoptimized code with less work, see [faster builds](faster-builds.md#fast-code-generation) |
 | `lto_tests` | bool | With `lto`: optimize test programs at link time too (default `false`), see [below](#link-time-optimization) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer: the average
@@ -105,13 +106,13 @@ one links per core as long as each has 3.5 GiB.
 Every program optimizes the libraries it links again, and most projects have more test programs than others.
 So with GCC, and Clang 18 or later with lld, on Linux and other ELF systems, test programs are linked without
 LTO. A source that both they and other programs use is still compiled once, into an object that holds code
-for both. CMake+'s own release build with `lto = "thin"` takes 70 s instead of 102 s this way (4 cores), and re2's 6.6 s instead of 10.5 s. The tests then
+for both. Kestrel's own release build with `lto = "thin"` takes 70 s instead of 102 s this way (4 cores), and re2's 6.6 s instead of 10.5 s. The tests then
 run the same sources, but not the exact machine code of the programs you ship: `lto_tests = true` links them with
 LTO too, for example in a configuration for a last check before a release.
 
-The linker must understand the compiler's LTO format. CMake+ tests that on Linux and picks one
+The linker must understand the compiler's LTO format. Kestrel tests that on Linux and picks one
 that does. Clang needs the lld (or LLVM linker plugin) of its own LLVM version, and clang-cl needs
-lld-link; CMake+ Clang includes both. If there is none, CMake+ warns and builds without LTO. Split debug
+lld-link; Kestrel Clang includes both. If there is none, Kestrel warns and builds without LTO. Split debug
 information becomes `"embedded"` with LTO, because the link writes the code.
 
 ## `[defaults]`
@@ -133,22 +134,22 @@ Applies to every target of this manifest.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"intel"`, `"cmakeplus-clang"`; see [compilers](platforms.md#compilers) |
+| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"intel"`, `"kestrel-clang"`; see [compilers](platforms.md#compilers) |
 | `platform` | string | The [system to build for](platforms.md) without `--platform`, e.g. `"android-arm64"` |
 | `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"`, `"bfd"` or `"wild"` |
 
-Without `prefer`, CMake+ uses CMake+ Clang, then GCC, then Clang on Linux, and CMake+ Clang, then MSVC
-on Windows (then GCC and Clang), and Xcode's Clang on macOS. CMake+ Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
-compiles faster and produces the same code; see `cmakeplus toolchain install`. It counts as `clang` in
+Without `prefer`, Kestrel uses Kestrel Clang, then GCC, then Clang on Linux, and Kestrel Clang, then MSVC
+on Windows (then GCC and Clang), and Xcode's Clang on macOS. Kestrel Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
+compiles faster and produces the same code; see `kestrel toolchain install`. It counts as `clang` in
 `[[when]] toolchain = "clang"` on Linux and as `clang-cl` on Windows, where it uses the MSVC headers,
-libraries and linker. Setting `prefer` (without `"cmakeplus-clang"`) opts out of it. The environment
-variable `CMAKEPLUS_TOOLCHAIN` overrides it on one machine, e.g.
-`CMAKEPLUS_TOOLCHAIN=clang-cl`.
+libraries and linker. Setting `prefer` (without `"kestrel-clang"`) opts out of it. The environment
+variable `KESTREL_TOOLCHAIN` overrides it on one machine, e.g.
+`KESTREL_TOOLCHAIN=clang-cl`.
 
 With `linker = "auto"`, GCC and Clang link with the fastest linker that links a probe program:
-the lld that comes with CMake+ Clang, then mold, lld, gold, then the compiler's default (GNU ld). mold
+the lld that comes with Kestrel Clang, then mold, lld, gold, then the compiler's default (GNU ld). mold
 and lld link 5 to 7 times faster than GNU ld. [Wild](https://github.com/wild-linker/wild) (`"wild"`, with Clang and
-`ld.wild` on `PATH`) links debug builds another 12 to 35% faster, but is young, so it is never chosen by itself. `CMAKEPLUS_LINKER=bfd` overrides the choice on one machine. `cmakeplus doctor`
+`ld.wild` on `PATH`) links debug builds another 12 to 35% faster, but is young, so it is never chosen by itself. `KESTREL_LINKER=bfd` overrides the choice on one machine. `kestrel doctor`
 shows which linker is used. Static libraries are thin archives: they list their objects instead
 of copying them.
 
@@ -234,20 +235,20 @@ For `type = "test"` targets.
 | `args` | list | none | Arguments passed to the test program |
 | `timeout` | integer | 1500 | Seconds before the test (and every process it started) is stopped |
 | `working_dir` | string | the manifest folder | Folder the test runs in |
-| `labels` | list | none | Labels for `cmakeplus test -l <label>` |
+| `labels` | list | none | Labels for `kestrel test -l <label>` |
 | `parallel_cases` | bool | `false` | GoogleTest or Catch2 3: the test cases may run in several processes at the same time |
 | `inputs` | list | none | Every file and folder the test reads or starts. With it, a pass stands until something changes; `[]` means it needs none |
 
-**`parallel_cases`** makes a test program that takes long use all cores: `cmakeplus test` starts it
+**`parallel_cases`** makes a test program that takes long use all cores: `kestrel test` starts it
 several times, each time with another part of its cases. Leave it off when cases depend on each
 other or share a file, a port or a database. A test shorter than 0.2 s still runs as one process,
 and so does one with an argument that writes a report file.
 
-**`inputs`** lets `cmakeplus test` leave out a test that would only repeat its last pass. Without the
+**`inputs`** lets `kestrel test` leave out a test that would only repeat its last pass. Without the
 key a test always runs. With it, the test runs again when any of these changed since it passed:
 its program, the shared libraries the program loads, its arguments, working folder or
 environment variables, or a listed file or folder (with everything in it). Files are compared by
-content. A test that failed always runs again. CMake+ cannot see what a test does, so list
+content. A test that failed always runs again. Kestrel cannot see what a test does, so list
 everything: data files, programs it starts, plugins it loads with `dlopen` or `LoadLibrary`. Do not
 use the key for a test that depends on the clock, the network, random numbers or timing.
 
@@ -263,7 +264,7 @@ A step that runs a program to write sources or headers before the target compile
 | `outputs` | list | Files the step writes, relative to the generated folder |
 | `public_headers` | bool | Dependents may include the outputs too |
 | `restat` | bool | Default `true`: outputs whose content did not change keep their time stamp, so nothing after them rebuilds |
-| `cacheable` | bool | The step is deterministic and may be stored in CMake+'s own cache |
+| `cacheable` | bool | The step is deterministic and may be stored in Kestrel's own cache |
 | `for_each` | list | Globs: the step runs once per matching file. `args` can use `${item}` (the file, an input), and `args` and `outputs` can use `${name}` (its file name) and `${stem}` (the name without extension). |
 | `runtime_dir` | string | For files the program reads when it runs: the outputs are also copied to this folder next to the program |
 
@@ -324,7 +325,7 @@ Writes a header from a CMake `configure_file()` template, so a library that has 
 
 `defines` win over checks. The checks run with the C compiler of the build, as a build step: they
 run again when the step or the compiler changes, not when a system library is installed
-(`cmakeplus clean` forces that).
+(`kestrel clean` forces that).
 
 ```toml
 [[target.zlib.configure]]
@@ -398,15 +399,15 @@ are not allowed in when blocks yet (E0004).
 ## `[workspace]`
 
 A workspace is a root manifest that lists member folders, each with its own
-`cmakeplus.toml`.
+`kestrel.toml`.
 
 | Key | Type | Meaning |
 |---|---|---|
 | `members` | list | Member folders; `*` and `?` work within one folder name |
-| `default_members` | list | Members built when `cmakeplus build` runs at the root without targets (default: all) |
+| `default_members` | list | Members built when `kestrel build` runs at the root without targets (default: all) |
 
 ```toml
-# cmakeplus.toml at the root
+# kestrel.toml at the root
 format = 1
 
 [project]
@@ -421,7 +422,7 @@ members = ["libs/*", "apps/editor"]
 - `[configs]`, `[toolchain]`, `[tools]`, `[cache]` and `[vcpkg]` belong in the root manifest only (E0502).
 - A member's `[defaults]` override the root's key by key.
 - All outputs go to the root's `out/` folder.
-- Running cmakeplus inside a member folder builds and tests only that member's targets,
+- Running kestrel inside a member folder builds and tests only that member's targets,
   with their dependencies.
 
 ## `[tools.<name>]`
@@ -463,7 +464,7 @@ A dependency is a version string, or a table:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `manifest` | string | `"generated"` | `"generated"`: CMake+ writes `vcpkg.json` from `[dependencies]`. `"user"`: you maintain `vcpkg.json` yourself. |
+| `manifest` | string | `"generated"` | `"generated"`: Kestrel writes `vcpkg.json` from `[dependencies]`. `"user"`: you maintain `vcpkg.json` yourself. |
 | `baseline` | string | none | Registry baseline commit (`builtin-baseline` in the generated `vcpkg.json`) |
 | `root` | string | `VCPKG_ROOT` | vcpkg folder |
 | `binary_sources` | list | vcpkg's default | vcpkg binary cache sources, each passed as `--binarysource=...` |
@@ -476,8 +477,8 @@ See [Build caching](caching.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `backend` | string | `"none"` | `"none"`, `"sccache"`, `"ccache"` or `"cmakeplus"` |
+| `backend` | string | `"none"` | `"none"`, `"sccache"`, `"ccache"` or `"kestrel"` |
 | `program` | string | found on `PATH` | Path of sccache or ccache |
 | `remote` | string | none | Shared cache URL |
 | `mode` | string | `"auto"` | Who writes to the remote: `"auto"` (CI only), `"read-only"` or `"read-write"` |
-| `portable` | bool | on with `remote` | `cmakeplus` backend: keys do not depend on the checkout folder (GCC and Clang) |
+| `portable` | bool | on with `remote` | `kestrel` backend: keys do not depend on the checkout folder (GCC and Clang) |

@@ -1,21 +1,21 @@
-// `cmakeplus check --unity` (Doc 18 §18.6): is the code unity-safe? Builds
+// `kestrel check --unity` (Doc 18 §18.6): is the code unity-safe? Builds
 // every unity chunk, and every chunk member on its own, in throwaway build
 // folders (out/check-unity, out/check-single), and reports what fails.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/explain.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/model/std_headers.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/explain.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/model/std_headers.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
 #include <map>
 #include <set>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace {
 
@@ -177,11 +177,11 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) 
     return failures ? kBuildFailed : kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
-// `cmakeplus check --std-pch` (Doc 18 L6): with std_pch the standard headers
+// `kestrel check --std-pch` (Doc 18 L6): with std_pch the standard headers
 // are force-included before the first line of every C++ source, so a
 // #define, #undef or #pragma pack that a source puts before one of its
 // standard includes would no longer take effect there.
@@ -231,4 +231,4 @@ int cmdCheckStdPch(Session& s, std::optional<std::string> config) {
     return 1;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

@@ -1,7 +1,7 @@
-#include <cmakeplus/profile/profile.hpp>
+#include <kestrel/profile/profile.hpp>
 
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/pkg/json.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/pkg/json.hpp>
 
 // Flamegrapher's single-header writer for .flamegraph files, zstd-compressed.
 #define FLAMEGRAPHER_IMPLEMENTATION
@@ -18,7 +18,7 @@
 #include <set>
 #include <unordered_map>
 
-namespace cmakeplus::profile {
+namespace kestrel::profile {
 
 namespace {
 
@@ -190,7 +190,7 @@ std::string chromeTrace(const graph::Graph& g, const std::vector<Step>& steps) {
     std::string o = "{\"displayTimeUnit\": \"ms\", \"traceEvents\": [\n";
     std::uint32_t lanes = 0;
     for (const auto& s : steps) lanes = std::max(lanes, s.lane + 1);
-    o += std::format("  {{\"name\": \"process_name\", \"ph\": \"M\", \"pid\": 1, \"args\": {{\"name\": \"cmakeplus {} ({})\"}}}}",
+    o += std::format("  {{\"name\": \"process_name\", \"ph\": \"M\", \"pid\": 1, \"args\": {{\"name\": \"kestrel {} ({})\"}}}}",
                      jsonEscape(g.meta().projectName), jsonEscape(g.meta().config));
     for (std::uint32_t l = 0; l < lanes; ++l)
         o += std::format(",\n  {{\"name\": \"thread_name\", \"ph\": \"M\", \"pid\": 1, \"tid\": {}, \"args\": {{\"name\": \"slot {}\"}}}}", l, l + 1);
@@ -551,7 +551,7 @@ std::string report(const graph::Graph& g, const std::vector<Step>& last, const s
         const auto& a = g.action(s.action);
         out += std::format("  {:>9}  {}  [{}]\n", formatDuration(s.durationMs()), a.description, targetOf(a));
     };
-    if (latest.empty()) return "No timings yet: run `cmakeplus build` first.\n";
+    if (latest.empty()) return "No timings yet: run `kestrel build` first.\n";
 
     if (!last.empty()) {
         std::uint64_t begin = UINT64_MAX, end = 0, work = 0;
@@ -847,8 +847,8 @@ std::string templateReport(const std::vector<TemplateCost>& families, const std:
     out += "  By instantiation:\n";
     rows(each);
     out += "  (an instantiation repeated in many compiles can be instantiated once instead:\n"
-           "   `cmakeplus templates` lists the ones that can, per target)\n";
+           "   `kestrel templates` lists the ones that can, per target)\n";
     return out;
 }
 
-}  // namespace cmakeplus::profile
+}  // namespace kestrel::profile

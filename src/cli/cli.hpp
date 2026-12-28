@@ -1,15 +1,15 @@
 // Private to the cli module.
 #pragma once
 
-#include <cmakeplus/diag/codes.hpp>
-#include <cmakeplus/diag/error.hpp>
-#include <cmakeplus/diag/render.hpp>
-#include <cmakeplus/exec/prepass.hpp>
-#include <cmakeplus/graph/graph.hpp>
-#include <cmakeplus/manifest/manifest.hpp>
-#include <cmakeplus/pkg/probe.hpp>
-#include <cmakeplus/profile/profile.hpp>
-#include <cmakeplus/toolchain/toolchain.hpp>
+#include <kestrel/diag/codes.hpp>
+#include <kestrel/diag/error.hpp>
+#include <kestrel/diag/render.hpp>
+#include <kestrel/exec/prepass.hpp>
+#include <kestrel/graph/graph.hpp>
+#include <kestrel/manifest/manifest.hpp>
+#include <kestrel/pkg/probe.hpp>
+#include <kestrel/profile/profile.hpp>
+#include <kestrel/toolchain/toolchain.hpp>
 
 #include <filesystem>
 #include <future>
@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 enum ExitCode : int { kOk = 0, kBuildFailed = 1, kUsage = 2, kInternal = 3, kTestsFailed = 4 };
 
@@ -67,9 +67,10 @@ struct Session {
     std::optional<manifest::Manifest> manifest;
     diag::SourceMap sources;
     // build --time-trace / --time-trace=off: Clang -ftime-trace for every
-    // compile. Sticky per config (.cmakeplus/<config>/time-trace); unset keeps
+    // compile. Sticky per config (.kestrel/<config>/time-trace); unset keeps
     // what the last build used.
     std::optional<bool> timeTrace;
+    bool recordProfile = false;  // `pgo`: this run builds programs that record what runs
     std::string platform;  // the system to build for (toolchain::platformName); empty: this machine
     bool packagesInstalled = false;  // by this run: files that steps read are new
 
@@ -78,10 +79,10 @@ struct Session {
 };
 
 // The code of the first error reported in this run that has an entry in the
-// error index ("" if none); main() ends with a pointer to `cmakeplus explain`.
+// error index ("" if none); main() ends with a pointer to `kestrel explain`.
 std::string& firstIndexedCode();
 
-// Finds the project root (the nearest directory with cmakeplus.toml, starting
+// Finds the project root (the nearest directory with kestrel.toml, starting
 // at -C or the current directory) and loads the manifest. Reports problems.
 [[nodiscard]] bool loadProject(Session& s);
 // Only locates the project root (for commands that work with a broken manifest).
@@ -117,6 +118,13 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
 // Building for another platform: first the host_tool programs its steps run, for this machine.
 [[nodiscard]] int buildHostTools(Session& s, const std::string& config, const BuildOptions& o);
 int cmdBuild(Session& s, const BuildOptions& o);
+// The list that `templates --share` writes, next to the manifest.
+[[nodiscard]] std::filesystem::path sharedFunctionsFile(const Session& s, std::string config);
+// The profile that `pgo` writes, next to the manifest; optimized builds of the config use it.
+[[nodiscard]] std::filesystem::path profileFile(const Session& s, std::string config);
+int cmdPgo(Session& s, const BuildOptions& o, const std::vector<std::string>& command);
+// Functions of it that this checkout could not share after an edit.
+[[nodiscard]] std::filesystem::path keptFunctionsFile(const Session& s, const std::string& config);
 // Clang -ftime-trace files of the graph's compiles (empty unless built with --time-trace).
 std::map<std::uint32_t, profile::CompileTrace> loadTimeTraces(const graph::Graph& g);
 // Writes the .flamegraph file when `requested` (see BuildOptions::flamegraph).
@@ -128,9 +136,9 @@ std::optional<std::filesystem::path> findFlamegrapher();
 // it (installs without asking with `install`, or FLAMEGRAPHER_AUTO_INSTALL=1).
 // Returns kOk to go on, kUsage when it is declined or cannot be installed.
 int ensureFlamegrapher(bool install);
-// CMake+ Clang: `cmakeplus toolchain install` (reinstalls with `force`).
+// Kestrel Clang: `kestrel toolchain install` (reinstalls with `force`).
 int installTunedClang(bool force);
-// Before toolchain discovery: when CMake+ Clang comes first but is missing,
+// Before toolchain discovery: when Kestrel Clang comes first but is missing,
 // offers to install it (asking again before going without it). Never fails;
 // discovery then falls back to the next toolchain.
 void offerTunedClang(const std::vector<std::string>& prefer);
@@ -142,11 +150,11 @@ int cmdAhead(Session& s, const std::optional<std::string>& config, const std::st
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
-// What the cmakeplus.build scripts made, as TOML.
+// What the kestrel.build scripts made, as TOML.
 int cmdShow(Session& s);
-// The options of the cmakeplus.build scripts.
+// The options of the kestrel.build scripts.
 int cmdOptions(Session& s);
-// The -D options of this run on top of the ones that earlier runs saved in .cmakeplus/options.
+// The -D options of this run on top of the ones that earlier runs saved in .kestrel/options.
 [[nodiscard]] manifest::ScriptInputs scriptInputs(const Session& s);  // for s.platform
 int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args);
 // PCH candidates per target (report --pch, pch --apply).
@@ -164,10 +172,11 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
 // Repeated template instantiations per target, or (apply) one target's moved
 // into one source file, if that is measurably faster and still builds.
 int cmdTemplates(Session& s, const BuildOptions& o, std::size_t top, bool apply);
+int cmdShareFunctions(Session& s, const BuildOptions& o);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 int cmdIde(Session& s, const std::vector<std::string>& args);
 int cmdCache(Session& s, const std::vector<std::string>& args);
 int cmdImport(Session& s, const std::vector<std::string>& args, const std::optional<std::string>& output,
               bool force);
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

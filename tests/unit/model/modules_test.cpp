@@ -1,9 +1,9 @@
 // Which module a source declares and imports (model/modules.hpp).
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/model/modules.hpp>
+#include <kestrel/model/modules.hpp>
 
-using namespace cmakeplus::model;
+using namespace kestrel::model;
 using Kind = ModuleUnit::Kind;
 using Names = std::vector<std::string>;
 

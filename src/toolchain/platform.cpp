@@ -1,9 +1,9 @@
 // Building for another system: which compiler, flags and SDK each platform
 // needs, and how its programs run here.
-#include <cmakeplus/toolchain/platform.hpp>
+#include <kestrel/toolchain/platform.hpp>
 
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include "detail/cache.hpp"
 #include "detail/platform.hpp"
@@ -12,7 +12,7 @@
 #include <array>
 #include <format>
 
-namespace cmakeplus::toolchain {
+namespace kestrel::toolchain {
 
 namespace {
 
@@ -283,8 +283,8 @@ diag::Result<detail::PlatformTools> tripleTools(const std::string& triple, const
     };
     std::vector<std::string> families{"gcc", "clang"};
     for (const auto& p : prefer) {
-        if (p == "clang" || p == "cmakeplus-clang") families = {"clang", "gcc"};
-        if (p == "clang" || p == "cmakeplus-clang" || p == "gcc") break;
+        if (p == "clang" || p == "kestrel-clang") families = {"clang", "gcc"};
+        if (p == "clang" || p == "kestrel-clang" || p == "gcc") break;
     }
     for (const auto& family : families) {
         const bool clang = family == "clang";
@@ -542,4 +542,4 @@ std::string platformRequest(const std::string& name, const PlatformSettings& s, 
 
 }  // namespace detail
 
-}  // namespace cmakeplus::toolchain
+}  // namespace kestrel::toolchain

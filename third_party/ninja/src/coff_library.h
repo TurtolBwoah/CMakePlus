@@ -1,4 +1,4 @@
-// CMake+ patch: see coff_library.cc.
+// Kestrel patch: see coff_library.cc.
 #ifndef NINJA_COFF_LIBRARY_H_
 #define NINJA_COFF_LIBRARY_H_
 

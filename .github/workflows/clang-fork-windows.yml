@@ -1,5 +1,5 @@
 name: clang-fork-windows
-# Builds CMake+ Clang for Windows x64 (tools/clang-fork/build-windows.sh):
+# Builds Kestrel Clang for Windows x64 (tools/clang-fork/build-windows.sh):
 # four chained jobs, each under the 6-hour job limit, passing the stage-1
 # tools and the profiles along as artifacts. The last job measures it and
 # uploads the .zip for a maintainer to attach to the clang-<version> release.
@@ -148,17 +148,17 @@ jobs:
           mkdir -p "$W/official"
           tar --force-local -xJf "$W/official.tar.xz" -C "$W/official" --strip-components=1 --wildcards '*/bin/clang-cl.exe' '*/lib/clang/*'
           python tools/clang-fork/bench-windows.py "$W/bench" 9 official="$W/official/bin" \
-            cmakeplus="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64/bin)" \
+            kestrel="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64/bin)" \
             vs="$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin"
-      # The cmakeplus.exe that the measurement built, using the packaged compiler,
-      # lld-link and llvm-lib as `cmakeplus toolchain install` would set them up.
-      - name: Test CMake+ with it
+      # The kestrel.exe that the measurement built, using the packaged compiler,
+      # lld-link and llvm-lib as `kestrel toolchain install` would set them up.
+      - name: Test Kestrel with it
         shell: bash
         run: |
-          export CMAKEPLUS_CLANG_DIR="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64)" CMAKEPLUS_TOOLCHAIN=cmakeplus-clang FLAMEGRAPHER_AUTO_INSTALL=1
-          exe="$W/bench/build/bin/cmakeplus.exe"
+          export KESTREL_CLANG_DIR="$(echo "$W"/pkg/cmakeplus-clang-*-windows-x64)" KESTREL_TOOLCHAIN=kestrel-clang FLAMEGRAPHER_AUTO_INSTALL=1
+          exe="$W/bench/build/bin/kestrel.exe"
           rc=0
-          python tests/integration/skeleton_test.py --cmakeplus "$exe" --example examples/skeleton --work "$W/skeleton" || rc=1
-          python tests/integration/features_test.py --cmakeplus "$exe" --work "$W/features" || rc=1
-          python tests/oracle/oracle.py --cmakeplus "$exe" --lto --corpus tests/oracle/small --work "$W/oracle-lto" || rc=1
+          python tests/integration/skeleton_test.py --kestrel "$exe" --example examples/skeleton --work "$W/skeleton" || rc=1
+          python tests/integration/features_test.py --kestrel "$exe" --work "$W/features" || rc=1
+          python tests/oracle/oracle.py --kestrel "$exe" --lto --corpus tests/oracle/small --work "$W/oracle-lto" || rc=1
           exit $rc
