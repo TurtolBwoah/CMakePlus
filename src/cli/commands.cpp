@@ -325,7 +325,7 @@ int cmdWatch(Session& s, const BuildOptions& o) {
 
 int cmdWarm(Session& s, const BuildOptions& o) {
     const auto& cache = s.manifest->cache;
-    if (!cache || !cache->backend || cache->backend->value != manifest::CacheBackend::Cmakeplus ||
+    if (!cache || !cache->backend || cache->backend->value != manifest::CacheBackend::Kestrel ||
         !(cache->portable ? cache->portable->value : cache->remote.has_value())) {
         diag::write(diag::Stream::Err, "error: warm builds in another folder, so it needs a cache that folders share:\n\n"
                                        "[cache]\nbackend = \"kestrel\"\nportable = true\n");

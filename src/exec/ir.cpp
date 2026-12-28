@@ -19,9 +19,9 @@ std::optional<IrCompile> splitCompile(const CachedRun& run, const std::vector<st
     const std::string tool = platform::toUtf8(platform::fromUtf8(argv.front()).filename());
     if (!tool.starts_with("clang")) return std::nullopt;
     // Options that write more files, print about the second half, or belong to neither half alone.
-    static constexpr std::array<std::string_view, 21> kRefuse{
+    static constexpr std::array<std::string_view, 22> kRefuse{
         "-flto", "-fprofile", "-fcs-profile", "--coverage", "-coverage", "-ftest-coverage", "-ftime", "-save-temps", "--save-temps",
-        "-S", "-E", "-emit", "-fmodule", "-fplugin", "-R", "-Wframe-larger", "-Wa,", "-mllvm", "-gsplit", "-fembed", "@"};
+        "-S", "-E", "-emit", "-fmodule", "-fplugin", "-fpass-plugin", "-R", "-Wframe-larger", "-Wa,", "-mllvm", "-gsplit", "-fembed", "@"};
     static constexpr std::array<std::string_view, 12> kFrontPair{"-I", "-D", "-U", "-isystem", "-iquote", "-idirafter",
                                                                  "-include", "-include-pch", "-MF", "-MT", "-MQ", "-x"};
     static constexpr std::array<std::string_view, 13> kFront{"-I", "-D", "-U", "-isystem", "-iquote", "-idirafter", "-std=",
