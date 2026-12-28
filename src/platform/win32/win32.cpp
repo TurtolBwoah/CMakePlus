@@ -686,6 +686,10 @@ bool installConsoleSink() {
     return ::SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != FALSE;
 }
 
+// shortcut: nothing here leaves work to the background; needs a program of its own when Windows is to do it.
+bool startBackground(const std::filesystem::path&, const std::function<void()>&) { return false; }
+void stopBackground(const std::filesystem::path&) noexcept {}
+
 void lowerPriority() noexcept { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
 
 bool onBattery() {

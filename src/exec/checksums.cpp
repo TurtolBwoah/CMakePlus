@@ -140,29 +140,78 @@ std::vector<Piece> findChecksum(std::string_view bytes, std::string_view what) {
     return out;
 }
 
+std::optional<std::string> patchInterface(std::string_view ifc, const std::vector<InterfaceChange>& changes) {
+    constexpr std::size_t kOwn = 4, kRest = kOwn + kSize, kHashEntry = 4 + kSize + 4, kBoundaryEntry = 12;
+    const auto own = [](std::string_view rest) {
+        const auto h = fp::sha256(rest);
+        return std::string(reinterpret_cast<const char*>(h.bytes.data()), kSize);
+    };
+    if (!ifc.starts_with("\x54\x51\x45\x1A") || ifc.size() < kRest || ifc.substr(kOwn, kSize) != own(ifc.substr(kRest))) return std::nullopt;
+
+    // The tables, by name: {name, offset, entries, size of one} each.
+    const std::size_t names = rd(ifc, kRest + 8, 4), toc = rd(ifc, kRest + 28, 4), count = rd(ifc, kRest + 32, 4);
+    if (toc > ifc.size() || count > (ifc.size() - toc) / 16) return std::nullopt;
+    const auto table = [&](std::string_view name, std::size_t entry) -> std::optional<std::string_view> {
+        for (std::size_t at = toc; at < toc + 16 * count; at += 16) {
+            const std::size_t text = names + rd(ifc, at, 4), from = rd(ifc, at + 4, 4), n = rd(ifc, at + 8, 4);
+            if (text > ifc.size() || ifc.substr(text, name.size() + 1) != std::string(name) + '\0') continue;
+            if (rd(ifc, at + 12, 4) != entry || from > ifc.size() || n > (ifc.size() - from) / entry) return std::nullopt;
+            return ifc.substr(from, n * entry);
+        }
+        return std::nullopt;
+    };
+    const auto hashes = table(".msvc.trait.file-hash", kHashEntry);          // {file, SHA-256, 3}
+    const auto ends = table(".msvc.trait.file-boundary", kBoundaryEntry);  // {file, 0, lines + 1}
+
+    std::string out(ifc);
+    for (const auto& c : changes)
+        for (auto at = ifc.find(c.from, kRest); at != std::string_view::npos; at = ifc.find(c.from, at + kSize)) {
+            if (!hashes || !ends) return std::nullopt;
+            const std::size_t first = static_cast<std::size_t>(hashes->data() - ifc.data()) + 4;
+            if (at < first || at >= first + hashes->size() || (at - first) % kHashEntry != 0) return std::nullopt;
+            const std::uint32_t file = rd(ifc, at - 4, 4);
+            bool found = false;
+            for (std::size_t e = 0; e < ends->size(); e += kBoundaryEntry) {
+                if (rd(*ends, e, 4) != file) continue;
+                if (rd(*ends, e + 8, 4) != c.linesFrom + 1) return std::nullopt;
+                const std::size_t to = static_cast<std::size_t>(ends->data() - ifc.data()) + e + 8;
+                for (std::size_t i = 0; i < 4; ++i) out[to + i] = static_cast<char>((c.linesTo + 1) >> (8 * i));
+                found = true;
+            }
+            if (!found) return std::nullopt;
+            out.replace(at, kSize, c.to);
+        }
+    out.replace(kOwn, kSize, own(std::string_view(out).substr(kRest)));
+    return out;
+}
+
 bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edits) {
     std::vector<Change> changes;
     std::set<std::uint32_t> objects;  // artifact ids
     std::vector<std::vector<std::size_t>> editsOf(g.artifacts().size());
     const auto add = [&](const graph::Action& a, std::size_t e) {
-        for (auto o : a.outputs)
+        for (auto o : graph::exportsModule(a) ? std::vector{a.outputs.front()} : a.outputs)
             if (objects.insert(o.v).second || editsOf[o.v].back() != e) editsOf[o.v].push_back(e);
     };
     std::map<std::uint32_t, std::vector<std::size_t>> pchs;  // precompiled headers (.pch) -> edits
+    std::map<std::uint32_t, std::vector<std::size_t>> ifcs;  // module interfaces -> edits of their source
     for (std::size_t e = 0; e < edits.size(); ++e)
         for (auto r : edits[e].readers) {
             const auto& a = g.action(r);
             add(a, e);
+            if (graph::exportsModule(a)) ifcs[a.outputs.back().v].push_back(e);
             if (a.kind != graph::ActionKind::Pch) continue;
             // Its users hold the checksum too, but cl reports only the .pch for them.
             for (auto o : a.implicitOutputs)
                 if (g.artifact(o).path.ends_with(".pch")) pchs[o.v].push_back(e);
         }
-    if (!pchs.empty())
+    auto shared = pchs;
+    shared.insert(ifcs.begin(), ifcs.end());
+    if (!shared.empty())
         for (const auto& a : g.actions())
             for (const auto* list : {&a.inputs, &a.implicitInputs})
                 for (auto in : *list)
-                    if (const auto it = pchs.find(in.v); it != pchs.end() && a.kind == graph::ActionKind::Compile)
+                    if (const auto it = shared.find(in.v); it != shared.end() && a.kind == graph::ActionKind::Compile)
                         for (const auto e : it->second)
                             if (std::ranges::find(editsOf[a.outputs.front().v], e) == editsOf[a.outputs.front().v].end()) add(a, e);
     std::vector<std::string> now(edits.size());
@@ -221,6 +270,41 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
                     return false;
             if (!rewrite(file, changes)) return false;
         }
+
+    // An importer that is an interface itself holds the checksums as well.
+    std::map<std::uint32_t, std::set<std::size_t>> inInterface;
+    for (const auto& [id, of] : ifcs) {
+        inInterface[id].insert(of.begin(), of.end());
+        for (const auto& a : g.actions())
+            if (graph::exportsModule(a) && std::ranges::contains(a.implicitInputs, graph::ArtifactId{id})) inInterface[a.outputs.back().v].insert(of.begin(), of.end());
+    }
+    std::vector<std::pair<std::filesystem::path, std::string>> interfaces;
+    for (const auto& [id, of] : inInterface) {
+        const auto file = platform::fromUtf8(g.artifact(graph::ArtifactId{id}).path);
+        const auto bytes = platform::readFile(file);
+        if (!bytes) return false;
+        std::vector<InterfaceChange> todo;
+        for (const auto e : of) {
+            const auto after = platform::readFile(platform::fromUtf8(edits[e].file));
+            const std::string& before = edits[e].before;
+            if (!after || !before.ends_with('\n') || !after->ends_with('\n')) return false;
+            const auto old = std::ranges::find(changes, now[e], &Change::to);
+            // Not in any object: nothing says what to look for.
+            if (old == changes.end()) {
+                if (findChecksum(*bytes, now[e]).empty()) return false;
+                continue;
+            }
+            const auto lines = [](std::string_view t) { return static_cast<std::uint32_t>(std::ranges::count(t, '\n')); };
+            todo.push_back({old->from, old->to, lines(before), lines(*after)});
+        }
+        auto patched = patchInterface(*bytes, todo);
+        if (!patched) return false;
+        if (*patched != *bytes) interfaces.emplace_back(file, std::move(*patched));
+    }
+    for (const auto& [file, bytes] : interfaces) {
+        const auto mtime = platform::statFile(file).mtimeNs;
+        if (!platform::atomicWriteUnflushed(file, bytes) || !platform::setMtime(file, mtime)) return false;
+    }
 
     if (changes.empty()) return true;
 

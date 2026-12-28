@@ -95,7 +95,7 @@ else()
 endif()
 
 kestrel_module(fp
-  SOURCES hash.cpp glob.cpp path.cpp sha256.cpp tokens.cpp
+  SOURCES decls.cpp glob.cpp hash.cpp path.cpp sha256.cpp tokens.cpp
   DEPS kestrel::platform
   PRIVATE_DEPS kestrel_third_party_blake3)
 
@@ -126,7 +126,7 @@ kestrel_module(cache
   PRIVATE_DEPS kestrel_third_party_zstd)
 
 kestrel_module(exec
-  SOURCES ahead.cpp ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp shared_functions.cpp configure.cpp
+  SOURCES ahead.cpp ninja.cpp prepass.cpp header_edits.cpp object_lines.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp shared_functions.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
   DEPS kestrel::graph kestrel::cache)
 

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <set>
 #include <stdlib.h>
 #include <assert.h>
 #include <stdio.h>
@@ -36,10 +37,16 @@ using namespace std;
 
 namespace {
 std::map<std::string, std::pair<TimeStamp, TimeStamp> > g_mtime_overrides;
+// Outputs to make again unless that was done since the given time.
+std::map<std::string, TimeStamp> g_outdated;
+// Those of g_outdated whose other outputs keep their mtime.
+std::set<std::string> g_kept;
 }  // namespace
 
 void LoadMtimeOverrides(const std::string& file) {
   g_mtime_overrides.clear();
+  g_outdated.clear();
+  g_kept.clear();
   FILE* f = fopen(file.c_str(), "rb");
   if (!f)
     return;
@@ -55,7 +62,12 @@ void LoadMtimeOverrides(const std::string& file) {
     std::string path(end + 1);
     while (!path.empty() && (path.back() == '\n' || path.back() == '\r'))
       path.pop_back();
-    if (!path.empty() && real > 0 && reported > 0)
+    if (!path.empty() && real > 0 && (reported == 0 || reported == 1)) {
+      g_outdated[path] = real;
+      if (reported == 1)
+        g_kept.insert(path);
+    }
+    else if (!path.empty() && real > 0 && reported > 0)
       g_mtime_overrides[path] = std::make_pair(real, reported);
   }
   fclose(f);
@@ -228,6 +240,7 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
 
   // Visit all inputs; we're dirty if any of the inputs are dirty.
   Node* most_recent_input = NULL;
+  bool only_kept = !dirty;  // Kestrel: what is dirty keeps its mtime
   for (vector<Node*>::iterator i = edge->inputs_.begin();
        i != edge->inputs_.end(); ++i) {
     // Visit this input.
@@ -246,6 +259,8 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
       if ((*i)->dirty()) {
         EXPLAIN("%s is dirty", (*i)->path().c_str());
         dirty = true;
+        if (!(*i)->in_edge() || !(*i)->in_edge()->keep_mtimes_)
+          only_kept = false;
       } else {
         if (!most_recent_input || (*i)->mtime() > most_recent_input->mtime()) {
           most_recent_input = *i;
@@ -259,6 +274,8 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
   if (!dirty)
     if (!RecomputeOutputsDirty(edge, most_recent_input, &dirty, err))
       return false;
+
+  edge->keep_mtimes_ = only_kept && KeepsMtimes(edge, most_recent_input);
 
   // Finally, visit each output and update their dirty state if necessary.
   for (vector<Node*>::iterator o = edge->outputs_.begin();
@@ -282,6 +299,20 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
   stack->pop_back();
 
   return true;
+}
+
+// Kestrel patch: whether the edge runs only because of an edit that its
+// dependents do not see, unless they are named in .ninja_mtimes too.
+bool DependencyScan::KeepsMtimes(const Edge* edge, const Node* most_recent_input) const {
+  if (g_kept.empty() || !build_log() || edge->outputs_.empty())
+    return false;
+  const string& path = edge->outputs_[0]->path();
+  if (!g_kept.count(path))
+    return false;
+  const BuildLog::LogEntry* entry = build_log()->LookupByOutput(path);
+  return entry && entry->mtime < g_outdated[path] &&
+         !(most_recent_input && most_recent_input->mtime() > entry->mtime) &&
+         BuildLog::LogEntry::HashCommand(edge->EvaluateCommand(true)) == entry->command_hash;
 }
 
 bool DependencyScan::VerifyDAG(Node* node, vector<Node*>* stack, string* err) {
@@ -366,6 +397,18 @@ bool DependencyScan::RecomputeOutputDirty(const Edge* edge,
   }
 
   BuildLog::LogEntry* entry = 0;
+
+  // Kestrel patch: named in .ninja_mtimes after a header edit that Ninja does not see.
+  if (!g_outdated.empty()) {
+    std::map<std::string, TimeStamp>::const_iterator o = g_outdated.find(output->path());
+    if (o != g_outdated.end() &&
+        (!build_log() || !(entry = build_log()->LookupByOutput(output->path())) ||
+         entry->mtime < o->second)) {
+      EXPLAIN("a header edit changes %s", output->path().c_str());
+      return true;
+    }
+    entry = 0;
+  }
 
   // If this is a restat rule, we may have cleaned the output in a
   // previous run and stored the command start time in the build log.

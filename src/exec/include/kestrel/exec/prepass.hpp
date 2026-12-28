@@ -17,6 +17,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,6 +54,11 @@ struct PrepassStats {
     std::size_t invalidated = 0;  // outputs deleted
     bool haveSignatures = false;  // a previous build recorded signatures to compare with
     std::size_t cutoff = 0;       // inputs whose edit only touched comments (Doc 19 P3)
+    std::size_t kept = 0;         // compiles that an edited header does not change (adr-011)
+    // Precompiled headers that compiles of this build use, when that is certain;
+    // others with an edited input can wait.
+    std::optional<std::set<std::string>> usedPchs;
+    std::optional<std::string> headerErrors;  // what the compiler says about an edited header; nothing was changed
 };
 
 // E2101 (Doc 5 §5.4): a compile read a file in the build folder that no step
@@ -74,14 +81,23 @@ struct InputScan;
 
 // Before running Ninja. `onChange` is called when a changed input means
 // that something has to run, before anything is deleted or written. `scan`:
-// a scan made just before; without one it is made here.
+// a scan made just before; without one it is made here. `keep`: keep
+// compiles that a header edit does not change, in a build of `outputs`.
 [[nodiscard]] Result<PrepassStats> invalidateChangedInputs(const graph::Graph& g, const std::function<void()>& onChange = {},
-                                                           std::shared_ptr<const InputScan> scan = {});
+                                                           std::shared_ptr<const InputScan> scan = {},
+                                                           bool keep = false,
+                                                           const std::vector<std::string>& outputs = {});
 
 // Before Ninja runs: makes the precompiled headers again of which the pre-pass
-// found only comments changed, and those in `also` (see RestoreStats), without
-// Ninja noticing. False: there were none.
-bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>& also = {});
+// found a change that its users do not see, and those in `also` (see RestoreStats),
+// without Ninja noticing. `only`, when given: just these of the former (by their
+// first output). False: there were none.
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>* only = nullptr,
+                      const std::set<std::string>& also = {});
+// The same after a build of `outputs`, in a process of its own that the next
+// build stops, so that the next compile does not wait for them.
+void refreshStalePchsLater(const graph::Graph& g, const std::vector<std::string>& outputs);
+[[nodiscard]] std::string backgroundLock(const std::string& buildDir);
 
 // Skipping Ninja on a proven no-op (Doc 19 P4a). After a successful build of
 // `outputs` (empty: everything), upToDateNote describes the graph, Ninja's files

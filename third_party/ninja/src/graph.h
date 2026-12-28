@@ -229,6 +229,7 @@ struct Edge {
   size_t id_ = 0;
   int64_t critical_path_weight_ = -1;
   bool outputs_ready_ = false;
+  bool keep_mtimes_ = false;  // Kestrel patch: of all outputs but the first
   bool deps_loaded_ = false;
   bool deps_missing_ = false;
   bool generated_by_dep_loader_ = false;
@@ -380,6 +381,7 @@ struct DependencyScan {
   bool RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
                           std::vector<Node*>* validation_nodes, std::string* err);
   bool VerifyDAG(Node* node, std::vector<Node*>* stack, std::string* err);
+  bool KeepsMtimes(const Edge* edge, const Node* most_recent_input) const;
 
   /// Recompute whether a given single output should be marked dirty.
   /// Returns true if so.

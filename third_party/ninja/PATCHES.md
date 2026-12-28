@@ -10,7 +10,12 @@ clean copy: re-apply these after updating.
 2. `src/graph.cc`, `src/graph.h`, `src/ninja.cc`: mtime overrides for
    pre-compile cutoff (Doc 19 P3). `$builddir/.ninja_mtimes` lists files
    whose edit changed only comments; while a file's real mtime is the one
-   listed, Ninja sees the mtime its dependents were built against.
+   listed, Ninja sees the mtime its dependents were built against. A line
+   with 0 as the second time names an output that an edit of a header
+   changes (ADR-011): it is dirty until the log has it with a later mtime.
+   With 1 there, the other outputs of its edge (a module interface's BMI) keep
+   the mtime they had, so that importers which are not named do not run
+   (`DependencyScan::KeepsMtimes`, `RealCommandRunner`).
 3. `src/build.cc` (`RealCommandRunner`): `preserve = 1` on an edge keeps the
    mtime of each explicit output whose bytes the command did not change
    (Doc 19 P4b), replacing the `kestrel __preserve-mtime` wrapper process
