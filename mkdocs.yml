@@ -48,6 +48,7 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Benchmarks: benchmarks/index.md
   - Assessment:
       - Overview: assessment/00-index.md
       - 1. Executive assessment: assessment/01-executive-assessment.md
