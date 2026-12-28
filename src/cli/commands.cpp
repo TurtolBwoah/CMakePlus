@@ -4,6 +4,7 @@
 #include <kestrel/exec/ahead.hpp>
 #include <kestrel/exec/ninja.hpp>
 #include <kestrel/export/export.hpp>
+#include <kestrel/fp/hash.hpp>
 #include <kestrel/fp/path.hpp>
 #include <kestrel/model/model.hpp>
 #include <kestrel/platform/fs.hpp>
@@ -320,6 +321,87 @@ int cmdWatch(Session& s, const BuildOptions& o) {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
     }
+}
+
+int cmdWarm(Session& s, const BuildOptions& o) {
+    const auto& cache = s.manifest->cache;
+    if (!cache || !cache->backend || cache->backend->value != manifest::CacheBackend::Kestrel ||
+        !(cache->portable ? cache->portable->value : cache->remote.has_value())) {
+        diag::write(diag::Stream::Err, "error: warm builds in another folder, so it needs a cache that folders share:\n\n"
+                                       "[cache]\nbackend = \"kestrel\"\nportable = true\n");
+        return kUsage;
+    }
+    if (platform::onBattery()) {
+        diag::info("on battery: nothing built");
+        return kOk;
+    }
+    const auto git = platform::findOnPath("git");
+    const auto self = platform::executablePath();
+    const auto cacheDir = platform::userCacheDir();
+    if (!git || !self || !cacheDir) {
+        diag::write(diag::Stream::Err, !git ? "error: warm needs git\n" : "error: no folder for the checkout\n");
+        return kUsage;
+    }
+    platform::lowerPriority();
+    // A git hook runs with these set, for its own checkout.
+    auto env = platform::currentEnvironment();
+    static const std::set<std::string> kOfHook{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"};
+    std::erase_if(env, [](const platform::EnvVar& v) { return kOfHook.contains(v.first); });
+    std::string output;
+    auto run = [&](const fs::path& in, std::vector<std::string> args) {
+        platform::ProcessSpec spec;
+        spec.exe = *git;
+        spec.args = {"-C", platform::toUtf8(in), "-c", "core.hooksPath=/dev/null"};
+        spec.args.insert(spec.args.end(), args.begin(), args.end());
+        spec.env = env;
+        spec.captureOutput = true;
+        const auto r = platform::runProcess(spec);
+        output = r ? trim(r->output) : "git did not start";
+        while (output.ends_with('\n')) output.pop_back();
+        return r && r->exitCode == 0;
+    };
+    auto failed = [&](std::string_view what) {
+        diag::write(diag::Stream::Err, std::format("error: {} failed:\n{}\n", what, output));
+        return kBuildFailed;
+    };
+    if (!run(s.root, {"rev-parse", "--show-prefix"})) return failed("finding the project's git repository");
+    const std::string inRepository = output;
+    if (!run(s.root, {"fetch", "--quiet", "origin"})) return failed("git fetch origin");
+    const std::string branch = "refs/remotes/origin/" + (o.targets.empty() ? "HEAD" : o.targets.front());
+    const std::vector<std::string> resolve{"rev-parse", "--verify", "--quiet", branch + "^{commit}"};
+    if (!run(s.root, resolve) && (!o.targets.empty() || !run(s.root, {"remote", "set-head", "origin", "--auto"}) || !run(s.root, resolve)))
+        return failed("finding " + branch);
+    const std::string commit = output;
+    const fs::path tree = *cacheDir / "warm" / fp::Hasher().field("root", platform::toUtf8(s.root)).finish().hexPrefix(16);
+    std::error_code ec;
+    if (fs::exists(tree / ".git", ec)) {
+        if (!run(tree, {"checkout", "--quiet", "--force", "--detach", commit})) return failed("git checkout");
+    } else {
+        fs::create_directories(tree.parent_path(), ec);
+        // --force: the folder was there once and somebody deleted it.
+        if (!run(s.root, {"worktree", "add", "--quiet", "--force", "--detach", platform::toUtf8(tree), commit})) return failed("git worktree add");
+    }
+    if (fs::exists(tree / ".gitmodules", ec) && !run(tree, {"submodule", "--quiet", "update", "--init", "--recursive"}))
+        return failed("git submodule update");
+    const fs::path project = tree / platform::fromUtf8(inRepository);
+    // The project's saved options, as in the checkout that the results are for.
+    fs::create_directories(project / ".kestrel", ec);
+    if (!fs::copy_file(s.root / ".kestrel" / "options", project / ".kestrel" / "options", fs::copy_options::overwrite_existing, ec))
+        fs::remove(project / ".kestrel" / "options", ec);
+    diag::info("building {} of {} in {}", commit.substr(0, 10), branch, platform::toUtf8(project));
+    platform::ProcessSpec spec;
+    spec.exe = *self;
+    spec.cwd = project;
+    spec.env = env;
+    spec.args = {"build"};
+    if (o.config) spec.args.insert(spec.args.end(), {"-c", *o.config});
+    if (o.jobs) spec.args.insert(spec.args.end(), {"-j", std::to_string(o.jobs)});
+    if (o.keepGoing) spec.args.push_back("-k");
+    // The cache does not store a compile whose sources are newer than 100 ms.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto r = platform::runInteractive(spec);
+    if (!r) s.report(r.error());
+    return r ? *r : kInternal;
 }
 
 int cmdAhead(Session& s, const std::optional<std::string>& config, const std::string& file) {

@@ -13,6 +13,9 @@
   project_pch  precompiled headers picked from the project's own headers
   check    `kestrel check --unity` finds unity-unsafe code
   pchapply `kestrel pch <target> --apply` writes a pch.h and sets pch
+  warm     `kestrel warm`, the main branch built ahead of a pull
+  helpers  `kestrel build --with <host>`, compiles on another computer
+  shard    `kestrel build --shard i/n`, one build on several machines
   templates `kestrel templates <target> --apply` shares repeated instantiations
   script   kestrel.build scripts: examples/script, options, what makes them run anew
 """
@@ -2299,6 +2302,38 @@ def test_own_cache_pch(kestrel, work):
     check(" 0 stored" in out, f"clean rebuild should be all hits:\n{out}")
     check(program(root, "debug", "app") == "1", "own cache with a PCH: restored program")
 
+    # Nothing was compiled, so the header's file stayed in the cache. The first
+    # compile brings it back, and nothing else is compiled for that.
+    def pch_file():
+        return next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out"))
+                    for f in fs if f.endswith((".gch", ".pch")))
+    with open(os.path.join(root, "src", "a.cpp"), encoding="utf-8") as f:
+        source = f.read()
+    def edit(i, *args):
+        write(root, {"src/a.cpp": source + f"int unused{i}() {{ return {i}; }}\n"})
+        time.sleep(0.2)
+        out = go("build", *args)
+        check("CXX src/a.cpp" in out and "CXX src/main.cpp" not in out, f"after an edit of a.cpp:\n{out}")
+        check(os.path.getsize(pch_file()) > 10000, "the precompiled header is not there after a compile")
+        check("ignored" not in out and "not a PCH" not in out, f"compiled without its precompiled header:\n{out}")
+        check(program(root, "debug", "app") == "1", "own cache with a PCH: program after an edit")
+    check(os.path.getsize(pch_file()) < 1000, "the precompiled header was restored though nothing reads it")
+    edit(1)
+    check("no work to do" in go("build"), "a build after the header came back")
+    go("clean")
+    go("build")
+    check(os.path.getsize(pch_file()) < 1000, "the precompiled header was restored though nothing reads it")
+    edit(2, "--explain")
+    if not WINDOWS:  # there, what is compiled with another build of the header does not fit it
+        go("clean")
+        go("build")
+        go("cache", "clear")
+        edit(3)
+    write(root, {"src/a.cpp": source})
+    time.sleep(0.2)
+    go("clean")  # after `cache clear`: store everything again
+    go("build")
+
     # Another header and back again: the first PCH and its objects return as a set.
     header = "#pragma once\n#include <vector>\n#include <string>\n"
     write(root, {"src/pch.h": header + "#define EXTRA 1\nstruct Extra { int v = 1; };\n"})
@@ -2324,6 +2359,333 @@ def test_own_cache_pch(kestrel, work):
     # link.exe drops the debug info of objects made with another build of the PCH (LNK4206).
     check("LNK4" not in out, f"objects do not fit the rebuilt PCH:\n{out}")
     print("ok: own cache with a PCH")
+
+
+def test_pch_elsewhere(kestrel, work):
+    """Portable cache keys with precompiled headers: a checkout at another path,
+    or on another machine, compiles nothing that the first one did. GCC's files
+    name no folder, so the first edit there does not precompile again either."""
+    if WINDOWS:
+        return  # E3006
+    server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "http_cache_server.py")],
+                              stdout=subprocess.PIPE, text=True)
+    base = os.path.join(work, "pch_elsewhere")
+    shutil.rmtree(base, ignore_errors=True)
+    big = "#pragma once\n#include <vector>\n" + "".join(f"inline int big{i}() {{ return {i}; }}\n" for i in range(14000))
+    files = {
+        "kestrel.toml": f"""
+            format = 1
+            [project]
+            name = "elsewhere"
+            [cache]
+            backend = "kestrel"
+            remote = "http://127.0.0.1:{int(server.stdout.readline())}"
+            [defaults]
+            std_pch = true
+            project_pch = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/big.h": big + "inline const char* here() { return __FILE__; }\n",
+        **{f"src/s{i}.cpp": f'#include "big.h"\nint s{i}() {{ return big{i}(); }}\n' for i in range(12)},
+        "src/main.cpp": '#include "big.h"\n#include <cstdio>\nint s1();\nint main() { std::printf("%d %s", s1(), here()); }\n',
+    }
+    clean_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "KESTREL_CACHE_MODE")}
+
+    def build(root, cache, **more):
+        env = dict(clean_env, KESTREL_CACHE_DIR=os.path.join(base, cache), KESTREL_CACHE_VERIFY="0", **more)
+        p = subprocess.run([kestrel, "build"], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"build in {root}:\n{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+
+    def edited_object(root, cache, **more):
+        write(root, {"src/s2.cpp": files["src/s2.cpp"] + "int more() { return 1; }\n"})
+        time.sleep(0.2)
+        out = build(root, cache, **more)
+        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out, f"after an edit in {root}:\n{out}")
+        with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
+            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and ".gch" in l]
+        name = next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj"))
+                    for f in fs if f.endswith("_s2.o"))
+        with open(name, "rb") as f:
+            return f.read(), made
+
+    try:
+        one, two, three = roots = [os.path.join(base, d) for d in ("one", os.path.join("deeper", "two"), "three")]
+        for root in roots:
+            write(root, files)
+        time.sleep(0.2)
+        out = build(one, "cache1", CI="true")
+        gcc = "with GCC " in out
+        check("PCH src/big.h" in out, f"big.h is not precompiled:\n{out}")
+        # (Nothing of these is uploaded: each cache has to compile it itself.)
+        expected, _ = edited_object(one, "cache2")
+        for root, cache in ((two, "cache1"), (three, "cache3")):
+            out = build(root, cache)
+            check(" 0 stored" in out and "CXX " not in out, f"{root} did not build from the cache:\n{out}")
+            check(program(root, "debug", "app").removeprefix("1 ").removeprefix("./") == "src/big.h", "__FILE__ in a precompiled header")
+            again, made = edited_object(root, cache)
+            check(again == expected, f"another object in {root}")
+            check(not (gcc and made), f"precompiled again in {root}: {made}")
+    finally:
+        server.kill()
+        server.wait()
+    print("ok: precompiled headers in other checkouts")
+
+
+def test_helpers(kestrel, work):
+    """build --with <host>: another computer (here a stand-in for ssh with a home
+    of its own) compiles, too. Its objects are the ones made here, its cache is
+    used, and whatever goes wrong there is done here."""
+    if WINDOWS:
+        return  # not available there yet
+    base = os.path.join(work, "helpers")
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(os.path.join(base, "bin"))
+    fake = os.path.join(base, "bin", "ssh")
+    with open(fake, "w", encoding="utf-8") as f:
+        f.write(textwrap.dedent(f"""\
+            #!/bin/sh
+            while [ "$1" != -- ]; do shift; done
+            [ "$2" = desk ] || exit 255
+            export HOME={base}/desk KESTREL_CACHE_DIR={base}/desk/store
+            unset XDG_CACHE_HOME KESTREL_HELPERS
+            mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
+            """))
+    os.chmod(fake, 0o755)
+    root = os.path.join(base, "here")
+    n = 40
+    write(root, {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "helped"
+            [cache]
+            backend = "kestrel"
+            portable = true
+            [tools.python]
+            find = ["python3"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            pch = "src/all.h"
+            [[target.app.generate]]
+            name = "value"
+            tool = "python"
+            args = ["${in:tools/gen.py}", "${out:value.h}"]
+            outputs = ["value.h"]
+        """,
+        "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 2\\n')\n",
+        "src/all.h": "#pragma once\n#include <map>\n#include <string>\n#include <vector>\n",
+        "src/part.h": "#pragma once\ninline const char* where() { return __FILE__; }\n",
+        **{f"src/s{i}.cpp": f'#include "all.h"\n#include "part.h"\n#include "value.h"\n'
+                            f'int s{i}() {{ std::map<int, std::string> m{{{{{i}, where()}}}}; return (int)m.size() * VALUE; }}\n' for i in range(n)},
+        "src/main.cpp": "#include <cstdio>\n" + "".join(f"int s{i}();\n" for i in range(n)) +
+                        "int main() { std::printf(\"%d\", " + " + ".join(f"s{i}()" for i in range(n)) + "); }\n",
+    })
+    time.sleep(0.2)
+    env = dict(os.environ, PATH=os.path.join(base, "bin") + os.pathsep + os.environ["PATH"], KESTREL_CACHE_VERIFY="0")
+
+    def build(store, *args, expect=0):
+        return run(kestrel, root, "build", "-j1", *args, expect=expect, env=dict(env, KESTREL_CACHE_DIR=os.path.join(base, store)))
+
+    def objects():
+        found = {}
+        for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")):
+            for name in fs:
+                if name.endswith(".o"):
+                    with open(os.path.join(d, name), "rb") as f:
+                        found[name] = f.read()
+        return found
+
+    build("store1")
+    expected = objects()
+    run(kestrel, root, "clean")
+    out = build("store2", "--with", "desk")
+    there = re.search(r"desk: (\d+) compiled there, 0 from its cache", out)
+    check(there and int(there[1]) > 0 and "done here after all" not in out, f"desk did not help:\n{out}")
+    check(objects() == expected, "the other computer made other objects")
+    check(program(root, "debug", "app") == str(2 * n), "wrong output")
+    check("no work to do" in build("store2", "--with", "desk"), "the second build does something")
+
+    # What it compiled is in its cache now.
+    run(kestrel, root, "clean")
+    out = build("store3", "--with", "desk")
+    # Other files may go there this time; none is compiled there twice.
+    again = re.search(r"desk: (\d+) compiled there, (\d+) from its cache", out)
+    check(again and int(again[2]) > 0 and int(again[1]) <= n + 1 - int(there[1]), f"its cache was not used ({there[1]} compiled there before):\n{out}")
+
+    # A header edit goes there as well; an error is reported here.
+    write(root, {"src/part.h": "#pragma once\ninline const char* where() { return nullptr + 1; }\n"})
+    time.sleep(0.2)
+    out = build("store3", "--with", "desk", expect=1)
+    check("src/part.h:2" in out and "helper/projects" not in out, f"the error does not name this project's file:\n{out}")
+    write(root, {"src/part.h": "#pragma once\ninline const char* where() { return \"new\"; }\n",
+                 "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 3\\n')\n"})
+    time.sleep(0.2)
+    out = build("store3", "--with", "desk", "--with", "nobody")
+    check(re.search(r"desk: [1-9]\d* compiled there", out) and "nobody: not used" in out, f"after the edit:\n{out}")
+    check(program(root, "debug", "app") == str(3 * n), "wrong output after the edit")
+    print("ok: helpers")
+
+
+def test_warm(kestrel, work):
+    """warm builds origin's main branch in a checkout of its own; the build after a pull finds it all."""
+    git = shutil.which("git")
+    if WINDOWS or not git:
+        return  # MSVC's results name their folder
+    base = os.path.join(work, "warm")
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base)
+    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), KESTREL_CACHE_DIR=os.path.join(base, "store"), KESTREL_CACHE_VERIFY="0")
+
+    def g(where, *args):
+        return subprocess.run([git, "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True).stdout
+
+    theirs = os.path.join(base, "theirs")
+    write(theirs, {
+        ".gitignore": "out/\n.kestrel/\n",
+        "game/kestrel.toml": """
+            format = 1
+            [project]
+            name = "warm"
+            [cache]
+            backend = "kestrel"
+            portable = true
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "game/src/part.h": "#pragma once\n#define VALUE 1\n",
+        "game/src/a.cpp": '#include "part.h"\nint a() { return VALUE; }\n',
+        "game/src/main.cpp": '#include <cstdio>\n#include "part.h"\nint a();\nint main() { std::printf("%d\\n", a() + VALUE); }\n',
+    })
+    g(theirs, "init", "-q", "-b", "trunk")
+    g(theirs, "add", "-A")
+    g(theirs, "commit", "-qm", "one")
+    g(base, "clone", "-q", theirs, "mine")
+    root = os.path.join(base, "mine", "game")
+    time.sleep(0.2)
+    run(kestrel, root, "build", env=env)
+    write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 2\n"})
+    g(theirs, "commit", "-qam", "two")
+    write(root, {"src/a.cpp": '#include "part.h"\nint a() { return VALUE; }  // mine\n'})
+    before = g(root, "status", "--porcelain"), g(root, "rev-parse", "--abbrev-ref", "HEAD"), g(root, "rev-parse", "HEAD")
+    # As from a git hook, which has GIT_DIR set.
+    run(kestrel, root, "warm", env=dict(env, GIT_DIR=os.path.join(base, "mine", ".git"), GIT_WORK_TREE=os.path.join(base, "mine")))
+    after = g(root, "status", "--porcelain"), g(root, "rev-parse", "--abbrev-ref", "HEAD"), g(root, "rev-parse", "HEAD")
+    check(before == after, f"warm changed the checkout: {before} {after}")
+    with open(os.path.join(root, "src", "a.cpp"), encoding="utf-8") as f:
+        check("mine" in f.read(), "warm took an edit away")
+    g(root, "checkout", "-q", "--", ".")
+    g(root, "pull", "-q")
+    time.sleep(0.2)
+    out = run(kestrel, root, "build", env=env)
+    check("CXX" not in out and re.search(r"cache: \d+ hits, 0 stored", out), f"the build after the pull compiles:\n{out}")
+    check(program(root, "debug", "app") == "4", "wrong output")
+    # Again, with another branch, and after somebody deleted the checkout.
+    g(theirs, "checkout", "-qb", "next")
+    write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 3\n"})
+    g(theirs, "commit", "-qam", "three")
+    out = run(kestrel, root, "warm", "next", env=env)
+    check("CXX src/a.cpp" in out, f"next was not built:\n{out}")
+    shutil.rmtree(os.path.join(base, "home", "kestrel", "warm"))
+    run(kestrel, root, "warm", env=env)
+    check("finding refs/remotes/origin/none failed" in run(kestrel, root, "warm", "none", env=env, expect=1), "no error for a branch that is not there")
+    print("ok: warm")
+
+
+def test_shard(kestrel, work):
+    """build --shard i/n: every machine compiles its part, and a build with
+    their caches together compiles nothing."""
+    root = os.path.join(work, "shard")
+    write(root, {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "shard"
+            [cache]
+            backend = "kestrel"
+            [target.lib]
+            type = "static"
+            sources = ["lib/*.cpp"]
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            deps = ["lib"]
+        """,
+        **{f"lib/l{i}.cpp": f"int l{i}() {{ return {i}; }}\n" for i in range(5)},
+        "src/a.cpp": "int a() { return 40; }\n",
+        "src/main.cpp": "#include <cstdio>\nint a(); int l2();\nint main() { std::printf(\"%d\", a() + l2()); }\n",
+    })
+    time.sleep(0.2)
+    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "shard_store"))
+    shutil.rmtree(env["KESTREL_CACHE_DIR"], ignore_errors=True)
+    compiled = []
+    for i in (1, 2, 3):
+        run(kestrel, root, "clean")
+        out = run(kestrel, root, "build", "--shard", f"{i}/3", env=env)
+        compiled += re.findall(r"CXX (\S+)", out)
+        check("LINK" not in out, f"part {i} links:\n{out}")
+    check(len(compiled) == len(set(compiled)), f"compiled twice: {sorted(compiled)}")
+    run(kestrel, root, "clean")
+    out = run(kestrel, root, "build", env=env)
+    check("CXX" not in out and program(root, "debug", "app") == "42", f"the last build compiled something:\n{out}")
+    for bad in ("0/2", "3/2", "2", "a/b"):
+        run(kestrel, root, "build", "--shard", bad, expect=2)
+    print("ok: shard")
+
+
+def test_same_code(kestrel, work):
+    """An optimized Clang compile whose code means the same after a header edit
+    stops half way and reuses the object; one whose code changed does not."""
+    if os.name == "nt" or not shutil.which("clang++"):
+        print("same code: skipped (needs clang++ on Linux/macOS)")
+        return
+    root, store = os.path.join(work, "same_code"), os.path.join(work, "same_code_store")
+    for d in (root, store):
+        shutil.rmtree(d, ignore_errors=True)
+    env = dict(os.environ, KESTREL_CACHE_DIR=store, KESTREL_TOOLCHAIN="clang")
+    header = "#pragma once\ninline int used() { return %d; }\n%s"
+    def build(value, extra=""):
+        write(root, {"src/h.h": header % (value, extra)})
+        time.sleep(0.2)
+        out = run(kestrel, root, "build", "-c", "release", env=env)
+        check(program(root, "release", "app") == str(value), f"program after an edit to {value}:\n{out}")
+        return out
+    write(root, {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "same"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            [configs.release]
+            debug_info = "none"
+            [cache]
+            backend = "kestrel"
+        """,
+        "src/a.cpp": '#include "h.h"\nint a() { return used(); }\n',
+        "src/main.cpp": '#include "h.h"\n#include <cstdio>\nint a();\nint main() { std::printf("%d\\n", a()); }\n',
+    })
+    build(1)
+    build(1, "inline int unused1() { return 1; }\n")
+    out = build(1, "inline int unused2() { return 2; }\n")
+    check("2 only half compiled" in out, f"an unused function in a header:\n{out}")
+    out = build(2, "inline int unused2() { return 2; }\n")
+    check("(1 only half compiled" in out, f"main.cpp does not use what changed, a.cpp does:\n{out}")
+    reused = []
+    for d in (root, root):  # the objects are what a normal compile gives
+        with open(next(os.path.join(p, f) for p, _, fs in os.walk(os.path.join(root, "out")) for f in fs if f.endswith("main.o")), "rb") as f:
+            reused.append(f.read())
+        shutil.rmtree(os.path.join(root, "out"))
+        shutil.rmtree(store)
+        build(2, "inline int unused2() { return 2; }\n")
+    check(reused[0] == reused[1], "the reused object differs from a fresh one")
+    print("ok: same code")
 
 
 def test_time_trace(kestrel, work):

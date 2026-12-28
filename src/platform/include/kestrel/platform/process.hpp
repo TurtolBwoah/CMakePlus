@@ -111,6 +111,9 @@ bool startBackground(const std::filesystem::path& lock, const std::function<void
 // Kills it, with everything it started, and waits until it is gone.
 void stopBackground(const std::filesystem::path& lock) noexcept;
 
+// Running on a battery that nothing charges. False when it cannot be told.
+[[nodiscard]] bool onBattery();
+
 // True when stdin is an interactive terminal (so a prompt can be answered).
 [[nodiscard]] bool stdinIsTerminal() noexcept;
 

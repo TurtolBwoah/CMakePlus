@@ -6,6 +6,7 @@
 #include <kestrel/diag/log.hpp>
 #include <kestrel/exec/ahead.hpp>
 #include <kestrel/exec/component.hpp>
+#include <kestrel/exec/helpers.hpp>
 #include <kestrel/exec/ninja.hpp>
 #include <kestrel/exec/prepass.hpp>
 #include <kestrel/exec/shared_functions.hpp>
@@ -719,11 +720,13 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
 // One line about Kestrel's own cache after a build, and a garbage collection
 // at most once an hour when the build stored something (Doc 7 §7.4).
 void reportCache(const exec::CacheLogCounts& c) {
-    const std::size_t total = c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
+    const std::size_t total = c.elsewhere + c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
     if (total == 0) return;
     std::string line = std::format("cache: {} hit{}", c.hits, c.hits == 1 ? "" : "s");
     if (c.remoteHits) line += std::format(" ({} remote)", c.remoteHits);
     line += std::format(", {} stored", c.stored);
+    if (c.elsewhere) line += std::format(", {} done by other computers", c.elsewhere);
+    if (c.sameCode) line += std::format(" ({} only half compiled: their code means the same)", c.sameCode);
     if (c.uploaded) line += std::format(" ({} uploaded)", c.uploaded);
     if (c.remoteErrors) line += std::format(", remote unreachable for {} step{}", c.remoteErrors, c.remoteErrors == 1 ? "" : "s");
     if (c.misses) line += std::format(", {} not cacheable", c.misses);
@@ -766,6 +769,20 @@ struct UnityRetry {
     bool replanned = false;  // an edit changed what the project PCHs depend on
     int sharedRound = 0;  // rounds that gave objects back a function its owner no longer defines
 };
+
+std::vector<std::string> split(const std::string& text, char by) {
+    std::vector<std::string> parts;
+    for (std::size_t at = 0; at < text.size();) {
+        const auto end = std::min(text.find(by, at), text.size());
+        if (end > at) parts.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    return parts;
+}
+
+std::vector<std::string> helperHosts(const BuildOptions& o) {
+    return o.with.empty() ? split(platform::getEnv("KESTREL_WITH").value_or(""), ' ') : o.with;
+}
 
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
                  std::vector<std::string> outputs, UnityRetry retry) {
@@ -827,7 +844,8 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     std::string lastNote = exec::forgetUpToDate(*p.graph);
     // Look at every output again when some were written behind Ninja's back.
     if (pre && pre->kept) lastNote.clear();
-    if (exec::refreshStalePchs(*p.graph, tools, pre && pre->usedPchs ? &*pre->usedPchs : nullptr)) lastNote.clear();
+    const auto* used = pre && pre->usedPchs ? &*pre->usedPchs : nullptr;
+    if (exec::refreshStalePchs(*p.graph, tools, used)) lastNote.clear();
     phase("precompiled headers");
     exec::syncLauncherServer(*p.graph);
     if (retry.round == 0 && retry.sharedRound == 0) {
@@ -835,16 +853,40 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         retry.logSize = logBefore.exists ? logBefore.size : 0;
     }
     const std::int64_t startStamp = retry.startStamp;
+    std::unique_ptr<exec::Helpers> helpers;
     // Doc 19 P5: take what is cached before Ninja starts.
     if ((p.graph->meta().ownCache || exec::compiledAhead(*p.graph)) && !ro.explain) {
         const auto st = exec::restoreFromCache(*p.graph, tools, {ro.outputs, startStamp, p.regenerated, ro.jobs});
         diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
                     static_cast<double>(st.bytes) / (1024.0 * 1024.0));
         if (st.wroteLogs) early.reset();  // it read them as they were before
+        if (exec::refreshStalePchs(*p.graph, tools, used, st.pchsToMake) || st.filledPchs) lastNote.clear();
         phase("restore");
+        // A few compiles are done here before another computer has answered.
+        const auto hosts = helperHosts(o);
+        if (!hosts.empty() && st.compilesLeft > (ro.jobs ? ro.jobs : platform::hardwareConcurrency())) {
+            auto h = exec::Helpers::start(*p.graph, tools, hosts, ro.jobs);
+            if (!h) {
+                s.report(h.error());
+                return kUsage;
+            }
+            helpers = std::move(*h);
+            ro.helpers = helpers->address();
+            ro.jobs = helpers->jobs();
+            early.reset();
+        }
+    } else if (p.graph->meta().ownCache) {
+        (void)exec::refreshStalePchs(*p.graph, tools, used, exec::fillPlaceholders(*p.graph));
+        lastNote.clear();
     }
     auto rc = exec::runNinja(*p.graph, tools, ro, early ? &*early : nullptr);
     phase("ninja");
+    if (helpers) {
+        for (const auto& line : split(helpers->summary(), '\n')) diag::info("{}", line);
+        helpers.reset();  // the graph may go before the next round
+        ro.helpers.clear();
+        ro.jobs = o.jobs;
+    }
     exec::CacheLogCounts cacheLog;
     if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
     std::future<void> traceWriting;  // waits for the end of the writing when it goes
@@ -1107,6 +1149,55 @@ int buildHostTools(Session& s, const std::string& config, const BuildOptions& o)
     return buildOutputs(host, *p, here, quiet, std::move(outputs));
 }
 
+// The objects of part `shard` of `shards` of what `outputs` (all targets if
+// empty) are built from. Every machine cuts the same list: sources that share a
+// precompiled header stay together, and large sources count for more.
+static std::vector<std::string> shardOf(const graph::Graph& g, const std::vector<std::string>& outputs, unsigned shard, unsigned shards) {
+    std::vector<bool> needed(g.actions().size(), outputs.empty());
+    std::vector<graph::ActionId> stack;
+    const auto need = [&](graph::ArtifactId a) {
+        if (const auto id = g.producerOf(a); id.valid() && !needed[id.v]) {
+            needed[id.v] = true;
+            stack.push_back(id);
+        }
+    };
+    if (!outputs.empty()) {
+        const std::set<std::string_view> wanted(outputs.begin(), outputs.end());
+        for (std::uint32_t i = 0; i < g.artifacts().size(); ++i)
+            if (wanted.contains(g.artifacts()[i].path)) need(graph::ArtifactId{i});
+    }
+    while (!stack.empty()) {
+        const auto& a = g.action(stack.back());
+        stack.pop_back();
+        for (const auto* list : {&a.inputs, &a.implicitInputs, &a.orderOnly})
+            for (auto in : *list) need(in);
+    }
+    struct Compile {
+        std::string pch, object;
+        std::uint64_t cost = 0;
+        auto operator<=>(const Compile&) const = default;
+    };
+    std::vector<Compile> compiles;
+    for (std::uint32_t i = 0; i < g.actions().size(); ++i) {
+        const auto& a = g.actions()[i];
+        if (!needed[i] || a.kind != graph::ActionKind::Compile || a.outputs.empty() || a.inputs.empty()) continue;
+        Compile c{{}, g.artifact(a.outputs.front()).path, 60'000};  // its headers, about
+        c.cost += platform::statFile(platform::fromUtf8(g.artifact(a.inputs.front()).path)).size;
+        for (auto in : a.implicitInputs)
+            if (const auto p = g.producerOf(in); p.valid() && g.action(p).kind == graph::ActionKind::Pch) c.pch = g.artifact(in).path;
+        compiles.push_back(std::move(c));
+    }
+    std::ranges::sort(compiles);
+    std::uint64_t total = 0, before = 0;
+    for (const auto& c : compiles) total += c.cost;
+    std::vector<std::string> part;
+    for (const auto& c : compiles) {
+        if ((before + c.cost / 2) * shards / total == shard - 1) part.push_back(c.object);
+        before += c.cost;
+    }
+    return part;
+}
+
 fs::path sharedFunctionsFile(const Session& s, std::string config) {
     std::ranges::replace(config, '/', '-');  // "android-arm64/debug"
     return s.root / platform::fromUtf8("shared-functions." + config + ".txt");
@@ -1153,6 +1244,15 @@ int cmdBuild(Session& s, const BuildOptions& o) {
             return kUsage;
         }
         for (auto out : it->outputs) outputs.push_back(p->graph->artifact(out).path);
+    }
+    if (o.shards) {
+        if (!p->graph->meta().ownCache) {
+            s.report(diag::makeError("", "--shard needs a cache that the machines share: set [cache] backend = \"kestrel\""));
+            return kUsage;
+        }
+        outputs = shardOf(*p->graph, outputs, o.shard, o.shards);
+        diag::info("part {} of {}: {} compile{}", o.shard, o.shards, outputs.size(), outputs.size() == 1 ? "" : "s");
+        if (outputs.empty()) return kOk;
     }
     const int rc = buildOutputs(s, *p, config, o, outputs);
     exec::refreshStalePchsLater(*p->graph, outputs);

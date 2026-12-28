@@ -752,15 +752,20 @@ bool runStep(const graph::Graph& g, const std::vector<std::string>& argv) {
 
 }  // namespace
 
-bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>* only) {
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>* only,
+                      const std::set<std::string>& also) {
     auto stale = readStalePchs(g);
+    if (!also.empty()) {
+        stale.insert(also.begin(), also.end());
+        (void)writeStalePchs(g, stale);  // should this be interrupted
+    }
     std::set<std::string> later;
-    if (only) std::erase_if(stale, [&](const std::string& p) { return !only->contains(p) && later.insert(p).second; });
+    if (only) std::erase_if(stale, [&](const std::string& p) { return !only->contains(p) && !also.contains(p) && later.insert(p).second; });
     if (stale.empty()) return false;
     const auto waves = pchWaves(g, stale);
     std::size_t count = 0;
     for (const auto& w : waves) count += w.size();
-    diag::verbose("precompiling {} headers again: their users do not see what changed in them", count);
+    diag::verbose("precompiling {} headers again", count);
     for (const auto& todo : waves) platform::forEachRange(todo.size(), [&](std::size_t from, std::size_t to) {
         for (std::size_t i = from; i < to; ++i) {
             const auto& a = *todo[i];
@@ -776,7 +781,7 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<
             if (!ok) continue;  // Ninja makes it anyway
             ok = runStep(g, commandArgv(g, a, tools));
             // The mtimes it had: Ninja must not run its users.
-            for (const auto& [p, mtime] : outputs) ok = ok && detail::setMtimeWithKey(platform::toUtf8(p), mtime);
+            for (const auto& [p, mtime] : outputs) ok = ok && detail::setPchMtime(platform::toUtf8(p), mtime);
             std::error_code ec;
             if (!a.depfile.empty()) fs::remove(platform::fromUtf8(a.depfile), ec);
             // Left to Ninja, which also reports the error.

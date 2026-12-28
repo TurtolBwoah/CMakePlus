@@ -89,9 +89,11 @@ struct InputScan;
                                                            const std::vector<std::string>& outputs = {});
 
 // Before Ninja runs: makes the precompiled headers again of which the pre-pass
-// found a change that its users do not see, without Ninja noticing. `only`,
-// when given: just these (by their first output). False: there were none.
-bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>* only = nullptr);
+// found a change that its users do not see, and those in `also` (see RestoreStats),
+// without Ninja noticing. `only`, when given: just these of the former (by their
+// first output). False: there were none.
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>* only = nullptr,
+                      const std::set<std::string>& also = {});
 // The same after a build of `outputs`, in a process of its own that the next
 // build stops, so that the next compile does not wait for them.
 void refreshStalePchsLater(const graph::Graph& g, const std::vector<std::string>& outputs);

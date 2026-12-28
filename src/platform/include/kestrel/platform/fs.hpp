@@ -31,6 +31,16 @@ namespace fs = std::filesystem;
 // execute bits before the file appears.
 [[nodiscard]] Result<void> atomicWriteUnflushed(const fs::path& p, std::string_view bytes, bool executable = false);
 
+// The same for content that comes in pieces: `next` returns the next one, an
+// empty one at the end, or nullopt to give up (`p` is then left as it was).
+using NextBytes = std::function<std::optional<std::string_view>()>;
+[[nodiscard]] Result<void> atomicWriteUnflushed(const fs::path& p, const NextBytes& next, bool executable = false);
+
+// Replaces `to` with a copy of `from` that shares its contents on the disk until
+// one of them is written to (Btrfs, XFS, Windows Dev Drives). False, with
+// nothing changed, where the disk cannot do that.
+[[nodiscard]] bool cloneFile(const fs::path& from, const fs::path& to, bool executable = false);
+
 // Like atomicWrite, but leaves the file (and its mtime) untouched when it
 // already holds exactly `bytes`. Returns true if the file was written.
 [[nodiscard]] Result<bool> writeIfChanged(const fs::path& p, std::string_view bytes);

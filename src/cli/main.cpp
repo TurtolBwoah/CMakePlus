@@ -5,6 +5,7 @@
 #include <kestrel/exec/component.hpp>
 #include <kestrel/exec/deploy.hpp>
 #include <kestrel/exec/configure.hpp>
+#include <kestrel/exec/helpers.hpp>
 #include <kestrel/exec/ninja.hpp>
 #include <kestrel/fp/tokens.hpp>
 #include <kestrel/model/model.hpp>
@@ -35,6 +36,10 @@ commands:
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
       -k, --keep-going       keep building after a failure
       --explain              print why each step runs
+      --shard <i>/<n>        only the i-th of n parts of the compiles, on one of
+                             several CI machines that share a cache
+      --with <host>          let another computer compile too, over SSH (or
+                             KESTREL_WITH="<host> <host>...")
       --flamegraph[=<file>]  after the build, write a flame graph of step
                              times for Flamegrapher (default:
                              out/<config>/build.flamegraph; .svg/.html/.png
@@ -64,6 +69,9 @@ commands:
                        show its size, trim it to the quota, or empty it
   watch [targets...]   build whenever a file of the project changes, at low
                        priority, until stopped (Ctrl+C); takes build's -c, -j, -k
+  warm [branch]        fetch origin's main branch (or another) and build it in a
+                       checkout of its own, so that the next pull finds it in
+                       the cache; does nothing on battery; takes -c, -j, -k
   ahead <file>         for editors: compile the text on stdin as that file's
                        content; a build after saving it uses the result (Clang)
   fetch                download the remote cache's results for out-of-date
@@ -260,6 +268,8 @@ int run(std::vector<std::string> argv) {
         }
         return *r;
     }
+
+    if (a.more() && a.peek() == "__helper") return exec::runHelper();
 
     if (a.more() && a.peek() == "__deploy-dlls") {
         a.next();
@@ -493,6 +503,17 @@ int run(std::vector<std::string> argv) {
             diag::setLevel(diag::Level::Verbose);
         } else if (command == "build" && x == "--explain") {
             bo.explain = true;
+        } else if (command == "build" && (x == "--with" || x.starts_with("--with="))) {
+            const std::string host = x.size() > 7 ? x.substr(7) : value("with").value_or("");
+            if (host.empty()) return usageError("--with needs a host that `ssh` can reach");
+            bo.with.push_back(host);
+        } else if (command == "build" && (x == "--shard" || x.starts_with("--shard="))) {
+            const std::string v = x.size() > 8 ? x.substr(8) : value("shard").value_or("");
+            const char* const end = v.data() + v.size();
+            const auto i = std::from_chars(v.data(), end, bo.shard);
+            const auto n = i.ptr != end && *i.ptr == '/' ? std::from_chars(i.ptr + 1, end, bo.shards) : i;
+            if (n.ec != std::errc() || n.ptr != end || bo.shard < 1 || bo.shard > bo.shards)
+                return usageError("--shard needs a part and a number of parts, such as 2/4");
         } else if ((command == "build" || command == "report") && (x == "--flamegraph" || x.starts_with("--flamegraph="))) {
             bo.flamegraph = x.size() > 12 ? x.substr(13) : std::string();
             if (x.size() > 12 && bo.flamegraph->empty()) return usageError("--flamegraph= needs a file name");
@@ -561,7 +582,7 @@ int run(std::vector<std::string> argv) {
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" && command != "pgo" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch" && command != "ahead" && command != "toolchain" && command != "show" && command != "options")
+        command != "watch" && command != "warm" && command != "ahead" && command != "toolchain" && command != "show" && command != "options")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a kestrel.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
@@ -610,6 +631,10 @@ int run(std::vector<std::string> argv) {
         if (const auto in = scriptInputs(s); (in.os != assumed.os || in.arch != assumed.arch) && !loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
     if (command == "watch") return cmdWatch(s, bo);
+    if (command == "warm") {
+        if (bo.targets.size() > 1) return usageError("usage: kestrel warm [-c <config>] [-j N] [-k] [branch]");
+        return cmdWarm(s, bo);
+    }
     if (command == "test") {
         to.build = bo;
         return cmdTest(s, to);

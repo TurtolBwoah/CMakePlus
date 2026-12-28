@@ -19,6 +19,7 @@
 #include <fstream>
 #include <functional>
 #include <semaphore>
+#include <set>
 #include <system_error>
 #include <thread>
 
@@ -190,7 +191,7 @@ private:
     struct Step {
         bool needed = false;
         std::atomic<std::uint32_t> waitsFor{0};
-        std::atomic<bool> blocked{false}, inputsChanged{false};
+        std::atomic<bool> blocked{false}, inputsChanged{false}, runs{false};
     };
 
     std::string rel(const std::string& path) const { return fp::relativeTo(path, g_.meta().root, kWindows); }
@@ -350,7 +351,35 @@ private:
         return false;
     }
 
+    // Before a compile runs: its precompiled header in place of a placeholder.
+    void fill(const graph::Action& a, cache::Store& store, cache::Remote* remote) {
+        for (auto in : a.implicitInputs) {
+            const auto p = g_.producerOf(in);
+            if (!p.valid() || g_.action(p).kind != graph::ActionKind::Pch || steps_[p.v].runs) continue;
+            const std::string path = rel(pathOf(in));
+            std::unique_lock lock(fillMutex_);
+            if (!fills_.insert(path).second) continue;  // done, or another thread is at it: before Ninja starts
+            lock.unlock();
+            if (!isPlaceholder(path)) continue;
+            if (!fillPlaceholder(store, path, remoteFailed_ ? nullptr : remote)) {
+                fill(g_.action(p), store, remote);  // the one it adds to
+                std::lock_guard again(resultMutex_);
+                unfilled_.insert(pathOf(g_.action(p).outputs.front()));
+            }
+            filled_ = true;
+        }
+    }
+
     State resolve(graph::ActionId id, cache::Store& store, cache::Remote* remote) {
+        const State state = lookUp(id, store, remote);
+        if (state == State::Blocked && !o_.fetchOnly) {
+            steps_[id.v].runs = true;
+            fill(g_.action(id), store, remote);
+        }
+        return state;
+    }
+
+    State lookUp(graph::ActionId id, cache::Store& store, cache::Remote* remote) {
         const graph::Action& a = g_.action(id);
         Step& step = steps_[id.v];
         if (step.blocked) return State::Blocked;
@@ -381,7 +410,7 @@ private:
 
         const fp::Hash256 k1 = firstKey(run, files_);
         const auto dirs = searchDirsFor(run, *cmd);
-        auto hit = lookupLocal(store, k1, run, dirs, map_, files_);
+        auto hit = lookupLocal(store, k1, run, dirs, map_, files_, /*withPch=*/false);
         const bool askRemote = remote && !remoteFailed_;
         if (!hit && askRemote && !run.pch) {
             hit = lookupRemote(*remote, store, k1, run, dirs, map_, files_);
@@ -393,21 +422,27 @@ private:
         }
         if (!hit) {
             if (!run.pch || pchKeyedByContent(run)) return State::Blocked;
-            // Everything compiled with a precompiled header waits for it, so it
-            // is built here when those compiles are likely to be cached.
+            // Its file is not here, but what is compiled with it can be looked
+            // up. It is only built if one of those compiles is not cached.
             const auto key = knownPchKey(store, askRemote ? remote : nullptr, k1, run, dirs, map_, files_);
             if (askRemote) noteFailure(*remote);
             if (!key) return State::Blocked;
-            if (o_.fetchOnly) {
-                for (const auto& out : outs) files_.set(out, *key);
-                return State::Changed;
+            for (const auto& out : outs) files_.set(out, key->first);
+            if (o_.fetchOnly) return State::Changed;
+            if (auto w = writePlaceholders(run, key->first, map_, {}); !w) {
+                diag::debug("cache: {}", w.error().message);
+                return State::Blocked;
             }
-            platform::ProcessResult ran;
-            Slot slot(cores_);
-            const auto code = runAndStore(store, askRemote ? remote : nullptr, k1, run, *cmd, dirs, map_, ctx_, ran);
-            // Ninja runs a failed command again and reports it.
-            if (!code || ran.exitCode != 0) return State::Blocked;
-            return record(a, run, outs, ran.output, std::nullopt, *code);
+            std::string deps = "pch:";
+            for (const auto& d : key->second) {
+                deps += ' ';
+                for (const char c : map_.toLocal(d.path)) {
+                    if (c == ' ' || c == '#' || c == '\\') deps += '\\';
+                    if (c == '$') deps += '$';
+                    deps += c;
+                }
+            }
+            return record(a, run, outs, {}, deps, 0);
         }
         if (!o_.fetchOnly && linkerWouldMiss(*hit, run)) return State::Blocked;  // the wrapper compiles it
         (hit->remote ? fetched_ : local_) += 1;
@@ -417,7 +452,7 @@ private:
             setFacts(*hit, run);
             return State::Changed;
         }
-        if (shouldVerify(run, hit->remote)) {
+        if (shouldVerify(run, hit->remote) && (fill(a, store, remote), std::ranges::none_of(run.inputs, isPlaceholder)) && loadContents(store, *hit)) {
             platform::ProcessResult ran;
             Slot slot(cores_);
             // `rm -f` in front of Ninja's command: ar would add to an old archive.
@@ -430,13 +465,13 @@ private:
             if (*v == Verified::Same) setFacts(*hit, run);
             return s;
         }
-        if (auto r = restore(*hit, run, map_, /*withDepfile=*/false); !r) {
+        if (auto r = restore(store, *hit, run, map_, /*withDepfile=*/false); !r) {
             diag::debug("cache: {}", r.error().message);
             return State::Blocked;
         }
         std::optional<std::string> depfile;
         for (std::size_t i = 0; i < hit->result.outputs.size(); ++i)
-            if (hit->result.outputs[i].path == run.depfile) depfile = map_.toLocal(hit->contents[i]);
+            if (hit->result.outputs[i].path == run.depfile) depfile = map_.toLocal(*hit->contents[i]);
         setFacts(*hit, run);
         return record(a, run, outs, hit->stdoutText, depfile, hit->remote ? 'R' : 'H');
     }
@@ -513,6 +548,10 @@ private:
 
     void finish() {
         stats_ = {candidates_, local_, fetched_, bytes_, remoteFailed_};
+        stats_.filledPchs = filled_;
+        for (const auto id : g_.actions().empty() ? std::vector<graph::ActionId>{} : g_.topoOrder())
+            if (steps_[id.v].runs && g_.action(id).kind == graph::ActionKind::Compile) ++stats_.compilesLeft;
+        stats_.pchsToMake = std::move(unfilled_);
         const fs::path dir = platform::fromUtf8(g_.meta().buildDir);
         if (o_.fetchOnly) return;
         if (!remoteMisses_.empty()) (void)platform::atomicWriteUnflushed(dir / "remote-misses.txt", remoteMisses_);
@@ -575,7 +614,12 @@ private:
     std::vector<graph::ActionId> ready_;
     std::size_t needed_ = 0, left_ = 0;
 
+    std::mutex fillMutex_;
+    std::set<std::string> fills_;  // precompiled headers that some compile reads
+    std::atomic<bool> filled_{false};
+
     std::mutex resultMutex_;  // the rest
+    std::set<std::string> unfilled_;
     std::unordered_map<std::string, std::int64_t> written_;
     std::vector<NewDeps> newDeps_;
     std::string newLog_, cacheLog_, remoteMisses_;
@@ -586,6 +630,23 @@ private:
 };
 
 }  // namespace
+
+std::set<std::string> fillPlaceholders(const graph::Graph& g) {
+    std::set<std::string> unfilled;
+    const WorkingFolder here(platform::fromUtf8(g.meta().root));
+    const auto root = cache::defaultRoot();
+    for (const auto& a : g.actions())
+        for (const auto* list : {&a.outputs, &a.implicitOutputs})
+            for (auto out : *list) {
+                if (a.kind != graph::ActionKind::Pch) continue;
+                const std::string path = fp::relativeTo(g.artifact(out).path, g.meta().root, kWindows);
+                if (!isPlaceholder(path)) continue;
+                std::optional<cache::Store> store;
+                if (root) store.emplace(*root);
+                if (!store || !fillPlaceholder(*store, path)) unfilled.insert(g.artifact(a.outputs.front()).path);
+            }
+    return unfilled;
+}
 
 RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const RestoreOptions& o) {
     if (!g.meta().ownCache && !compiledAhead(g)) return {};

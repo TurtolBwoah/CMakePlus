@@ -2,6 +2,7 @@
 #pragma once
 
 #include <kestrel/diag/error.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <filesystem>
 #include <string_view>
@@ -13,9 +14,14 @@ unsigned long currentProcessId() noexcept;
 // Atomically replaces `to` with `from` (same directory), durably.
 diag::Result<void> replaceFile(const std::filesystem::path& from, const std::filesystem::path& to);
 
-// Writes `bytes` to the new file `tmp` and renames it over `to`; nothing is
+// Writes what `next` gives to the new file `tmp` and renames it over `to`; nothing is
 // flushed. `tmp` is gone afterwards, also after a failure.
 diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::filesystem::path& to,
-                                  std::string_view bytes, bool executable);
+                                  const NextBytes& next, bool executable);
+
+// Makes the new file `tmp` share the contents of `from`, and renames it over
+// `to`. False, with nothing changed, where the disk cannot do that.
+bool cloneAndRename(const std::filesystem::path& from, const std::filesystem::path& tmp, const std::filesystem::path& to,
+                    bool executable);
 
 }  // namespace kestrel::platform::detail
