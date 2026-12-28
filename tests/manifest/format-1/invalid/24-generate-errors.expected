@@ -1,4 +1,4 @@
-error[E0004]: 'version' in [tools.python] is part of the format but not implemented yet in this version of cmakeplus
+error[E0004]: 'version' in [tools.python] is part of the format but not implemented yet in this version of kestrel
  --> 24-generate-errors.toml:8:1
   |
 8 | version = ">=3.10"
@@ -20,7 +20,7 @@ error[E0601]: generate step 'a': unknown placeholder '${input:x}'
 20 | args = ["${out:missing.h}", "${input:x}"]
    |                             ^^^^^^^^^^^^
    = help: placeholders: ${in:path}, ${out:path}, ${gen_dir}, ${config}
-error[E0004]: 'pool' in [target.core].generate is part of the format but not implemented yet in this version of cmakeplus
+error[E0004]: 'pool' in [target.core].generate is part of the format but not implemented yet in this version of kestrel
   --> 24-generate-errors.toml:27:1
    |
 27 | pool = "big"

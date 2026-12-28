@@ -8665,7 +8665,7 @@ TOML_IMPL_NAMESPACE_START
 	TOML_CONST_GETTER
 	constexpr bool is_non_ascii_horizontal_whitespace(char32_t c) noexcept
 	{
-		// CMake+ patch (from toml++ 3.5): the generated lookup table of 3.4.0
+		// Kestrel patch (from toml++ 3.5): the generated lookup table of 3.4.0
 		// reached TOML_UNREACHABLE for most non-ASCII characters (undefined
 		// behaviour, found by tests/fuzz/manifest_fuzz.cpp).
 		if (c < U'\u00A0')

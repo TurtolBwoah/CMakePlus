@@ -1,9 +1,9 @@
-#include <cmakeplus/model/project_pch.hpp>
-#include <cmakeplus/model/std_headers.hpp>
+#include <kestrel/model/project_pch.hpp>
+#include <kestrel/model/std_headers.hpp>
 
 #include "catch_amalgamated.hpp"
 
-using namespace cmakeplus::model;
+using namespace kestrel::model;
 
 TEST_CASE("standard headers are recognised", "[std_pch]") {
     CHECK(isStandardHeader("vector"));

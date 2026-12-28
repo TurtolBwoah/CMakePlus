@@ -14,7 +14,7 @@ project. `import cmake` has to produce something fast that is also safe without 
 
 ## Decision
 
-`project_pch = true` lets CMake+ pick the headers (`src/model/project_pch.cpp`):
+`project_pch = true` lets Kestrel pick the headers (`src/model/project_pch.cpp`):
 
 1. A small scanner reads the preprocessor lines of every source and of the headers it reaches.
 2. Candidates are the sets of headers that all sources including some header have in common.
@@ -84,8 +84,8 @@ project. `import cmake` has to produce something fast that is also safe without 
 - On Linux and macOS a header that tests a macro of a system header which it does not include itself
   can be read differently. The guide says so.
 - Comment-only edits still compile nothing. Clang checks the size of a precompiled header's
-  inputs and GCC their content, so CMake+ remakes that header before the next compile and
+  inputs and GCC their content, so Kestrel remakes that header before the next compile and
   keeps its modification time. MSVC does not look at the headers again, but takes their checksums for debug info from
-  the precompiled header, so CMake+ writes the new ones there as it does in objects (`src/exec/checksums.cpp`).
+  the precompiled header, so Kestrel writes the new ones there as it does in objects (`src/exec/checksums.cpp`).
 - Revisit when: the greedy choice is clearly worse than a hand-picked `pch` on a real project, or
   header units work across the three compilers.

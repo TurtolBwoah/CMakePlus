@@ -1,13 +1,13 @@
-// Private to exec: one step against CMake+'s own cache, shared by the
+// Private to exec: one step against Kestrel's own cache, shared by the
 // `__cache` wrapper (cached.cpp) and the restore phase that runs inside
-// cmakeplus before Ninja starts (restore.cpp).
+// kestrel before Ninja starts (restore.cpp).
 #pragma once
 
-#include <cmakeplus/cache/cache.hpp>
-#include <cmakeplus/cache/remote.hpp>
-#include <cmakeplus/exec/ninja.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/cache/cache.hpp>
+#include <kestrel/cache/remote.hpp>
+#include <kestrel/exec/ninja.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <array>
 #include <filesystem>
@@ -18,14 +18,14 @@
 #include <unordered_map>
 #include <vector>
 
-namespace cmakeplus::exec::detail {
+namespace kestrel::exec::detail {
 
 // Content hashes and existence of files, each asked of the disk once. Safe to
 // share between threads. A precompiled header with a valid key file (see
 // writePchKeys) hashes to that key: what it was built from, not its bytes,
 // which differ from build to build and from folder to folder. MSVC's hashes to
 // its bytes (see pchKeyedByContent).
-// In portable mode (`root` given) the project root in cmakeplus's own wrapper
+// In portable mode (`root` given) the project root in kestrel's own wrapper
 // files (precompiled headers, unity chunks: lists of includes) counts as $SRC.
 class FileFacts {
 public:
@@ -81,7 +81,7 @@ struct Hit {
 [[nodiscard]] Result<void> restore(const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile);
 
 // How a step's own command runs: the wrapper inherits everything from Ninja;
-// inside cmakeplus the environment must be given.
+// inside kestrel the environment must be given.
 struct CommandContext {
     std::optional<platform::Environment> env;
     bool stableAddresses = false;
@@ -137,10 +137,10 @@ void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::Act
 
 void markRemoteDown(const std::filesystem::path& root, const std::string& error);
 
-// An object that `cmakeplus ahead` compiled from exactly what this step would read now, put in place of its outputs.
+// An object that `kestrel ahead` compiled from exactly what this step would read now, put in place of its outputs.
 struct Ahead {
     std::string depfile, output;
 };
 [[nodiscard]] std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, const Tools& tools);
 
-}  // namespace cmakeplus::exec::detail
+}  // namespace kestrel::exec::detail

@@ -1,12 +1,12 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/exec/shared_functions.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/exec/shared_functions.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <filesystem>
 
-using namespace cmakeplus;
+using namespace kestrel;
 using Names = std::vector<std::string>;
 
 namespace {
@@ -30,7 +30,7 @@ exec::ObjectCode object(const Names& names, std::vector<std::vector<std::uint32_
 }  // namespace
 
 TEST_CASE("ELF objects: which functions come and go with their users") {
-    const auto bytes = platform::readFile(std::filesystem::path(CMAKEPLUS_SOURCE_DIR) / "tests/unit/exec/elf/shared.o");
+    const auto bytes = platform::readFile(std::filesystem::path(KESTREL_SOURCE_DIR) / "tests/unit/exec/elf/shared.o");
     REQUIRE(bytes);
     const auto o = exec::readObjectCode(*bytes);
     REQUIRE(o);
@@ -53,7 +53,7 @@ TEST_CASE("ELF objects: which functions come and go with their users") {
 }
 
 TEST_CASE("ELF objects: damaged files do no harm") {
-    const auto full = platform::readFile(std::filesystem::path(CMAKEPLUS_SOURCE_DIR) / "tests/unit/exec/elf/shared.o");
+    const auto full = platform::readFile(std::filesystem::path(KESTREL_SOURCE_DIR) / "tests/unit/exec/elf/shared.o");
     REQUIRE(full);
     for (std::size_t n = 0; n < full->size(); n += 7) (void)exec::readObjectCode(std::string_view(*full).substr(0, n));
     for (std::size_t i = 0; i < full->size(); ++i) {

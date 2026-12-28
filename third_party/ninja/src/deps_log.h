@@ -67,7 +67,7 @@ struct State;
 /// repacking step can run occasionally to remove dead records.
 struct DepsLog {
   DepsLog() : needs_recompaction_(false), file_(NULL) {}
-  bool needs_recompaction() const { return needs_recompaction_; }  // CMake+ patch
+  bool needs_recompaction() const { return needs_recompaction_; }  // Kestrel patch
   ~DepsLog();
 
   // Writing (build-time) interface.

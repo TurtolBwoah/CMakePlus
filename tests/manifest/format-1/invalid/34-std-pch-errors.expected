@@ -3,7 +3,7 @@ error[E0102]: [target.text].std_pch must be a boolean, found string
    |
 15 | std_pch = "yes"
    |           ^^^^^
-error[E0004]: 'import_std' in [target.cond].when is part of the format but not implemented yet in this version of cmakeplus
+error[E0004]: 'import_std' in [target.cond].when is part of the format but not implemented yet in this version of kestrel
   --> 34-std-pch-errors.toml:28:1
    |
 28 | import_std = true

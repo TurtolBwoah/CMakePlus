@@ -1,12 +1,12 @@
-// `cmakeplus tune [-c <config>] [--apply]`: which speed settings make full
+// `kestrel tune [-c <config>] [--apply]`: which speed settings make full
 // builds of this project faster. Each one is built and timed next to the
 // settings so far, in out/tune/<config>, and stays when it wins.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,7 +14,7 @@
 #include <format>
 #include <map>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
@@ -48,7 +48,7 @@ std::string tableOf(const std::string& key, const std::string& config) {
 std::optional<double> timeBuild(const Session& s, const std::string& config, const Settings& settings, unsigned jobs) {
     std::error_code ec;
     fs::remove_all(s.root / "out" / "tune" / config, ec);
-    fs::remove_all(s.root / ".cmakeplus" / "tune" / config, ec);
+    fs::remove_all(s.root / ".kestrel" / "tune" / config, ec);
     platform::ProcessSpec spec;
     const auto self = platform::executablePath();
     if (!self) return std::nullopt;
@@ -128,13 +128,17 @@ int cmdTune(Session& s, const BuildOptions& o, bool apply) {
         diag::write(diag::Stream::Err, "error: tune builds for this machine only\n");
         return kUsage;
     }
+    if (apply && !platform::statFile(s.root / manifest::manifestName(s.root)).exists) {
+        diag::write(diag::Stream::Err, std::format("error: --apply edits {}, which this project does not have; run tune without it\n", manifest::kManifestName));
+        return kUsage;
+    }
     // Every plan writes it for the editor, but those of this command are not for it.
     const fs::path commandsFile = s.root / "compile_commands.json";
     const auto commands = platform::statFile(commandsFile).exists ? std::optional(platform::readFile(commandsFile)) : std::nullopt;
     const auto finish = [&](int rc) {
         std::error_code ec;
         fs::remove_all(s.root / "out" / "tune", ec);
-        fs::remove_all(s.root / ".cmakeplus" / "tune", ec);
+        fs::remove_all(s.root / ".kestrel" / "tune", ec);
         if (!commands) fs::remove(commandsFile, ec);
         else if (*commands) (void)platform::atomicWrite(commandsFile, **commands);
         return rc;
@@ -146,7 +150,7 @@ int cmdTune(Session& s, const BuildOptions& o, bool apply) {
     // The first build reads files that later ones find in memory.
     const auto first = timeBuild(s, config, best, o.jobs);
     if (!first) {
-        diag::write(diag::Stream::Err, std::format("error: '{}' does not build; run `cmakeplus build -c {}` first\n", config, config));
+        diag::write(diag::Stream::Err, std::format("error: '{}' does not build; run `kestrel build -c {}` first\n", config, config));
         return finish(kBuildFailed);
     }
     std::string table = std::format("{:>9}  {:>9}  {:>7}  {}\n", "before", "after", "change", "setting");
@@ -192,10 +196,10 @@ int cmdTune(Session& s, const BuildOptions& o, bool apply) {
     if (changed.empty()) {
         diag::write(diag::Stream::Out, "\nno setting makes full builds clearly faster; keep what you have\n");
     } else if (!apply) {
-        diag::write(diag::Stream::Out, "\nset in cmakeplus.toml (or run it again with --apply):\n");
+        diag::write(diag::Stream::Out, "\nset in kestrel.toml (or run it again with --apply):\n");
         for (const auto& key : changed) diag::write(diag::Stream::Out, std::format("  [{}]  {}\n", tableOf(key, config), shown(key, best.at(key))));
     } else {
-        const fs::path file = s.root / manifest::kManifestName;
+        const fs::path file = s.root / manifest::manifestName(s.root);
         auto text = platform::readFile(file);
         if (!text) {
             s.report(text.error());
@@ -215,9 +219,9 @@ int cmdTune(Session& s, const BuildOptions& o, bool apply) {
         for (const auto& key : changed) diag::write(diag::Stream::Out, std::format("set {} in [{}]\n", shown(key, best.at(key)), tableOf(key, config)));
     }
     if (best.at("unity") == "true" && before.at("unity") != "true")
-        hints.push_back("A unity build can change what code means: run `cmakeplus check --unity` and your tests with it.");
+        hints.push_back("A unity build can change what code means: run `kestrel check --unity` and your tests with it.");
     for (const auto& h : hints) diag::write(diag::Stream::Out, h + "\n");
     return finish(kOk);
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

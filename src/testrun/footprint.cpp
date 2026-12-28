@@ -1,9 +1,9 @@
-#include <cmakeplus/testrun/footprint.hpp>
+#include <kestrel/testrun/footprint.hpp>
 
-#include <cmakeplus/fp/hash.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/breakpoints.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/hash.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/breakpoints.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace cmakeplus::testrun {
+namespace kestrel::testrun {
 
 namespace {
 
@@ -588,4 +588,4 @@ std::string Footprints::stateOf(const std::string& target, std::span<const std::
     return h.finish().hex();
 }
 
-}  // namespace cmakeplus::testrun
+}  // namespace kestrel::testrun

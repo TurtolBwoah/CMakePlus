@@ -1,8 +1,8 @@
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <thread>
 
-namespace cmakeplus::platform {
+namespace kestrel::platform {
 
 std::string quoteArgWindows(std::string_view arg) {
     // Rules of CommandLineToArgvW / the MSVC CRT: backslashes are literal unless
@@ -68,4 +68,4 @@ unsigned hardwareConcurrency() noexcept {
     return n == 0 ? 1 : n;
 }
 
-}  // namespace cmakeplus::platform
+}  // namespace kestrel::platform

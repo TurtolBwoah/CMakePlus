@@ -1,21 +1,21 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/manifest/manifest.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/profile/profile.hpp>
+#include <kestrel/manifest/manifest.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/profile/profile.hpp>
 
 #include <filesystem>
 #include <map>
 #include <fstream>
 
-using namespace cmakeplus;
+using namespace kestrel;
 namespace fs = std::filesystem;
 
 namespace {
 
 // core (static, 2 sources) <- app (executable, 1 source).
 graph::Graph smallGraph() {
-    const fs::path root = fs::path(CMAKEPLUS_TEST_TMP) / "profile";
+    const fs::path root = fs::path(KESTREL_TEST_TMP) / "profile";
     fs::remove_all(root);
     for (const char* f : {"src/a.cpp", "src/b.cpp", "app/main.cpp"}) {
         fs::create_directories((root / f).parent_path());
@@ -32,7 +32,7 @@ sources = ["src/*.cpp"]
 type = "executable"
 sources = ["app/*.cpp"]
 deps = ["core"]
-)", "cmakeplus.toml", d);
+)", "kestrel.toml", d);
     REQUIRE(m);
     m->dir = root;
     toolchain::GccInstall gi;

@@ -8,7 +8,7 @@ links them all. Every TU includes:
   - the first header of the previous library (a dependency chain).
 Each library's last header is included by exactly one TU (scenario 4b).
 
-The same project is written for CMake+ (cmakeplus.toml), CMake
+The same project is written for Kestrel (kestrel.toml), CMake
 (CMakeLists.txt) and Meson (meson.build) with matched flags, so the tools
 build identical work. Meson has no globs, so its file lists sources by name.
 `--empty` makes TUs nearly empty to isolate tool overhead from compile time.
@@ -87,7 +87,7 @@ def generate(root, libs, tus, headers, fanout, empty):
     meson += ["executable('app', 'app/main.cpp', dependencies: ["
               + ", ".join(f"lib{li:03d}_dep" for li in range(libs)) + "])", ""]
     write(os.path.join(root, "meson.build"), "\n".join(meson))
-    write(os.path.join(root, "cmakeplus.toml"), "\n".join(toml))
+    write(os.path.join(root, "kestrel.toml"), "\n".join(toml))
     write(os.path.join(root, "CMakeLists.txt"), "\n".join(cmake))
     return {
         "wide_header": "common/common.h",

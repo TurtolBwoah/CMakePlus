@@ -1,8 +1,8 @@
-// `cmakeplus __footprint`: runs a program and tells which functions it entered.
-#include <cmakeplus/platform/breakpoints.hpp>
+// `kestrel __footprint`: runs a program and tells which functions it entered.
+#include <kestrel/platform/breakpoints.hpp>
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <fstream>
 #include <iterator>
@@ -24,7 +24,7 @@
 #include <unistd.h>
 #include <utility>
 
-namespace cmakeplus::platform {
+namespace kestrel::platform {
 
 namespace {
 
@@ -256,6 +256,6 @@ int runWithBreakpoints(const std::string& namesFile, const std::vector<std::stri
     endLike(ended);
 }
 
-}  // namespace cmakeplus::platform
+}  // namespace kestrel::platform
 
 #endif

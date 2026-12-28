@@ -1,15 +1,15 @@
-// `cmakeplus report --against <commit>`: what the edits since a commit do to
+// `kestrel report --against <commit>`: what the edits since a commit do to
 // compile times, and which changed file is behind it. Compiles a sample of the
 // files that the edits reach as they are and as they were, both at once, so
 // that a slow or busy computer slows both.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/prepass.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/prepass.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -18,7 +18,7 @@
 #include <map>
 #include <set>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
@@ -161,7 +161,7 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
     now.index();
     now.readDeps();
 
-    const fs::path scratch = s.root / ".cmakeplus" / "against", checkout = scratch / "tree";
+    const fs::path scratch = s.root / ".kestrel" / "against", checkout = scratch / "tree";
     const auto cleanUp = [&] {
         (void)git(s.root, {"worktree", "remove", "--force", platform::toUtf8(checkout)});
         std::error_code ec;
@@ -187,8 +187,8 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
     old.s.global = s.global;
     old.s.global.directory = checkout / platform::fromUtf8(firstLine(*prefix));
     old.s.platform = s.platform;
-    if (!platform::statFile(old.s.global.directory / manifest::kManifestName).exists) {
-        diag::write(diag::Stream::Err, std::format("error: {} has no {} in this folder\n", commit->substr(0, 12), manifest::kManifestName));
+    if (!manifest::hasManifest(old.s.global.directory)) {
+        diag::write(diag::Stream::Err, std::format("error: {} has no {} or {} in this folder\n", commit->substr(0, 12), manifest::kManifestName, manifest::kScriptName));
         return kUsage;
     }
     if (!loadProject(old.s) || !(old.p = prepare(old.s, config))) return kUsage;
@@ -330,4 +330,4 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli
