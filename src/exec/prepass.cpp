@@ -1004,7 +1004,8 @@ KeepLimits keepLimits(const graph::Action& a) {
             continue;  // named modules
         for (std::string_view no : {"-fsanitize", "--coverage", "-coverage", "-fprofile", "-ftest-coverage", "-fcs-profile", "-fcoverage",
                                     "-flto", "-finstrument", "-g3", "-ggdb3", "-gembed", "-save-temps", "-fdump", "-fcallgraph", "-fplugin",
-                                    "-fpass-plugin", "-fmodules", "-fmodule", "-E", "-S", "-M"})
+                                    "-fpass-plugin", "-fmodules", "-fmodule", "-E", "-S", "-M",
+                                    "-kestrel-"})  // shortcut: not tested with shared functions; lift it once it is
             if (x.starts_with(no) && x != "-MD" && x != "-MMD" && x != "-MF" && x != "-MP" && x != "-MT" && x != "-MQ") k.never = true;
         if (x.contains("prefix-map") || x.contains("compilation-dir")) k.noMove = true;
         if (x.starts_with("-O") && x != "-O0") k.optimized = true;
