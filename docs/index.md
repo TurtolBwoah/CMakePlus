@@ -31,7 +31,7 @@ packages = ["fmt"]
 
 ## Status
 
-Early software (v0.0.x) that builds real projects on Windows, Linux and macOS. The [user guide](guide/index.md) shows how to use it, and the [README](https://github.com/TurtolBwoah/Kestrel#benchmarks) has the benchmarks.
+Early software (v0.0.x) that builds real projects on Windows, Linux and macOS. The [user guide](guide/index.md) shows how to use it, and the [benchmarks](benchmarks/index.md) compare it with CMake and Meson.
 
 ## Where to start reading
 
