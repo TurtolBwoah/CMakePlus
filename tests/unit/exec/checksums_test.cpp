@@ -87,13 +87,19 @@ TEST_CASE("patchInterface writes a source's checksum and line count, and the fil
         const auto h = fp::sha256(t);
         return std::string(reinterpret_cast<const char*>(h.bytes.data()), 32);
     };
+    // Two files, 14 and 22; their tables after the names of the tables.
     const auto ifc = [&](std::uint32_t lines, const std::string& hash) {
-        const std::string rest = "head" + le(lines) + std::string(24, 'x') + hash + "tail";
+        const std::string names = std::string(".msvc.trait.file-hash") + '\0' + ".msvc.trait.file-boundary" + '\0';
+        const std::uint32_t start = 36 + 40, hashes = start + static_cast<std::uint32_t>(names.size()), ends = hashes + 80, toc = ends + 24;
+        std::string rest = le(0) + le(0) + le(start) + le(static_cast<std::uint32_t>(names.size())) + le(0) + le(0) + le(0) + le(toc) + le(2) + le(0);
+        rest += names;
+        rest += le(22) + std::string(32, 'z') + le(3) + le(14) + hash + le(3);
+        rest += le(14) + le(0) + le(lines + 1) + le(22) + le(0) + le(100);
+        rest += le(0) + le(hashes) + le(2) + le(40) + le(22) + le(ends) + le(2) + le(12);
         return "\x54\x51\x45\x1A" + sha(rest) + rest;
     };
     const std::string a(32, 'a'), b(32, 'b');
     CHECK(exec::patchInterface(ifc(5, a), {{a, b, 5, 7}}) == ifc(7, b));
-    CHECK(exec::patchInterface(ifc(6, a), {{a, b, 5, 7}}) == ifc(8, b));
     CHECK(exec::patchInterface(ifc(5, b), {{a, b, 5, 7}}) == ifc(5, b));
     CHECK_FALSE(exec::patchInterface(ifc(9, a), {{a, b, 5, 7}}));
     std::string damaged = ifc(5, a);

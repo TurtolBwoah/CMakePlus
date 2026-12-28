@@ -141,20 +141,44 @@ std::vector<Piece> findChecksum(std::string_view bytes, std::string_view what) {
 }
 
 std::optional<std::string> patchInterface(std::string_view ifc, const std::vector<InterfaceChange>& changes) {
-    constexpr std::size_t kOwn = 4, kRest = kOwn + kSize, kLines = 28;  // the lines come that far before the checksum
+    constexpr std::size_t kOwn = 4, kRest = kOwn + kSize, kHashEntry = 4 + kSize + 4, kBoundaryEntry = 12;
     const auto own = [](std::string_view rest) {
         const auto h = fp::sha256(rest);
         return std::string(reinterpret_cast<const char*>(h.bytes.data()), kSize);
     };
     if (!ifc.starts_with("\x54\x51\x45\x1A") || ifc.size() < kRest || ifc.substr(kOwn, kSize) != own(ifc.substr(kRest))) return std::nullopt;
+
+    // The tables, by name: {name, offset, entries, size of one} each.
+    const std::size_t names = rd(ifc, kRest + 8, 4), toc = rd(ifc, kRest + 28, 4), count = rd(ifc, kRest + 32, 4);
+    if (toc > ifc.size() || count > (ifc.size() - toc) / 16) return std::nullopt;
+    const auto table = [&](std::string_view name, std::size_t entry) -> std::optional<std::string_view> {
+        for (std::size_t at = toc; at < toc + 16 * count; at += 16) {
+            const std::size_t text = names + rd(ifc, at, 4), from = rd(ifc, at + 4, 4), n = rd(ifc, at + 8, 4);
+            if (text > ifc.size() || ifc.substr(text, name.size() + 1) != std::string(name) + '\0') continue;
+            if (rd(ifc, at + 12, 4) != entry || from > ifc.size() || n > (ifc.size() - from) / entry) return std::nullopt;
+            return ifc.substr(from, n * entry);
+        }
+        return std::nullopt;
+    };
+    const auto hashes = table(".msvc.trait.file-hash", kHashEntry);          // {file, SHA-256, 3}
+    const auto ends = table(".msvc.trait.file-boundary", kBoundaryEntry);  // {file, 0, lines + 1}
+
     std::string out(ifc);
     for (const auto& c : changes)
         for (auto at = ifc.find(c.from, kRest); at != std::string_view::npos; at = ifc.find(c.from, at + kSize)) {
-            if (at < kRest + kLines) return std::nullopt;
-            const std::uint32_t lines = rd(ifc, at - kLines, 4);
-            if (lines != c.linesFrom && lines != c.linesFrom + 1) return std::nullopt;
-            const std::uint32_t now = c.linesTo + (lines - c.linesFrom);
-            for (std::size_t i = 0; i < 4; ++i) out[at - kLines + i] = static_cast<char>(now >> (8 * i));
+            if (!hashes || !ends) return std::nullopt;
+            const std::size_t first = static_cast<std::size_t>(hashes->data() - ifc.data()) + 4;
+            if (at < first || at >= first + hashes->size() || (at - first) % kHashEntry != 0) return std::nullopt;
+            const std::uint32_t file = rd(ifc, at - 4, 4);
+            bool found = false;
+            for (std::size_t e = 0; e < ends->size(); e += kBoundaryEntry) {
+                if (rd(*ends, e, 4) != file) continue;
+                if (rd(*ends, e + 8, 4) != c.linesFrom + 1) return std::nullopt;
+                const std::size_t to = static_cast<std::size_t>(ends->data() - ifc.data()) + e + 8;
+                for (std::size_t i = 0; i < 4; ++i) out[to + i] = static_cast<char>((c.linesTo + 1) >> (8 * i));
+                found = true;
+            }
+            if (!found) return std::nullopt;
             out.replace(at, kSize, c.to);
         }
     out.replace(kOwn, kSize, own(std::string_view(out).substr(kRest)));
