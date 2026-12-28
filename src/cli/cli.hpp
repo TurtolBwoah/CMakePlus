@@ -37,6 +37,8 @@ struct BuildOptions {
     bool keepGoing = false;
     bool verbose = false;
     bool explain = false;  // ninja -d explain
+    // --shard <i>/<n>: only the i-th part of the compiles, for the cache.
+    unsigned shard = 0, shards = 0;
     // --flamegraph[=<file>]: write a flame graph of step times after the
     // build for Flamegrapher (an empty string means out/<config>/build.flamegraph;
     // a .svg/.html/.png/.json name is converted with `flamegrapher convert`).
@@ -44,6 +46,8 @@ struct BuildOptions {
     // --install-flamegrapher: install Flamegrapher without asking when
     // --flamegraph needs it and it is missing.
     bool installFlamegrapher = false;
+    // --with <host>: other computers that compile for this build, over SSH.
+    std::vector<std::string> with;
     std::vector<std::string> targets;
 };
 
@@ -145,6 +149,8 @@ void offerTunedClang(const std::vector<std::string>& prefer);
 int cmdDeps(Session& s, const std::string& action);
 int cmdFetch(Session& s, std::optional<std::string> config);
 int cmdWatch(Session& s, const BuildOptions& o);
+// Builds origin's main branch (or o.targets[0]) in a checkout of its own, for the cache.
+int cmdWarm(Session& s, const BuildOptions& o);
 // Compiles the text on stdin as the content of `file`, for a later build to use.
 int cmdAhead(Session& s, const std::optional<std::string>& config, const std::string& file);
 int cmdTest(Session& s, const TestOptions& o);
