@@ -2672,10 +2672,12 @@ def test_same_code(kestrel, work):
         "src/main.cpp": '#include "h.h"\n#include <cstdio>\nint a();\nint main() { std::printf("%d\\n", a()); }\n',
     })
     build(1)
-    build(1, "inline int unused1() { return 1; }\n")
-    out = build(1, "inline int unused2() { return 2; }\n")
-    check("2 only half compiled" in out, f"an unused function in a header:\n{out}")
-    out = build(2, "inline int unused2() { return 2; }\n")
+    # A pragma can matter to every file: a new function would not compile them at all (adr-011).
+    pragma = "#pragma pack()\n"
+    build(1, pragma)
+    out = build(1, 2 * pragma)
+    check("2 only half compiled" in out, f"a pragma without effect in a header:\n{out}")
+    out = build(2, 3 * pragma)
     check("(1 only half compiled" in out, f"main.cpp does not use what changed, a.cpp does:\n{out}")
     reused = []
     for d in (root, root):  # the objects are what a normal compile gives
@@ -2683,7 +2685,7 @@ def test_same_code(kestrel, work):
             reused.append(f.read())
         shutil.rmtree(os.path.join(root, "out"))
         shutil.rmtree(store)
-        build(2, "inline int unused2() { return 2; }\n")
+        build(2, 3 * pragma)
     check(reused[0] == reused[1], "the reused object differs from a fresh one")
     print("ok: same code")
 
