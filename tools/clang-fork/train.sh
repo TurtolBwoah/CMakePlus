@@ -21,8 +21,10 @@ export KESTREL_CLANG_DIR="${BIN%/bin}" KESTREL_TOOLCHAIN=kestrel-clang
 # Tracked files only: a build folder in the checkout would be copied along.
 mkdir "$W/kestrel" && git -C "$REPO" ls-files -z | tar -C "$REPO" --null -T - -cf - | tar -C "$W/kestrel" -xf -
 git -c advice.detachedHead=false clone -q --depth 1 -b "$PROTOBUF" https://github.com/protocolbuffers/protobuf "$W/protobuf"
+# abseil outside the build folder: `import cmake` takes sources in there for generated ones.
 cmake -S "$W/protobuf" -B "$W/protobuf-cmake" -G Ninja -DCMAKE_BUILD_TYPE=Debug -Dprotobuf_BUILD_TESTS=OFF \
-  -Dprotobuf_FORCE_FETCH_DEPENDENCIES=ON -DCMAKE_C_COMPILER="$BIN/clang" -DCMAKE_CXX_COMPILER="$BIN/clang++" >/dev/null
+  -Dprotobuf_FORCE_FETCH_DEPENDENCIES=ON -DFETCHCONTENT_BASE_DIR="$W/protobuf/_deps" \
+  -DCMAKE_C_COMPILER="$BIN/clang" -DCMAKE_CXX_COMPILER="$BIN/clang++" >/dev/null
 "$CP" import cmake "$W/protobuf-cmake" >/dev/null
 for p in kestrel protobuf; do for cfg in debug release; do
   # An own cache folder each: a cached object would not run the compiler.
