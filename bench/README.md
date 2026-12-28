@@ -66,6 +66,54 @@ What this shows so far:
   scenarios (9), configure with vcpkg (10), the large projects of Doc 13 §13.6,
   peak memory and I/O.
 
+## The cache with large precompiled headers and several checkouts (27 December 2026)
+
+Linux container with 4 cores, own cache on, seconds, one to three runs each. rocksdb 8.9.1 and protobuf
+3.21.12 with `std_pch` and `project_pch`, imported from their CMake files.
+
+| Case | Before | Now |
+|---|---|---|
+| rocksdb, GCC 13, debug, everything cached, ext4 | 1.80 to 1.96 | 1.04 to 1.35 |
+| the same on XFS, where files share content with the cache | 1.68 (with the first change only) | 0.88 to 0.90 |
+| rocksdb, switch to a branch where a header that everything uses differs, and back | 3.4 | 1.43 to 1.47 |
+| protobuf, Kestrel Clang, release, unused function added to `message.h`, from the second edit on | 15.9 to 16.9 | 6.85 to 6.99 |
+| the same, first edit | 15.9 to 16.9 | 17.3 |
+| protobuf, debug, a second checkout at another path (`portable`), GCC 13 | 20.9 | 0.49 |
+| the same with Clang 18 | 16.5 | 0.44 |
+
+One build split over four machines with `--shard` (seconds, one run each, without the time that a CI service takes to start
+machines and to move caches between jobs):
+
+| | one machine | slowest of four parts | last job, everything from the cache |
+|---|---|---|---|
+| protobuf, debug, GCC 13, container, 4 cores | 25.2 | 10.5 | 0.64 |
+| rocksdb, debug, GCC 14, GitHub's ubuntu-24.04 | 166 | 69 and 108 (two runs) | 7 |
+| rocksdb, debug, MSVC, GitHub's windows-2022 | 214 | 65 and 70 (two runs) | 41 |
+
+With MSVC the last job found 593 of 694 results. The likely reason (not traced) is that each part makes its own precompiled standard header, no two of which are
+equal, and what was compiled with another part's header does not count. rocksdb's own program did not link there (the
+imported manifest names a library of CMake's build), so its last job is short of that link.
+
+The first build after pulling a change to a header that every file reads, protobuf in debug, with and without
+`kestrel warm` in the night before (seconds, 4 cores, one run each):
+
+| Compiler | without | with | the work in the night |
+|---|---|---|---|
+| GCC 13 | 29.2 | 0.43 | 26.6 |
+| Clang 18 | 17.3 | 0.18 | 15.8 |
+
+A second computer over SSH (`--with`): two network namespaces of one machine, 2 cores each, protobuf in debug,
+nothing cached here, one run each. The link between them is faster than a real network; 14 MB went over it with Clang, 111 MB
+with GCC (69 MB of it precompiled headers, once).
+
+| Compiler | 2 cores alone | with 2 cores of a second computer | when that one built the project before |
+|---|---|---|---|
+| GCC 13 | 47.8 | 30.3 | not measured |
+| Clang 18 | 27.9 | 15.9 | 3.1 (through a pipe instead of SSH) |
+
+Tried and left out: a build folder and cache in memory (2 to 9% faster, Linux only) and placing long compiles on
+fast cores (at most 0.6%, simulated from recorded builds).
+
 ## Builds from the cache (December 2026)
 
 Clean build folder, everything cached. Linux container with 4 cores, GCC 13, Debug, median of

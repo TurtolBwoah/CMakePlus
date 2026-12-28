@@ -176,7 +176,9 @@ std::string_view cacheStatusText(char code) {
     switch (code) {
         case 'H': return "restored from the cache";
         case 'R': return "restored from the remote cache";
+        case 'N': return "done by another computer";
         case 'S': return "stored in the cache";
+        case 'I': return "half compiled: the code means the same as before";
         case 'U': return "stored in the cache and uploaded";
         case 'M': return "not cacheable";
         case 'F': return "cache: failed";
@@ -568,7 +570,7 @@ std::string report(const graph::Graph& g, const std::vector<Step>& last, const s
         std::uint64_t restoredMs = 0;
         for (const auto& s : last) {
             if (s.cache == 'H' || s.cache == 'R') ++restored, restoredMs += s.durationMs();
-            if (s.cache == 'S' || s.cache == 'U') ++stored;
+            if (s.cache == 'S' || s.cache == 'I' || s.cache == 'U') ++stored;
         }
         if (restored || stored)
             out += std::format("  cache: {} step{} restored ({}), {} stored\n", restored, restored == 1 ? "" : "s",

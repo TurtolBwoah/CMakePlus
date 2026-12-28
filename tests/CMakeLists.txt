@@ -135,6 +135,11 @@ if(Python3_FOUND)
             --kestrel $<TARGET_FILE:kestrel> --project-pch
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
             --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-project-pch)
+  add_test(NAME oracle.project_pch.cache
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/oracle/oracle.py
+            --kestrel $<TARGET_FILE:kestrel> --project-pch --cache
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/oracle/unity
+            --work ${CMAKE_CURRENT_BINARY_DIR}/oracle-project-pch-cache)
   # C++20 modules: the small corpus with modules on top. GCC 13 and older miss exported names.
   set(_modules_tc "")
   if(WIN32)

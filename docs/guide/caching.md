@@ -30,7 +30,13 @@ cache: 212 hits, 0 stored
 ```
 
 Cached results are put in place before any compiler starts, so a build whose results are all
-cached takes a fraction of a second, also from a shared cache.
+cached takes a fraction of a second, also from a shared cache. Precompiled headers, the largest
+files of a build, stay in the cache until a compile reads them. On disks where files can share
+their content (Btrfs, XFS, ReFS and Windows Dev Drives) large results are shared with the cache, not copied.
+
+An optimized Clang compile that has to run again after a header edit runs in two halves. When the
+code still means the same after the first half, the second, the optimizer and code generation, is
+skipped and the object comes from the cache. The summary counts these as "only half compiled".
 
 How it stays correct:
 
@@ -46,8 +52,7 @@ How it stays correct:
 
 What is not cached: module interfaces with MSVC (`import_std` too), compiles with `/Zi` (Kestrel uses `/Z7`, so
 this only matters for your own `compile_options`), and incremental MSVC links.
-Precompiled headers stay in the cache of the machine that built them; a shared cache does not
-get them. `kestrel explain --cache` lists every step's policy.
+`kestrel explain --cache` lists every step's policy.
 
 Manage it with `kestrel cache` (size and quarantined step kinds), `kestrel cache gc` and
 `kestrel cache clear`.
@@ -70,13 +75,72 @@ remote = "https://cache.example.com/game"
 - If the server cannot be reached, the build goes on without it and says so in the summary.
 
 With GCC and Clang, keys do not depend on where the project is checked out (`portable`, on
-by default with a `remote`), so results built by CI fit every developer's checkout. Precompiled
-headers are the exception: each checkout builds its own once, and the files that use it still
-come from the cache. Paths
+by default with a `remote`), so results built by CI fit every developer's checkout. That
+includes GCC's precompiled headers. Clang's name their folder: a checkout makes its own when it
+first compiles a file that needs one, and what is compiled with them still comes from the cache. Paths
 outside the project (the compiler, system headers, vcpkg packages) must still match, which
 they do when CI and developers use the same setup. With MSVC, keys contain the project
 folder, so results are shared only between checkouts at the same path; `portable = true` is
 refused there (E3006).
+
+### Let another computer help
+
+```console
+> kestrel build --with me@desk
+desk: 84 compiled there, 0 from its cache
+cache: 0 hits, 98 stored, 84 done by other computers
+```
+
+`--with <host>` (more than once for several, or `KESTREL_WITH="desk laptop"` for every build) lends the
+cores and the cache of another computer to a build. All it needs is a login over SSH that asks for
+no password (a key), the same kind of system, and the same compiler. kestrel copies itself there; nothing has to be
+installed, no server runs, and nothing stays behind but files in `~/.cache/kestrel`. The project needs
+
+```toml
+[cache]
+backend = "kestrel"
+portable = true
+```
+
+- The other computer gets a copy of the project's files (of up to 8 MB each, without hidden folders and `out`), and
+  only what changed the next time. Only use computers that may have your source code.
+- What it has built before, by itself or for you, comes from its cache.
+- Its results count only if this computer finds the same content in every source and header that went
+  into them. Whatever does not match, fails or gets lost is compiled here.
+- It is asked only when more files need compiling than this computer has cores.
+- Linking, code generation and precompiled headers stay on this computer. Not on Windows yet.
+
+### One build on several CI machines
+
+`kestrel build --shard 2/4` compiles the second of four parts and stores the results. Four machines
+do one part each, and a last job runs the plain `kestrel build`, which takes all of it from the cache
+and links. With a `remote` that the CI machines write to, nothing else is needed. Without one, pass each
+machine's cache folder on:
+
+```yaml
+jobs:
+  compile:
+    strategy: { matrix: { part: [1, 2, 3, 4] } }
+    runs-on: ubuntu-24.04
+    env: { KESTREL_CACHE_DIR: "${{ github.workspace }}/../cache" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: kestrel build --shard ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@v4
+        with: { name: "cache-${{ matrix.part }}", path: "${{ env.KESTREL_CACHE_DIR }}", compression-level: 0, retention-days: 1 }
+  link:
+    needs: compile
+    runs-on: ubuntu-24.04
+    env: { KESTREL_CACHE_DIR: "${{ github.workspace }}/../cache" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "cache-*", path: "${{ env.KESTREL_CACHE_DIR }}", merge-multiple: true }
+      - run: kestrel build && kestrel test
+```
+
+Every machine also starts, checks out and makes the precompiled headers it needs, so this pays off
+for builds of several minutes. With MSVC the last job compiles some files again (101 of 694 in rocksdb).
 
 ## sccache or ccache
 
