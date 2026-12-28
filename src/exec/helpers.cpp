@@ -1,10 +1,10 @@
-#include <cmakeplus/exec/helpers.hpp>
+#include <kestrel/exec/helpers.hpp>
 
 #include "cache_step.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/platform/channel.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/platform/channel.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -19,7 +19,7 @@
 #include <thread>
 #include <unordered_map>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace fs = std::filesystem;
 using namespace detail;
@@ -257,10 +257,10 @@ private:
         // (The frames are Channel's: a length of 8 bytes, then the text.)
         const std::string script = std::format(
             "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
-            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/cmakeplus/helper/bin-{1}\"; "
-            "if [ ! -x \"$d/cmakeplus\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
-            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/cmakeplus\" || exit 1; fi; "
-            "exec nice -n 5 \"$d/cmakeplus\" __helper",
+            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
+            "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
+            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
+            "exec nice -n 5 \"$d/kestrel\" __helper",
             name, fp::hashBytes(*self).hexPrefix(24), self->size());
         auto c = platform::Channel::spawn({"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5",
                                            "-o", "ServerAliveCountMax=3", "--", p.host, "exec sh -c " + platform::quoteArgPosix(script)});
@@ -273,14 +273,14 @@ private:
         auto hello = p.channel->receive();
         if (hello && *hello == "other") return std::format("it is not a {} system", name);
         if (hello && *hello == "send") {
-            diag::verbose("{}: copying cmakeplus there", p.host);
+            diag::verbose("{}: copying kestrel there", p.host);
             if (!p.channel->sendRaw(*self)) return "the connection ended";
             hello = p.channel->receive();
         }
-        if (!hello) return std::format("`ssh {}` did not start cmakeplus there", p.host);
+        if (!hello) return std::format("`ssh {}` did not start kestrel there", p.host);
         Reader greeting{*hello};
         const auto cores = static_cast<unsigned>(greeting.number());
-        if (!greeting.ok || cores == 0) return "it gave an answer that cmakeplus does not understand";
+        if (!greeting.ok || cores == 0) return "it gave an answer that kestrel does not understand";
 
         const Project& project = theProject();
         Writer w;
@@ -300,7 +300,7 @@ private:
         files.put(n);
         for (std::uint64_t i = 0; i < n; ++i) {
             const auto at = needs.number();
-            if (!needs.ok || at >= project.files.size()) return "it gave an answer that cmakeplus does not understand";
+            if (!needs.ok || at >= project.files.size()) return "it gave an answer that kestrel does not understand";
             const auto& f = project.files[static_cast<std::size_t>(at)];
             auto content = platform::readFile(platform::fromUtf8(map_.root + "/" + f.path)).value_or("");
             if (isOwnWrapper(f.path, content)) content = map_.toPortable(content);
@@ -329,7 +329,7 @@ private:
     const Project& theProject() {
         std::call_once(projectOnce_, [&] {
             const std::string& root = map_.root;
-            const fs::path idFile = platform::fromUtf8(root) / ".cmakeplus" / "helper-id";
+            const fs::path idFile = platform::fromUtf8(root) / ".kestrel" / "helper-id";
             auto id = platform::readFile(idFile);
             if (!id) {
                 std::random_device random;
@@ -923,8 +923,8 @@ std::string detail::askForPlace(platform::Channel& helpers, const std::string& o
 
 Result<std::unique_ptr<Helpers>> Helpers::start(const graph::Graph& g, const Tools& tools, const std::vector<std::string>& hosts, unsigned jobs) {
     if (!g.meta().ownCache || !g.meta().cachePortable) {
-        auto e = diag::makeError("", "--with needs CMake+'s own cache with keys that fit other computers");
-        e.help.push_back("put `backend = \"cmakeplus\"` and `portable = true` under [cache] in cmakeplus.toml (GCC and Clang)");
+        auto e = diag::makeError("", "--with needs Kestrel's own cache with keys that fit other computers");
+        e.help.push_back("put `backend = \"kestrel\"` and `portable = true` under [cache] in kestrel.toml (GCC and Clang)");
         return std::unexpected(std::move(e));
     }
     const auto root = cache::defaultRoot();
@@ -943,4 +943,4 @@ int runHelper() {
     return Helping(std::move(*channel), *root).run();
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

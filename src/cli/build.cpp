@@ -1,22 +1,22 @@
 // The build pipeline: resolve -> plan -> execute (Doc 3 §3.4).
 #include "cli.hpp"
 
-#include <cmakeplus/cache/cache.hpp>
+#include <kestrel/cache/cache.hpp>
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/ahead.hpp>
-#include <cmakeplus/exec/component.hpp>
-#include <cmakeplus/exec/helpers.hpp>
-#include <cmakeplus/exec/ninja.hpp>
-#include <cmakeplus/exec/prepass.hpp>
-#include <cmakeplus/exec/shared_functions.hpp>
-#include <cmakeplus/export/export.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/model/project_pch.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
-#include <cmakeplus/profile/profile.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/ahead.hpp>
+#include <kestrel/exec/component.hpp>
+#include <kestrel/exec/helpers.hpp>
+#include <kestrel/exec/ninja.hpp>
+#include <kestrel/exec/prepass.hpp>
+#include <kestrel/exec/shared_functions.hpp>
+#include <kestrel/export/export.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/model/project_pch.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
+#include <kestrel/profile/profile.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -25,7 +25,7 @@
 #include <format>
 #include <set>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
@@ -79,12 +79,14 @@ bool findRoot(Session& s) {
         s.root = *ws;
         diag::verbose("workspace root: {} (member '{}')", platform::toUtf8(s.root), s.memberDir);
     }
+    // The state of a project last built when Kestrel was called CMake+, which holds its -D options.
+    if (!fs::exists(s.root / ".kestrel", ec)) fs::rename(s.root / ".cmakeplus", s.root / ".kestrel", ec);
     return true;
 }
 
 namespace {
 
-fs::path optionsFile(const Session& s) { return s.root / ".cmakeplus" / "options"; }
+fs::path optionsFile(const Session& s) { return s.root / ".kestrel" / "options"; }
 
 // Reports -D options that no script declares, and saves the others.
 bool saveOptions(const Session& s, const manifest::ScriptInputs& inputs) {
@@ -97,7 +99,7 @@ bool saveOptions(const Session& s, const manifest::ScriptInputs& inputs) {
         auto e = diag::makeError("E0907", std::format("this project has no option '{}'", name));
         if (auto d = diag::didYouMean(name, names)) e.withHelp(std::format("did you mean '{}'?", *d));
         e.withHelp(names.empty() ? std::format("options are declared in a {} script: option(\"{}\", false, \"what it does\")", manifest::kScriptName, name)
-                                 : "`cmakeplus options` lists them");
+                                 : "`kestrel options` lists them");
         s.report(e);
         ok = false;
     }
@@ -176,9 +178,9 @@ std::vector<std::string> defaultTargets(const Session& s) {
 
 namespace {
 
-std::string versionString() { return CMAKEPLUS_VERSION; }
+std::string versionString() { return KESTREL_VERSION; }
 
-fs::path stateDir(const Session& s) { return s.root / ".cmakeplus"; }
+fs::path stateDir(const Session& s) { return s.root / ".kestrel"; }
 
 struct DirStamp {
     std::string path;
@@ -209,9 +211,9 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
                       const std::string& compilerLauncher, const std::set<std::string>& unityIsolated,
                       bool timeTrace) {
     fp::Hasher h;
-    h.field("cmakeplus", versionString());
+    h.field("kestrel", versionString());
     h.field("time-trace", static_cast<std::uint64_t>(timeTrace));
-    // The binary itself, so a rebuilt cmakeplus (same version string) re-plans.
+    // The binary itself, so a rebuilt kestrel (same version string) re-plans.
     if (auto self = platform::executablePath()) {
         const auto st = platform::statFile(*self);
         h.field("self", platform::toUtf8(*self));
@@ -244,7 +246,7 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
 // so an edit recompiles one file instead of a chunk. "Being worked on" means
 // edited since its chunk was last compiled, or (where git is available)
 // different from HEAD. The set lives in out/<cfg>/unity-isolated.txt, so
-// `cmakeplus clean` resets it, and it is part of the no-op key.
+// `kestrel clean` resets it, and it is part of the no-op key.
 
 std::set<std::string> readIsolated(const fs::path& file) {
     std::set<std::string> out;
@@ -278,7 +280,7 @@ std::set<std::string> editedUnityMembers(const graph::Graph& g) {
 }
 
 // Sources that did not compile together with others, one path per line. They
-// compile on their own until `cmakeplus clean`.
+// compile on their own until `kestrel clean`.
 fs::path unityUnsafeFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "unity-unsafe.txt";
 }
@@ -288,7 +290,7 @@ fs::path pchUnsafeFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "pch-unsafe.txt";
 }
 
-// `cmakeplus pgo`: optimized targets record a profile, or use the one there is.
+// `kestrel pgo`: optimized targets record a profile, or use the one there is.
 bool applyProfile(const Session& s, const std::string& config, const toolchain::Toolchain& tc, model::ProjectModel& pm) {
     const fs::path file = profileFile(s, config);
     if (!s.recordProfile && !platform::statFile(file).exists) return true;
@@ -612,7 +614,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
     const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, exceptions(), timeTrace);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
-    // Keep .cmakeplus and out out of version control without asking the user to.
+    // Keep .kestrel and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");
     (void)platform::writeIfChanged(s.root / "out" / ".gitignore", "*\n");
 
@@ -714,7 +716,7 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
                platform::quoteArg(platform::toUtf8(file)));
 }
 
-// One line about CMake+'s own cache after a build, and a garbage collection
+// One line about Kestrel's own cache after a build, and a garbage collection
 // at most once an hour when the build stored something (Doc 7 §7.4).
 void reportCache(const exec::CacheLogCounts& c) {
     const std::size_t total = c.elsewhere + c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
@@ -729,7 +731,7 @@ void reportCache(const exec::CacheLogCounts& c) {
     if (c.misses) line += std::format(", {} not cacheable", c.misses);
     if (c.mismatches) line += std::format(", {} VERIFICATION MISMATCH{}", c.mismatches, c.mismatches == 1 ? "" : "ES");
     if (c.quarantined)
-        line += std::format(", {} not cached after a verification mismatch (see `cmakeplus cache`)", c.quarantined);
+        line += std::format(", {} not cached after a verification mismatch (see `kestrel cache`)", c.quarantined);
     diag::info("{}", line);
     if (c.stored == 0) return;
     const auto root = cache::defaultRoot();
@@ -778,7 +780,7 @@ std::vector<std::string> split(const std::string& text, char by) {
 }
 
 std::vector<std::string> helperHosts(const BuildOptions& o) {
-    return o.with.empty() ? split(platform::getEnv("CMAKEPLUS_WITH").value_or(""), ' ') : o.with;
+    return o.with.empty() ? split(platform::getEnv("KESTREL_WITH").value_or(""), ' ') : o.with;
 }
 
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
@@ -800,7 +802,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.unityRetry = hasUnity(*p.graph) || hasProjectPch(*p.graph) || sharing || p.graph->meta().componentAuto;
     if (retry.round == 0 && !retry.replanned && retry.sharedRound == 0) diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
-    // Phase timings for `--log=debug` (where CMake+'s own time goes around Ninja).
+    // Phase timings for `--log=debug` (where Kestrel's own time goes around Ninja).
     auto phase = [t = std::chrono::steady_clock::now()](std::string_view what) mutable {
         const auto now = std::chrono::steady_clock::now();
         diag::debug("time: {} {} us", what, std::chrono::duration_cast<std::chrono::microseconds>(now - t).count());
@@ -918,7 +920,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         const int result = buildOutputs(s, p, config, o, std::move(ro.outputs), std::move(retry));
         if (result == kOk)
             diag::info("link_mode = \"auto\": some programs do not work with shared libraries, so the libraries stay static\n"
-                       "      (until `cmakeplus clean`; the next build with -v shows why)");
+                       "      (until `kestrel clean`; the next build with -v shows why)");
         return result;
     };
     if (*rc == 0 && p.graph->meta().componentAuto) {
@@ -1064,7 +1066,7 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
     auto p = prepare(s, cfg);
     if (!p) return kUsage;
     if (!p->graph->meta().ownCache || p->graph->meta().cacheRemote.empty()) {
-        diag::info("nothing to fetch: no [cache] remote with backend = \"cmakeplus\"");
+        diag::info("nothing to fetch: no [cache] remote with backend = \"kestrel\"");
         return kOk;
     }
     auto ninja = exec::findNinja();
@@ -1235,7 +1237,7 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     }
     if (o.shards) {
         if (!p->graph->meta().ownCache) {
-            s.report(diag::makeError("", "--shard needs a cache that the machines share: set [cache] backend = \"cmakeplus\""));
+            s.report(diag::makeError("", "--shard needs a cache that the machines share: set [cache] backend = \"kestrel\""));
             return kUsage;
         }
         outputs = shardOf(*p->graph, outputs, o.shard, o.shards);
@@ -1245,4 +1247,4 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     return buildOutputs(s, *p, config, o, std::move(outputs));
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

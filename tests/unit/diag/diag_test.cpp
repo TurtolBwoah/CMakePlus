@@ -1,10 +1,10 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/diag/codes.hpp>
-#include <cmakeplus/diag/error.hpp>
-#include <cmakeplus/diag/render.hpp>
+#include <kestrel/diag/codes.hpp>
+#include <kestrel/diag/error.hpp>
+#include <kestrel/diag/render.hpp>
 
-using namespace cmakeplus::diag;
+using namespace kestrel::diag;
 
 TEST_CASE("editDistance") {
     CHECK(editDistance("", "") == 0);
@@ -24,14 +24,14 @@ TEST_CASE("didYouMean suggests close candidates only") {
 
 TEST_CASE("render prints code, location, snippet, caret, notes and help") {
     SourceMap sm;
-    sm.add("cmakeplus.toml", "format = 1\n\n[target.game]\ninclude = [\"x\"]\n");
+    sm.add("kestrel.toml", "format = 1\n\n[target.game]\ninclude = [\"x\"]\n");
     Error e = makeError("E0101", "unknown key 'include' in [target.game]");
-    e.loc = SourceLoc{"cmakeplus.toml", 4, 1, 7};
+    e.loc = SourceLoc{"kestrel.toml", 4, 1, 7};
     e.help.push_back("did you mean 'includes'?");
     const std::string out = render(e, &sm);
     CHECK(out ==
           "error[E0101]: unknown key 'include' in [target.game]\n"
-          " --> cmakeplus.toml:4:1\n"
+          " --> kestrel.toml:4:1\n"
           "  |\n"
           "4 | include = [\"x\"]\n"
           "  | ^^^^^^^\n"
@@ -54,7 +54,7 @@ TEST_CASE("Diagnostics tracks errors vs warnings") {
 }
 
 TEST_CASE("diag: error index") {
-    using namespace cmakeplus::diag;
+    using namespace kestrel::diag;
     const auto all = codeIndex();
     REQUIRE(all.size() > 50);
     for (const auto& c : all) {

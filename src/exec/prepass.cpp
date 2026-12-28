@@ -1,13 +1,13 @@
 #include "cache_step.hpp"
-#include <cmakeplus/exec/checksums.hpp>
-#include <cmakeplus/exec/prepass.hpp>
+#include <kestrel/exec/checksums.hpp>
+#include <kestrel/exec/prepass.hpp>
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/fp/hash.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/fp/tokens.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/fp/hash.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/fp/tokens.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -22,7 +22,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace fs = std::filesystem;
 
@@ -35,7 +35,7 @@ constexpr bool kCaseInsensitive = false;
 #endif
 
 constexpr std::string_view kSigFile = "inputs.sig";
-constexpr std::string_view kSigHeader = "cmakeplus-inputs 3\n";
+constexpr std::string_view kSigHeader = "kestrel-inputs 3\n";
 // The places where a new header would shadow an included one. By far the
 // larger part of the record (sources x headers x include directories), so it
 // has its own file, read only when a watched directory changed.
@@ -290,7 +290,7 @@ Inputs collectInputs(const graph::Graph& g, const Deps& deps, const PathSet* onl
         s = &none;
         // A precompiled header that another one adds to is a step's output, which Ninja looks
         // at; refreshStalePchs() may write it again.
-        if (name == "cmakeplus_pch.hxx.gch") return s;
+        if (name == "kestrel_pch.hxx.gch") return s;
         if (only && (!names.contains(name) || !only->contains(path()))) return s;
         Input& in = inputs[key(path())];
         if (in.path.empty()) in.path = path();
@@ -447,7 +447,7 @@ std::string originLine(const graph::Graph& g, const std::string& depsSig) {
 // mtime, the mtime Ninja is told). The O lines are mirrored into
 // .ninja_mtimes for the vendored Ninja.
 constexpr std::string_view kTokensFile = "tokens.sig";
-constexpr std::string_view kTokensHeader = "cmakeplus-tokens 1\n";
+constexpr std::string_view kTokensHeader = "kestrel-tokens 1\n";
 
 struct TokenRecord {
     std::string hash;  // hex; "-" when the lexer gave up
@@ -583,7 +583,7 @@ enum class Cutoff : std::uint8_t { Off, On, OnWithChecksums };
 Cutoff cutoffMode(const graph::Graph& g) {
     const bool coff = g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl;
     Cutoff mode = Cutoff::On;
-    if (auto v = platform::getEnv("CMAKEPLUS_TOKEN_CUTOFF"); v && *v == "0") return Cutoff::Off;
+    if (auto v = platform::getEnv("KESTREL_TOKEN_CUTOFF"); v && *v == "0") return Cutoff::Off;
     for (const auto& a : g.actions()) {
         if (a.kind != graph::ActionKind::Compile && a.kind != graph::ActionKind::Pch) continue;
         bool debugInfo = false, checksums = true;
@@ -1018,7 +1018,7 @@ constexpr std::string_view kUpToDateFile = "uptodate.sig";
 std::string upToDateState(const graph::Graph& g, std::string_view previous = {},
                           const std::vector<graph::ActionId>* ran = nullptr) {
     const std::string& bd = g.meta().buildDir;
-    const std::string graphLine = "cmakeplus-uptodate 1\nG\t" + g.contentHash().hex() + "\n";
+    const std::string graphLine = "kestrel-uptodate 1\nG\t" + g.contentHash().hex() + "\n";
     std::string s = graphLine;
     for (const char* f : {"build.ninja", ".ninja_log", ".ninja_deps"})
         s += std::format("N\t{}\t{}\n", f, sigText(platform::fileSignature(platform::fromUtf8(bd) / f)));
@@ -1405,7 +1405,7 @@ std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g, co
     std::vector<UndeclaredInput> result;
     const Deps& deps = loadDeps(g).deps;
     PathMap<graph::ActionId> producers;  // every file of the graph; filled when a compile read a build-folder file
-    PathSet planned;  // written by cmakeplus while planning (unity chunks, PCH wrappers)
+    PathSet planned;  // written by kestrel while planning (unity chunks, PCH wrappers)
 
     // Actions an action waits for, directly or transitively (computed on demand).
     std::unordered_map<std::uint32_t, std::set<std::uint32_t>> ancestors;
@@ -1446,4 +1446,4 @@ std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g, co
     return result;
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec

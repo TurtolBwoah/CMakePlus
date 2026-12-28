@@ -1,10 +1,10 @@
-#include <cmakeplus/export/export.hpp>
+#include <kestrel/export/export.hpp>
 
 #include <format>
 #include <map>
 #include <set>
 
-namespace cmakeplus::exporter {
+namespace kestrel::exporter {
 
 std::string targetGraphDot(const graph::Graph& g) {
     // Map each output artifact to its target, then derive edges from the
@@ -41,4 +41,4 @@ std::string targetGraphDot(const graph::Graph& g) {
     return o;
 }
 
-}  // namespace cmakeplus::exporter
+}  // namespace kestrel::exporter

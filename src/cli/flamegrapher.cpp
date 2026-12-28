@@ -3,9 +3,9 @@
 // sure it is installed, installing it in this terminal when the user agrees.
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <chrono>
 #include <format>
@@ -13,7 +13,7 @@
 #include <string>
 #include <thread>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
@@ -122,4 +122,4 @@ int ensureFlamegrapher(bool install) {
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

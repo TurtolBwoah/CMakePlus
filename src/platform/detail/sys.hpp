@@ -1,13 +1,13 @@
 // Private: per-OS primitives used by the portable parts of `platform`.
 #pragma once
 
-#include <cmakeplus/diag/error.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/diag/error.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <filesystem>
 #include <string_view>
 
-namespace cmakeplus::platform::detail {
+namespace kestrel::platform::detail {
 
 unsigned long currentProcessId() noexcept;
 
@@ -24,4 +24,4 @@ diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::f
 bool cloneAndRename(const std::filesystem::path& from, const std::filesystem::path& tmp, const std::filesystem::path& to,
                     bool executable);
 
-}  // namespace cmakeplus::platform::detail
+}  // namespace kestrel::platform::detail

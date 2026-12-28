@@ -1,6 +1,6 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/model/model.hpp>
+#include <kestrel/model/model.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <fstream>
 
-using namespace cmakeplus;
+using namespace kestrel;
 namespace fs = std::filesystem;
 
 namespace {
@@ -29,7 +29,7 @@ struct Project {
 
 Project makeProject(const char* name, std::string_view toml, std::initializer_list<const char*> files) {
     Project p;
-    p.root = fs::path(CMAKEPLUS_TEST_TMP) / name;
+    p.root = fs::path(KESTREL_TEST_TMP) / name;
     fs::remove_all(p.root);
     fs::create_directories(p.root);
     for (const char* f : files) {
@@ -37,7 +37,7 @@ Project makeProject(const char* name, std::string_view toml, std::initializer_li
         std::ofstream(p.root / f) << "// " << f << "\n";
     }
     diag::Diagnostics d;
-    auto m = manifest::parse(toml, "cmakeplus.toml", d);
+    auto m = manifest::parse(toml, "kestrel.toml", d);
     for (const auto& e : d.items()) UNSCOPED_INFO(e.message);
     REQUIRE(m);
     m->dir = p.root;
@@ -428,7 +428,7 @@ sources = ["a.cpp"]
 }
 
 TEST_CASE("cache: remote URLs map to the launcher's environment") {
-    namespace mf = cmakeplus::manifest;
+    namespace mf = kestrel::manifest;
     const auto settings = [](mf::CacheBackend b, std::string url) {
         mf::CacheSettings c;
         c.backend = mf::Located<mf::CacheBackend>{b, {}};

@@ -1,10 +1,10 @@
-#include <cmakeplus/toolchain/toolchain.hpp>
+#include <kestrel/toolchain/toolchain.hpp>
 
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <charconv>
 
-namespace cmakeplus::toolchain {
+namespace kestrel::toolchain {
 
 int majorVersion(std::string_view version) {
     int v = 0;
@@ -114,4 +114,4 @@ std::string upFrom(std::string_view dir, std::string_view root) {
     return up;
 }
 
-}  // namespace cmakeplus::toolchain
+}  // namespace kestrel::toolchain

@@ -5,9 +5,9 @@
 // instead of running vswhere/vcvarsall (seconds) or hashing compilers.
 #pragma once
 
-#include <cmakeplus/diag/error.hpp>
-#include <cmakeplus/fp/hash.hpp>
-#include <cmakeplus/toolchain/toolchain.hpp>
+#include <kestrel/diag/error.hpp>
+#include <kestrel/fp/hash.hpp>
+#include <kestrel/toolchain/toolchain.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-namespace cmakeplus::toolchain::detail {
+namespace kestrel::toolchain::detail {
 
 struct FileStamp {
     std::string path;
@@ -87,4 +87,4 @@ void copyShared(const std::optional<std::filesystem::path>& shared, const std::f
 // UTF-16LE bytes (as produced by `cmd /u`) to UTF-8.
 [[nodiscard]] std::string utf16leToUtf8(std::string_view bytes);
 
-}  // namespace cmakeplus::toolchain::detail
+}  // namespace kestrel::toolchain::detail

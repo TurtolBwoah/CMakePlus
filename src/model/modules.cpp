@@ -1,12 +1,12 @@
-#include <cmakeplus/model/modules.hpp>
+#include <kestrel/model/modules.hpp>
 
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 
-namespace cmakeplus::model {
+namespace kestrel::model {
 
 namespace {
 
@@ -176,4 +176,4 @@ void findModules(ProjectModel& pm) {
     pm.moduleScans.erase(dup.begin(), dup.end());
 }
 
-}  // namespace cmakeplus::model
+}  // namespace kestrel::model

@@ -1,16 +1,16 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/exec/deploy.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/exec/deploy.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <filesystem>
 #include <fstream>
 
-using namespace cmakeplus;
+using namespace kestrel;
 namespace fs = std::filesystem;
 
 namespace {
-const fs::path kFixtures = fs::path(CMAKEPLUS_SOURCE_DIR) / "tests" / "unit" / "exec" / "pe";
+const fs::path kFixtures = fs::path(KESTREL_SOURCE_DIR) / "tests" / "unit" / "exec" / "pe";
 
 std::string slurp(const fs::path& p) {
     auto r = platform::readFile(p);
@@ -39,7 +39,7 @@ TEST_CASE("PE import tables") {
 }
 
 TEST_CASE("DLL deployment: transitive, case-insensitive, incremental") {
-    const fs::path tmp = fs::path(CMAKEPLUS_TEST_TMP) / "deploy";
+    const fs::path tmp = fs::path(KESTREL_TEST_TMP) / "deploy";
     fs::remove_all(tmp);
     const fs::path bin = tmp / "out" / "bin", pkgBin = tmp / "pkg" / "bin", other = tmp / "other";
     fs::create_directories(bin);

@@ -1,8 +1,8 @@
 Leave out inline functions and template instantiations that another object defines
 
-`cmakeplus templates --share` lists the functions that one object of a link
-compiles for the others. With -mllvm -cmakeplus-skip-functions=<file>, Clang only
-declares them; -cmakeplus-keep-functions=<file> names the exceptions. Without
+`kestrel templates --share` lists the functions that one object of a link
+compiles for the others. With -mllvm -kestrel-skip-functions=<file>, Clang only
+declares them; -kestrel-keep-functions=<file> names the exceptions. Without
 the options the objects are byte for byte those of upstream Clang.
 
 --- a/clang/lib/CodeGen/CodeGenModule.cpp
@@ -33,14 +33,14 @@ the options the objects are byte for byte those of upstream Clang.
      "limited-coverage-experimental", llvm::cl::Hidden,
      llvm::cl::desc("Emit limited coverage mapping information (experimental)"));
  
-+// CMake+: inline functions and template instantiations that another object file
++// Kestrel: inline functions and template instantiations that another object file
 +// of the same link is known to define are only declared. A list holds the first
 +// 8 bytes of the BLAKE3 hash of each mangled name.
-+static llvm::cl::opt<std::string> CMakePlusSkipFunctions(
-+    "cmakeplus-skip-functions", llvm::cl::Hidden, llvm::cl::value_desc("file"),
++static llvm::cl::opt<std::string> KestrelSkipFunctions(
++    "kestrel-skip-functions", llvm::cl::Hidden, llvm::cl::value_desc("file"),
 +    llvm::cl::desc("Do not emit the linkonce_odr functions listed in <file>"));
-+static llvm::cl::opt<std::string> CMakePlusKeepFunctions(
-+    "cmakeplus-keep-functions", llvm::cl::Hidden, llvm::cl::value_desc("file"),
++static llvm::cl::opt<std::string> KestrelKeepFunctions(
++    "kestrel-keep-functions", llvm::cl::Hidden, llvm::cl::value_desc("file"),
 +    llvm::cl::desc("Emit those listed in <file> all the same"));
 +
 +static bool isDefinedElsewhere(StringRef MangledName) {
@@ -62,8 +62,8 @@ the options the objects are byte for byte those of upstream Clang.
 +      llvm::sort(Hashes);
 +      return Hashes;
 +    };
-+    std::vector<Hash> All = Read(CMakePlusSkipFunctions);
-+    const std::vector<Hash> Kept = Read(CMakePlusKeepFunctions);
++    std::vector<Hash> All = Read(KestrelSkipFunctions);
++    const std::vector<Hash> Kept = Read(KestrelKeepFunctions);
 +    llvm::erase_if(
 +        All, [&](const Hash &H) { return llvm::binary_search(Kept, H); });
 +    return All;
@@ -80,7 +80,7 @@ the options the objects are byte for byte those of upstream Clang.
      // linkage.
      if (!shouldEmitFunction(GD))
        return;
-+    if (!CMakePlusSkipFunctions.empty() && !FD->hasAttr<AlwaysInlineAttr>() &&
++    if (!KestrelSkipFunctions.empty() && !FD->hasAttr<AlwaysInlineAttr>() &&
 +        getFunctionLinkage(GD) == llvm::Function::LinkOnceODRLinkage &&
 +        isDefinedElsewhere(getMangledName(GD))) {
 +      // Thunks belong to the vtables of this file.

@@ -1,14 +1,14 @@
 #include "catch_amalgamated.hpp"
 
-#include <cmakeplus/platform/process.hpp>
-#include <cmakeplus/testrun/history.hpp>
-#include <cmakeplus/testrun/testrun.hpp>
+#include <kestrel/platform/process.hpp>
+#include <kestrel/testrun/history.hpp>
+#include <kestrel/testrun/testrun.hpp>
 
 #include <cstdio>
 #include <filesystem>
 
-using namespace cmakeplus;
-using namespace cmakeplus::testrun;
+using namespace kestrel;
+using namespace kestrel::testrun;
 namespace fs = std::filesystem;
 
 namespace {
@@ -119,7 +119,7 @@ TEST_CASE("run starts urgent tests first, and long ones in time") {
 }
 
 TEST_CASE("a pass stands until something the test depends on changes") {
-    const fs::path dir = fs::path(CMAKEPLUS_TEST_TMP) / "pass";
+    const fs::path dir = fs::path(KESTREL_TEST_TMP) / "pass";
     fs::remove_all(dir);
     REQUIRE(platform::atomicWrite(dir / "data" / "a.txt", "1"));
     TestCase c = self("[.split]");
@@ -154,7 +154,7 @@ TEST_CASE("a pass stands until something the test depends on changes") {
     args.args.push_back("-s");
     CHECK(passKey(args, env) != key);
     platform::Environment moreEnv = env;
-    moreEnv.emplace_back("ZZ_CMAKEPLUS_TEST", "1");
+    moreEnv.emplace_back("ZZ_KESTREL_TEST", "1");
     CHECK(passKey(c, moreEnv) != key);
     REQUIRE(platform::atomicWrite(dir / "data" / "a.txt", "2"));
     CHECK(passKey(c, env) != key);
@@ -199,7 +199,7 @@ TEST_CASE("run reports pass, fail and timeout in input order") {
 TEST_CASE("a missing executable is reported as not run") {
     TestCase c;
     c.name = "ghost";
-    c.exe = (fs::temp_directory_path() / "cmakeplus-no-such-test.exe").string();
+    c.exe = (fs::temp_directory_path() / "kestrel-no-such-test.exe").string();
     c.workingDir = fs::temp_directory_path().string();
     const auto r = run(std::vector{c}, {});
     REQUIRE(r.size() == 1);

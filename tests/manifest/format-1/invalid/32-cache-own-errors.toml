@@ -4,7 +4,7 @@ format = 1
 name = "bad-own-cache"
 
 [cache]
-backend = "cmakeplus"
+backend = "kestrel"
 program = "tools/cache"
 remote = "s3://bucket/prefix"
 

@@ -1,8 +1,8 @@
-#include <cmakeplus/fp/path.hpp>
+#include <kestrel/fp/path.hpp>
 
 #include <cctype>
 
-namespace cmakeplus::fp {
+namespace kestrel::fp {
 
 namespace {
 
@@ -143,4 +143,4 @@ std::string mapRoot(std::string_view text, std::string_view root, std::string_vi
     return out;
 }
 
-}  // namespace cmakeplus::fp
+}  // namespace kestrel::fp

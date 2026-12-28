@@ -1,5 +1,5 @@
-#include <cmakeplus/platform/channel.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/platform/channel.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <cerrno>
 #include <csignal>
@@ -20,7 +20,7 @@
 
 extern char** environ;
 
-namespace cmakeplus::platform {
+namespace kestrel::platform {
 
 namespace {
 
@@ -169,9 +169,9 @@ void Channel::shutdown() noexcept {
 
 diag::Result<LocalServer> LocalServer::open() {
     std::error_code ec;
-    std::string dir = toUtf8(std::filesystem::temp_directory_path(ec)) + "/cmakeplus-XXXXXX";
+    std::string dir = toUtf8(std::filesystem::temp_directory_path(ec)) + "/kestrel-XXXXXX";
     // Short: a socket's address has room for about 100 characters.
-    if (ec || dir.size() > 80) dir = "/tmp/cmakeplus-XXXXXX";
+    if (ec || dir.size() > 80) dir = "/tmp/kestrel-XXXXXX";
     if (!::mkdtemp(dir.data())) return failed("mkdtemp");  // only this user can enter it
     const std::string path = dir + "/s";
     const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -219,4 +219,4 @@ LocalServer::~LocalServer() {
     std::filesystem::remove_all(std::filesystem::path(address_).parent_path(), ec);
 }
 
-}  // namespace cmakeplus::platform
+}  // namespace kestrel::platform

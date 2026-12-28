@@ -1,13 +1,13 @@
-// `cmakeplus explain <path>`: what a file is in the build and why its next
+// `kestrel explain <path>`: what a file is in the build and why its next
 // build would (or would not) do work (Doc 4 §4.C, Doc 12 M3).
 #include "cli.hpp"
 
-#include <cmakeplus/diag/log.hpp>
-#include <cmakeplus/exec/explain.hpp>
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/fp/glob.hpp>
-#include <cmakeplus/model/model.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/diag/log.hpp>
+#include <kestrel/exec/explain.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/fp/glob.hpp>
+#include <kestrel/model/model.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
@@ -15,7 +15,7 @@
 #include <map>
 #include <set>
 
-namespace cmakeplus::cli {
+namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
@@ -45,7 +45,7 @@ std::string article(std::string_view noun) {
 }
 
 // The sources pattern of the declaring manifest that matched `abs`, as
-// "\"src/*.cpp\" (cmakeplus.toml:6)", or empty.
+// "\"src/*.cpp\" (kestrel.toml:6)", or empty.
 std::string matchingPattern(const Session& s, std::string_view target, const std::string& abs) {
     for (const auto& t : s.manifest->targets) {
         if (t.name.value != target) continue;
@@ -161,7 +161,7 @@ void printStatus(const Session& s, const graph::Graph& g, const exec::Tools& too
 
 int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args) {
     if (args.size() != 1) {
-        diag::write(diag::Stream::Err, "usage: cmakeplus explain <file or target> [-c <config>]\n");
+        diag::write(diag::Stream::Err, "usage: kestrel explain <file or target> [-c <config>]\n");
         return kUsage;
     }
     const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
@@ -283,7 +283,7 @@ int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<
     return kOk;
 }
 
-// `cmakeplus explain --cache`: what the own cache stores, and what makes the
+// `kestrel explain --cache`: what the own cache stores, and what makes the
 // keys specific to this machine (Doc 7 §7.6).
 int cmdExplainCache(Session& s, std::optional<std::string> config) {
     const std::string cfg = config.value_or(model::configNames(*s.manifest).front());
@@ -292,7 +292,7 @@ int cmdExplainCache(Session& s, std::optional<std::string> config) {
     const graph::Graph& g = *p->graph;
     auto out = [](std::string text) { diag::write(diag::Stream::Out, text); };
     if (!g.meta().ownCache) {
-        out(std::format("explain --cache ({}): CMake+'s own cache is off; set [cache] backend = \"cmakeplus\"\n", cfg));
+        out(std::format("explain --cache ({}): Kestrel's own cache is off; set [cache] backend = \"kestrel\"\n", cfg));
         return kOk;
     }
     std::map<std::string, std::size_t> policies;
@@ -319,4 +319,4 @@ int cmdExplainCache(Session& s, std::optional<std::string> config) {
     return kOk;
 }
 
-}  // namespace cmakeplus::cli
+}  // namespace kestrel::cli

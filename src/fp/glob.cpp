@@ -1,13 +1,13 @@
-#include <cmakeplus/fp/glob.hpp>
+#include <kestrel/fp/glob.hpp>
 
-#include <cmakeplus/fp/path.hpp>
-#include <cmakeplus/platform/fs.hpp>
+#include <kestrel/fp/path.hpp>
+#include <kestrel/platform/fs.hpp>
 
 #include <algorithm>
 #include <set>
 #include <span>
 
-namespace cmakeplus::fp {
+namespace kestrel::fp {
 
 namespace {
 
@@ -159,4 +159,4 @@ GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPat
     return result;
 }
 
-}  // namespace cmakeplus::fp
+}  // namespace kestrel::fp

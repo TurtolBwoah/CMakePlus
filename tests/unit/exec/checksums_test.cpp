@@ -1,10 +1,10 @@
-#include <cmakeplus/exec/checksums.hpp>
+#include <kestrel/exec/checksums.hpp>
 
 #include <catch_amalgamated.hpp>
 
 #include <string>
 
-using namespace cmakeplus;
+using namespace kestrel;
 
 namespace {
 

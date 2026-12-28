@@ -1,6 +1,6 @@
-#include <cmakeplus/platform/channel.hpp>
+#include <kestrel/platform/channel.hpp>
 
-namespace cmakeplus::platform {
+namespace kestrel::platform {
 
 namespace {
 std::unexpected<diag::Error> missing() { return diag::fail("", "not available on Windows yet"); }
@@ -20,4 +20,4 @@ std::optional<Channel> LocalServer::accept() { return std::nullopt; }
 void LocalServer::stop() noexcept {}
 LocalServer::~LocalServer() = default;
 
-}  // namespace cmakeplus::platform
+}  // namespace kestrel::platform

@@ -1,7 +1,7 @@
-#include <cmakeplus/exec/shared_functions.hpp>
+#include <kestrel/exec/shared_functions.hpp>
 
-#include <cmakeplus/platform/fs.hpp>
-#include <cmakeplus/platform/process.hpp>
+#include <kestrel/platform/fs.hpp>
+#include <kestrel/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace cmakeplus::exec {
+namespace kestrel::exec {
 
 namespace {
 
@@ -364,4 +364,4 @@ bool repairSharedFunctions(const graph::Graph& g, model::SharedFunctions& shared
     return changed;
 }
 
-}  // namespace cmakeplus::exec
+}  // namespace kestrel::exec
