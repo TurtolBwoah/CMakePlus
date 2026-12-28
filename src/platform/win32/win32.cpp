@@ -542,10 +542,22 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
             while (::ReadFile(h, buf, sizeof buf, &n, nullptr) && n > 0) result.output.append(buf, n);
         });
     }
-    DWORD waitMs = INFINITE;
-    if (spec.timeout)
-        waitMs = static_cast<DWORD>(std::clamp<std::int64_t>(spec.timeout->count(), 0, INFINITE - 1));
-    if (::WaitForSingleObject(child->process.get(), waitMs) == WAIT_TIMEOUT) {
+    const auto start = std::chrono::steady_clock::now();
+    DWORD waited = WAIT_TIMEOUT;
+    while (waited == WAIT_TIMEOUT) {
+        std::int64_t waitMs = INFINITE;
+        if (spec.timeout) {
+            const auto left = *spec.timeout - std::chrono::floor<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+            if (left.count() <= 0) break;
+            waitMs = std::min<std::int64_t>(left.count(), INFINITE - 1);
+        }
+        if (spec.cancel) {
+            if (*spec.cancel) break;
+            waitMs = std::min<std::int64_t>(waitMs, 100);
+        }
+        waited = ::WaitForSingleObject(child->process.get(), static_cast<DWORD>(waitMs));
+    }
+    if (waited == WAIT_TIMEOUT) {
         result.timedOut = true;
         child->job.terminate(1);
         ::WaitForSingleObject(child->process.get(), INFINITE);

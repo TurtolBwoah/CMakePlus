@@ -26,6 +26,43 @@ namespace kestrel::cli {
 
 namespace fs = std::filesystem;
 
+void parallel(std::size_t n, const std::function<void(std::size_t)>& fn) {
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> pool;  // not jthread: libc++ 18 lacks it
+    for (std::size_t t = 0; t < std::min<std::size_t>(n, std::max(1u, platform::hardwareConcurrency())); ++t)
+        pool.emplace_back([&] {
+            for (std::size_t i; (i = next++) < n;) fn(i);
+        });
+    for (auto& t : pool) t.join();
+}
+
+platform::ProcessSpec compileLike(const graph::Graph& g, const graph::Action& like, const std::string& output,
+                                  const std::string& source, const std::vector<std::string>& extra) {
+    std::vector<std::pair<std::string, std::string>> renames;
+    for (std::size_t i = 0; i < like.outputs.size(); ++i) renames.emplace_back(g.artifact(like.outputs[i]).path, i == 0 ? output : std::format("{}.{}", output, i));
+    if (!source.empty()) renames.emplace_back(g.artifact(like.inputs.front()).path, source);
+    if (!like.depfile.empty()) renames.emplace_back(like.depfile, output + ".d");
+    platform::ProcessSpec spec;
+    spec.exe = platform::fromUtf8(like.argv.front());
+    for (std::size_t i = 1; i < like.argv.size(); ++i) {
+        std::string arg = like.argv[i];
+        if (arg.find("-ftime-trace") != std::string::npos || arg == "/showIncludes") continue;
+        // Whole arguments, or the "/Fo<object>" and "/Fp<precompiled header>" forms.
+        for (const auto& [from, to] : renames)
+            if (arg == from || arg == "/Fo" + from || arg == "/Fp" + from) {
+                arg.replace(arg.size() - from.size(), from.size(), to);
+                break;
+            }
+        spec.args.push_back(std::move(arg));
+    }
+    const bool cl = g.meta().family == toolchain::Family::ClangCl;
+    for (const auto& f : extra) spec.args.push_back((cl ? "/clang:" : "") + f);
+    spec.env = exec::ninjaEnvironment(g);
+    spec.cwd = platform::fromUtf8(g.meta().root);
+    spec.captureOutput = true;
+    return spec;
+}
+
 namespace {
 
 #ifdef _WIN32
@@ -56,17 +93,6 @@ struct Pick {
 };
 
 bool under(std::string_view path, std::string_view dir) { return fp::relativeTo(path, dir, kWindows) != path; }
-
-// Runs fn(0..n-1) on all cores.
-void parallel(std::size_t n, const std::function<void(std::size_t)>& fn) {
-    std::atomic<std::size_t> next{0};
-    std::vector<std::thread> pool;  // not jthread: libc++ 18 lacks it
-    for (std::size_t t = 0; t < std::min<std::size_t>(n, std::max(1u, platform::hardwareConcurrency())); ++t)
-        pool.emplace_back([&] {
-            for (std::size_t i; (i = next++) < n;) fn(i);
-        });
-    for (auto& t : pool) t.join();
-}
 
 // The weak functions of each traced object, demangled ("int f<int>(int)").
 std::map<std::uint32_t, std::vector<std::string>> weakFunctions(const graph::Graph& g, const Traces& traces) {
@@ -161,34 +187,6 @@ bool linkedWherever(const graph::Graph& g, std::uint32_t target, const std::set<
         if (needs && !has) return false;
     }
     return true;
-}
-
-// `like`'s compile command writing to `output` (and `output`.d), for the
-// source `source` when given, without tracing or listing headers, with extra Clang flags.
-platform::ProcessSpec compileLike(const graph::Graph& g, const graph::Action& like, const std::string& output,
-                                  const std::string& source, const std::vector<std::string>& extra) {
-    std::vector<std::pair<std::string, std::string>> renames{{g.artifact(like.outputs.front()).path, output}};
-    if (!source.empty()) renames.emplace_back(g.artifact(like.inputs.front()).path, source);
-    if (!like.depfile.empty()) renames.emplace_back(like.depfile, output + ".d");
-    platform::ProcessSpec spec;
-    spec.exe = platform::fromUtf8(like.argv.front());
-    for (std::size_t i = 1; i < like.argv.size(); ++i) {
-        std::string arg = like.argv[i];
-        if (arg.find("-ftime-trace") != std::string::npos || arg == "/showIncludes") continue;
-        // Whole arguments, or the "/Fo<object>" form.
-        for (const auto& [from, to] : renames)
-            if (arg == from || arg == "/Fo" + from) {
-                arg.replace(arg.size() - from.size(), from.size(), to);
-                break;
-            }
-        spec.args.push_back(std::move(arg));
-    }
-    const bool cl = g.meta().family == toolchain::Family::ClangCl;
-    for (const auto& f : extra) spec.args.push_back((cl ? "/clang:" : "") + f);
-    spec.env = exec::ninjaEnvironment(g);
-    spec.cwd = platform::fromUtf8(g.meta().root);
-    spec.captureOutput = true;
-    return spec;
 }
 
 // The uses that compile as explicit instantiations after `header` alone.

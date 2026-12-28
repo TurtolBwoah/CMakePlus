@@ -607,6 +607,42 @@ Windows (windows-2022 GitHub runner, 4 cores, MSVC, Debug), medians in seconds:
 "Now" has `parallel_cases = true` for the Catch2 program; with `inputs = []` a run without changes
 takes 0.01 s.
 
+### Fewer and earlier tests, 2026-12-27
+
+abseil 20250814.1 with Kestrel Clang, Debug, 4 cores, one run each, `test.inputs = []` on all tests and
+`backend = "kestrel"`. Its two longest tests take 120 and 99 s.
+
+| `kestrel test` | Before | Now |
+|---|---|---|
+| Full build and all 219 tests | 184 s | 148 s |
+| A second copy of the folder, everything in the cache (tests only) | 139 s | 0 s |
+| After a new function in `str_cat.cc`, 217 tests (without the two longest) | 37 s | 1.4 s |
+
+- The first row builds and starts the longest tests while the rest is still building.
+- The last row notes the functions that each test enters: 73 tests were linked again but do
+  not run the changed code, 132 were not touched, 12 ran. Noting them costs 0.1 to 0.9 s per
+  program, once per change that makes the test run.
+- 16 random changes to abseil's sources (most of them a crash in some function) broke tests
+  11 times. A full run after each found no failing test that had been left out.
+- Left out: starting test programs from a copy that is already running. Starting one takes about 2 ms.
+
+### Tools that find build time, 2026-12-27
+
+Full Debug builds, Kestrel Clang, 4 cores, seconds.
+
+| Tool | Project | Before | After |
+|---|---|---|---|
+| `tune` (`std_pch`) | re2 in C++20 without speed settings | 4.46 | 2.81 |
+| `tune` (hint: C++17) | the same, after that | 2.96 | 2.00 |
+| `tune` | re2, yaml-cpp and protobuf as `import cmake` writes them | 1.7, 4.7, 7.8 | nothing better found |
+| An AI agent with `report` | yaml-cpp | 4.92 | 4.34 |
+
+- `report --against` showed 0.4 and 0.1% for a comment in a header that 48 of re2's files read, and 41%
+  for `#include <regex>` there.
+- Left out: a tool that removes unneeded includes. 113 lines could go from yaml-cpp's headers and
+  11 of 33 from Kestrel's, but compiles did not get faster: with precompiled headers
+  nothing was left to save, and what one header drops another still includes.
+
 ## Small edits, 2026-12-26
 
 The same 1,001 near-empty translation units, medians of 9 runs in milliseconds, 4-core Linux

@@ -50,6 +50,10 @@ How it stays correct:
 - Failed steps are never stored, nor are compiles that use `__DATE__`, `__TIME__` or
   `__TIMESTAMP__`, or whose files changed while they ran.
 
+Tests that declare their [`inputs`](manifest.md#tests-targetnametest) are remembered too: one that
+passed with the same program and inputs does not run again, also in another folder or, with a
+shared cache, on another computer.
+
 What is not cached: module interfaces with MSVC (`import_std` too), compiles with `/Zi` (Kestrel uses `/Z7`, so
 this only matters for your own `compile_options`), and incremental MSVC links.
 `kestrel explain --cache` lists every step's policy.

@@ -191,6 +191,12 @@ struct CacheLogCounts {
 };
 [[nodiscard]] CacheLogCounts takeCacheLog(const graph::Graph& g);
 
+namespace detail {
+// After a remote failure, later actions skip the remote for a minute instead
+// of each waiting for its timeout. `root`: the cache folder.
+[[nodiscard]] bool remoteRecentlyDown(const std::filesystem::path& root);
+}  // namespace detail
+
 // True if two import libraries (COFF archives) are equal after zeroing the
 // timestamps link.exe writes into member headers, import objects and COFF
 // headers (Doc 5 §5.11 early cutoff on import libraries).

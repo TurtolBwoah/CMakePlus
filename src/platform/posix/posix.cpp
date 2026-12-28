@@ -370,7 +370,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     }
     ProcessResult result;
     const auto deadline = spec.timeout ? std::optional(Clock::now() + *spec.timeout) : std::nullopt;
-    auto expired = [&] { return deadline && Clock::now() >= *deadline; };
+    auto expired = [&] { return (deadline && Clock::now() >= *deadline) || (spec.cancel && *spec.cancel); };
 
     // Wait for the child to exit (or the deadline) while draining its output.
     // A grandchild that inherited the pipe must not keep us waiting after the
@@ -385,7 +385,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
 #endif
     char buf[65536];
     while (!exited) {
-        if (fd < 0 && !deadline) {
+        if (fd < 0 && !deadline && !spec.cancel) {
             while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
             }
             break;
@@ -395,6 +395,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
             const auto left = std::chrono::ceil<std::chrono::milliseconds>(*deadline - Clock::now()).count();
             waitMs = static_cast<int>(std::clamp<std::int64_t>(left, 0, std::numeric_limits<int>::max()));
         }
+        if (spec.cancel && (waitMs < 0 || waitMs > 100)) waitMs = 100;
         pollfd pfds[2] = {{fd, POLLIN, 0}, {pidFd, POLLIN, 0}};  // poll() skips negative descriptors
         if (::poll(pfds, 2, waitMs) > 0 && pfds[0].revents) {
             const ssize_t n = ::read(fd, buf, sizeof buf);

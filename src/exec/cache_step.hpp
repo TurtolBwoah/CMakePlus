@@ -183,9 +183,6 @@ void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::Act
 // the wrappers of the same build need not ask again. Next to cache.log.
 [[nodiscard]] std::filesystem::path remoteMissesFile(const std::string& log);
 
-// After a remote failure, later actions skip the remote for a minute instead
-// of each waiting for its timeout.
-[[nodiscard]] bool remoteRecentlyDown(const std::filesystem::path& root);
 void markRemoteDown(const std::filesystem::path& root, const std::string& error);
 
 // An object that `kestrel ahead` compiled from exactly what this step would read now, put in place of its outputs.
