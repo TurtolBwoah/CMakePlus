@@ -867,6 +867,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
         b.addTarget(std::move(info));
     }
 
+    b.shareFunctions(pm.sharedFunctions);
     return std::move(b).freeze();
 }
 

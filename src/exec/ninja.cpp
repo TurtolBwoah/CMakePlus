@@ -1,4 +1,5 @@
 #include <cmakeplus/exec/ninja.hpp>
+#include <cmakeplus/graph/shared_functions.hpp>
 
 #include <cmakeplus/diag/log.hpp>
 #include <cmakeplus/fp/path.hpp>
@@ -327,6 +328,7 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
     o += "rule deploy\n  command = $cmd\n  description = $desc\n  restat = 1\n  deps = gcc\n  depfile = $depfile\n\n";
 
     const bool unity = std::ranges::any_of(g.actions(), [](const graph::Action& a) { return a.unity; });
+    const bool sharing = graph::sharesFunctions(g);
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
         const bool compile = a.kind == ActionKind::Compile || a.kind == ActionKind::Pch;
@@ -369,7 +371,8 @@ std::string emitNinja(const graph::Graph& g, const Tools& tools) {
             o += std::format("  link_memory = {}\n", memory / atOnce);
         }
         if (nativePreserve(g, a, tools) && !(compile && a.restat)) o += "  preserve = 1\n";
-        if (a.unity || ((unity || g.meta().componentAuto) && a.kind == ActionKind::Link)) o += "  unity = 1\n";
+        if (sharing && a.kind == ActionKind::Link) o += "  unity = shared\n";
+        else if (a.unity || ((unity || g.meta().componentAuto) && a.kind == ActionKind::Link)) o += "  unity = 1\n";
         else if (a.projectPch) o += "  unity = pch\n";
         if (a.removeOutputFirst && !kWindows && isVendoredNinja(tools)) o += "  remove_first = 1\n";
         // Ninja writes the archive itself where that needs no ar (PATCHES.md).

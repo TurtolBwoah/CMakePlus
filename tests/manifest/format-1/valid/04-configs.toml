@@ -21,3 +21,8 @@ lto = "thin"
 [target.t]
 type = "executable"
 sources = ["*.cpp"]
+
+[configs.tests]
+inherits = "debug"
+debug_info = "none"
+codegen = "fast"

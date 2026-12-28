@@ -489,6 +489,28 @@ TEST_CASE("LTO: compile, archive and link flags per toolchain") {
     CHECK(has(rsp, "-fuse-ld=lld\n-flto=thin\n-O2\n-Xlinker\n--thinlto-cache-dir=lto-cache\n"));
     CHECK_FALSE(tc->supportsFatLto());  // the version is unknown
     gi.version = "18.1.3";
+    CHECK_FALSE(makeGcc(gi)->supportsFastCodegen());
+    gi.codegenPlugin = "/c/lib/cmakeplus/tpde-plugin.so";
+    CHECK(makeGcc(gi)->supportsFastCodegen());
+    c.fastCodegen = true;
+    CHECK(has(compiled(*makeGcc(gi)), " -fpass-plugin=/c/lib/cmakeplus/tpde-plugin.so"));
+    c.fastCodegen = false;
+    CHECK_FALSE(has(compiled(*makeGcc(gi)), "-fpass-plugin"));
+    c.pgo = Pgo::Record;
+    CHECK(has(compiled(*makeGcc(gi)), " -fprofile-generate"));
+    l.recordProfile = true;
+    CHECK(has(makeGcc(gi)->link(l, r, "x.rsp").rspContent, "-fprofile-generate\n"));
+    l.recordProfile = false;
+    c.pgo = Pgo::Use;
+    c.profile = "pgo/1.profdata";
+    CHECK(has(compiled(*makeGcc(gi)), " -fprofile-use=pgo/1.profdata"));
+    CHECK_FALSE(has(compiled(*makeGcc(gi)), "-pgo-cold-func-opt"));  // new in Clang 19
+    auto newer = gi;
+    newer.version = "19.1.0";
+    CHECK(has(compiled(*makeGcc(newer)), "-mllvm -pgo-cold-func-opt=optnone"));
+    CHECK_FALSE(has(compiled(*msvc()), "1.profdata"));
+    c.pgo = Pgo::Off;
+    c.profile.clear();
     CHECK(makeGcc(gi)->supportsFatLto());
     c.fatLto = l.fatLto = true;  // objects for links with and without LTO
     CHECK(has(compiled(*tc), "-flto=thin -ffat-lto-objects"));
