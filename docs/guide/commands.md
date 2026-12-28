@@ -22,7 +22,7 @@ from any folder inside the project. `kestrel --help` prints the same list as thi
 ## `build`
 
 ```text
-kestrel build [-c <config>] [-j N] [-k] [--explain] [--flamegraph[=<file>]] [--install-flamegrapher] [--time-trace[=off]] [targets...]
+kestrel build [-c <config>] [-j N] [-k] [--explain] [--shard i/n] [--with <host>] [--flamegraph[=<file>]] [--install-flamegrapher] [--time-trace[=off]] [targets...]
 ```
 
 Builds the named targets, or every target. It is the default command, so `kestrel` alone
@@ -34,6 +34,8 @@ builds.
 | `-j`, `--jobs <n>` | Parallel jobs (default: Ninja's choice) |
 | `-k`, `--keep-going` | Keep building after a failure |
 | `--explain` | Print why each step runs |
+| `--with <host>` | Compile on [another computer](caching.md#let-another-computer-help) too, over SSH |
+| `--shard <i>/<n>` | Compile only the i-th of n parts, for [one build on several CI machines](caching.md#one-build-on-several-ci-machines) |
 | `--flamegraph[=<file>]` | After the build, write a flame graph of step times as a [Flamegrapher](https://github.com/TurtolBwoah/Flamergrapher) file (default `out/<config>/build.flamegraph`; open it with `flamegrapher <file>` or by double-clicking). A `.svg`, `.html`, `.png` or `.json` name is converted with `flamegrapher convert`. If Flamegrapher is not installed, Kestrel asks to install it in the terminal before building, and does not build if you decline; without a terminal it stops with the install command |
 | `--install-flamegrapher` | With `--flamegraph`: install Flamegrapher without asking if it is missing (or set `FLAMEGRAPHER_AUTO_INSTALL=1`) |
 | `--time-trace[=off]` | Clang and clang-cl: trace every compile so `report` and the flame graph show the time per header. Stays on for this configuration until `--time-trace=off`. |
@@ -235,6 +237,31 @@ changed for 200 ms, so an editor's save is one change), until you stop it with C
 round is an ordinary `kestrel build` run at low CPU priority, so a later `kestrel build`
 finds the work done. Files in `out/` and in folders whose name starts with a dot are not
 watched. A save during a build starts another build once that one ends.
+
+## `warm`
+
+```text
+kestrel warm [-c <config>] [-j N] [-k] [<branch>]
+```
+
+Fetches `origin` and builds its main branch (or `<branch>`) in a checkout of its own, at low CPU
+priority. Run it at night, and the first build after the morning's `git pull` takes everything from
+the cache. Your checkout and its branches stay as they are. On battery it does nothing. It needs
+
+```toml
+[cache]
+backend = "kestrel"
+portable = true
+```
+
+and so GCC or Clang. Nothing runs by itself; add it to `crontab -e`, for example:
+
+```text
+0 5 * * 1-5  cd ~/project && ~/.local/bin/kestrel warm
+```
+
+The checkout is a `git worktree` in `~/.cache/kestrel/warm` (`%LOCALAPPDATA%\kestrel\warm` on Windows);
+`git worktree remove <folder>` takes it away.
 
 ## `ahead`
 

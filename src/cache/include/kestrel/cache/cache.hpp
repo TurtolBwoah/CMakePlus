@@ -1,7 +1,9 @@
 // Kestrel's own action cache (Doc 7): a local content-addressed store (CAS)
 // with an action cache (AC) and the manifests of two-level compile keys.
 //
-//   <root>/cas/<aa>/<digest>   blobs (outputs, captured stdout), verified on every read
+//   <root>/cas/<aa>/<digest>   blobs (outputs, captured stdout), verified on every read;
+//                              <digest>.raw: the bare content, on disks where files
+//                              can share theirs (writeBlob then copies nothing)
 //   <root>/ac/<aa>/<key>       action results: output digests, exit code
 //   <root>/mf/<aa>/<k1>        manifests: up to 8 candidate dependency sets per K1
 //
@@ -30,7 +32,8 @@ namespace kestrel::cache {
 inline constexpr std::string_view kSchema = "kestrel-cache-4";
 
 // Blob file encoding (Doc 7 §7.4): one codec byte, then the content (0x00,
-// raw) or a zstd frame of it (0x01, level 1, used above 4 KiB when smaller).
+// raw) or a zstd frame of it (0x01, level 1, used above 4 KiB when smaller), or
+// of more than 32 MiB several frames that decode on several cores (0x02).
 // decodeBlob returns nullopt for an unknown codec or a damaged frame.
 [[nodiscard]] std::string encodeBlob(std::string_view content);
 [[nodiscard]] std::optional<std::string> decodeBlob(std::string_view file);
@@ -89,13 +92,17 @@ public:
     [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
 
     // Blobs. get verifies the digest; a mismatch deletes the blob and is a miss.
-    [[nodiscard]] diag::Result<fp::Hash256> putBlob(std::string_view content);
+    // `raw`: keep it uncompressed where writeBlob can then share it.
+    [[nodiscard]] diag::Result<fp::Hash256> putBlob(std::string_view content, bool raw = false);
     [[nodiscard]] std::optional<std::string> getBlob(const fp::Hash256& digest);
     // An output of an action result: small ones are kept in the result itself,
     // others become blobs. contentOf verifies the digest of both.
     [[nodiscard]] diag::Result<OutputEntry> putOutput(std::string path, std::string_view content, bool executable);
     [[nodiscard]] std::optional<std::string> contentOf(const OutputEntry& o);
     [[nodiscard]] bool hasBlob(const fp::Hash256& digest) const;
+    // Writes a blob to `to` without holding it in memory; its digest is verified
+    // first. False (and a damaged blob is deleted): `to` is left as it was.
+    [[nodiscard]] bool writeBlob(const fp::Hash256& digest, const std::filesystem::path& to, bool executable);
 
     [[nodiscard]] diag::Result<void> putAction(const fp::Hash256& key, const ActionResult& r);
     // Also refreshes the entry's mtime (last use, for eviction).
@@ -129,6 +136,9 @@ public:
 
 private:
     [[nodiscard]] std::filesystem::path pathOf(std::string_view area, const fp::Hash256& h) const;
+    [[nodiscard]] std::filesystem::path rawPathOf(const fp::Hash256& h) const;
+    [[nodiscard]] bool canClone();
+    std::optional<bool> canClone_;
     std::filesystem::path root_;
 };
 
