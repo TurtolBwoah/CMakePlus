@@ -243,7 +243,8 @@ private:
                 std::pair<std::int64_t, std::int64_t> v;
                 std::from_chars(line.data(), line.data() + t1, v.first);
                 std::from_chars(line.data() + t1 + 1, line.data() + t2, v.second);
-                overrides_.emplace(std::string(line.substr(t2 + 1)), v);
+                if (v.second <= 1) outdated_.emplace(std::string(line.substr(t2 + 1)), v.first);  // an output that a header edit changes
+                else overrides_.emplace(std::string(line.substr(t2 + 1)), v);
             }
         return true;
     }
@@ -328,6 +329,7 @@ private:
             const auto t = mtimeOf(out);
             const auto logged = log_.find(out);
             if (t == 0 || logged == log_.end()) return true;
+            if (const auto o = outdated_.find(out); o != outdated_.end() && logged->second.mtime < o->second) return true;
             oldestOut = std::min(oldestOut, t);
             oldestLogged = std::min(oldestLogged, logged->second.mtime);
         }
@@ -604,6 +606,7 @@ private:
     std::vector<std::atomic<std::int64_t>> depMtimes_;  // per node; -1: not asked yet
     std::unordered_map<std::string, std::uint32_t> depsOf_;  // output -> node
     std::unordered_map<std::string, std::pair<std::int64_t, std::int64_t>> overrides_;
+    std::unordered_map<std::string, std::int64_t> outdated_;  // output -> make it again unless that was done since
 
     std::vector<Step> steps_;
     std::mutex mutex_;  // ready_, left_

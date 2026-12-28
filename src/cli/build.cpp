@@ -426,6 +426,7 @@ void writeIsolated(const fs::path& file, const std::set<std::string>& set) {
 
 std::optional<Prepared> prepare(Session& s, const std::string& config, bool replan) {
     const auto t0 = std::chrono::steady_clock::now();
+    platform::stopBackground(platform::fromUtf8(exec::backgroundLock(platform::toUtf8(s.root / "out" / config))));
     Prepared p;
     const auto req = discoveryRequest(s, model::configPlatform(config));
     if (req.platform.empty()) offerTunedClang(req.prefer);
@@ -817,9 +818,14 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     const auto startEarly = [&] {
         if (!early) early = exec::startNinjaEarly(*p.graph, tools, ro);
     };
-    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly, p.inputs.valid() ? p.inputs.get() : nullptr);
+    const auto pre = exec::invalidateChangedInputs(*p.graph, startEarly, p.inputs.valid() ? p.inputs.get() : nullptr, true, ro.outputs);
     if (!pre) s.report(pre.error());
     phase("pre-pass");
+    if (pre && pre->headerErrors) {
+        // As Ninja prints a failed step.
+        diag::write(diag::Stream::Out, *pre->headerErrors);
+        return kBuildFailed;
+    }
     if (pre && !retry.replanned && (projectPchsOutdated(s, config, p, pre->changedFiles) || modulesOutdated(*p.graph, pre->changedFiles))) {
         early.reset();
         auto again = prepare(s, config, true);
@@ -839,7 +845,11 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         return kOk;
     }
     std::string lastNote = exec::forgetUpToDate(*p.graph);
-    if (exec::refreshStalePchs(*p.graph, tools)) lastNote.clear();  // look at every output again
+    // Look at every output again when some were written behind Ninja's back.
+    if (pre && pre->kept) lastNote.clear();
+    const auto* used = pre && pre->usedPchs ? &*pre->usedPchs : nullptr;
+    if (exec::refreshStalePchs(*p.graph, tools, used)) lastNote.clear();
+    phase("precompiled headers");
     exec::syncLauncherServer(*p.graph);
     if (retry.round == 0 && retry.sharedRound == 0) {
         retry.startStamp = exec::buildStartStamp(*p.graph);
@@ -853,7 +863,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         diag::debug("cache: {} steps looked up, {} hits here, {} on the remote ({:.1f} MiB)", st.candidates, st.local, st.fetched,
                     static_cast<double>(st.bytes) / (1024.0 * 1024.0));
         if (st.wroteLogs) early.reset();  // it read them as they were before
-        if (exec::refreshStalePchs(*p.graph, tools, st.pchsToMake) || st.filledPchs) lastNote.clear();
+        if (exec::refreshStalePchs(*p.graph, tools, used, st.pchsToMake) || st.filledPchs) lastNote.clear();
         phase("restore");
         // A few compiles are done here before another computer has answered.
         const auto hosts = helperHosts(o);
@@ -869,7 +879,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
             early.reset();
         }
     } else if (p.graph->meta().ownCache) {
-        (void)exec::refreshStalePchs(*p.graph, tools, exec::fillPlaceholders(*p.graph));
+        (void)exec::refreshStalePchs(*p.graph, tools, used, exec::fillPlaceholders(*p.graph));
         lastNote.clear();
     }
     auto rc = exec::runNinja(*p.graph, tools, ro, early ? &*early : nullptr);
@@ -1247,7 +1257,9 @@ int cmdBuild(Session& s, const BuildOptions& o) {
         diag::info("part {} of {}: {} compile{}", o.shard, o.shards, outputs.size(), outputs.size() == 1 ? "" : "s");
         if (outputs.empty()) return kOk;
     }
-    return buildOutputs(s, *p, config, o, std::move(outputs));
+    const int rc = buildOutputs(s, *p, config, o, outputs);
+    exec::refreshStalePchsLater(*p->graph, outputs);
+    return rc;
 }
 
 }  // namespace kestrel::cli

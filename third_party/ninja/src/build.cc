@@ -692,6 +692,7 @@ struct RealCommandRunner : public CommandRunner {
   struct Preserved {
     std::string path, content;
     TimeStamp mtime = 0;
+    bool always = false;  // whatever the command wrote (Edge::keep_mtimes_)
 #ifdef _WIN32
     FILETIME time;
 #endif
@@ -825,7 +826,8 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       keep.clear();  // the wrapper waits for a new second
   }
 #else
-  if (edge->GetBindingBool("preserve")) {
+  const bool preserve = edge->GetBindingBool("preserve");
+  if (preserve || edge->keep_mtimes_) {
     RealDiskInterface disk;
     string err;
     const size_t explicit_outs = edge->outputs_.size() - edge->implicit_outs_;
@@ -833,7 +835,8 @@ bool RealCommandRunner::StartCommand(Edge* edge) {
       Preserved p;
       p.path = edge->outputs_[i]->path();
       p.mtime = disk.Stat(p.path, &err);
-      if (p.mtime > 0 && ReadWholeFile(p.path, &p.content))
+      p.always = edge->keep_mtimes_ && i > 0;
+      if (p.mtime > 0 && (p.always || (preserve && ReadWholeFile(p.path, &p.content))))
         keep.push_back(p);
     }
   }
@@ -924,7 +927,7 @@ bool RealCommandRunner::WaitForCommand(Result* result) {
       for (size_t i = 0; i < p->second.size(); ++i) {
         const Preserved& old = p->second[i];
         string now;
-        if (!ReadWholeFile(old.path, &now) || now != old.content)
+        if (!old.always && (!ReadWholeFile(old.path, &now) || now != old.content))
           continue;
         struct timespec times[2];
         times[0].tv_sec = 0;

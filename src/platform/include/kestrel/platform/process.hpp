@@ -4,9 +4,11 @@
 
 #include <kestrel/diag/error.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +30,8 @@ struct ProcessSpec {
     bool captureOutput = false;          // capture stdout+stderr (merged) into ProcessResult
     // runProcess only: kill the whole process tree after this long.
     std::optional<std::chrono::milliseconds> timeout;
+    // runProcess only: kill it as soon as this turns true (looked at every 100 ms).
+    const std::atomic<bool>* cancel = nullptr;
     // Linux: start the child (and so everything it starts) without address
     // space randomization. GCC writes objects that depend on where its
     // precompiled header was mapped, so with ASLR two builds differ.
@@ -41,7 +45,7 @@ struct ProcessSpec {
 struct ProcessResult {
     int exitCode = -1;
     std::string output;     // merged stdout+stderr when captureOutput was set
-    bool timedOut = false;  // killed because spec.timeout elapsed
+    bool timedOut = false;  // killed because spec.timeout elapsed or it was cancelled
 };
 
 // Runs a process to completion inside a fresh Job Object / process group, so
@@ -102,6 +106,13 @@ private:
 
 // Lowers this process's CPU priority (background work that should give way).
 void lowerPriority() noexcept;
+
+// Leaves `work` to a process of its own that outlives this one, with low
+// priority and without a terminal; one at a time per `lock` (a file). Only
+// when no other thread runs. False: it was not started (always on Windows).
+bool startBackground(const std::filesystem::path& lock, const std::function<void()>& work);
+// Kills it, with everything it started, and waits until it is gone.
+void stopBackground(const std::filesystem::path& lock) noexcept;
 
 // Running on a battery that nothing charges. False when it cannot be told.
 [[nodiscard]] bool onBattery();

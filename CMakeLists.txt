@@ -85,7 +85,7 @@ kestrel_module(diag
 kestrel_module(platform
   SOURCES fs_common.cpp quote.cpp http_common.cpp
   WIN32_SOURCES win32/win32.cpp win32/http.cpp win32/channel.cpp
-  POSIX_SOURCES posix/posix.cpp posix/http.cpp posix/channel.cpp
+  POSIX_SOURCES posix/posix.cpp posix/http.cpp posix/channel.cpp posix/breakpoints.cpp
   DEPS kestrel::diag)
 if(WIN32)
   target_link_libraries(kestrel_platform PRIVATE winhttp)
@@ -95,7 +95,7 @@ else()
 endif()
 
 kestrel_module(fp
-  SOURCES hash.cpp glob.cpp path.cpp sha256.cpp tokens.cpp
+  SOURCES decls.cpp glob.cpp hash.cpp path.cpp sha256.cpp tokens.cpp
   DEPS kestrel::platform
   PRIVATE_DEPS kestrel_third_party_blake3)
 
@@ -126,7 +126,7 @@ kestrel_module(cache
   PRIVATE_DEPS kestrel_third_party_zstd)
 
 kestrel_module(exec
-  SOURCES ahead.cpp ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp shared_functions.cpp configure.cpp
+  SOURCES ahead.cpp ninja.cpp prepass.cpp header_edits.cpp object_lines.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp shared_functions.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
   DEPS kestrel::graph kestrel::cache)
 
@@ -135,7 +135,7 @@ kestrel_module(export
   DEPS kestrel::graph)
 
 kestrel_module(testrun
-  SOURCES testrun.cpp history.cpp
+  SOURCES testrun.cpp history.cpp footprint.cpp
   DEPS kestrel::graph kestrel::exec)
 
 kestrel_module(profile
@@ -143,7 +143,7 @@ kestrel_module(profile
   DEPS kestrel::graph kestrel::pkg
   PRIVATE_DEPS kestrel_third_party_flamegrapher)
 
-add_executable(kestrel src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
+add_executable(kestrel src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
 target_link_libraries(kestrel PRIVATE kestrel::exec kestrel::export kestrel::testrun kestrel::profile)
 target_compile_definitions(kestrel PRIVATE KESTREL_VERSION="${PROJECT_VERSION}")
 kestrel_warnings(kestrel)

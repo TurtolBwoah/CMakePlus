@@ -1,29 +1,34 @@
 #!/usr/bin/env bash
-# Packs Kestrel Clang: bin/clang (+ clang++, clang-cpp), lld (+ ld.lld), llvm-ar (+ llvm-ranlib),
-# Clang's resource headers and the LLVM license, as a reproducible tar.xz.
-#   package.sh <work-dir> <version>-<build> <clang-binary> <llvm-build-dir> <lld-binary>
+# Packs Kestrel Clang from build.sh's <work-dir> as a reproducible tar.xz:
+#   bin/  clang (+ clang++, clang-cpp), lld (+ ld.lld), llvm-ar (+ llvm-ranlib), llvm-profdata
+#   lib/  Clang's resource headers and profile runtime, the TPDE plugin
+# and the licenses.
+#   package.sh <work-dir> <version>-<build>
 set -euo pipefail
-W=$1 VERSION=$2 CLANG=$3 BUILD=$4 LLD=$5
-NAME=cmakeplus-clang-$VERSION-linux-x64
+W=$1 VERSION=$2
+NAME=kestrel-clang-$VERSION-linux-x64
 ROOT="$W/pkg/$NAME"
 MAJOR=${VERSION%%.*}
-rm -rf "$W/pkg" && mkdir -p "$ROOT/bin" "$ROOT/lib/clang/$MAJOR"
-install -m755 "$CLANG" "$ROOT/bin/clang"
-install -m755 "$(readlink -f "$BUILD/bin/llvm-ar")" "$ROOT/bin/llvm-ar"
-install -m755 "$(readlink -f "$LLD")" "$ROOT/bin/lld"
-strip --strip-unneeded "$ROOT/bin/clang" "$ROOT/bin/llvm-ar" "$ROOT/bin/lld"
+RT=lib/clang/$MAJOR/lib/x86_64-unknown-linux-gnu
+rm -rf "$W/pkg" && mkdir -p "$ROOT/bin" "$ROOT/$RT" "$ROOT/lib/kestrel"
+install -m755 "$W/bolt/clang" "$W/lld/bin/lld" "$W/s3/bin/llvm-ar" "$W/s3/bin/llvm-profdata" "$ROOT/bin/"
+install -m755 "$W/tpde/tpde-plugin.so" "$ROOT/lib/kestrel/"
+strip --strip-unneeded "$ROOT"/bin/* "$ROOT/lib/kestrel/tpde-plugin.so"
 ln -s lld "$ROOT/bin/ld.lld"
 ln -s clang "$ROOT/bin/clang++"
 ln -s clang "$ROOT/bin/clang-cpp"
 ln -s llvm-ar "$ROOT/bin/llvm-ranlib"
-cp -r "$BUILD/lib/clang/$MAJOR/include" "$ROOT/lib/clang/$MAJOR/"
+cp -r "$W/s3/lib/clang/$MAJOR/include" "$ROOT/lib/clang/$MAJOR/"
+cp "$W/s1/$RT/libclang_rt.profile.a" "$ROOT/$RT/"
 cp "$W/src/llvm/LICENSE.TXT" "$ROOT/LICENSE.TXT"
 cp "$W/mimalloc/LICENSE" "$ROOT/LICENSE.mimalloc.txt"
+cat "$W"/tpde/src/LICENSES/{Apache-2.0,LLVM-exception}.txt > "$ROOT/LICENSE.tpde.txt"
 cat > "$ROOT/README.txt" <<TXT
-Kestrel Clang $VERSION: upstream LLVM/Clang ${VERSION%-*}, source unmodified, built
-with profile-guided optimization (plain and context-sensitive), ThinLTO and
-hot/cold code splitting, with the mimalloc allocator linked in, so it compiles faster.
-The lld linker of the same LLVM version is included, so link-time optimization works.
+Kestrel Clang $VERSION: upstream LLVM/Clang ${VERSION%-*} with small patches that do nothing unless
+Kestrel asks for them, built with profile-guided optimization (plain and context-sensitive),
+ThinLTO and BOLT, with the mimalloc allocator linked in, so it compiles faster.
+The lld linker of the same LLVM version is included, so link-time optimization works, and so are
+the profile runtime with llvm-profdata, and the TPDE code generator as a plugin.
 Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/Kestrel
 TXT
 "$ROOT/bin/clang++" --version | head -1

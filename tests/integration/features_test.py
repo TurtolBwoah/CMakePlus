@@ -3,6 +3,11 @@
 
   when   [[target.X.when]] blocks apply per configuration
   test   `kestrel test`: build + run, filters, timeouts, JUnit, exit codes
+  footprints  tests run again only when a function they entered changed
+  shared   test passes in the cache
+  early    failed and long tests start before the rest is built
+  tune     `kestrel tune`
+  against  `kestrel report --against <commit>`
   ws     workspaces: members, cross-member deps, running inside a member
   gen    [[generate]] steps: [tools] and host_tool generators, generated
          headers and sources, write-if-changed (restat)
@@ -262,6 +267,286 @@ def test_test_reuse(kestrel, work):
     write(root, {"lib.cpp": open(os.path.join(root, "lib.cpp")).read().replace("return 1", "return 0")})
     check("1 failed" in run(kestrel, root, "test", expect=4), "changed shared library: the failure must show")
     print("ok: test inputs and parallel_cases")
+
+
+def test_footprints(kestrel, work):
+    """Tests with `inputs` run again only when a function they entered changed."""
+    if not sys.platform.startswith("linux") or os.uname().machine != "x86_64":
+        print("skip: footprints (x86-64 Linux only)")
+        return
+    root = os.path.join(work, "footprints")
+    lib = """
+        #include "lib.h"
+        #include <stdexcept>
+        static int first(int x) { return x + 1; }
+        static int other(int x) { return x + 2; }
+        static const int table[] = {5, 6, 7};
+        int used(int x) { return first(x); }
+        int unused(int x) { return other(x); }
+        int entry(int i) { return table[i]; }
+        const char* word() { return "word"; }
+        int caught() {
+            try { throw std::out_of_range("x"); }
+            catch (const std::out_of_range&) { return 1; }
+            catch (const std::exception&) { return 1; }
+        }
+        struct Square : Shape { int sides() const override { return 4; } };
+        const Shape& square() { static Square s; return s; }
+    """
+    test = """
+        #include "../lib.h"
+        #include <string>
+        #include <thread>
+        #ifdef PARENT
+        #include <sys/wait.h>
+        #include <unistd.h>
+        #endif
+        int main() {
+            bool ok = true;
+            CHECKS
+            return ok ? 0 : 1;
+        }
+    """
+    checks = {
+        "calls": "std::thread([&] { ok = used(1) == 2; }).join();",
+        "reads": "ok = entry(1) == 6;",
+        "words": 'ok = std::string(word()) == "word";',
+        "catches": "ok = caught() == 1;",
+        "shapes": "ok = square().sides() == 4;",
+        # In a child process.
+        "forks": "if (pid_t p = fork(); p == 0) _exit(used(1) == 2 ? 0 : 1); else { int st = 1; waitpid(p, &st, 0); ok = st == 0; }",
+    }
+    write(root, {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "footprints"
+            cxx_std = "c++20"
+            [target.lib]
+            type = "static"
+            sources = ["lib.cpp", "extra.cpp"]
+        """ + "".join(f"""
+            [target.{t}]
+            type = "test"
+            sources = ["tests/{t}.cpp"]
+            deps = ["lib"]
+            defines = ["PARENT"]
+            test.inputs = []
+        """ for t in checks),
+        "lib.h": """
+            #pragma once
+            int used(int); int unused(int); int entry(int); const char* word(); int caught();
+            struct Shape { virtual ~Shape() = default; virtual int sides() const = 0; };
+            const Shape& square();
+        """,
+        "lib.cpp": lib,
+        "extra.cpp": "int extra() { return 0; }\n",
+        **{f"tests/{t}.cpp": test.replace("CHECKS", c) for t, c in checks.items()},
+    })
+    everything = set(checks)
+
+    def ran(expect=0):
+        out = run(kestrel, root, "test", expect=expect)
+        return set(re.findall(r"^\[ *\d+/\d+\] (?:PASS|FAIL) +(\w+)", out, re.M)), out
+
+    check(ran()[0] == everything, "first run")
+    check(ran()[0] == set(), "second run")
+
+    # GCC and older Clangs put strings and tables of a source in one section, which counts as a whole.
+    constants = {"catches", "reads", "words"}
+
+    def edit(old, new, runs, expect=0, file="lib.cpp", also=frozenset()):
+        """Changes the library: which tests run (perhaps `also` these), and that the others still pass."""
+        path = os.path.join(root, file)
+        text = open(path).read()
+        check(old in text, f"test bug: {old}")
+        write(root, {file: text.replace(old, new)})
+        names, out = ran(expect)
+        check(runs <= names <= runs | also, f"{old} -> {new}: ran {sorted(names)}, not {sorted(runs)}:\n{out}")
+        write(root, {file: text})
+        ran()  # back to where everything passes
+
+    edit("return x + 2;", "return x + 3;", set())
+    edit("int entry(int i)", "int added(int x) { return x * 9; }\nint entry(int i)", set())
+    edit("return x + 1;", "return x + 5;", {"calls", "forks"}, expect=4)
+    edit("{5, 6, 7}", "{5, 8, 7}", {"reads"}, expect=4, also=constants)
+    edit('"word"', '"sword"', {"words"}, expect=4, also=constants)
+    edit("std::out_of_range&) { return 1; }", "std::bad_exception&) { return 2; }", {"catches"})  # still 1, by the other handler
+    edit("return 4;", "return 5;", {"shapes"}, expect=4)
+    # Same code at the same places, under swapped names.
+    edit("static int first(int x) { return x + 1; }\nstatic int other(int x) { return x + 2; }",
+         "static int other(int x) { return x + 1; }\nstatic int first(int x) { return x + 2; }", {"calls", "forks"}, expect=4)
+    # Runs before main in every program that has it.
+    edit("int used(int x) {", "static const int early = [] { return used(3); }();\nint used(int x) {", everything)
+    # What a test reads by itself is not in its functions.
+    toml = os.path.join(root, "kestrel.toml")
+    write(root, {"kestrel.toml": open(toml).read().replace("test.inputs = []", 'test.args = ["x"]\ntest.inputs = []', 1)})
+    check(ran()[0] == {"calls"}, "other arguments")
+    check("not run" not in run(kestrel, root, "test", "--rerun"), "--rerun")
+    print("ok: only tests that enter a changed function run again")
+
+
+def test_shared_passes(kestrel, work):
+    """The cache knows the tests that passed with the same program and inputs."""
+    files = {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "shared"
+            [cache]
+            backend = "kestrel"
+            [target.reads]
+            type = "test"
+            sources = ["reads.cpp"]
+            test.inputs = ["data"]
+        """,
+        "data/value.txt": "1\n",
+        "reads.cpp": """
+            #include <cstdlib>
+            #include <fstream>
+            int main() { int v = 9; std::ifstream("data/value.txt") >> v; return std::getenv("SHARED_TEST_FAILS") ? 1 : v - 1; }
+        """,
+    }
+    root = os.path.join(work, "shared-passes")
+    if not WINDOWS:
+        files["kestrel.toml"] = files["kestrel.toml"].replace('backend = "kestrel"', 'backend = "kestrel"\n            portable = true')
+    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "shared-passes-cache"), KESTREL_CACHE_VERIFY="0")
+    config = ["-c", "release"] if WINDOWS else []  # incremental links of debug builds differ each time
+    write(root, files)
+    check("[1/1] PASS" in run(kestrel, root, "test", *config, env=env), "first run")
+    says = "passed before with the same program and inputs"
+    shutil.rmtree(os.path.join(root, "out"))
+    check(says in run(kestrel, root, "test", *config, env=env), "after a clean")
+    check("[1/1] PASS" in run(kestrel, root, "test", *config, "--rerun", env=env), "--rerun")
+    if not WINDOWS:  # MSVC's keys hold the folder
+        other = os.path.join(work, "shared-passes-2")
+        write(other, files)
+        out = run(kestrel, other, "test", *config, env=dict(env, SOME_VARIABLE="that the test does not name"))
+        check(says in out, f"another folder:\n{out}")
+        shutil.rmtree(os.path.join(other, "out"))
+        check("1 failed" in run(kestrel, other, "test", *config, env=dict(env, SHARED_TEST_FAILS="1"), expect=4), "a variable that the test reads")
+        shutil.rmtree(os.path.join(other, "out"))
+        write(other, {"data/value.txt": "2\n"})
+        check("1 failed" in run(kestrel, other, "test", *config, env=env, expect=4), "another input")
+    print("ok: test passes in the cache")
+
+
+def test_early_tests(kestrel, work):
+    """Tests that failed last time are built first and run while the rest is built."""
+    root = os.path.join(work, "early-tests")
+    write(root, {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "early"
+            [target.fails]
+            type = "test"
+            sources = ["fails.cpp"]
+            [target.slow]
+            type = "test"
+            sources = ["slow.cpp"]
+            [target.other]
+            type = "test"
+            sources = ["other.cpp"]
+        """,
+        "fails.cpp": "int main() { return 1; }\n",
+        "slow.cpp": """
+            #include <chrono>
+            #include <thread>
+            int main() { std::this_thread::sleep_for(std::chrono::milliseconds(2500)); }
+        """,
+        "other.cpp": "int main() { return 0; }\n",
+    })
+    check("2 passed, 1 failed (3 total)" in run(kestrel, root, "test", expect=4), "first run")
+    write(root, {"fails.cpp": "int main() { return 2; }\n", "other.cpp": "int main() { return 0 * 2; }\n"})
+    out = run(kestrel, root, "test", expect=4)
+    check("2 passed, 1 failed (3 total)" in out and out.count("] FAIL") == 1, f"an edit:\n{out}")
+    check(out.index("running 2 tests") < out.index("running 1 test\n"), f"the failed and the slow one go first:\n{out}")
+    # The rest does not build: the slow test is stopped, and nothing is lost.
+    write(root, {"other.cpp": "int main() { return nothing; }\n"})
+    start = time.time()
+    run(kestrel, root, "test", expect=1)
+    check(time.time() - start < 20, "a build error ends the run")
+    write(root, {"other.cpp": "int main() { return 0; }\n", "fails.cpp": "int main() { return 0; }\n"})
+    check("3 passed, 0 failed (3 total)" in run(kestrel, root, "test"), "repaired")
+    print("ok: failed and long tests start before the rest is built")
+
+
+def test_tune(kestrel, work):
+    """`kestrel tune` measures settings without touching the project's own build."""
+    root = os.path.join(work, "tune")
+    write(root, {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "tune"
+            cxx_std = "c++17"
+            [defaults]
+            std_pch = false  # for now
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/main.cpp": "int f0(); int main() { return f0(); }\n",
+        **{f"src/f{i}.cpp": f"#include <algorithm>\n#include <functional>\n#include <iostream>\n#include <map>\n#include <regex>\n#include <string>\nint f{i}() {{ return 0; }}\n"
+           for i in range(16)},
+    })
+    run(kestrel, root, "build")
+    commands = open(os.path.join(root, "compile_commands.json")).read()
+    before = open(os.path.join(root, "kestrel.toml")).read()
+    out = run(kestrel, root, "tune")
+    check("std_pch = true" in out and "unity = { enabled = true }" in out, out)
+    check(open(os.path.join(root, "kestrel.toml")).read() == before, "tune without --apply changed the manifest")
+    check(open(os.path.join(root, "compile_commands.json")).read() == commands, "tune changed compile_commands.json")
+    check(not os.path.exists(os.path.join(root, "out", "tune")), "tune left its builds behind")
+    check("no work to do" in run(kestrel, root, "build"), "tune touched the project's build")
+    out = run(kestrel, root, "tune", "--apply")
+    text = open(os.path.join(root, "kestrel.toml")).read()
+    # With 16 sources that only read standard headers, one of the two must win by far.
+    check("std_pch = true  # for now" in text or "unity = { enabled = true }" in text, f"{out}\n{text}")
+    run(kestrel, root, "build")
+    print("ok: tune")
+
+
+def test_against(kestrel, work):
+    """`report --against` names the header that made compiles slower."""
+    if not shutil.which("git"):
+        print("skip: report --against (no git)")
+        return
+    root = os.path.join(work, "against")
+    write(root, {
+        ".gitignore": "/out/\n/.kestrel/\n/compile_commands.json\n",
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "against"
+            cxx_std = "c++17"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+        """,
+        "src/a.h": "#pragma once\n",
+        "src/main.cpp": '#include "a.h"\nint main() { return 0; }\n',
+        "src/b.cpp": '#include "a.h"\nint b() { return 0; }\n',
+        "src/c.cpp": "int c() { return 0; }\n",
+    })
+
+    def git(*args):
+        subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],
+                       check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "core.autocrlf", "true")  # as Git for Windows sets it; it warns
+    git("add", "-A")
+    git("commit", "-q", "-m", "first")
+    check("no compile reads anything" in run(kestrel, root, "report", "--against", "HEAD"), "nothing changed")
+    write(root, {"src/a.h": "#pragma once\n#include <regex>\n"})
+    out = run(kestrel, root, "report", "--against", "HEAD", "--max-slower", "100")
+    check("(2 compiles)" in out and re.search(r"\+\d+\.\d+ s +2  src/a\.h \(now includes <regex>\)", out), out)
+    check("more than the 0.01 s" in run(kestrel, root, "report", "--against", "HEAD", "--max-slower", "0.01", expect=1), "over the budget")
+    check(not os.path.exists(os.path.join(root, ".kestrel", "against")), "report --against left its checkout behind")
+    check("cannot compare" in run(kestrel, root, "report", "--against", "nothing", expect=2), "unknown commit")
+    print("ok: report --against")
 
 
 def test_workspace(kestrel, work):
@@ -967,7 +1252,7 @@ def test_pch_unity(kestrel, work):
     # Editing the PCH header rebuilds the PCH and every C++ compile, not the C file.
     time.sleep(0.05)
     with open(os.path.join(root, "src", "pch.h"), "a", encoding="utf-8") as f:
-        f.write("#define EDITED 1\n")
+        f.write("#pragma pack()\n")
     s = steps(run(kestrel, root, "build", "-c", "fast"))
     check("PCH src/pch.h" in s and "CC src/cfile.c" not in s, f"after a pch.h edit: {s}")
     check(any("(unity, " in x for x in s), f"unity chunks did not rebuild: {s}")
@@ -1296,6 +1581,73 @@ def check_gcc_pch_plugin(kestrel, root):
     check(commands[0] and "-fplugin=" in commands[0][0] and commands[0] == commands[1], f"commands differ:\n{commands}")
 
 
+def test_header_edits(kestrel, work):
+    """An edit of a header compiles only what uses the changed part (ADR-011)."""
+    root = os.path.join(work, "header_edits")
+    n = 8
+    header = ["#pragma once", "#include <vector>", "struct Box {", "    int get() const { return value; }", "    int value = 1;", "};"] + \
+             [f"inline int one{i}(int x) {{ return x + {i}; }}" for i in range(n)]
+    write(root, {
+        "kestrel.toml": """
+            format = 1
+            [project]
+            name = "headeredits"
+            [target.app]
+            type = "executable"
+            sources = ["src/*.cpp"]
+            pch = "src/all.h"
+        """,
+        "src/all.h": '#pragma once\n#include "box.h"\n',
+        "src/box.h": "\n".join(header) + "\n",
+        **{f"src/s{i}.cpp": f'#include "box.h"\nint s{i}() {{ return one{i}(1); }}\n' for i in range(n)},
+        "src/main.cpp": "#include <cstdio>\nint s1();\nint s2();\nint main() { std::printf(\"%d %d\", s1(), s2()); }\n",
+    })
+    out = run(kestrel, root, "build")
+    clang = re.search(r"with Clang (\d+)", out)
+    if WINDOWS or MAC or not (clang and int(clang[1]) >= 21 or "with GCC " in out):
+        print("skipped: header edits (needs Linux with GCC or Clang 21)")
+        return
+
+    def edit(lines, expect=0, env=None):
+        time.sleep(0.05)
+        with open(os.path.join(root, "src", "box.h"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        out = run(kestrel, root, "build", expect=expect, env=env)
+        return sorted(re.findall(r"\] CXX src/(\w+)\.cpp", out)), out
+
+    done, out = edit(header[:2] + ["// one more line"] + header[2:])
+    check(not done, f"a new line in the header compiles {done}:\n{out}")
+    header[7] = "inline int one1(int x) { return x + 41; }"
+    done, out = edit(header)
+    check(done == ["s1"] and program(root, "debug", "app") == "42 3", f"a changed body compiles {done}:\n{out}")
+    done, out = edit(header + ["inline int more() { return 1; }"])
+    check(not done, f"a new function compiles {done}:\n{out}")
+    broken = header + ["inline int more() { return nothing; }"]
+    done, out = edit(broken, expect=1)
+    check(not done and "nothing" in out, f"a header that does not compile goes on to {done}:\n{out}")
+    done, out = edit(header)
+    check(not done, f"the header as it was compiles {done}:\n{out}")
+    header[4] = "    long value = 1;"
+    done, out = edit(header)
+    check(not done, f"a class nobody uses compiles {done}:\n{out}")
+    header[1] = "#include <list>"
+    done, out = edit(header)
+    check(len(done) >= n, f"another #include compiles only {done}:\n{out}")
+
+    # The precompiled header is made again after the build that did not need it.
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "KESTREL_BACKGROUND")}
+    pch = [p for p in glob.glob(os.path.join(root, "out", "debug", "**", "*"), recursive=True) if p.endswith((".gch", ".pch"))]
+    old = {p: os.stat(p).st_ino for p in pch}
+    done, out = edit(header + ["// the end", "inline int last() { return 1; }"], env=env)
+    check(not done, f"a new function compiles {done}:\n{out}")
+    deadline = time.time() + 60
+    while time.time() < deadline and not any(os.path.exists(p) and os.stat(p).st_ino != i for p, i in old.items()):
+        time.sleep(0.05)
+    check(any(os.path.exists(p) and os.stat(p).st_ino != i for p, i in old.items()), "the precompiled header is not made again in the background")
+    check("no work to do" in run(kestrel, root, "build"), "the build after that is not a no-op")
+    print("ok: header edits compile only what uses the change")
+
+
 def test_project_pch(kestrel, work):
     """project_pch = true: headers of the project that many sources include are
     precompiled, and nothing a source sees changes."""
@@ -1361,7 +1713,7 @@ def test_project_pch(kestrel, work):
     out = run(kestrel, root, "build")
     check(program(root, "debug", "app") == "1 7", f"main.cpp does not see MODE in big.h:\n{out}")
     check("s3.cpp" not in out, f"sources without config.h compiled again:\n{out}")
-    append("src/big.h", "inline int late() { return 1; }\n")
+    append("src/big.h", "inline int late() { return 1; }\n[[maybe_unused]] static const int atStart = late();\n")
     out = run(kestrel, root, "build")
     check(f"s{n - 1}.cpp" in out and "main.cpp" in out, f"an edit in big.h must reach every user:\n{out}")
 
@@ -1656,9 +2008,23 @@ def check_modules(kestrel, root, toolchain):
         with open(os.path.join(root, "math", "math.cppm"), "rb") as f:
             now = hashlib.sha256(f.read()).digest()
         objects = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(root, "out", "debug", "obj", "app")) for n in names if n.endswith(".obj")]
+        if toolchain == "msvc":
+            check(not steps_of(out), f"a comment in an interface compiled something:\n{out}")
         check(any(now in open(o, "rb").read() for o in objects) or ("clang-cl" in out and not steps_of(out)), f"the importer has an old checksum of math.cppm:\n{out}")
     elif toolchain != "clang":  # Clang before 21 writes checksums that force a compile
         check(not steps_of(out), f"a comment in an interface compiled something:\n{out}")
+
+    # A new function above what the importers use (ADR-011).
+    if sys.platform.startswith("linux") and toolchain != "clang":
+        text = open(os.path.join(root, "math", "math.cppm")).read()
+        write(root, {"math/math.cppm": text.replace("export int area", "export int leftover(int x) {\n    return x;\n}\nexport int area")})
+        out = build()
+        check(re.findall(r"\] CXX (\S+)", out) == ["math/math.cppm"] and app() == "60 8 3", f"a new function in an interface compiled:\n{out}")
+        write(root, {"math/math.cppm": text.replace("2 * x", "3 * x")})
+        out = build()
+        check(app() == "60 12 3" and "area.cpp" not in out, f"a changed inline function in an interface ({app()!r}):\n{out}")
+        write(root, {"math/math.cppm": text})
+        build()
 
     # A new module and a new import, then both gone again.
     main = open(os.path.join(root, "src", "main.cpp")).read()
@@ -2605,10 +2971,12 @@ def test_same_code(kestrel, work):
         "src/main.cpp": '#include "h.h"\n#include <cstdio>\nint a();\nint main() { std::printf("%d\\n", a()); }\n',
     })
     build(1)
-    build(1, "inline int unused1() { return 1; }\n")
-    out = build(1, "inline int unused2() { return 2; }\n")
-    check("2 only half compiled" in out, f"an unused function in a header:\n{out}")
-    out = build(2, "inline int unused2() { return 2; }\n")
+    # A pragma can matter to every file: a new function would not compile them at all (adr-011).
+    pragma = "#pragma pack()\n"
+    build(1, pragma)
+    out = build(1, 2 * pragma)
+    check("2 only half compiled" in out, f"a pragma without effect in a header:\n{out}")
+    out = build(2, 3 * pragma)
     check("(1 only half compiled" in out, f"main.cpp does not use what changed, a.cpp does:\n{out}")
     reused = []
     for d in (root, root):  # the objects are what a normal compile gives
@@ -2616,7 +2984,7 @@ def test_same_code(kestrel, work):
             reused.append(f.read())
         shutil.rmtree(os.path.join(root, "out"))
         shutil.rmtree(store)
-        build(2, "inline int unused2() { return 2; }\n")
+        build(2, 3 * pragma)
     check(reused[0] == reused[1], "the reused object differs from a fresh one")
     print("ok: same code")
 
@@ -3685,6 +4053,7 @@ def main():
     # test turn it on themselves).
     os.environ["KESTREL_CACHE_VERIFY"] = "0"
     os.environ["KESTREL_CACHE_DIR"] = os.path.join(os.path.abspath(a.work), "cache")  # std PCHs go there in any project
+    os.environ["KESTREL_BACKGROUND"] = "0"  # work folders are deleted right after a build
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
     for test in [f for name, f in globals().items() if name.startswith("test_")]:

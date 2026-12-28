@@ -1231,7 +1231,7 @@ std::vector<std::string> configNames(const mf::Manifest& m) {
 std::string_view configBase(std::string_view name) noexcept { return name.substr(name.find_last_of('/') + 1); }
 std::string_view configPlatform(std::string_view name) noexcept {
     const auto slash = name.find_last_of('/');
-    return slash == std::string_view::npos ? std::string_view() : name.substr(0, slash);
+    return slash == std::string_view::npos || name.substr(0, slash) == kTunePlatform ? std::string_view() : name.substr(0, slash);
 }
 
 Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view fullName) {

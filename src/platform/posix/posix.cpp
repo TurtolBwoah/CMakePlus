@@ -20,6 +20,7 @@
 #include <thread>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <poll.h>
 #include <sched.h>
 #include <spawn.h>
@@ -348,6 +349,8 @@ int decodeStatus(int status) {
     return -1;
 }
 
+bool g_background = false;  // see startBackground
+
 std::atomic<int> g_interrupts{0};
 void onSigint(int) { g_interrupts.fetch_add(1); }
 
@@ -362,7 +365,7 @@ void onSigterm(int sig) {
 
 Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     using Clock = std::chrono::steady_clock;
-    auto sp = spawnChild(spec, spec.captureOutput, /*ownGroup=*/true);
+    auto sp = spawnChild(spec, spec.captureOutput, /*ownGroup=*/!g_background);
     if (!sp) return std::unexpected(sp.error());
     if (spec.stopsWithUs) {
         g_stopsWithUs = sp->pid;
@@ -370,7 +373,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
     }
     ProcessResult result;
     const auto deadline = spec.timeout ? std::optional(Clock::now() + *spec.timeout) : std::nullopt;
-    auto expired = [&] { return deadline && Clock::now() >= *deadline; };
+    auto expired = [&] { return (deadline && Clock::now() >= *deadline) || (spec.cancel && *spec.cancel); };
 
     // Wait for the child to exit (or the deadline) while draining its output.
     // A grandchild that inherited the pipe must not keep us waiting after the
@@ -385,7 +388,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
 #endif
     char buf[65536];
     while (!exited) {
-        if (fd < 0 && !deadline) {
+        if (fd < 0 && !deadline && !spec.cancel) {
             while (::waitpid(sp->pid, &status, 0) < 0 && errno == EINTR) {
             }
             break;
@@ -395,6 +398,7 @@ Result<ProcessResult> runProcess(const ProcessSpec& spec) {
             const auto left = std::chrono::ceil<std::chrono::milliseconds>(*deadline - Clock::now()).count();
             waitMs = static_cast<int>(std::clamp<std::int64_t>(left, 0, std::numeric_limits<int>::max()));
         }
+        if (spec.cancel && (waitMs < 0 || waitMs > 100)) waitMs = 100;
         pollfd pfds[2] = {{fd, POLLIN, 0}, {pidFd, POLLIN, 0}};  // poll() skips negative descriptors
         if (::poll(pfds, 2, waitMs) > 0 && pfds[0].revents) {
             const ssize_t n = ::read(fd, buf, sizeof buf);
@@ -543,6 +547,51 @@ std::uint64_t memoryMiB() noexcept {
         std::fclose(f);
     }
     return bytes >> 20;
+}
+
+bool startBackground(const std::filesystem::path& lock, const std::function<void()>& work) {
+    const int fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0 || ::ftruncate(fd, 0) != 0) {
+        ::close(fd);
+        return false;
+    }
+    std::fflush(nullptr);
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        // Holds the lock from now on. What it starts stays in its group.
+        ::setsid();
+        g_background = true;
+        if (const int null = ::open("/dev/null", O_RDWR); null >= 0) {
+            for (int i = 0; i < 3; ++i) ::dup2(null, i);
+            if (null > 2) ::close(null);
+        }
+        lowerPriority();
+        try {
+            work();
+        } catch (...) {
+        }
+        ::_exit(0);
+    }
+    if (pid > 0) {
+        const auto text = std::to_string(pid);
+        if (::pwrite(fd, text.data(), text.size(), 0) < 0) ::kill(pid, SIGKILL);  // nobody could stop it
+    }
+    ::close(fd);
+    return pid > 0;
+}
+
+void stopBackground(const std::filesystem::path& lock) noexcept {
+    const int fd = ::open(lock.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        char text[24]{};
+        // The lock is held, so the number is that of its process.
+        if (::pread(fd, text, sizeof text - 1, 0) > 0)
+            if (const auto pid = static_cast<pid_t>(std::atol(text)); pid > 1 && ::kill(-pid, SIGKILL) != 0) ::kill(pid, SIGKILL);
+        (void)::flock(fd, LOCK_EX);
+    }
+    ::close(fd);
 }
 
 void lowerPriority() noexcept { (void)setpriority(PRIO_PROCESS, 0, 10); }

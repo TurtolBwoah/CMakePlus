@@ -1,6 +1,7 @@
 # Faster builds
 
-Measure first, then pick the tool that fits.
+Measure first, then pick the tool that fits. The quickest start is `kestrel tune`: it times the
+settings below on your project and says which ones win (add `--apply` to keep them).
 
 ## Finding where the time goes
 
@@ -50,6 +51,40 @@ cache so the times are real.
 
 `--explain` on a build, and `kestrel explain <file>`, say why a step runs when you expected
 it not to.
+
+## A budget for compile time
+
+One `#include` in a popular header can slow down every build from then on.
+`kestrel report --against main` compares compile times with the commit your branch started
+from, and names the file:
+
+```console
+> kestrel report --against main --max-slower 1
+compile time of what the changes since eeb8b27337e3 reach (48 compiles): 5.72 s before, 8.07 s now (+2.35 s, +41.0%)
+
+    change  compiles  changed file that they read
+   +2.35 s        48  util/logging.h (now includes <regex>)
+error: that is more than the 1.00 s that --max-slower allows
+```
+
+In CI, run it for each pull request, with a checkout that has the history (`fetch-depth: 0` with
+GitHub's checkout action). The seconds are compile time summed over all cores.
+
+## Letting an AI agent look for build time
+
+An agent such as Claude Code can do the measuring and the trying. Commit first, then ask for
+something like this:
+
+```text
+Make full builds of this project faster. Read `kestrel report` after a build with --time-trace,
+and pick the biggest cost. Change one thing at a time, build, run the tests, and check each
+change with `kestrel report --against HEAD`. Undo what does not help. Stop after three
+changes in a row that do not help, and list every change with its time before and after.
+```
+
+On yaml-cpp (one try) this took a full build from 4.9 to 4.3 s: its tests spell out 4,600 mock calls,
+which now go through ten small functions. Splitting the two largest test files, the
+obvious idea, gained nothing. So insist on measurements.
 
 ## Shared template instantiations
 
@@ -381,10 +416,10 @@ Nothing to configure. When an edit only changes comments, or whitespace that mov
 (text after the last character of a line, a comment appended at the end of a file), Kestrel
 proves the compiler would see the same tokens at the same lines and columns, and skips the
 compiles that read the file: fixing a doc comment in a header everything includes costs
-milliseconds instead of a full rebuild. An edit that moves code (a new line above it, a
-re-indent) recompiles as usual, because line numbers end up in debug info and `__LINE__`.
+milliseconds instead of a full rebuild. For an edit that moves code (a new line above it, a
+re-indent), see [the next section](#header-edits-compile-only-what-uses-the-change).
 
-This applies to the project's own C and C++ files, but not to module interfaces, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
+This applies to the project's own C and C++ files, module interfaces included, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
 later (Kestrel Clang is 23). Files that use `__TIMESTAMP__` turn it off. Set `KESTREL_TOKEN_CUTOFF=0`
 to always recompile.
 
@@ -405,6 +440,27 @@ steps that `kestrel build` then skips.
 After a comment edit in a precompiled header, the next build that compiles something first
 precompiles that header again. The files that use it stay as they are. With MSVC even that is not needed:
 Kestrel writes the new checksum into the precompiled header too.
+
+## Header edits compile only what uses the change
+
+Nothing to configure, on Linux with GCC, or Clang 21 or later. After an edit of a header, Kestrel compares its
+declarations with those of the last build. It compiles the files that use a changed one, directly or
+through other declarations, and keeps the objects of the rest. If lines moved, it corrects the line numbers in
+their debug information, so a debugger still shows the right line.
+
+- A new function, class or comment that nobody uses yet compiles nothing.
+- A changed body of an inline function or template compiles, in a debug build, only the files whose objects contain it.
+- The same goes for module interfaces and the files that import them (GCC 14 or later, or Kestrel Clang).
+- A changed macro, `#if` or `#include` compiles everything that reads the header, unless it clearly has no effect.
+- The header itself is always checked first. If it has an error, the build stops there,
+  and once you undo the mistake there is nothing to compile.
+
+Builds with LTO, sanitizers, coverage or `-g3` compile every reader, and so do Windows and macOS.
+`--log=debug` says why a header edit compiles everything, and `KESTREL_TOKEN_CUTOFF=0` turns this off.
+
+A precompiled header with such an edit is made again right after the build, in the background, so the next
+compile does not wait for it. The next build stops that step if it is still running. `KESTREL_BACKGROUND=0` turns it off;
+where `CI` is set it is off.
 
 ## No-op builds
 

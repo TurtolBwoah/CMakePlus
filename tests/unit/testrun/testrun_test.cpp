@@ -125,11 +125,11 @@ TEST_CASE("a pass stands until something the test depends on changes") {
     TestCase c = self("[.split]");
     c.workingDir = platform::toUtf8(dir);
     const platform::Environment env = platform::currentEnvironment();
-    CHECK(passKey(c, env).empty());  // it does not say what it reads
+    CHECK(passKeys(c, env).local.empty());  // it does not say what it reads
     c.inputs = {platform::toUtf8(dir / "data"), platform::toUtf8(dir / "later.txt")};
-    const std::string key = passKey(c, env);
+    const std::string key = passKeys(c, env).local;
     REQUIRE_FALSE(key.empty());
-    CHECK(passKey(c, env) == key);
+    CHECK(passKeys(c, env).local == key);
 
     History h;
     TestResult r{"self", Status::Passed, 0, {}, ""};
@@ -152,20 +152,20 @@ TEST_CASE("a pass stands until something the test depends on changes") {
 
     TestCase args = c;
     args.args.push_back("-s");
-    CHECK(passKey(args, env) != key);
+    CHECK(passKeys(args, env).local != key);
     platform::Environment moreEnv = env;
     moreEnv.emplace_back("ZZ_KESTREL_TEST", "1");
-    CHECK(passKey(c, moreEnv) != key);
+    CHECK(passKeys(c, moreEnv).local != key);
     REQUIRE(platform::atomicWrite(dir / "data" / "a.txt", "2"));
-    CHECK(passKey(c, env) != key);
+    CHECK(passKeys(c, env).local != key);
     REQUIRE(platform::atomicWrite(dir / "data" / "a.txt", "1"));
-    CHECK(passKey(c, env) == key);
+    CHECK(passKeys(c, env).local == key);
     REQUIRE(platform::atomicWrite(dir / "data" / ".sub" / "new.txt", ""));
-    CHECK(passKey(c, env) != key);
+    CHECK(passKeys(c, env).local != key);
     fs::remove_all(dir / "data" / ".sub");
-    CHECK(passKey(c, env) == key);
+    CHECK(passKeys(c, env).local == key);
     REQUIRE(platform::atomicWrite(dir / "later.txt", ""));
-    CHECK(passKey(c, env) != key);
+    CHECK(passKeys(c, env).local != key);
 }
 
 TEST_CASE("run reports pass, fail and timeout in input order") {

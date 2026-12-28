@@ -11,6 +11,7 @@
 #include <kestrel/model/model.hpp>
 #include <kestrel/platform/fs.hpp>
 #include <kestrel/platform/process.hpp>
+#include <kestrel/platform/breakpoints.hpp>
 
 #include <charconv>
 #include <cstdio>
@@ -99,6 +100,9 @@ commands:
       --top <n>              rows per table (default 10)
       --pch                  suggest precompiled headers per target
       --flamegraph[=<file>]  also write the flame graph (.flamegraph) of step times
+      --against <commit>     instead: what the changes since a commit or branch
+                             do to compile times, and which file is behind it
+      --max-slower <s>       with --against: fail above this many seconds
   pch <target>         show the precompiled header suggested for a target
       --apply                write it next to the sources and set pch = ...
   pgo -- <command>     Clang: build programs that record what runs, run the command
@@ -116,6 +120,12 @@ commands:
       --share                Kestrel Clang, unoptimized code: choose one source file per
                              inline function and template instantiation to compile it
                              for all, write the list next to kestrel.toml, and build
+  tune                 build the project with other speed settings (precompiled
+                       headers, unity builds, an older C++ version), time them
+                       in turns, and say which ones make full builds faster
+      -c, --config <name>
+      -j, --jobs <n>
+      --apply                write the winners into kestrel.toml
   check --unity        compile every unity chunk, and every chunk member on
                        its own, and report code that is not unity-safe
   check --std-pch      list #define/#undef/#pragma pack lines that come before
@@ -237,6 +247,16 @@ int run(std::vector<std::string> argv) {
             return kInternal;
         }
         return *r;
+    }
+
+    if (a.more() && a.peek() == "__footprint") {
+        a.next();
+        if (!a.more()) return usageError("usage: __footprint <names file> <program> [<argument>...]");
+        const std::string names = a.next();
+        std::vector<std::string> cmd;
+        while (a.more()) cmd.push_back(a.next());
+        if (cmd.empty()) return usageError("usage: __footprint <names file> <program> [<argument>...]");
+        return platform::runWithBreakpoints(names, cmd);
     }
 
     // Prints the token-position hash of each file (Doc 19 P3), for tests.
@@ -457,11 +477,23 @@ int run(std::vector<std::string> argv) {
         return kOk;
     }
 
+    if (command == "__tune") {  // one build of `tune`
+        if (a.v.size() - a.i < 2) return usageError("usage: __tune <config> <jobs> [<setting>=<value>]...");
+        const std::string config = a.next(), jobs = a.next();
+        unsigned j = 0;
+        (void)std::from_chars(jobs.data(), jobs.data() + jobs.size(), j);
+        std::vector<std::string> settings;
+        while (a.more()) settings.push_back(a.next());
+        return loadProject(s) ? buildForTuning(s, config, j, settings) : kUsage;
+    }
+
     BuildOptions bo;
     TestOptions to;
     bool all = false, dot = false;
     std::size_t top = 10;
     bool reportPch = false;
+    std::optional<std::string> against;
+    std::optional<double> maxSlower;
     bool checkUnity = false, checkStdPch = false, explainCache = false;
     bool apply = false;
     bool share = false;
@@ -521,7 +553,7 @@ int run(std::vector<std::string> argv) {
             bo.installFlamegrapher = true;
         } else if (command == "build" && (x == "--time-trace" || x == "--time-trace=on" || x == "--time-trace=off")) {
             s.timeTrace = x != "--time-trace=off";
-        } else if ((command == "pch" || command == "templates") && x == "--apply") {
+        } else if ((command == "pch" || command == "templates" || command == "tune") && x == "--apply") {
             apply = true;
         } else if (command == "templates" && x == "--share") {
             share = true;
@@ -541,6 +573,15 @@ int run(std::vector<std::string> argv) {
             checkStdPch = true;
         } else if (command == "report" && x == "--pch") {
             reportPch = true;
+        } else if (command == "report" && x == "--against") {
+            against = value("against");
+            if (!against) return usageError("--against needs a commit or branch");
+        } else if (command == "report" && x == "--max-slower") {
+            auto v = value("max-slower");
+            char* end = nullptr;
+            const double n = v ? std::strtod(v->c_str(), &end) : 0;
+            if (!v || v->empty() || *end != '\0' || !(n >= 0)) return usageError("--max-slower needs a number of seconds");
+            maxSlower = n;
         } else if ((command == "report" || command == "templates") && x == "--top") {
             auto v = value("top");
             unsigned n = 0;
@@ -582,7 +623,7 @@ int run(std::vector<std::string> argv) {
     if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
         command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" && command != "pgo" &&
         command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch" && command != "warm" && command != "ahead" && command != "toolchain" && command != "show" && command != "options")
+        command != "watch" && command != "warm" && command != "ahead" && command != "toolchain" && command != "show" && command != "options" && command != "tune")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a kestrel.toml (it writes one).
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
@@ -649,6 +690,10 @@ int run(std::vector<std::string> argv) {
         if (!bo.targets.empty()) return usageError("usage: kestrel fetch [-c <config>]");
         return cmdFetch(s, bo.config);
     }
+    if (command == "tune") {
+        if (!bo.targets.empty()) return usageError("usage: kestrel tune [--apply] [-c <config>] [-j <n>]");
+        return cmdTune(s, bo, apply);
+    }
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, apply);
     if (command == "pgo") {
         if (!bo.targets.empty() || pgoCommand.empty()) return usageError("usage: kestrel pgo [-c <config>] -- <command> [<argument>...]");
@@ -671,6 +716,8 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "report") {
         if (!bo.targets.empty()) return usageError("report takes no arguments");
+        if (maxSlower && !against) return usageError("--max-slower needs --against <commit>");
+        if (against) return cmdReportAgainst(s, bo, *against, maxSlower);
         return cmdReport(s, bo.config, top, reportPch, bo.flamegraph);
     }
     if (command == "explain" && explainCache) {

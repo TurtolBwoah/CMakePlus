@@ -63,6 +63,28 @@ def kill_session(sid):
                 pass
         time.sleep(0.02)
 
+def same_meaning(a, b):
+    """Whether two ELF objects have the same code and data, and the same debug
+    information apart from how it is encoded. GCC numbers the addresses of split
+    debug information in an order that unrelated declarations change."""
+    if not sys.platform.startswith("linux"):
+        return False
+
+    def parts(path):
+        stripped = path + ".stripped"
+        subprocess.run(["objcopy", "--strip-debug", path, stripped], check=True, capture_output=True)
+        with open(stripped, "rb") as f:
+            code = f.read()
+        os.remove(stripped)
+        dumper = next((d for v in ("", *(f"-{n}" for n in range(30, 13, -1))) if (d := shutil.which("llvm-dwarfdump" + v))), None)
+        if not dumper:
+            return code, ""  # (readelf mixes up the strings of split DWARF 5)
+        info = subprocess.run([dumper, "--debug-info", "--debug-line", path], capture_output=True, text=True, errors="replace").stdout
+        # Offsets and indexes; names and line numbers stay.
+        return code, re.sub(r"0x[0-9a-f]+|length = \S+|\(indexed \([0-9a-f]+\)", "", info).replace(path, "")
+    return parts(a) == parts(b)
+
+
 class Divergence(Exception):
     pass
 
@@ -402,6 +424,32 @@ class Oracle:
         self.write(rel, rng.choice(["\n", " "]) + text)
         return f"whitespace that moves tokens in {rel}"
 
+    def op_header_parts(self, rng):
+        # ADR-011: only the files that use what changed in a header compile
+        # again; in the others the line numbers move.
+        if not os.path.exists(self.path("core/include/core/parts.hpp")):
+            self.parts = {f"part{i}": i for i in range(4)}
+            self.notes = 0
+            for name in ("part0", "part1"):
+                self.write(f"core/src/use_{name}.cpp",
+                           f'#include "core/parts.hpp"\nint core_{name}() {{ return oracle::{name}(1) + oracle::Part{{}}.get(); }}\n')
+        how = rng.choice(["body", "body", "add", "remove", "note", "note", "member"])
+        name = rng.choice(["part0", "part1", "part2"])
+        n = self.uid()
+        if how == "body":
+            self.parts[name] = n
+        elif how == "add":
+            self.parts = dict(sorted({**self.parts, f"part2_{n}": n}.items()))
+        elif how == "remove":
+            self.parts = {k: v for k, v in self.parts.items() if not k.startswith("part2_")}
+        elif how == "note":
+            self.notes = (self.notes + 1) % 4
+        member = f"int more_{n} = {n};" if how == "member" else ""
+        self.write("core/include/core/parts.hpp", "#pragma once\nnamespace oracle {\n" + "// note\n" * self.notes +
+                   f"struct Part {{\n    int get() const {{ return value; }}\n    int value = 3;{member}\n}};\n" +
+                   "".join(f"inline int {k}(int x) {{\n    return x + {v};\n}}\n" for k, v in self.parts.items()) + "}\n")
+        return f"header parts: {how} {name if how == 'body' else ''}"
+
     def op_delete_output(self, rng):
         # Delete a build output by hand and change nothing else: the no-op
         # fast path (Doc 19 P4a) must notice and let Ninja rebuild it.
@@ -525,7 +573,7 @@ class Oracle:
                  "op_add_header_include", "op_switch_config", "op_restore_older", "op_shadow_header",
                  "op_edit_unity_member", "op_edit_pch_header", "op_kill_build", "op_corrupt_log",
                  "op_delete_header", "op_modify_during_build", "op_delete_output",
-                 "op_comment_edit", "op_move_token", "op_go_back"]
+                 "op_comment_edit", "op_move_token", "op_go_back", "op_header_parts", "op_header_parts"]
 
     # ---- comparison
     def outputs(self, root):
@@ -601,6 +649,11 @@ class Oracle:
             # comments of its source when it was kept.
             differing = [k for k in sorted(inc)
                          if not k.endswith((".gch", ".pch", ".pdb", ".pcm", ".gcm", ".ifc")) and not filecmp.cmp(inc[k], clean[k], shallow=False)]
+            # An object kept after a header edit (ADR-011) says the same, not
+            # always in the same bytes; then what is made of it differs too.
+            objects = [k for k in differing if k.endswith((".o", ".dwo"))]
+            if objects and all(same_meaning(inc[k], clean[k]) for k in objects):
+                differing = [k for k in differing if k not in objects and not k.startswith(("lib/", "bin/"))]
             if differing:
                 raise Divergence(f"stale outputs after '{desc}': {differing}\n  incremental steps: {incremental_steps}")
             if self.run_app(self.aside) != self.run_app(self.root):
@@ -634,7 +687,7 @@ DETERMINISTIC = ["op_edit_cpp", "op_touch", "op_edit_header", "op_change_behavio
                  "op_modify_during_build", "op_modify_during_build", "op_modify_during_build",
                  "op_delete_output", "op_edit_cpp", "op_delete_output",
                  "op_comment_edit", "op_comment_edit", "op_move_token", "op_comment_edit", "op_move_token",
-                 "op_comment_edit", "op_go_back", "op_go_back", "op_edit_header", "op_go_back", "op_go_back"]
+                 "op_comment_edit", "op_go_back", "op_go_back", "op_edit_header", "op_go_back", "op_go_back"] + 14 * ["op_header_parts"]
 
 
 DETERMINISTIC_MODULES = ["op_module_inline", "op_module_comment", "op_module_comment", "op_module_template", "op_module_comment",
@@ -645,6 +698,7 @@ DETERMINISTIC_MODULES = ["op_module_inline", "op_module_comment", "op_module_com
 
 
 def main():
+    os.environ["KESTREL_BACKGROUND"] = "0"  # the trees are moved and deleted right after a build
     ap = argparse.ArgumentParser()
     ap.add_argument("--kestrel", required=True)
     ap.add_argument("--corpus", required=True)
