@@ -84,8 +84,8 @@ kestrel_module(diag
 
 kestrel_module(platform
   SOURCES fs_common.cpp quote.cpp http_common.cpp
-  WIN32_SOURCES win32/win32.cpp win32/http.cpp
-  POSIX_SOURCES posix/posix.cpp posix/http.cpp
+  WIN32_SOURCES win32/win32.cpp win32/http.cpp win32/channel.cpp
+  POSIX_SOURCES posix/posix.cpp posix/http.cpp posix/channel.cpp
   DEPS kestrel::diag)
 if(WIN32)
   target_link_libraries(kestrel_platform PRIVATE winhttp)
@@ -126,7 +126,7 @@ kestrel_module(cache
   PRIVATE_DEPS kestrel_third_party_zstd)
 
 kestrel_module(exec
-  SOURCES ahead.cpp ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp restore.cpp shared_functions.cpp configure.cpp
+  SOURCES ahead.cpp ninja.cpp prepass.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp shared_functions.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
   DEPS kestrel::graph kestrel::cache)
 

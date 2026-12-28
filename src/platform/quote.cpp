@@ -63,9 +63,4 @@ std::string joinCommandLine(const std::vector<std::string>& argv) {
     return out;
 }
 
-unsigned hardwareConcurrency() noexcept {
-    const unsigned n = std::thread::hardware_concurrency();
-    return n == 0 ? 1 : n;
-}
-
 }  // namespace kestrel::platform

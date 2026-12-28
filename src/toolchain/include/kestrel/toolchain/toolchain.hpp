@@ -98,6 +98,9 @@ struct ModuleOptions {
     std::string mapFile{};  // GCC: the file with moduleMap()
 };
 
+// The way from `dir`, a folder under `root`, to the root: "../..".
+[[nodiscard]] std::string upFrom(std::string_view dir, std::string_view root);
+
 // Profile-guided optimization (`kestrel pgo`): make a program that records
 // what runs, or optimize by such a record.
 enum class Pgo : std::uint8_t { Off, Record, Use };

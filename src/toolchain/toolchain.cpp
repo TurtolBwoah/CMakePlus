@@ -107,4 +107,11 @@ std::string rspQuote(std::string_view arg, Family family) {
     return out;
 }
 
+std::string upFrom(std::string_view dir, std::string_view root) {
+    std::string up = "..";
+    for (const char c : dir.substr(root.size() + 1))
+        if (c == '/') up += "/..";
+    return up;
+}
+
 }  // namespace kestrel::toolchain

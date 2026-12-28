@@ -149,6 +149,39 @@ TEST_CASE("cache: blob encoding (raw below 4 KiB, zstd above when smaller)") {
     CHECK(store.usage().bytes < 1000);
 }
 
+TEST_CASE("cache: writeBlob writes what putBlob was given, or nothing") {
+    const auto dir = freshDir("store-write");
+    cache::Store store(dir);
+    std::string large(40'000'000, '\0');  // more than one zstd frame
+    for (std::size_t i = 0; i < large.size(); i += 7) large[i] = static_cast<char>(i >> 9);
+    CHECK(cache::encodeBlob(large)[0] == '\x02');
+    CHECK(cache::decodeBlob(cache::encodeBlob(large)) == large);
+    const auto out = dir / "new folder" / "out";
+    for (const bool raw : {false, true})
+        for (const std::string& content : {std::string("tiny"), std::string(100000, 'x'), large}) {
+            const auto d = store.putBlob(content, raw);
+            REQUIRE(d);
+            CHECK(store.hasBlob(*d));
+            CHECK(store.getBlob(*d) == content);
+            CHECK(store.writeBlob(*d, out, false));
+            CHECK(platform::readFile(out).value() == content);
+            // Changing the output must not change the cache.
+            { std::ofstream(out, std::ios::app | std::ios::binary) << "more"; }
+            CHECK(store.getBlob(*d) == content);
+            // Damaged: refused and removed, the output stays.
+            for (const auto& e : fs::recursive_directory_iterator(dir / "cas"))
+                if (e.is_regular_file()) {
+                    std::fstream f(e.path(), std::ios::in | std::ios::out | std::ios::binary);
+                    f.seekp(static_cast<std::streamoff>(e.file_size() - 2));
+                    f << "?!";
+                }
+            const auto before = platform::readFile(out).value();
+            CHECK_FALSE(store.writeBlob(*d, out, false));
+            CHECK(platform::readFile(out).value() == before);
+            CHECK_FALSE(store.hasBlob(*d));
+        }
+}
+
 TEST_CASE("cache: gc evicts least recently used results and their blobs") {
     cache::Store store(freshDir("store-gc"));
     std::vector<fp::Hash256> keys;

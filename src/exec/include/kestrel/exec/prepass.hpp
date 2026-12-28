@@ -79,8 +79,9 @@ struct InputScan;
                                                            std::shared_ptr<const InputScan> scan = {});
 
 // Before Ninja runs: makes the precompiled headers again of which the pre-pass
-// found only comments changed, without Ninja noticing. False: there were none.
-bool refreshStalePchs(const graph::Graph& g, const Tools& tools);
+// found only comments changed, and those in `also` (see RestoreStats), without
+// Ninja noticing. False: there were none.
+bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<std::string>& also = {});
 
 // Skipping Ninja on a proven no-op (Doc 19 P4a). After a successful build of
 // `outputs` (empty: everything), upToDateNote describes the graph, Ninja's files
