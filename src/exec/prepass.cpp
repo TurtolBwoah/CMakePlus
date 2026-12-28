@@ -635,7 +635,8 @@ Cutoff cutoffMode(const graph::Graph& g) {
             else if (x.starts_with("-g") || x.starts_with("/Z7") || x.starts_with("/Zi") || x.starts_with("/ZI")) debugInfo = true;
         }
         if (g.meta().family == toolchain::Family::Gcc || !debugInfo || !checksums) continue;
-        if (!coff || a.cache != graph::ActionCache::None || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
+        // (Without [cache], only precompiled standard headers are cached: they read no file that is edited here.)
+        if (!coff || (a.cache != graph::ActionCache::None && g.meta().ownCache) || std::ranges::any_of(a.argv, hidesChecksums)) return Cutoff::Off;
         mode = Cutoff::OnWithChecksums;
     }
     return mode;
@@ -729,7 +730,11 @@ std::vector<std::vector<const graph::Action*>> pchWaves(const graph::Graph& g, c
     std::map<graph::ArtifactId, std::size_t> waveOf;
     for (auto id : g.topoOrder()) {
         const auto& a = g.action(id);
-        if (!isShared(a) || a.outputs.empty() || !stale.contains(g.artifact(a.outputs.front()).path)) continue;
+        if (!isShared(a) || a.outputs.empty()) continue;
+        // clang-cl does not name the headers of the one it adds to.
+        if (!stale.contains(g.artifact(a.outputs.front()).path) &&
+            (a.kind != graph::ActionKind::Pch || std::ranges::none_of(a.implicitInputs, [&](auto in) { return waveOf.contains(in); })))
+            continue;
         std::size_t wave = 0;
         for (auto in : a.implicitInputs)
             if (const auto it = waveOf.find(in); it != waveOf.end()) wave = std::max(wave, it->second + 1);

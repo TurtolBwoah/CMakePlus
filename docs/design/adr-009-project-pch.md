@@ -35,7 +35,10 @@ project. `import cmake` has to produce something fast that is also safe without 
 6. With Clang on Linux and macOS, a precompiled header adds to another one instead of holding the standard headers
    itself: to the biggest one already chosen whose headers it includes too, else to the `std_pch` one. For
    abseil that costs 0.16 s instead of 1.1 s, so small headers are worth precompiling as well, and the search
-   accepts candidates that save about a tenth as much. GCC cannot do this; for MSVC and clang-cl it is not done yet.
+   accepts candidates that save about a tenth as much. GCC cannot do this, and for MSVC it is not done yet.
+   With clang-cl the added ones are made with `-emit-pch`, because of a header that `/Yc` adds to another Clang
+   forgets `#pragma once`. Without `/permissive-` before C++20, templates are parsed late, and Clang 23 crashes
+   when both hold some: there each one stands alone. Protobuf's debug build on Windows went from 25.7 to 22.1 s.
 
 7. GCC notes the function templates that a precompiled header uses, and every source that reads it instantiates
    all of them again: 0.08 s of each 1 s compile in protobuf, and a quarter of all compile time in rocksdb. A plugin

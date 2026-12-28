@@ -223,7 +223,7 @@ libraries. `install` runs `vcpkg install` even when nothing changed.
 kestrel cache [stats|gc|clear]
 ```
 
-For `[cache] backend = "kestrel"`. `stats` (the default) shows the cache's size and any
+For Kestrel's own cache: `[cache] backend = "kestrel"`, and the precompiled standard headers of every project. `stats` (the default) shows the cache's size and any
 quarantined step kinds, `gc` trims it to its quota, and `clear` empties it.
 
 ## `watch`

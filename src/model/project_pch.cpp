@@ -641,7 +641,7 @@ constexpr double kSystemShare = 0.1;
 // minimum made abseil and re2 no faster, a higher one slower.
 constexpr double kPchStart = 60'000;
 constexpr double kMinGainExtending = 60'000;
-// What a source on Windows loses when it uses one instead of the standard headers' alone, which it
+// What a source loses with MSVC when it uses one instead of the standard headers' alone, which it
 // has to load beside Microsoft's large headers: with ones that save less, abseil and protobuf built
 // 1 to 4% slower than without them.
 constexpr double kUseCostWindows = 200'000;
@@ -1827,7 +1827,7 @@ private:
                 b.resize(words);
                 b[s / 64] |= std::uint64_t{1} << (s % 64);
             }
-        const bool extends = tc_.naming().pchExtends;
+        const bool extends = std::ranges::all_of(sources, [&](const Source& s) { return tc_.pchExtends(pm_.targets[s.target].compile); });
         const bool gcc = !extends && !target_.windows;
         const double startCost = extends ? kPchStart : gcc ? kPchBaseGcc : kPchBase, minGain = extends ? kMinGainExtending : kMinGain;
         const double factor = gcc ? kPchFactorGcc : kPchFactor;
@@ -1861,7 +1861,7 @@ private:
             if (tried.insert(users).second) options.push_back(optionFor(users));
         };
         for (const auto& [h, b] : usersOf) add(b);
-        std::vector<double> saved(sources.size(), target_.windows ? kUseCostWindows : 0);
+        std::vector<double> saved(sources.size(), target_.windows && !extends ? kUseCostWindows : 0);
         while (!options.empty()) {
             double best = 0;
             std::size_t at = 0;

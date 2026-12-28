@@ -717,8 +717,7 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
                platform::quoteArg(platform::toUtf8(file)));
 }
 
-// One line about Kestrel's own cache after a build, and a garbage collection
-// at most once an hour when the build stored something (Doc 7 §7.4).
+// One line about Kestrel's own cache after a build.
 void reportCache(const exec::CacheLogCounts& c) {
     const std::size_t total = c.elsewhere + c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
     if (total == 0) return;
@@ -734,6 +733,10 @@ void reportCache(const exec::CacheLogCounts& c) {
     if (c.quarantined)
         line += std::format(", {} not cached after a verification mismatch (see `kestrel cache`)", c.quarantined);
     diag::info("{}", line);
+}
+
+// At most once an hour, when the build stored something (Doc 7 §7.4).
+void trimCache(const exec::CacheLogCounts& c) {
     if (c.stored == 0) return;
     const auto root = cache::defaultRoot();
     if (!root) return;
@@ -887,12 +890,12 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         ro.helpers.clear();
         ro.jobs = o.jobs;
     }
-    exec::CacheLogCounts cacheLog;
-    if (p.graph->meta().ownCache) cacheLog = exec::takeCacheLog(*p.graph);
+    const exec::CacheLogCounts cacheLog = exec::takeCacheLog(*p.graph);  // without [cache] the standard headers' PCHs
     std::future<void> traceWriting;  // waits for the end of the writing when it goes
     const auto ranActions = writeTrace(*p.graph, ninjaLog, retry.logSize, cacheLog.lines, traceWriting);
     phase("trace");
     if (p.graph->meta().ownCache) reportCache(cacheLog);
+    trimCache(cacheLog);
     writeFlameGraph(*p.graph, o.flamegraph);
     if (!rc) {
         s.report(rc.error());

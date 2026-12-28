@@ -35,6 +35,7 @@ public:
         linker_ = clang_->linkerPath;
         archiver_ = clang_->archiverPath;
         install_.showIncludesPrefix = "Note: including file:";  // clang-cl's is never localized
+        naming_.pchExtends = true;
     }
 
     Family family() const noexcept override { return clang_ ? Family::ClangCl : Family::Msvc; }
@@ -214,7 +215,14 @@ public:
                 for (const auto& [name, bmi] : m.imports) a.insert(a.end(), {"/reference", name + "=" + bmi});
             }
         }
-        if (o.pch && o.language == Language::Cxx) {
+        if (o.pch && !o.pch->base.empty() && o.language == Language::Cxx) {
+            // clang-cl. Not /Yc and /Yu: of a precompiled header that /Yc adds to another one,
+            // Clang forgets which headers have `#pragma once`.
+            if (o.pch->mode == PchOptions::Mode::Create)
+                a.insert(a.end(), {"-Xclang", "-include-pch", "-Xclang", o.pch->base, "-Xclang", "-emit-pch", "-Xclang", "-fno-pch-timestamp",
+                                   "-Xclang", "-fpch-instantiate-templates"});
+            else a.insert(a.end(), {"-Xclang", "-include-pch", "-Xclang", o.pch->file});
+        } else if (o.pch && o.language == Language::Cxx) {
             // /Yc compiles a stub source that force-includes the header; /Yu
             // uses the result up to that header (Doc 8 §8.6).
             const bool create = o.pch->mode == PchOptions::Mode::Create;

@@ -968,7 +968,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         c.warningsAsErrors = defs.warningsAsErrors && defs.warningsAsErrors->value;
         c.exceptions = !defs.exceptions || defs.exceptions->value;
         c.rtti = !defs.rtti || defs.rtti->value;
-        c.conformance = !defs.conformance || defs.conformance->value;
+        c.conformance = !defs.conformance || defs.conformance->value == mf::Conformance::On ||
+                        (defs.conformance->value == mf::Conformance::ClangCl && tc_.family() == tc::Family::ClangCl);
         c.utf8 = !defs.utf8 || defs.utf8->value;
         // Programs too when not optimizing: then they share precompiled headers and
         // objects with the libraries, and the code is hardly slower.

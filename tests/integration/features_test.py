@@ -1433,6 +1433,20 @@ def test_std_pch(kestrel, work):
     check(p.returncode == 0, f"app exited {p.returncode}")
     check("no work to do" in run(kestrel, root, "build"), "second build is not a no-op")
 
+    # Without [cache] too, a build from scratch takes the PCH from the last one.
+    shutil.rmtree(os.path.join(root, "out"))
+    run(kestrel, root, "build")
+    with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
+        log = f.read()
+    check(log.count("\n") == 1 and log.startswith("H "), f"the std PCH was made again:\n{log}")
+    check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 0, "app with the kept PCH")
+    check("no work to do" in run(kestrel, root, "build"), "the build after the kept PCH is not a no-op")
+    if WINDOWS:  # not with older Clangs elsewhere, see test_project_pch
+        time.sleep(0.05)
+        with open(os.path.join(root, "src", "local.h"), "a", encoding="utf-8") as f:
+            f.write("// a comment\n")
+        check("no work to do" in run(kestrel, root, "build"), "a comment edit compiles something")
+
     out = run(kestrel, root, "check", "--std-pch")
     check("safe for all of them" in out, out)
 
@@ -1558,11 +1572,11 @@ def check_gcc_pch_plugin(kestrel, root):
     os.remove(os.path.join(root, plugin))
     out = run(kestrel, root, "build")
     check(os.path.exists(os.path.join(root, plugin)) and "] CXX" not in out, f"the plugin is not made again:\n{out}")
-    # Another checkout runs the same commands, so that a cache can serve both.
+    # Another checkout runs the same commands, but for the cache's part, which is the folder's own.
     copy = root + "_copy"
     shutil.copytree(root, copy, ignore=shutil.ignore_patterns("out", ".kestrel"))
     run(kestrel, copy, "build")
-    commands = [re.findall(r"^  cmd = .*c\+\+-header.*$", open(os.path.join(r, "out", "debug", "build.ninja"), encoding="utf-8").read(), re.M)
+    commands = [re.findall(r"^  cmd = (?:.* -- )?(.*c\+\+-header.*)$", open(os.path.join(r, "out", "debug", "build.ninja"), encoding="utf-8").read(), re.M)
                 for r in (root, copy)]
     check(commands[0] and "-fplugin=" in commands[0][0] and commands[0] == commands[1], f"commands differ:\n{commands}")
 
@@ -1765,7 +1779,7 @@ def test_project_pch(kestrel, work):
 
     # Clang: one precompiled header adds to another. A comment edit remakes
     # both, in order, and when the lower one fails its users of any level go without.
-    if clang and not WINDOWS:
+    if clang:
         root = os.path.join(work, "project_pch_chain")
         write(root, {
             "kestrel.toml": """
@@ -1787,7 +1801,7 @@ def test_project_pch(kestrel, work):
         })
         out = run(kestrel, root, "build")
         check(out.count("] PCH") == 3, f"not one precompiled header each for std, low.h and high.h:\n{out}")
-        if int(clang[1]) >= 21:
+        if WINDOWS or int(clang[1]) >= 21:
             append("src/low.h", "// a comment\n")
             append("src/s2.cpp", "int more() { return 1; }\n")
             out = run(kestrel, root, "build")
@@ -4038,6 +4052,7 @@ def main():
     # count runs must not depend on it (test_own_cache and the quarantine
     # test turn it on themselves).
     os.environ["KESTREL_CACHE_VERIFY"] = "0"
+    os.environ["KESTREL_CACHE_DIR"] = os.path.join(os.path.abspath(a.work), "cache")  # std PCHs go there in any project
     os.environ["KESTREL_BACKGROUND"] = "0"  # work folders are deleted right after a build
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
