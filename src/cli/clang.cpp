@@ -23,14 +23,14 @@ namespace {
 // Speeds are measured in tools/clang-fork/README.md.
 #ifdef _WIN32
 constexpr std::string_view kUrl =
-    "https://github.com/TurtolBwoah/Kestrel/releases/download/clang-{0}/cmakeplus-clang-{0}-windows-x64.zip";
+    "https://github.com/TurtolBwoah/Windhover/releases/download/clang-{0}/cmakeplus-clang-{0}-windows-x64.zip";
 constexpr std::string_view kSha256 = "930c7f73bdbd55d87e6d88b94058f4f97baff2e712f99e988716ddffd3abce09";
 constexpr std::string_view kSize = "59 MB";
 constexpr std::string_view kSpeedup = "about 20% faster than the official LLVM release";
 constexpr std::string_view kCompiler = "clang-cl.exe";
 #else
 constexpr std::string_view kUrl =
-    "https://github.com/TurtolBwoah/Kestrel/releases/download/clang-{0}/kestrel-clang-{0}-linux-x64.tar.xz";
+    "https://github.com/TurtolBwoah/Windhover/releases/download/clang-{0}/kestrel-clang-{0}-linux-x64.tar.xz";
 constexpr std::string_view kSha256 = "4b285b9fae3403b61242891b360eeeef861d204aa4844e9d96d80d53df12d183";
 constexpr std::string_view kSize = "65 MB";
 constexpr std::string_view kSpeedup = "about twice as fast as GCC and 30% faster than a plain Clang build";

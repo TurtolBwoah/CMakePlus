@@ -23,8 +23,8 @@ import pygments.lexers
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 SITE = ROOT / "site"
-SITE_URL = os.environ.get("SITE_URL", "https://turtolbwoah.github.io/Kestrel").rstrip("/") + "/"
-REPO_URL = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "TurtolBwoah/Kestrel")
+SITE_URL = os.environ.get("SITE_URL", "https://turtolbwoah.github.io/Windhover").rstrip("/") + "/"
+REPO_URL = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "TurtolBwoah/Windhover")
 
 
 def code(text, language):

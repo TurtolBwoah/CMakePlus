@@ -29,7 +29,7 @@ Windhover asks for them, built with profile-guided optimization (plain and conte
 ThinLTO and BOLT, with the mimalloc allocator linked in, so it compiles faster.
 The lld linker of the same LLVM version is included, so link-time optimization works, and so are
 the profile runtime with llvm-profdata, the TPDE code generator and Windhover's function edits as plugins.
-Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/Kestrel
+Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/Windhover
 TXT
 "$ROOT/bin/clang++" --version | head -1
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$W/pkg" -cf - "$NAME" | xz -T0 -9 > "$W/$NAME.tar.xz"

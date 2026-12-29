@@ -1,7 +1,7 @@
 {
     "version": "@VERSION@",
     "description": "A fast C++ build system for MSVC and vcpkg, configured with windhover.toml",
-    "homepage": "https://github.com/TurtolBwoah/Kestrel",
+    "homepage": "https://github.com/TurtolBwoah/Windhover",
     "license": "Apache-2.0",
     "notes": "ninja.exe ships next to wind.exe and is found there; it is not put on PATH.",
     "architecture": {
@@ -16,7 +16,7 @@
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/TurtolBwoah/Kestrel/releases/download/v$version/windhover-$version-windows-x64.zip",
+                "url": "https://github.com/TurtolBwoah/Windhover/releases/download/v$version/windhover-$version-windows-x64.zip",
                 "extract_dir": "windhover-$version-windows-x64"
             }
         },
