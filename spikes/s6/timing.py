@@ -22,11 +22,11 @@ def coff(d):
     name = lambda b: d[(q := strs + struct.unpack_from("<I", b, 4)[0]):d.index(b"\0", q)] if b[:4] == b"\0\0\0\0" else b[:8].rstrip(b"\0")
     S = []
     for i in range(n):
-        h = d[(56 if big else 20) + 40 * i:][:40]; size, ptr, rp = struct.unpack_from("<III", h, 16); nr, = struct.unpack_from("<H", h, 32)
+        at = (56 if big else 20) + 40 * i; h = d[at:at + 40]; size, ptr, rp = struct.unpack_from("<III", h, 16); nr, = struct.unpack_from("<H", h, 32)
         S.append((h[:8].rstrip(b"\0").decode(), d[ptr:ptr + size] if ptr else b"", d[rp:rp + 10 * nr], size))
     Y = []; i = 0
     while i < ns:
-        e = d[st + sz * i:][:sz]; Y.append((name(e)[:150], e[8:sz - 1])); i += 1 + e[-1]
+        e = d[st + sz * i:st + sz * i + sz]; Y.append((name(e)[:150], e[8:sz - 1])); i += 1 + e[-1]
     return S, Y
 
 def differ(store):
