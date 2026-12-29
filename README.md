@@ -66,7 +66,25 @@ an optimized build of it is only a little faster than with CMake.
 
 ## Install
 
-There are no downloads yet, so you build it yourself. You need CMake and Visual Studio 2022, GCC 14 or Clang 18, or newer.
+On Linux and macOS:
+
+```console
+curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```console
+irm https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/install.ps1 | iex
+```
+
+Then open a new terminal and run `wind doctor` in a project to see which compiler it found. Run the same command again to
+update. You still need a C++ compiler: Visual Studio 2022, GCC 14 or Clang 18, or newer.
+
+<details>
+<summary>Build it yourself instead</summary>
+
+You need CMake and one of the compilers above.
 
 ```console
 git clone https://github.com/TurtolBwoah/Kestrel
@@ -75,8 +93,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```
 
-Put `build/bin` on your `PATH` (`build\bin\Release` with Visual Studio), then run `wind doctor` in a project to see which
-compiler it found.
+Put `build/bin` on your `PATH` (`build\bin\Release` with Visual Studio).
+
+</details>
 
 ## Trying it on a CMake project
 
