@@ -13,7 +13,7 @@ Variables that change what Windhover does for one shell or one computer.
 | `WINDHOVER_CLANG_AUTO_INSTALL` | `1`: install Windhover Clang without asking when a build would use it |
 | `WINDHOVER_LINKER` | GCC/Clang on Linux: `auto`, `mold`, `lld`, `gold`, `bfd` or `wild` (overrides `[toolchain] linker`) |
 | `WINDHOVER_TOKEN_CUTOFF` | `0` turns off skipping compiles after comment-only edits |
-| `WINDHOVER_NINJA` | The Ninja to use when none sits next to windhover |
+| `WINDHOVER_NINJA` | The Ninja to use when none sits next to `wind` |
 | `WINDHOVER_CACHE_MODE` | `read-only` or `read-write` for a `[cache] remote` (default: write on CI only) |
 | `WINDHOVER_CACHE_DIR` | Folder of Windhover's own cache (default: the user cache folder) |
 | `WINDHOVER_CACHE_MAX_SIZE` | Its quota, e.g. `20G` (default `10G`) |

@@ -4,7 +4,7 @@
 wind [-C <dir>] [-v] <command> [options]
 ```
 
-windhover looks for `windhover.toml` in the current folder and its parents, so commands work
+wind looks for `windhover.toml` in the current folder and its parents, so commands work
 from any folder inside the project. `wind --help` prints them all.
 
 ## All commands
@@ -51,8 +51,8 @@ builds.
 | `-j`, `--jobs <n>` | Parallel jobs (default: Ninja's choice) |
 | `-k`, `--keep-going` | Keep building after a failure |
 | `--explain` | Print why each step runs |
-| `--with <host>` | Compile on [another computer](caching.md#let-another-computer-help) too, over SSH |
-| `--shard <i>/<n>` | Compile only the i-th of n parts, for [one build on several CI machines](caching.md#one-build-on-several-ci-machines) |
+| `--with <host>` | Compile on [another computer](shared-cache.md#let-another-computer-help) too, over SSH |
+| `--shard <i>/<n>` | Compile only the i-th of n parts, for [one build on several CI machines](shared-cache.md#one-build-on-several-ci-machines) |
 | `--flamegraph[=<file>]` | After the build, write a flame graph of step times as a [Flamegrapher](https://github.com/TurtolBwoah/Flamergrapher) file (default `out/<config>/build.flamegraph`; open it with `flamegrapher <file>` or by double-clicking). A `.svg`, `.html`, `.png` or `.json` name is converted with `flamegrapher convert`. If Flamegrapher is not installed, Windhover asks to install it in the terminal before building, and does not build if you decline; without a terminal it stops with the install command |
 | `--install-flamegrapher` | With `--flamegraph`: install Flamegrapher without asking if it is missing (or set `FLAMEGRAPHER_AUTO_INSTALL=1`) |
 | `--time-trace[=off]` | Clang and clang-cl: trace every compile so `report` and the flame graph show the time per header. Stays on for this configuration until `--time-trace=off`. |
@@ -128,5 +128,5 @@ Prints the version.
 | 0 | Success |
 | 1 | The build failed, or a `check` found a problem |
 | 2 | Wrong usage, or an error in the manifest or project |
-| 3 | Internal error (a bug in windhover; please report it) |
+| 3 | Internal error (a bug in Windhover; please report it) |
 | 4 | `test`: a test failed or timed out |

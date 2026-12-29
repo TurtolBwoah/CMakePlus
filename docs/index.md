@@ -1,66 +1,30 @@
----
-hide:
-  - navigation
-  - toc
----
+# Windhover documentation
 
-# Windhover
+New here? [Install Windhover](../install/), then make [your first project](guide/index.md). It takes a few minutes.
 
-Windhover is a build system for C and C++. You describe the project in a `windhover.toml` and run `wind build`.
-There is no separate configure step. It runs on Windows, Linux and macOS, and gets packages from vcpkg.
-{ .lead }
+If you have a CMake project, run `wind import` in its folder and read [Move from CMake](guide/migrating-from-cmake.md).
 
-[Get started](guide/index.md){ .md-button .md-button--primary }
-[Coming from CMake](guide/migrating-from-cmake.md){ .md-button }
+## The commands you will use
 
-## How fast is it?
-
-<div class="charts" markdown>
-![Build times on Windows with Windhover, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-light.svg#only-light)
-![Build times on Windows with Windhover, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-dark.svg#only-dark)
-![Build times on Linux with Windhover, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-light.svg#only-light)
-![Build times on Linux with Windhover, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-dark.svg#only-dark)
-</div>
-
-Full debug builds, all three tools with the same compiler. The [benchmarks](benchmarks/index.md) also cover release
-builds, small edits and Windhover's own Clang.
-
-## A project file
-
-```toml
-format = 1
-
-[project]
-name = "hello"
-cxx_std = "c++20"
-
-[dependencies]
-fmt = "*"                   # from vcpkg
-
-[target.hello]
-type = "executable"
-sources = ["src/*.cpp"]
-packages = ["fmt"]
-```
-
-```console
-> wind build
-> wind test
-```
-
-## Find your way
-
-| You want to | Read |
+| Command | What it does |
 |---|---|
-| Install Windhover and build a first project | [Getting started](guide/index.md) |
-| Try it on a project that uses CMake | [Migrating from CMake](guide/migrating-from-cmake.md) |
-| Use libraries from vcpkg | [Dependencies](guide/dependencies.md) |
-| Cut build times further | [Faster builds](guide/faster-builds.md) |
-| Share build results with your team or CI | [Build caching](guide/caching.md) |
-| Build for Android, iOS or WebAssembly | [Other systems](guide/platforms.md) |
-| Look up a setting or a command | [`windhover.toml`](guide/manifest.md), [commands](guide/commands.md) |
+| `wind build` | Builds the project. Plain `wind` does the same. |
+| `wind build -c release` | Builds the optimized version |
+| `wind test` | Builds and runs the tests |
+| `wind clean` | Deletes the build results |
+| `wind doctor` | Shows which compiler Windhover found |
+| `wind explain E0101` | Explains an error and how to fix it |
 
-Windhover is at version 0.0.x: it builds real projects, but settings may still change.
+They work in every folder of the project. [All commands](guide/commands.md)
 
-Windhover is an independent project, not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
-{ .fine-print }
+## Common questions
+
+| How do I | Read |
+|---|---|
+| use a library such as fmt or SDL? | [Add a library](guide/dependencies.md) |
+| have different settings on Windows and Linux? | [When blocks](guide/manifest-targets.md#when-blocks) |
+| use loops, functions or options? | [Build scripts](guide/scripting.md) |
+| build for a phone or the web? | [Other systems](guide/platforms.md) |
+| make a slow build faster? | [Faster builds](guide/faster-builds.md) |
+| generate code during the build? | [Generated files](guide/manifest-steps.md) |
+| find a setting? | [`windhover.toml`](guide/manifest.md) and [targets](guide/manifest-targets.md) |

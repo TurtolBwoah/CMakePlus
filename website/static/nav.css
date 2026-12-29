@@ -1,0 +1,29 @@
+/* The bar on top of every page, the docs included */
+@font-face { font-family: "Galgo"; src: url(fonts/galgo.woff2) format("woff2"); font-weight: 200 700; font-display: swap; }
+@font-face { font-family: "Uncut Sans"; src: url(fonts/uncut-sans.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: "Martian Mono"; src: url(fonts/martian-mono.woff2) format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap; }
+/* Bars and buttons lean forward. */
+:root { --yellow: #ffcb2e; --ink: #14222f; --orange: #d8430f; --sky: #cfe8f7; --lean: -17deg; }
+.site-nav {
+  display: flex; align-items: center; gap: 4px 26px; box-sizing: border-box;
+  padding: 0 max(20px, calc((100vw - var(--width, 1120px)) / 2)); min-height: 64px;
+  background: var(--yellow); color: var(--ink); font: 500 17px/1.2 "Uncut Sans", system-ui, sans-serif;
+  overflow-x: clip; white-space: nowrap;
+}
+.site-nav a { color: var(--ink); text-decoration: none; padding: 10px 0; position: relative; isolation: isolate; }
+.site-nav a:not(.site-name)::before { content: ""; position: absolute; inset: 5px -9px; z-index: -1; transform: skewX(var(--lean)); }
+.site-nav a:hover::before { background: rgb(255 255 255 / .55); }
+.site-nav a[aria-current] { color: #fff; }
+.site-nav a[aria-current]::before { background: var(--ink); }
+.site-nav a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.site-nav .site-name { font: 700 36px/1 "Galgo", sans-serif; margin-right: 10px; padding: 4px 0; }
+.site-nav .site-repo { margin-left: auto; }
+@media (max-width: 800px) {
+  .site-nav { flex-wrap: wrap; padding-block: 8px; column-gap: clamp(9px, 3.4vw, 18px); font-size: 14px; }
+  .site-nav a:not(.site-name)::before { inset: 6px -5px; }
+  .site-nav .site-name { flex-basis: calc(100% - 80px); }
+  .site-nav .site-repo { order: -1; margin: 0; }
+  .site-nav .site-name { order: -2; margin: 0; }
+  /* The footer has it too, and without it the links fit on one line */
+  .site-nav a[href$="status/"] { display: none; }
+}

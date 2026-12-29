@@ -1,0 +1,78 @@
+{% extends "_base.html" %}
+{% block title %}Windhover for CMake users{% endblock %}
+{% block description %}Turn a CMake project into a Windhover project with one command, and see what moves over.{% endblock %}
+{% block content %}
+<h1>Coming from CMake</h1>
+<p>Run one command in the folder of your CMake project. It writes a <code>windhover.toml</code> and leaves your CMake files alone.</p>
+{{ '''
+$ wind import
+$ wind build
+''' | code("console") }}
+<p>Windhover runs CMake once to see your project as CMake sees it, after every <code>if()</code> and function call. After that it doesn't need CMake, unless you use libraries from vcpkg.</p>
+
+<h2>The same project in both</h2>
+<div class="columns">
+<div>
+<h3>CMakeLists.txt</h3>
+{{ '''
+cmake_minimum_required(VERSION 3.25)
+project(calc LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+
+find_package(fmt CONFIG REQUIRED)
+
+add_library(calc STATIC lib/calc.cpp)
+target_include_directories(calc PUBLIC include)
+
+add_executable(calc-cli app/main.cpp)
+target_link_libraries(calc-cli PRIVATE calc fmt::fmt)
+
+enable_testing()
+add_executable(calc-tests tests/calc_test.cpp)
+target_link_libraries(calc-tests PRIVATE calc)
+add_test(NAME calc-tests COMMAND calc-tests)
+''' | code("cmake") }}
+</div>
+<div>
+<h3>windhover.toml</h3>
+{{ '''
+format = 1
+project = { name = "calc", cxx_std = "c++20" }
+dependencies = { fmt = "*" }
+
+[target.calc]
+type = "static"
+sources = ["lib/*.cpp"]
+public.includes = ["include"]
+
+[target.calc-cli]
+type = "executable"
+sources = ["app/*.cpp"]
+deps = ["calc"]
+packages = ["fmt"]
+
+[target.calc-tests]
+type = "test"
+sources = ["tests/*.cpp"]
+deps = ["calc"]
+''' | code("toml") }}
+</div>
+</div>
+<p>The guide has a longer list: <a href="{{ root }}docs/guide/cmake-reference/">what to write instead of each CMake command</a>.</p>
+
+<h2>What moves over</h2>
+<ul>
+<li>Programs, libraries and tests, with their sources and dependencies</li>
+<li>Include folders, defines and compiler options</li>
+<li>Precompiled headers, and libraries that CMake downloads with <code>FetchContent</code></li>
+<li>vcpkg packages, if the project uses vcpkg</li>
+</ul>
+
+<h2>What needs your help</h2>
+<p>Anything that Windhover can't carry over is marked <code># TODO</code> in the file, such as compiler flags for a single source file. <code>wind import</code> says how many there are.</p>
+<p>Conditions such as <code>if(WIN32)</code> are resolved for the computer you import on. If the project also builds on another system, add those settings yourself.</p>
+
+<h2>When to stay with CMake</h2>
+<p>Keep CMake if you need install rules and packages (<code>install()</code> and CPack), if other CMake projects use yours through <code>find_package</code>, or if part of it is written in CUDA or Fortran. Windhover doesn't do these.</p>
+<p><a class="button" href="{{ root }}docs/guide/migrating-from-cmake/">Read the full guide</a></p>
+{% endblock %}

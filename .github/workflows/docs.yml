@@ -2,9 +2,9 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "mkdocs.yml", "requirements-docs.txt"]
+    paths: ["docs/**", "website/**", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/**", "mkdocs.yml", "requirements-docs.txt"]
+    paths: ["docs/**", "website/**", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +22,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-docs.txt
-      - run: mkdocs build --strict
+      - id: pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+      - run: python website/build.py
+        env:
+          # Follows the repository when it is renamed.
+          SITE_URL: ${{ steps.pages.outputs.base_url || 'https://turtolbwoah.github.io/Kestrel' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
