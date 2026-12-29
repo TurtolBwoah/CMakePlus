@@ -4145,7 +4145,7 @@ def test_pkg_config(wind, work):
 def test_start(wind, work):
     root = os.path.join(work, "start")
     os.makedirs(root)
-    check("wind new" in run(wind, root, "build", expect=2), "an empty folder should lead to `wind new`")
+    check("wind new" in run(wind, root, "-C", ".", "build", expect=2), "an empty folder should lead to `wind new`")
     run(wind, root, "new", "My App")
     app = os.path.join(root, "My App")
     check("Hello from my-app!" in run(wind, app, "run"), "the first program did not run")
