@@ -37,6 +37,21 @@ COMPARED_DIRS = ("bin", "lib", "obj", "gen")
 
 
 
+def wait_until_writable(folder, seconds=10):
+    """Waits until no process keeps a file under `folder` from being written."""
+    deadline = time.monotonic() + seconds
+    for d, _, names in os.walk(folder):
+        for name in names:
+            while time.monotonic() < deadline:
+                try:
+                    open(os.path.join(d, name), "r+b").close()
+                    break
+                except FileNotFoundError:
+                    break
+                except PermissionError:
+                    time.sleep(0.05)
+
+
 def kill_session(sid):
     """SIGKILLs every process of session `sid` (Linux /proc; elsewhere a no-op)."""
     import signal
@@ -315,6 +330,9 @@ class Oracle:
                     break
         if WINDOWS:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            # A tool that Ninja started while taskkill listed the tree survives it,
+            # and a killed one can hold its output for a moment (LNK1104).
+            wait_until_writable(self.path("out"))
         else:
             import signal
             try:
