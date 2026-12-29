@@ -122,7 +122,9 @@ The docs are at [turtolbwoah.github.io/Windhover/docs](https://turtolbwoah.githu
 
 ## Status
 
-Windhover is at version 0.1.x. It builds real projects, and every change is tested on Windows, Linux and macOS, but settings may
+[![Current version](https://img.shields.io/github/v/release/TurtolBwoah/Windhover?filter=v*&label=version)](https://github.com/TurtolBwoah/Windhover/releases)
+
+Windhover builds real projects, and every change is tested on Windows, Linux and macOS, but settings may
 still change between versions. If you used it as Kestrel or CMake+, its names until December 2026, your
 [old project files still work](docs/guide/older-names.md).
 
