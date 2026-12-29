@@ -1,6 +1,6 @@
 # Libraries from elsewhere
 
-Not every library comes from vcpkg. These are the other places Windhover can take one from.
+For Conan and NuGet, see [their own page](dependencies-conan-nuget.md). These are the other places besides vcpkg.
 
 ## Libraries installed on the system
 

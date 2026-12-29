@@ -32,8 +32,9 @@ const ResolvedRef* PackageSet::find(std::string_view ref) const {
 const PackageUsage* PackageSet::usage(std::string_view ref, bool debugRuntime) const {
     const ResolvedRef* r = find(ref);
     if (!r) return nullptr;
-    // [vcpkg] release_in_debug is about ports, not about prebuilt libraries.
-    const bool release = !debugRuntime || (releaseOnly && r->how != "prebuilt") || std::ranges::contains(releaseInDebug, r->port);
+    // [vcpkg] release_in_debug is about ports, not about libraries from elsewhere.
+    const bool port = r->how != "prebuilt" && r->how != "conan" && r->how != "nuget";
+    const bool release = !debugRuntime || (releaseOnly && port) || std::ranges::contains(releaseInDebug, r->port);
     return release ? &r->release : &r->debug;
 }
 

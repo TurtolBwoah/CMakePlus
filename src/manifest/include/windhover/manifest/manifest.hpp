@@ -287,8 +287,11 @@ struct Dependency {
     // ("freetype2") instead of a vcpkg port.
     StringList pkgConfig;
     std::optional<Located<bool>> link;  // false: headers only (the program loads the library itself)
+    std::optional<Located<std::string>> conan;  // a Conan reference, "zlib/1.3.1"
+    StringList options;                         // of the Conan package: "shared=True"
+    std::optional<Located<std::string>> nuget;  // "Microsoft.Web.WebView2/1.0.4443.33"
 
-    [[nodiscard]] bool fromVcpkg() const { return pkgConfig.empty() && !prebuilt; }
+    [[nodiscard]] bool fromVcpkg() const { return pkgConfig.empty() && !prebuilt && !conan && !nuget; }
 };
 
 enum class VcpkgManifestMode : std::uint8_t { Generated, User };

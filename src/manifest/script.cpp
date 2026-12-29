@@ -146,7 +146,7 @@ std::string_view typeName(const Value& v) {
 constexpr auto kListKeys = std::to_array<std::string_view>({
     "args", "binary_sources", "check_functions", "check_headers", "check_libraries", "compile_options", "default_members",
     "defines", "deps", "exclude", "extra_inputs", "features", "find", "flags", "for_each", "includes", "inputs", "labels",
-    "languages", "libs", "link_libraries", "link_options", "members", "outputs", "packages", "pkg_config", "prefer",
+    "languages", "libs", "link_libraries", "link_options", "members", "options", "outputs", "packages", "pkg_config", "prefer",
     "public_deps", "public_packages", "runner", "sources", "targets", "unity_exclude"});
 
 bool isUsageName(std::string_view key) { return key == "public" || key == "private" || key == "interface"; }

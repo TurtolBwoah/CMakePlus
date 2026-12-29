@@ -39,7 +39,8 @@ commands:
       -c, --config <name>    configuration
       -- <args...>           pass the remaining arguments to the program
   add <library>...     use a library from vcpkg: downloads vcpkg if there is none,
-                       adds it to windhover.toml and installs it
+                       adds it to windhover.toml and installs it; conan:<name>
+                       and nuget:<name> take it from Conan or NuGet
       --to <target>          the target that uses it, when there are several
   build [targets...]   build the project (default command)
       -c, --config <name>    configuration (default: the first declared, else debug)
@@ -143,7 +144,7 @@ commands:
   check --std-pch      list #define/#undef/#pragma pack lines that come before
                        a standard include (unsafe with std_pch = true)
       -c, --config <name>
-  deps [show|install]  vcpkg dependencies: show resolved usage (default), or
+  deps [show|install]  dependencies: show resolved usage (default), or
                        force a 'vcpkg install'
   toolchain install    download Windhover Clang, the tuned Clang that Windhover uses
                        by default (Linux x64), into ~/.local/share/windhover

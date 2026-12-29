@@ -768,6 +768,12 @@ std::optional<std::filesystem::path> ownVcpkgDir() {
     return *base / "windhover" / "vcpkg";
 }
 
+std::optional<std::filesystem::path> ownNugetDir() {
+    const auto base = dataDir();
+    if (!base) return std::nullopt;
+    return *base / "windhover" / "nuget";
+}
+
 std::optional<std::filesystem::path> tunedClangDir() {
     if (auto d = platform::getEnv("WINDHOVER_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
     const auto found = dataDir();

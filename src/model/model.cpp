@@ -259,9 +259,12 @@ private:
         for (const auto& r : refs)
             if (const pkg::PackageUsage* u = pkgs_->usage(r.value, debugRuntime_)) {
                 libs.insert(libs.end(), u->linkItems.begin(), u->linkItems.end());
-                if (const auto& bin = pkgs_->binDir(r.value, debugRuntime_);
-                    !bin.empty() && std::ranges::find(binDirs_, bin) == binDirs_.end())
-                    binDirs_.push_back(bin);
+                const auto addBin = [&](const std::string& bin) {
+                    if (!bin.empty() && std::ranges::find(binDirs_, bin) == binDirs_.end()) binDirs_.push_back(bin);
+                };
+                addBin(pkgs_->binDir(r.value, debugRuntime_));
+                if (const auto* found = pkgs_->find(r.value); found->how == "conan" || found->how == "nuget")
+                    for (const auto& dll : u->runtimeDlls) addBin(platform::toUtf8(platform::fromUtf8(dll).parent_path()));
             }
     }
     static void append(Exported& into, const Exported& from) {

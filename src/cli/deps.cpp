@@ -5,6 +5,7 @@
 #include <windhover/exec/ninja.hpp>
 #include <windhover/model/model.hpp>
 #include <windhover/pkg/pkgconfig.hpp>
+#include <windhover/pkg/sources.hpp>
 #include <windhover/platform/fs.hpp>
 
 #include <algorithm>
@@ -124,6 +125,25 @@ std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::
     pkg::PackageSet own;
     own.refs = pkg::resolvePrebuilt(*s.manifest, pkg::referencedPackages(*s.manifest), cfgContext(tc), s.root);
     own.refs.insert(own.refs.end(), system->begin(), system->end());
+    if (std::ranges::any_of(s.manifest->dependencies, [](const auto& d) { return d.conan || d.nuget; })) {
+        const auto crt = crtLinkage(s);
+        if (!crt) return std::nullopt;
+        const pkg::SourceRequest req{s.root, &*s.manifest, pkg::referencedPackages(*s.manifest), cfgContext(tc),
+                                     tc.packageBuildInfo(), *crt, force, diag::enabled(diag::Level::Verbose)};
+        for (const auto& [name, resolve] : {std::pair{"conan", &pkg::resolveConan}, std::pair{"nuget", &pkg::resolveNuget}}) {
+            const auto t0 = std::chrono::steady_clock::now();
+            auto found = resolve(req);
+            if (!found) {
+                s.report(found.error());
+                return std::nullopt;
+            }
+            s.packagesInstalled |= found->ran;
+            if (found->ran)
+                diag::info("{}: packages installed ({} ms)", name,
+                           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+            own.refs.insert(own.refs.end(), found->refs.begin(), found->refs.end());
+        }
+    }
     if (own.refs.empty()) return set;
     fp::Hasher h;
     h.field("vcpkg", set->key);

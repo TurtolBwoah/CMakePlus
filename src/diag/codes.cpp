@@ -188,9 +188,10 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0704", "Configs need different vcpkg triplets",
      "Two configs use different runtime kinds (static and dynamic), so they need different vcpkg\n"
      "triplets. Build them separately (-c), or give them the same runtime kind."},
-    {"E0705", "pkg_config or prebuilt mixed with vcpkg keys",
+    {"E0705", "Keys of different library sources mixed",
      "A dependency with 'pkg_config' is a library installed on the system. Only 'link' and 'platform' go\n"
-     "with it, and only 'platform' with 'prebuilt'; the other keys belong to vcpkg packages."},
+     "with it, and only 'platform' with 'prebuilt' and 'nuget'. 'conan' also takes 'options'. The other\n"
+     "keys belong to vcpkg packages."},
 
     // ---- E08xx: cache
     {"E0801", "[cache] program not found",
@@ -301,6 +302,14 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E3116", "pkg-config not found",
      "A dependency uses 'pkg_config', and neither pkg-config nor pkgconf is on PATH. Install one, or set\n"
      "the PKG_CONFIG environment variable to its path."},
+    {"E3117", "Conan not found",
+     "A dependency uses 'conan', and the conan program is not on PATH. Install it with `pipx install conan`."},
+    {"E3118", "Conan failed",
+     "`conan install` could not get or build a library: its message follows. Check the name and version on\n"
+     "https://conan.io/center. Libraries without a ready binary are compiled, which may need more tools."},
+    {"E3119", "NuGet package not usable",
+     "A dependency uses 'nuget', and the package could not be downloaded or read. Only packages made for C++\n"
+     "work, on Windows, with Visual Studio's compiler or clang-cl."},
     {"E3120", "Invalid CPS file",
      "A Common Package Specification (.cps) file could not be used: invalid JSON, or missing required\n"
      "fields (name, components, cps_path or prefix)."},

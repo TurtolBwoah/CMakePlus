@@ -11,6 +11,8 @@ It adds `fmt` to `[dependencies]` and to your target's `packages`, and installs 
 `wind build`. Name several libraries to add them together. If the project has several programs or libraries, say which
 one uses it: `wind add fmt --to app`. If something fails, `windhover.toml` is left as it was.
 
+The same command takes libraries from [Conan and NuGet](dependencies-conan-nuget.md): `wind add conan:fmt`.
+
 A library that is already on your computer or in your repository works too: see
 [libraries from elsewhere](dependencies-other.md).
 

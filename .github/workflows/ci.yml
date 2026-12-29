@@ -48,6 +48,33 @@ jobs:
           printf '#include <fmt/core.h>\nint main() { fmt::print("fmt works\\n"); }\n' > src/main.cpp
           "$wind" run | tee run.txt
           grep "fmt works" run.txt
+      - name: wind add, from Conan and NuGet
+        if: "!cancelled()"
+        shell: bash
+        run: |
+          pipx install conan
+          wind="$PWD/build/bin/Release/wind.exe"
+          cd "$RUNNER_TEMP"
+          "$wind" new sources && cd sources
+          "$wind" add conan:fmt nuget:Microsoft.Web.WebView2 nuget:Microsoft.Windows.ImplementationLibrary
+          cat > src/main.cpp <<'EOF'
+          #include <fmt/core.h>
+          #include <windows.h>
+          #include <wil/resource.h>
+          #include <WebView2.h>
+          int main() {
+              wil::unique_event event(wil::EventOptions::ManualReset);
+              int order = 0;
+              CompareBrowserVersions(L"1.0.0.0", L"2.0.0.0", &order);  // in WebView2Loader.dll
+              fmt::print("order {} event {}\n", order, event.is_valid());
+          }
+          EOF
+          "$wind" deps
+          for config in debug release; do
+            "$wind" run -c $config | tee run.txt
+            grep "order -1 event true" run.txt
+          done
+          "$wind" build -c release | grep "no work to do"
       - name: Doctor
         run: build\bin\Release\wind.exe -C examples\skeleton doctor
       # M4: the runner image ships LLVM, so ctest above also ran the
@@ -113,6 +140,21 @@ jobs:
           printf '#include <fmt/core.h>\nint main() { fmt::print("fmt works\\n"); }\n' > src/main.cpp
           "$wind" run | tee run.txt
           grep "fmt works" run.txt
+      - name: wind add, from Conan
+        if: "!cancelled() && matrix.compiler == 'gcc'"
+        shell: bash
+        run: |
+          pipx install conan
+          wind="$PWD/build/bin/wind"
+          cd "$RUNNER_TEMP"
+          "$wind" new sources && cd sources
+          "$wind" add conan:spdlog
+          printf '#include <spdlog/spdlog.h>\nint main() { spdlog::info("conan works"); }\n' > src/main.cpp
+          for config in debug release; do
+            "$wind" run -c $config | tee run.txt
+            grep "conan works" run.txt
+          done
+          "$wind" build -c release | grep "no work to do"
       # The self-host job covers GCC.
       - name: Self-host
         if: matrix.compiler == 'windhover-clang'

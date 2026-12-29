@@ -109,7 +109,7 @@ windhover_module(toolchain
   DEPS windhover::fp)
 
 windhover_module(pkg
-  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp fileapi.cpp pkgconfig.cpp
+  SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp fileapi.cpp pkgconfig.cpp conan.cpp nuget.cpp
   DEPS windhover::manifest windhover::toolchain)
 
 windhover_module(model
