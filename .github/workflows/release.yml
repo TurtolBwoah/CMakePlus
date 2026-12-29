@@ -2,7 +2,7 @@ name: release
 # Doc 12 M6 / Doc 17 Q12: build Release on Windows, Linux and macOS, package with
 # tools/package.py (zip + .sha256; scoop and winget manifests for Windows) and
 # try install.sh / install.ps1 on the result. A v* tag then makes a draft GitHub
-# release; "Run workflow" with "publish" ticked releases the current version.
+# release; "Run workflow" with "publish" ticked releases the current version, or the packages of an earlier run.
 on:
   push:
     tags: ["v*"]
@@ -12,13 +12,18 @@ on:
         description: Publish a release of this version
         type: boolean
         default: false
+      run:
+        description: Publish the packages of this earlier run (its number) instead of building again
+        default: ""
   pull_request:
     paths: [install.sh, install.ps1, tools/package.py, tools/test_install.py, .github/workflows/release.yml]
 permissions:
   contents: write
+  actions: read
 
 jobs:
   package:
+    if: ${{ !inputs.run }}
     strategy:
       matrix:
         include:
@@ -68,7 +73,9 @@ jobs:
 
   publish:
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+    if: >-
+      !cancelled() && (needs.package.result == 'success' || inputs.run) &&
+      (startsWith(github.ref, 'refs/tags/v') || inputs.publish)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -76,17 +83,21 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ inputs.publish }}
+          RUN: ${{ inputs.run || github.run_id }}
         run: |
           zips=(dist/windhover-*-linux-x64.zip)
           version=${zips[0]#dist/windhover-}
           version=${version%-linux-x64.zip}
           if [ "$PUBLISH" = true ]; then
             tag=v$version
-            flags=(--target "$GITHUB_SHA")
+            # The commit that the packages were built from.
+            flags=(--target "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)")
           else
             tag=$GITHUB_REF_NAME
             flags=(--draft)

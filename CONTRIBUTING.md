@@ -86,6 +86,8 @@ It also checks the links. A new guide page needs a line under `nav` in `mkdocs.y
    changed in `tools/release-notes.md`. Commit that to `main`.
 2. In GitHub, open Actions, choose the `release` workflow, press "Run workflow" and tick "publish". It builds and packages
    Windhover for Windows, Linux and macOS, tries the install scripts, and publishes the release with those notes.
+   If one system holds a run up, cancel it and run the workflow again with that run's number (from its address) in "run":
+   it publishes the packages that were finished.
 
 Pushing a `v*` tag instead makes a draft release to check first. To package on your own computer,
 `python3 tools/package.py --build build [--config Release] --out dist` writes the zip, its `.sha256` and, on Windows,
