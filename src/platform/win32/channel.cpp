@@ -82,8 +82,11 @@ diag::Result<Channel> Channel::spawn(const std::vector<std::string>& argv) {
     if (!exe) return diag::fail("", std::format("program '{}' not found on PATH", argv.front()));
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE theirIn = nullptr, out = nullptr, in = nullptr, theirOut = nullptr, err = nullptr;
-    if (!::CreatePipe(&theirIn, &out, &sa, kBuffer)) return failed("CreatePipe");
-    if (!::CreatePipe(&in, &theirOut, &sa, kBuffer)) {
+    // ssh takes a few KB at a time. Among compilers at the same priority it would
+    // wait a time slice for each: 9 MB took half a minute.
+    constexpr DWORD kPipe = 1 << 20;
+    if (!::CreatePipe(&theirIn, &out, &sa, kPipe)) return failed("CreatePipe");
+    if (!::CreatePipe(&in, &theirOut, &sa, kPipe)) {
         auto e = failed("CreatePipe");
         ::CloseHandle(theirIn);
         ::CloseHandle(out);
@@ -115,7 +118,7 @@ diag::Result<Channel> Channel::spawn(const std::vector<std::string>& argv) {
                     ::UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
                                                 (err ? 3 : 2) * sizeof(HANDLE), nullptr, nullptr) &&
                     ::CreateProcessW(exe->c_str(), command.data(), nullptr, nullptr, TRUE,
-                                     EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED, nullptr, nullptr, &si.StartupInfo, &pi);
+                                     EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED | ABOVE_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si.StartupInfo, &pi);
     auto e = failed("cannot start " + argv.front());
     for (const HANDLE h : inherited)
         if (h) ::CloseHandle(h);
