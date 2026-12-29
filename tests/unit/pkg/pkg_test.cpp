@@ -540,9 +540,12 @@ TEST_CASE("pkg-config: output becomes includes, defines, options and link items"
     CHECK(u.linkItems == std::vector<std::string>{"-pthread", "-L/opt/lib", "-lfreetype", "/opt/liby.a"});
 }
 
-TEST_CASE("pkg-config: dependencies stay out of vcpkg.json") {
-    const auto m = parseOk("format = 1\n[project]\nname = \"p\"\n[dependencies]\nfmt = \"*\"\nx11 = { pkg_config = [\"x11\"] }\n");
+TEST_CASE("pkg-config and prebuilt dependencies stay out of vcpkg.json") {
+    const auto m = parseOk("format = 1\n[project]\nname = \"p\"\n[dependencies]\nfmt = \"*\"\nx11 = { pkg_config = [\"x11\"] }\n"
+                           "sdk = { prebuilt = { includes = [\"sdk\"] } }\n");
     const auto text = pkg::generateVcpkgJson(m).value();
     CHECK(text.find("fmt") != std::string::npos);
     CHECK(text.find("x11") == std::string::npos);
+    CHECK(text.find("sdk") == std::string::npos);
+    CHECK(pkg::checkUserVcpkgJson("{\"dependencies\": [\"fmt\"]}", m));
 }

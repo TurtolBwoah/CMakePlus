@@ -259,8 +259,8 @@ struct ToolDecl {
     StringList extraInputs;  // files (relative to the root) whose changes rerun the steps
 };
 
-// [dependencies.X] `manual = {...}`: usage written by hand, paths relative to
-// the installed triplet root (Doc 9 §9.6 step 5).
+// Usage written by hand: [dependencies.X] `manual = {...}` for a vcpkg port, paths relative to
+// the installed triplet root (Doc 9 §9.6 step 5), or `prebuilt = {...}`, relative to the manifest.
 struct ManualUsage {
     SourceLoc loc;
     StringList includes;
@@ -281,10 +281,13 @@ struct Dependency {
     std::optional<Located<std::string>> platformText;  // cfg expression text
     std::optional<CfgExpr> platform;
     std::optional<ManualUsage> manual;
+    std::optional<ManualUsage> prebuilt;  // a library that is already there, instead of a vcpkg port
     // A library installed on the system, described by pkg-config modules
     // ("freetype2") instead of a vcpkg port.
     StringList pkgConfig;
     std::optional<Located<bool>> link;  // false: headers only (the program loads the library itself)
+
+    [[nodiscard]] bool fromVcpkg() const { return pkgConfig.empty() && !prebuilt; }
 };
 
 enum class VcpkgManifestMode : std::uint8_t { Generated, User };
