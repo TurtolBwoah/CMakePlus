@@ -60,7 +60,9 @@ bool findRoot(Session& s) {
             diag::Error e = diag::makeError(
                 "E0006", std::format("no {} or {} found in '{}'{}", manifest::kManifestName, manifest::kScriptName, platform::toUtf8(start),
                                      s.global.directory.empty() ? " or any parent directory" : ""));
-            e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
+            if (platform::statFile(start / "CMakeLists.txt").exists)
+                e.help.push_back("this is a CMake project: `wind import` writes a windhover.toml for it");
+            else e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
                              "    [target.hello]\n    type = \"executable\"\n    sources = [\"src/*.cpp\"]");
             s.report(e);
             return false;

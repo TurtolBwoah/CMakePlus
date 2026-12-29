@@ -34,7 +34,7 @@ that one library; adding or removing a function relinks its users too. Release b
 affected.
 
 With `link_mode = "auto"`, Windhover does this on Linux by itself when at least 8 programs use one
-library, and leaves the libraries static otherwise. `wind import cmake` writes it for debug builds
+library, and leaves the libraries static otherwise. `wind import` writes it for debug builds
 of projects with that many programs. If some program does not link that way, or would not find
 a symbol when it starts, Windhover says so and keeps the libraries static until `wind clean`. In
 abseil (221 programs), a build after an edit in `raw_logging.cc` went from 2.3 s to 0.1 s. An edit in a
@@ -43,6 +43,12 @@ test itself takes as long as before.
 Shared libraries behave a little differently from static ones: each has its own copy of a
 `static` variable in a header-only function, and global constructors run when the library is
 loaded. Run your tests in this mode before relying on it.
+
+On Windows only `link_mode = "component"` does this, never `"auto"`: each DLL there also has its own copy of
+inline functions, static data members of templates and `inline` variables, so a program that compares their
+addresses or shares state through them can go wrong without an error. Where the tests pass in this mode it is
+worth setting: an edit in a library that 13 of Windhover's own programs use went from 1.9 s to 0.4 s with Windhover
+Clang, and from 1.15 s to 0.5 s with MSVC.
 
 On Windows no `__declspec(dllexport)` is needed: Windhover reads the functions of each library from
 its object files and exports them. Some code that links statically needs a change, though:

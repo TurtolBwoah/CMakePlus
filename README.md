@@ -80,16 +80,16 @@ compiler it found.
 
 ## Trying it on a CMake project
 
-Windhover can write a first `windhover.toml` from a configured CMake build folder. Your CMake files stay as they are.
+Run this in the project's folder. Windhover runs CMake once to see how the project is built, and writes a
+`windhover.toml` for it. Your CMake files stay as they are.
 
 ```console
-cmake -S . -B build
-wind import cmake build
+wind import
 wind build
 ```
 
-Custom commands and a few other things don't carry over. They are marked `TODO` in the file, and the
-[migration guide](docs/guide/migrating-from-cmake.md) says what to do with them.
+If the project needs its own CMake options, use `wind import --custom -DUSE_SSL=ON`. A few things don't carry
+over. They are marked `TODO` in the file, and the [migration guide](docs/guide/migrating-from-cmake.md) says what to do with them.
 
 ## Documentation
 

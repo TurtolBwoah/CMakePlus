@@ -13,7 +13,7 @@ std_pch = true
 precompiles the standard headers that your sources and your own headers include, with no
 header to write. It is the largest single saving for most C++ projects: with it, full debug
 builds of abseil, re2, leveldb and yaml-cpp took 28 to 58% less time than with CMake and the
-same compiler. `wind import cmake` writes it for you.
+same compiler. `wind import` writes it for you.
 
 A target can say `std_pch = false`, or be the only one with `std_pch = true`. The project-wide
 setting leaves out targets that have a `pch`, and sources that define a macro the standard
@@ -73,7 +73,7 @@ With Clang, each one adds to the precompiled standard headers instead of repeati
 small headers pay off too: about 10% less time for abseil, re2 and Windhover itself on Linux, and 14% for protobuf
 on Windows (not with `conformance = false` before C++20). With other compilers Windhover
 precompiles none in such projects.
-`wind import cmake` writes it for you. It needs `std_pch`, and a target can say
+`wind import` writes it for you. It needs `std_pch`, and a target can say
 `project_pch = false`.
 
 Unlike with `pch`, sources see nothing new:

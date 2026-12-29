@@ -120,6 +120,9 @@ void stopBackground(const std::filesystem::path& lock) noexcept;
 // True when stdin is an interactive terminal (so a prompt can be answered).
 [[nodiscard]] bool stdinIsTerminal() noexcept;
 
+// Stops Windows from changing CRLF to LF in what is read from stdin.
+void binaryStdin() noexcept;
+
 // Installs a console log sink for diag: UTF-8 via WriteConsoleW on a Windows
 // console (bytes through WriteFile when redirected); stdio elsewhere. Also
 // enables VT processing where available. Returns true if stderr is a terminal

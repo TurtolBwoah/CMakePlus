@@ -30,7 +30,7 @@ struct GlobResult {
 struct GlobOptions {
     bool caseInsensitive = false;
     // Top-level directory names never entered by a walk (build outputs, VCS).
-    std::vector<std::string> skipDirs{"out", ".windhover", ".kestrel", ".cmakeplus", ".git", ".hg", ".svn"};
+    std::vector<std::string> skipDirs{"out", ".windhover", ".windhover-import", ".kestrel", ".cmakeplus", ".git", ".hg", ".svn"};
 };
 
 // The folders listed so far, for a caller that expands many globs over the

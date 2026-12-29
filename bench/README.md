@@ -248,6 +248,15 @@ tests get one thread. Wild 0.11: 78 ms, and libarrow (75 MB) 153 ms against 196 
 protobuf's `descriptor.cc` 2.63 s to 0.24 s, abseil's `cord_test.cc` 3.0 s to
 0.2 s. The programs are the same byte for byte.
 
+On Windows (GitHub's runner with 4 cores, medians, 29 December 2026):
+
+- `wind ahead`, the build after saving protobuf's `descriptor.cc`: 2.45 s to 0.5 s with Windhover Clang, 2.5 s to 0.44 s with
+  clang-cl. Compiling ahead takes 2 s. With debug information the object holds the compiler's command line, which then has
+  one more option; the rest is the same.
+- `link_mode = "component"`, edit of a function's code in Windhover's `diag` library, which 13 programs link: 1.88 s to 0.39 s with
+  Windhover Clang, 1.15 s to 0.5 s with MSVC. `"auto"` still leaves libraries static there: abseil does not link as DLLs (its
+  libraries use each other's variables), and address comparisons such as abseil's type ids would fail without an error.
+
 Tried and left out:
 
 - A personal precompiled header with the headers of the file being edited: with Clang compiles get 0 to 35% faster, 10% in

@@ -1,5 +1,6 @@
-// `wind import cmake <build-dir>` (Doc 10 §10.12).
+// `wind import [<dir>]` (Doc 10 §10.12).
 #include "cli.hpp"
+#include "import.hpp"
 
 #include <windhover/diag/log.hpp>
 #include <windhover/export/cmake_import.hpp>
@@ -221,21 +222,44 @@ std::string compilerVariable(const fs::path& build, std::string_view name) {
 
 }  // namespace
 
-int cmdImport(Session& s, const std::vector<std::string>& args, const std::optional<std::string>& output,
-              bool force) {
-    (void)s;
-    if (args.size() != 2 || args.front() != "cmake") {
-        diag::write(diag::Stream::Err, "usage: wind import cmake <cmake-build-dir> [-o <file>|-] [--force]\n");
+int cmdImport(Session& s, std::vector<std::string> args, const std::optional<std::string>& output, bool force,
+              const std::optional<std::vector<std::string>>& custom) {
+    if (!args.empty() && args.front() == "cmake") args.erase(args.begin());  // the only thing to import from
+    if (args.size() > 1) {
+        diag::write(diag::Stream::Err, "usage: wind import [<folder>] [-o <file>|-] [--force] [--custom <CMake options>...]\n");
         return kUsage;
     }
     std::error_code ec;
-    const fs::path build = fs::absolute(platform::fromUtf8(args[1]), ec).lexically_normal();
-    if (!platform::statFile(build / "CMakeCache.txt").exists) {
-        auto e = diag::makeError("E3130", std::format("'{}' is not a configured CMake build tree", args[1]));
-        e.withHelp("configure the project with CMake first (cmake -S . -B build), then pass the build folder");
+    const std::string given = !args.empty() ? args.front() : s.global.directory.empty() ? "." : platform::toUtf8(s.global.directory);
+    fs::path dir = fs::absolute(platform::fromUtf8(given), ec).lexically_normal();
+    if (!dir.has_filename()) dir = dir.parent_path();  // "x/"
+    // A project (its sources), or a CMake build folder.
+    const auto project = findCmakeProject(dir);
+    if (!project && (custom || !platform::statFile(dir / "CMakeCache.txt").exists)) {
+        auto e = diag::makeError("E3130", std::format("'{}' has no CMakeLists.txt{}", given, custom ? "" : " and is not a CMake build folder"));
+        e.withHelp("run `wind import` in the folder with the project's CMakeLists.txt, or name that folder");
         s.report(e);
         return kUsage;
     }
+    std::optional<fs::path> outFile;  // empty: standard output, or next to the sources of a build folder
+    if (output ? *output != "-" : project.has_value())
+        outFile = output ? fs::absolute(platform::fromUtf8(*output), ec).lexically_normal() : dir / "windhover.toml";
+    const auto refuse = [&](const fs::path& path) {
+        if (force || !platform::statFile(path).exists) return false;
+        auto e = diag::makeError("E3131", std::format("{} already exists", platform::toUtf8(path)));
+        e.withHelp("pass --force to overwrite it, or -o <file> to write somewhere else");
+        s.report(e);
+        return true;
+    };
+    if (outFile && refuse(*outFile)) return kUsage;  // before CMake runs
+
+    ConfiguredBuild configured{dir, {}};
+    if (project) {
+        auto c = configureForImport(s, *project, output && outFile ? outFile->parent_path() : dir, custom);
+        if (!c) return kBuildFailed;
+        configured = std::move(*c);
+    }
+    const fs::path& build = configured.dir;
     // Ask CMake for the File API reply when the tree does not have ours yet.
     const fs::path query = build / ".cmake" / "api" / "v1" / "query";
     bool needConfigure = !fa::hasReply(build);
@@ -271,35 +295,45 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
         s.report(cm.error());
         return kInternal;
     }
+    const bool missing = std::ranges::any_of(cm->configurations.empty() ? std::vector<fa::Target>() : cm->configurations.front().targets, [&](const fa::Target& t) {
+        return std::ranges::any_of(t.sources, [&](const fa::Source& x) {
+            return x.generated && !x.path.ends_with(".rule") && !platform::statFile(cm->sourceDir / platform::fromUtf8(x.path)).exists;
+        });
+    });
+    generateForImport(configured, project && missing);
     exporter::CmakeImportOptions opts;
     readTests(build, *cm, opts);
     opts.compilerCxxStandard = compilerVariable(build, "CMAKE_CXX_STANDARD_COMPUTED_DEFAULT");
     for (const char* id : {"CMAKE_CXX_COMPILER_ID", "CMAKE_CXX_SIMULATE_ID"})  // the second: clang-cl
         if (compilerVariable(build, id) == "MSVC") opts.msvc = true;
-    const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "windhover.toml"));
-    // -o in a folder above the CMake project: paths start there.
-    if (out != "-") {
-        const fs::path dir = fs::absolute(platform::fromUtf8(out), ec).lexically_normal().parent_path();
-        if (!cm->sourceDir.lexically_normal().lexically_relative(dir).generic_string().starts_with("..")) opts.root = dir;
+    if (!outFile && !output) {
+        outFile = cm->sourceDir / "windhover.toml";
+        if (refuse(*outFile)) return kUsage;
+    }
+    // In a folder above the CMake project: paths start there.
+    if (const fs::path root = outFile ? outFile->parent_path() : dir;
+        (outFile || project) && !cm->sourceDir.lexically_normal().lexically_relative(root).generic_string().starts_with(".."))
+        opts.root = root;
+    if (project && (!outFile || outFile->parent_path() == dir) && build == dir / ".windhover-import") {
+        opts.again = "wind import -o -";
+        if (custom) {
+            opts.again += " --custom";
+            for (const auto& x : *custom) opts.again += " " + platform::quoteArg(x);
+        }
     }
     const auto result = exporter::importCmake(*cm, opts);
-    if (out == "-") {
+    if (!outFile) {
         diag::write(diag::Stream::Out, result.toml);
-    } else {
-        const fs::path path = fs::absolute(platform::fromUtf8(out), ec);
-        if (platform::statFile(path).exists && !force) {
-            auto e = diag::makeError("E3131", std::format("{} already exists", platform::toUtf8(path)));
-            e.withHelp("pass --force to overwrite it, or -o <file> to write somewhere else");
-            s.report(e);
-            return kUsage;
-        }
-        if (auto w = platform::atomicWrite(path, result.toml); !w) {
-            s.report(w.error());
-            return kInternal;
-        }
-        diag::info("wrote {}: {} target{}, {} TODO{}", platform::toUtf8(path), result.targets,
-                   result.targets == 1 ? "" : "s", result.todos.size(), result.todos.size() == 1 ? "" : "s");
+        return kOk;
     }
+    if (auto w = platform::atomicWrite(*outFile, result.toml); !w) {
+        s.report(w.error());
+        return kInternal;
+    }
+    const std::size_t todos = result.todos.size();
+    diag::info("wrote {}: {} target{}{}", platform::toUtf8(*outFile), result.targets, result.targets == 1 ? "" : "s",
+               todos == 0 ? "; now run `wind build`"
+                          : std::format(", {} TODO{} in it for what could not be carried over; now run `wind build`", todos, todos == 1 ? "" : "s"));
     return kOk;
 }
 

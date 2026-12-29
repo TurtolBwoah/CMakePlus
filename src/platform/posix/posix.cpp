@@ -518,6 +518,8 @@ int GatedChild::finish() {
     });
 }
 
+void binaryStdin() noexcept {}
+
 bool stdinIsTerminal() noexcept {
     return ::isatty(0) != 0;
 }

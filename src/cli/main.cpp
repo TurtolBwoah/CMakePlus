@@ -14,6 +14,7 @@
 #include <windhover/platform/process.hpp>
 #include <windhover/platform/breakpoints.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -79,10 +80,13 @@ commands:
   fetch                download the remote cache's results for out-of-date
                        steps, without building (e.g. in a git post-merge hook)
       -c, --config <name>
-  import cmake <dir>   draft a windhover.toml from a configured CMake build
-                       folder (CMake File API); TODOs mark what needs review
+  import [<folder>]    write a windhover.toml for a CMake project (default: the one
+                       here): runs CMake with settings it chooses, or reads the
+                       CMake build folder you name
+      --custom <args...>     run CMake with exactly these options instead, such as
+                             --custom -DUSE_SSL=ON; must come last
       -o, --output <file>    where to write it (- for stdout; default:
-                             windhover.toml in the CMake source folder)
+                             windhover.toml in the project's folder)
       --force                overwrite an existing file
   graph                print the planned actions
       --dot                  print the target graph in Graphviz DOT format
@@ -509,6 +513,7 @@ int run(std::vector<std::string> argv) {
     std::vector<std::string> pgoCommand;
     std::optional<std::string> importOutput;
     bool importForce = false;
+    std::optional<std::vector<std::string>> importCustom;
     bool force = false;
     while (a.more()) {
         const std::string x = a.next();
@@ -535,6 +540,13 @@ int run(std::vector<std::string> argv) {
             auto [p, ec] = std::from_chars(n.data(), n.data() + n.size(), j);
             if (ec != std::errc() || p != n.data() + n.size()) return usageError("-j needs a number");
             bo.jobs = j;
+        } else if (command == "import" && x == "--custom") {
+            importCustom.emplace();
+            while (a.more()) importCustom->push_back(a.next());
+            if (std::ranges::any_of(*importCustom, [](const std::string& v) { return v.starts_with("-B") || v.starts_with("-S"); }))
+                return usageError("--custom takes no -S or -B: name the project's folder before it");
+        } else if (command == "import" && x.starts_with("-D")) {
+            return usageError("CMake options go after --custom, as in `wind import --custom " + x + "`");
         } else if (x.starts_with("-D")) {
             if (!define(x)) return usageError("-D needs <name>=<value>");
         } else if (x == "-k" || x == "--keep-going") {
@@ -635,7 +647,7 @@ int run(std::vector<std::string> argv) {
         command != "watch" && command != "warm" && command != "ahead" && command != "toolchain" && command != "show" && command != "options" && command != "tune")
         return usageError(std::format("unknown command '{}'", command));
     // Migration works without a windhover.toml (it writes one).
-    if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce);
+    if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce, importCustom);
     if (command == "cache") return cmdCache(s, bo.targets);
     if (command == "ahead") {
         if (bo.targets.size() != 1) return usageError("usage: wind ahead [-c <config>] <file>  (the text on stdin)");
