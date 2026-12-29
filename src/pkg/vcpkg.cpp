@@ -80,7 +80,7 @@ Result<std::string> toVcpkgPlatform(const CfgExpr& e) { return platformTerm(e, t
 Result<std::string> generateVcpkgJson(const manifest::Manifest& m) {
     std::vector<const manifest::Dependency*> deps;
     for (const auto& d : m.dependencies)
-        if (d.pkgConfig.empty()) deps.push_back(&d);
+        if (d.fromVcpkg()) deps.push_back(&d);
     std::ranges::sort(deps, {}, [](const manifest::Dependency* d) { return d->name.value; });
 
     std::string out = "{\n";
@@ -140,7 +140,7 @@ Result<void> checkUserVcpkgJson(std::string_view text, const manifest::Manifest&
         else if (d.isObject()) listed.insert(std::string(d.str("name")));
     }
     for (const auto& d : m.dependencies) {
-        if (!d.pkgConfig.empty() || listed.contains(d.name.value)) continue;
+        if (!d.fromVcpkg() || listed.contains(d.name.value)) continue;
         auto e = diag::makeError("E3102", std::format("[dependencies].{} is not listed in vcpkg.json", d.name.value));
         e.withLoc(d.name.loc);
         e.withHelp(std::format("with [vcpkg] manifest = \"user\", add \"{}\" to the \"dependencies\" of vcpkg.json",

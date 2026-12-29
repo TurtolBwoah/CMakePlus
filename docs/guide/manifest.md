@@ -473,7 +473,8 @@ A dependency is a version string, or a table:
 | `platform` | string | A cfg condition: where the dependency applies |
 | `pkg_config` | list | Use a library installed on the system, described by these pkg-config modules, instead of a vcpkg port |
 | `link` | bool | With `pkg_config`: `false` uses only the headers (default `true`), for a library the program loads itself |
-| `manual` | table | A prebuilt library: `includes`, `defines` and `libs` (a list, or `{ debug = [...], release = [...] }`) |
+| `prebuilt` | table | Use a library that is already there instead of a vcpkg port: `includes`, `defines` and `libs` (a list, or `{ debug = [...], release = [...] }`), with paths relative to the manifest |
+| `manual` | table | How to use a vcpkg port whose own description does not work: the same keys, with paths relative to the port's installed triplet folder |
 
 ## `[vcpkg]`
 

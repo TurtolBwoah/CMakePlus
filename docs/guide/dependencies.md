@@ -110,17 +110,19 @@ then just say `fmt = "*"`.
 
 ## Prebuilt libraries without vcpkg
 
-A library that comes as headers and `.lib` files can be described by hand:
+A library that comes as headers and `.lib` files can be described by hand. vcpkg is not used for it and need not be installed:
 
 ```toml
 [dependencies.sdk]
-manual = { includes = ["third_party/sdk/include"], defines = ["SDK_STATIC"], libs = { debug = ["third_party/sdk/lib/sdkd.lib"], release = ["third_party/sdk/lib/sdk.lib"] } }
+prebuilt = { includes = ["third_party/sdk/include"], defines = ["SDK_STATIC"], libs = { debug = ["third_party/sdk/lib/sdkd.lib"], release = ["third_party/sdk/lib/sdk.lib"] } }
 
 [target.app]
 type = "executable"
 sources = ["src/*.cpp"]
 packages = ["sdk"]
 ```
+
+The paths are relative to the manifest. When a library file changes, the programs that use it are linked again.
 
 ## Libraries installed on the system
 

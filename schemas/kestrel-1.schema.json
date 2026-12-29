@@ -1083,7 +1083,64 @@
                 }
               },
               "additionalProperties": false,
-              "description": "A prebuilt library described by hand",
+              "description": "How to use a vcpkg port, described by hand; paths are relative to its installed triplet folder",
+              "patternProperties": {
+                "^x-": {
+                  "description": "Extension key, ignored by kestrel (Doc 10 \u00a710.11)"
+                }
+              }
+            },
+            "prebuilt": {
+              "type": "object",
+              "properties": {
+                "includes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "defines": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "libs": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "debug": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "release": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^x-": {
+                          "description": "Extension key, ignored by kestrel (Doc 10 \u00a710.11)"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "description": "A prebuilt library, used instead of a vcpkg port; paths are relative to the manifest",
               "patternProperties": {
                 "^x-": {
                   "description": "Extension key, ignored by kestrel (Doc 10 \u00a710.11)"

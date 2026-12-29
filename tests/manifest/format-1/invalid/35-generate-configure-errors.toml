@@ -6,6 +6,7 @@ name = "configured"
 [dependencies]
 mixed = { pkg_config = ["x11"], version = "1.0" }
 nolink = { version = "*", link = false }
+sdk = { prebuilt = { includes = ["../sdk"] }, version = "1.0" }
 
 [tools.gen]
 find = ["gen"]
