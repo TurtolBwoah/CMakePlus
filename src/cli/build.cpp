@@ -79,8 +79,9 @@ bool findRoot(Session& s) {
         s.root = *ws;
         diag::verbose("workspace root: {} (member '{}')", platform::toUtf8(s.root), s.memberDir);
     }
-    // The state of a project last built when Windhover was called CMake+, which holds its -D options.
-    if (!fs::exists(s.root / ".windhover", ec)) fs::rename(s.root / ".cmakeplus", s.root / ".windhover", ec);
+    // The state of a project last built under a former name (Kestrel, CMake+), which holds its -D options.
+    for (const char* old : {".kestrel", ".cmakeplus"})
+        if (!fs::exists(s.root / ".windhover", ec)) fs::rename(s.root / old, s.root / ".windhover", ec);
     return true;
 }
 

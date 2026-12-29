@@ -753,9 +753,11 @@ std::optional<std::filesystem::path> tunedClangDir() {
     else return std::nullopt;
 #endif
     const auto dir = [&](const char* name) { return base / name / "clang" / std::string(kTunedClangVersion); };
-    // One installed when Windhover was called CMake+ serves too.
+    // One installed under a former name serves too.
     std::error_code ec;
-    return !std::filesystem::exists(dir("windhover"), ec) && std::filesystem::exists(dir("cmakeplus"), ec) ? dir("cmakeplus") : dir("windhover");
+    for (const char* name : {"windhover", "kestrel", "cmakeplus"})
+        if (std::filesystem::exists(dir(name), ec)) return dir(name);
+    return dir("windhover");
 }
 
 std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) {
@@ -769,7 +771,7 @@ std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) 
             const auto comma = rest.find(',');
             std::string name(rest.substr(0, comma));
             std::erase(name, ' ');
-            if (!name.empty()) order.push_back(name == "cmakeplus-clang" ? "windhover-clang" : name);  // its former name
+            if (!name.empty()) order.push_back(name == "kestrel-clang" || name == "cmakeplus-clang" ? "windhover-clang" : name);  // its former names
             rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
         }
     }

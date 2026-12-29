@@ -537,8 +537,10 @@ int apply(Session& s, const BuildOptions& o, const std::string& cfg, const manif
     std::string includes, body;
     if (platform::statFile(source).exists) {
         auto text = platform::readFile(source);
-        // Older ones say that CMake+, Windhover's former name, wrote them.
-        if (const auto at = text ? text->find("`cmakeplus templates") : std::string::npos; at < title.size()) text->replace(at + 1, 9, "windhover");
+        // Older ones name the program as it was called then.
+        for (const std::string_view old : {"kestrel", "cmakeplus"})
+            if (const auto at = text ? text->find(std::format("`{} templates", old)) : std::string::npos; at < title.size())
+                text->replace(at + 1, old.size(), "wind");
         if (!text || !text->starts_with(title)) {
             diag::write(diag::Stream::Err, std::format("error: '{}' exists and was not written by windhover; move it away first\n", rel));
             return kUsage;

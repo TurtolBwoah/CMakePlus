@@ -4060,18 +4060,24 @@ def test_script(wind, work):
 
 
 def test_old_names(wind, work):
-    """Projects from when Windhover was called CMake+ still build."""
-    root = os.path.join(work, "old-names")
+    """Projects from when Windhover was called Kestrel or CMake+ still build."""
+    for old in ("kestrel", "cmakeplus"):
+        check_old_name(wind, work, old)
+    print("ok: old names")
+
+
+def check_old_name(wind, work, old):
+    root = os.path.join(work, "old-names-" + old)
     app = "int lib(); int main() { return lib() - EXPECTED; }\n"
     write(root, {
-        "cmakeplus.toml": """
+        old + ".toml": f"""
             format = 1
             [project]
             name = "old"
             [toolchain]
-            prefer = ["cmakeplus-clang", "msvc", "gcc", "clang"]
+            prefer = ["{old}-clang", "msvc", "gcc", "clang"]
             [cache]
-            backend = "cmakeplus"
+            backend = "{old}"
             [workspace]
             members = ["app"]
             [target.lib]
@@ -4079,22 +4085,21 @@ def test_old_names(wind, work):
             sources = ["*.cpp"]
         """,
         "lib.cpp": "int lib() { return 7; }\n",
-        "app/cmakeplus.build": 'project("app")\nlet answer = option("answer", 7, "what lib() returns")\n'
-                               'executable("app", sources = ["*.cpp"], deps = ["lib"], defines = ["EXPECTED=${answer}"])\n',
+        f"app/{old}.build": 'project("app")\nlet answer = option("answer", 7, "what lib() returns")\n'
+                          'executable("app", sources = ["*.cpp"], deps = ["lib"], defines = ["EXPECTED=${answer}"])\n',
         "app/app.cpp": app,
-        ".cmakeplus/options": "answer=5\n",
+        f".{old}/options": "answer=5\n",
     })
-    cache = os.path.join(work, "old-names-cache")
-    env = {k: v for k, v in os.environ.items() if k != "WINDHOVER_CACHE_DIR"} | {"CMAKEPLUS_CACHE_DIR": cache}
+    cache = os.path.join(work, f"old-names-cache-{old}")
+    env = {k: v for k, v in os.environ.items() if k != "WINDHOVER_CACHE_DIR"} | {old.upper() + "_CACHE_DIR": cache}
     run(wind, os.path.join(root, "app"), "build", env=env)
     check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 2, "the saved option was lost")
-    check(os.path.isdir(cache), "CMAKEPLUS_CACHE_DIR was not read")
-    check(os.path.isdir(os.path.join(root, ".windhover")) and not os.path.exists(os.path.join(root, ".cmakeplus")), "the state folder was not renamed")
+    check(os.path.isdir(cache), old.upper() + "_CACHE_DIR was not read")
+    check(os.path.isdir(os.path.join(root, ".windhover")) and not os.path.exists(os.path.join(root, "." + old)), "the state folder was not renamed")
     # A new name goes first.
     write(root, {"app/windhover.build": 'project("app")\nexecutable("app", sources = ["*.cpp"], deps = ["lib"], defines = ["EXPECTED=6"])\n'})
     run(wind, root, "build", env=env)
     check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 1, "windhover.build was not read")
-    print("ok: old names")
 
 
 def main():

@@ -155,20 +155,20 @@ global options:
   -h, --help           show this help
 
 environment:
-  WINDHOVER_TOOLCHAIN    toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
-                       the default is windhover-clang,gcc,clang on Linux,
-                       windhover-clang,msvc,gcc,clang on Windows, clang,gcc on macOS
-  WINDHOVER_PLATFORM     the system to build for when --platform is not given
-  WINDHOVER_CLANG_DIR    where Windhover Clang is installed
+  WINDHOVER_TOOLCHAIN       toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
+                            the default is windhover-clang,gcc,clang on Linux,
+                            windhover-clang,msvc,gcc,clang on Windows, clang,gcc on macOS
+  WINDHOVER_PLATFORM        the system to build for when --platform is not given
+  WINDHOVER_CLANG_DIR       where Windhover Clang is installed
   WINDHOVER_CLANG_AUTO_INSTALL=1  install Windhover Clang without asking when it is missing
-  WINDHOVER_CACHE_MODE   read-only or read-write for a [cache] remote (default: write on CI only)
-  WINDHOVER_NINJA        ninja to use when none sits next to windhover
-  WINDHOVER_CACHE_DIR    folder of the windhover cache (default: the user cache folder)
-  WINDHOVER_CACHE_MAX_SIZE    its quota, e.g. 20G (default 10G)
-  WINDHOVER_CACHE_VERIFY      share of cache hits to rebuild and compare (default 0.01, remote 0.05)
-  WINDHOVER_CACHE_TOKEN       bearer token for an http(s) [cache] remote of the windhover backend
-  WINDHOVER_LINKER       GCC/Clang linker: auto, mold, lld, gold, bfd or wild (overrides [toolchain] linker)
-  WINDHOVER_TOKEN_CUTOFF      0 recompiles after comment-only edits too (default: skip them)
+  WINDHOVER_CACHE_MODE      read-only or read-write for a [cache] remote (default: write on CI only)
+  WINDHOVER_NINJA           ninja to use when none sits next to windhover
+  WINDHOVER_CACHE_DIR       folder of the windhover cache (default: the user cache folder)
+  WINDHOVER_CACHE_MAX_SIZE  its quota, e.g. 20G (default 10G)
+  WINDHOVER_CACHE_VERIFY    share of cache hits to rebuild and compare (default 0.01, remote 0.05)
+  WINDHOVER_CACHE_TOKEN     bearer token for an http(s) [cache] remote of the windhover backend
+  WINDHOVER_LINKER          GCC/Clang linker: auto, mold, lld, gold, bfd or wild (overrides [toolchain] linker)
+  WINDHOVER_TOKEN_CUTOFF    0 recompiles after comment-only edits too (default: skip them)
 
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed

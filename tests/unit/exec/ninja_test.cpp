@@ -278,7 +278,7 @@ TEST_CASE("emitNinja: [cache] launcher prefixes compiles only") {
 
 TEST_CASE("ninjaEnvironment: Windhover's own variables come from now, not the saved toolchain environment") {
     graph::GraphMeta meta;
-    meta.env = {{"WINDHOVER_STALE_SETTING", "1"}, {"CMAKEPLUS_STALE_SETTING", "1"}, {"PATH", "C:/msvc/bin"}};
+    meta.env = {{"WINDHOVER_STALE_SETTING", "1"}, {"KESTREL_STALE_SETTING", "1"}, {"CMAKEPLUS_STALE_SETTING", "1"}, {"PATH", "C:/msvc/bin"}};
     auto g = graph::GraphBuilder(meta, false).freeze();
     REQUIRE(g);
     const auto env = exec::ninjaEnvironment(*g);

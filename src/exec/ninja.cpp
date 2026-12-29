@@ -619,7 +619,7 @@ std::optional<platform::Environment> ninjaEnvironment(const graph::Graph& g) {
         return a == b;
     };
     const auto ours = [&](std::string_view name) {
-        return same(name.substr(0, 8), "WINDHOVER_") || same(name.substr(0, 10), "CMAKEPLUS_");  // the second: getEnv()
+        return same(name.substr(0, 10), "WINDHOVER_") || same(name.substr(0, 8), "KESTREL_") || same(name.substr(0, 10), "CMAKEPLUS_");  // former names: getEnv()
     };
     platform::Environment env =
         captured.empty() ? platform::currentEnvironment() : platform::Environment(captured.begin(), captured.end());

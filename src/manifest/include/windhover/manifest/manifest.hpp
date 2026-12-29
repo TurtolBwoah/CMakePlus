@@ -429,9 +429,9 @@ struct ScriptInputs {
 
 inline constexpr std::string_view kManifestName = "windhover.toml";
 inline constexpr std::string_view kScriptName = "windhover.build";
-// The file names of projects from when Windhover was called CMake+: read where the new ones are missing.
-inline constexpr std::string_view kOldManifestName = "cmakeplus.toml";
-inline constexpr std::string_view kOldScriptName = "cmakeplus.build";
+// The file names of projects from when Windhover was called Kestrel or CMake+: read where the new ones are missing.
+inline constexpr std::string_view kOldManifestNames[] = {"kestrel.toml", "cmakeplus.toml"};
+inline constexpr std::string_view kOldScriptNames[] = {"kestrel.build", "cmakeplus.build"};
 // The name that the manifest, or the script, of `dir` has or would have.
 [[nodiscard]] std::string_view manifestName(const std::filesystem::path& dir);
 [[nodiscard]] std::string_view scriptName(const std::filesystem::path& dir);

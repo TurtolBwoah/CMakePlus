@@ -681,7 +681,8 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
     c.loc = keyLoc(key);
     for (auto [kp, np] : ordered(*t)) {
         if (kp->str() == "backend") {
-            if (np->value<std::string_view>() == "cmakeplus") c.backend = {CacheBackend::Windhover, nodeLoc(*np)};  // its former name
+            if (const auto v = np->value<std::string_view>(); v == "kestrel" || v == "cmakeplus")
+                c.backend = {CacheBackend::Windhover, nodeLoc(*np)};  // its former names
             else c.backend = getEnum(*kp, *np, "[cache]", kCacheBackends);
         }
         else if (kp->str() == "program") c.program = getString(*kp, *np, "[cache]");
@@ -1073,7 +1074,7 @@ void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manife
         } else if (kp->str() == "prefer") {
             if (getStringList(*kp, *np, "[toolchain]", m.toolchain.prefer)) {
                 for (auto& p : m.toolchain.prefer) {
-                    if (p.value == "cmakeplus-clang") p.value = "windhover-clang";  // its former name
+                    if (p.value == "kestrel-clang" || p.value == "cmakeplus-clang") p.value = "windhover-clang";  // its former names
                     if (p.value != "msvc" && p.value != "clang-cl" && p.value != "clang" &&
                         p.value != "gcc" && p.value != "intel" && p.value != "windhover-clang")
                         error("E0103",

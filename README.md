@@ -102,7 +102,7 @@ The docs are at [turtolbwoah.github.io/Kestrel](https://turtolbwoah.github.io/Ke
 ## Status
 
 Windhover is at version 0.0.x. It builds real projects, and every change is tested on Windows, Linux and macOS, but settings may
-still change between versions. If you used it as CMake+, its name until December 2026, your
+still change between versions. If you used it as Kestrel or CMake+, its names until December 2026, your
 [old project files still work](docs/guide/index.md#coming-from-cmake).
 
 Found a bug, or a project it can't build? Please [open an issue](https://github.com/TurtolBwoah/Kestrel/issues).

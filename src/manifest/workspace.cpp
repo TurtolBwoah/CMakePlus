@@ -9,6 +9,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <span>
 
 #include "script.hpp"
 
@@ -18,21 +19,24 @@ namespace fs = std::filesystem;
 using diag::SourceLoc;
 
 namespace {
-std::string_view presentName(const fs::path& dir, std::string_view name, std::string_view oldName) {
+std::string_view presentName(const fs::path& dir, std::string_view name, std::span<const std::string_view> oldNames) {
     std::error_code ec;
-    return !fs::is_regular_file(dir / name, ec) && fs::is_regular_file(dir / oldName, ec) ? oldName : name;
+    if (fs::is_regular_file(dir / name, ec)) return name;
+    for (const auto old : oldNames)
+        if (fs::is_regular_file(dir / old, ec)) return old;
+    return name;
 }
 }  // namespace
 
 std::string_view manifestName(const fs::path& dir) {
     // An old manifest next to a new script is a leftover, and the other way round.
     std::error_code ec;
-    return fs::is_regular_file(dir / kScriptName, ec) ? kManifestName : presentName(dir, kManifestName, kOldManifestName);
+    return fs::is_regular_file(dir / kScriptName, ec) ? kManifestName : presentName(dir, kManifestName, kOldManifestNames);
 }
 
 std::string_view scriptName(const fs::path& dir) {
     std::error_code ec;
-    return fs::is_regular_file(dir / kManifestName, ec) ? kScriptName : presentName(dir, kScriptName, kOldScriptName);
+    return fs::is_regular_file(dir / kManifestName, ec) ? kScriptName : presentName(dir, kScriptName, kOldScriptNames);
 }
 
 namespace {

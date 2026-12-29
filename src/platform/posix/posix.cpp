@@ -195,8 +195,9 @@ std::optional<fs::path> userCacheDir() {
 
 std::optional<std::string> getEnv(std::string_view name) {
     const char* v = std::getenv(std::string(name).c_str());
-    // Settings from when Windhover was called CMake+ still count: CMAKEPLUS_X where WINDHOVER_X is not set.
-    if (!v && name.starts_with("WINDHOVER_")) return getEnv("CMAKEPLUS_" + std::string(name.substr(8)));
+    // Settings from its former names still count: KESTREL_X where WINDHOVER_X is not set, then CMAKEPLUS_X.
+    if (!v && name.starts_with("WINDHOVER_")) return getEnv("KESTREL_" + std::string(name.substr(10)));
+    if (!v && name.starts_with("KESTREL_")) return getEnv("CMAKEPLUS_" + std::string(name.substr(8)));
     if (!v) return std::nullopt;
     return std::string(v);
 }
