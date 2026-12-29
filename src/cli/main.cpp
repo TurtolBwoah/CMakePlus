@@ -38,6 +38,9 @@ commands:
   run [<target>]       build a program and start it
       -c, --config <name>    configuration
       -- <args...>           pass the remaining arguments to the program
+  add <library>...     use a library from vcpkg: downloads vcpkg if there is none,
+                       adds it to windhover.toml and installs it
+      --to <target>          the target that uses it, when there are several
   build [targets...]   build the project (default command)
       -c, --config <name>    configuration (default: the first declared, else debug)
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
@@ -208,7 +211,7 @@ often used:
 )";
 
 constexpr auto kCommands = std::to_array<std::string_view>({
-    "ahead", "build", "cache", "check", "clean", "deps", "doctor", "explain", "fetch", "graph", "help", "ide", "import", "new",
+    "add", "ahead", "build", "cache", "check", "clean", "deps", "doctor", "explain", "fetch", "graph", "help", "ide", "import", "new",
     "options", "pch", "pgo", "report", "run", "show", "templates", "test", "toolchain", "tune", "version", "warm", "watch"});
 
 // The part of kUsageText about one command.
@@ -593,6 +596,7 @@ int run(std::vector<std::string> argv) {
     bool importForce = false;
     std::optional<std::vector<std::string>> importCustom;
     bool force = false;
+    std::string addTo;
     while (a.more()) {
         const std::string x = a.next();
         auto value = [&](std::string_view what) -> std::optional<std::string> {
@@ -658,6 +662,10 @@ int run(std::vector<std::string> argv) {
             apply = true;
         } else if (command == "templates" && x == "--share") {
             share = true;
+        } else if (command == "add" && x == "--to") {
+            auto v = value("to");
+            if (!v) return usageError("--to needs a target name", command);
+            addTo = *v;
         } else if (command == "import" && (x == "-o" || x == "--output")) {
             auto v = value("output");
             if (!v) return usageError(x + " needs a file name (or - for stdout)", command);
@@ -788,6 +796,8 @@ int run(std::vector<std::string> argv) {
         if (!bo.targets.empty()) return usageError(command + " takes no arguments", command);
         return command == "show" ? cmdShow(s) : cmdOptions(s);
     }
+    if (command == "add")
+        return bo.targets.empty() ? usageError("usage: wind add <library>... [--to <target>]", command) : cmdAdd(s, bo.targets, addTo);
     if (command == "deps") return cmdDeps(s, depsAction);
     if (command == "fetch") {
         if (!bo.targets.empty()) return usageError("usage: wind fetch [-c <config>]", command);

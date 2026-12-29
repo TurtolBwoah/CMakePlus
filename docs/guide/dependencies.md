@@ -1,19 +1,25 @@
 # Add a library
 
-Windhover gets libraries from [vcpkg](https://vcpkg.io), which has ready recipes for a few thousand of them. You write
-the name of the library. Windhover installs it and sets the include folders, defines and libraries.
+Windhover gets libraries from [vcpkg](https://vcpkg.io), which has ready recipes for a few thousand of them. One
+command adds one:
+
+```console
+> wind add fmt
+```
+
+It adds `fmt` to `[dependencies]` and to your target's `packages`, and installs it. Then include its headers and run
+`wind build`. Name several libraries to add them together. If the project has several programs or libraries, say which
+one uses it: `wind add fmt --to app`. If something fails, `windhover.toml` is left as it was.
 
 A library that is already on your computer or in your repository works too: see
 [libraries from elsewhere](dependencies-other.md).
 
-## Setup
+## What it needs
 
-1. Install vcpkg (`git clone https://github.com/microsoft/vcpkg` and run its bootstrap
-   script) and set `VCPKG_ROOT` to its folder, or set `[vcpkg] root`. Without either,
-   Windhover also looks for the copy that comes with Visual Studio and for `vcpkg` on `PATH`.
-2. CMake must be on `PATH`: vcpkg's ports describe their libraries in CMake files, and
-   Windhover reads them through one CMake run per set of packages (cached until the packages
-   change).
+- CMake on `PATH`: vcpkg's ports describe their libraries in CMake files, and Windhover reads them through one CMake
+  run per set of packages (cached until the packages change).
+- vcpkg. If there is none, `wind add` downloads it once, which needs git. To use your own, set `VCPKG_ROOT` or
+  `[vcpkg] root`.
 
 ## Using a package
 

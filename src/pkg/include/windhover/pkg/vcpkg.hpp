@@ -65,8 +65,8 @@ struct Triplet {
 
 // ---------------------------------------------------------------- vcpkg itself
 
-// Finds the vcpkg executable (Doc 9 §9.4): [vcpkg] root, then VCPKG_ROOT,
-// then the Visual Studio bundled copy. E3100 if none exists.
+// Finds the vcpkg executable (Doc 9 §9.4): [vcpkg] root, then VCPKG_ROOT, then the
+// copy `wind add` downloaded, then the Visual Studio bundled one and PATH. E3100 if none exists.
 [[nodiscard]] Result<std::filesystem::path> locateVcpkg(const manifest::Manifest& m,
                                                         const toolchain::PackageBuildInfo& tool,
                                                         const std::filesystem::path& root);

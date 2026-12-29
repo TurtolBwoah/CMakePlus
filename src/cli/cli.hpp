@@ -155,6 +155,8 @@ int installTunedClang(bool force);
 // offers to install it (asking again before going without it). Never fails;
 // discovery then falls back to the next toolchain.
 void offerTunedClang(const std::vector<std::string>& prefer);
+// `wind add <library>... [--to <target>]`.
+int cmdAdd(Session& s, const std::vector<std::string>& libraries, const std::string& to);
 int cmdDeps(Session& s, const std::string& action);
 int cmdFetch(Session& s, std::optional<std::string> config);
 int cmdWatch(Session& s, const BuildOptions& o);

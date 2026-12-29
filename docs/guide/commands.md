@@ -20,7 +20,7 @@ from any folder inside the project. `wind help` shows the most used commands, `w
 | [`tune`](commands-speed.md#tune), [`templates`](commands-speed.md#templates), [`pch`](commands-speed.md#pch), [`pgo`](commands-speed.md#pgo) | Find faster settings, share templates, suggest a precompiled header, optimize with a profile |
 | [`cache`](commands-speed.md#cache), [`watch`](commands-speed.md#watch), [`warm`](commands-speed.md#warm), [`ahead`](commands-speed.md#ahead) | Look after the cache, build before you ask |
 | **[For projects and tools](commands-setup.md)** | |
-| [`fetch`](commands-setup.md#fetch), [`deps`](commands-setup.md#deps), [`import`](commands-setup.md#import) | Get packages, show what they contribute, start from a CMake project |
+| [`add`](commands-setup.md#add), [`fetch`](commands-setup.md#fetch), [`deps`](commands-setup.md#deps), [`import`](commands-setup.md#import) | Add libraries, get packages, show what they contribute, start from a CMake project |
 | [`ide vs`](commands-setup.md#ide-vs), [`graph`](commands-setup.md#graph), [`toolchain install`](commands-setup.md#toolchain-install) | Visual Studio files, the planned steps, a compiler |
 
 Variables such as `WINDHOVER_TOOLCHAIN` are on the page about [environment variables](environment.md).

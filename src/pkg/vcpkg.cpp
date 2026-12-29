@@ -323,13 +323,14 @@ Result<fs::path> locateVcpkg(const manifest::Manifest& m, const toolchain::Packa
         const fs::path exe = platform::fromUtf8(*env) / kVcpkgExe;
         if (isFile(exe)) return exe;
     }
+    if (auto own = toolchain::ownVcpkgDir(); own && isFile(*own / kVcpkgExe)) return *own / kVcpkgExe;
     if (!tool.vsInstallPath.empty()) {
         const fs::path exe = platform::fromUtf8(tool.vsInstallPath) / "VC" / "vcpkg" / kVcpkgExe;
         if (isFile(exe)) return exe;
     }
     if (auto onPath = platform::findOnPath("vcpkg")) return *onPath;
     auto e = diag::makeError("E3100", "vcpkg not found");
-    e.withHelp("set VCPKG_ROOT to a bootstrapped vcpkg checkout, set [vcpkg] root, or install Visual Studio "
+    e.withHelp("`wind add <library>` downloads it; or set VCPKG_ROOT to a bootstrapped vcpkg checkout, set [vcpkg] root, or install Visual Studio "
                "with the vcpkg component");
     return std::unexpected(std::move(e));
 }
@@ -613,6 +614,8 @@ Result<InstallResult> ensureInstalled(const InstallRequest& req) {
         if (it != env.end()) it->second = std::move(value);
         else env.emplace_back(std::move(name), std::move(value));
     };
+    // Set but empty, vcpkg on Windows takes it for a folder and fails.
+    std::erase_if(env, [](const platform::EnvVar& v) { return v.first == "VCPKG_ROOT" && v.second.empty(); });
     if (req.jobs) setEnv("VCPKG_MAX_CONCURRENCY", std::to_string(req.jobs));
 #ifndef _WIN32
     // vcpkg's Linux and macOS toolchains use CC/CXX: build dependencies with

@@ -329,6 +329,8 @@ inline constexpr std::string_view kTunedClangVersion = "23.1.7-5";
 // Its install folder (holding bin/clang++): $WINDHOVER_CLANG_DIR, else
 // $XDG_DATA_HOME/windhover/clang/<version> (~/.local/share/...).
 [[nodiscard]] std::optional<std::filesystem::path> tunedClangDir();
+// The vcpkg that `wind add` downloads when the machine has none.
+[[nodiscard]] std::optional<std::filesystem::path> ownVcpkgDir();
 // The toolchain families discover() tries, in order: [toolchain] prefer,
 // overridden by $WINDHOVER_TOOLCHAIN, else the platform default.
 [[nodiscard]] std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer);
