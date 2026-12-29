@@ -2446,16 +2446,19 @@ def test_ahead(kestrel, work):
         "src/main.cpp": '#include "v.h"\nint main() { return v() - 1; }\n'})
     run(kestrel, root, "build")
     def ahead(text):
-        p = subprocess.run([kestrel, "-C", root, "ahead", os.path.join(root, "src", "main.cpp")], input=text, capture_output=True, text=True)
-        check(p.returncode == 0, f"ahead failed:\n{p.stdout}{p.stderr}")
-        return "1 object compiled ahead" in p.stdout + p.stderr
+        p = subprocess.run([kestrel, "-C", root, "ahead", os.path.join(root, "src", "main.cpp")], input=text.encode(), capture_output=True)
+        out = (p.stdout + p.stderr).decode()
+        check(p.returncode == 0, f"ahead failed:\n{out}")
+        return "1 object compiled ahead" in out
     def objects():
         found = {}
         for d, _, names in os.walk(os.path.join(root, "out", "debug", "obj")):
             for n in names:
-                if n.endswith((".o", ".dwo")):
+                if n.endswith((".o", ".dwo", ".obj")):
                     with open(os.path.join(d, n), "rb") as f:
                         found[n] = f.read()
+                    if n.endswith(".obj"):  # COFF: when it was compiled
+                        found[n] = found[n][:4] + found[n][8:]
         return found
     texts = [f'#include "v.h"\nint main() {{ return {i} * (v() - 1); }}\n' for i in range(1, 6)]
     if not ahead(texts[0]):

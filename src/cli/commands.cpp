@@ -19,6 +19,10 @@
 #include <thread>
 #include <map>
 #include <set>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace kestrel::cli {
 
@@ -405,6 +409,9 @@ int cmdWarm(Session& s, const BuildOptions& o) {
 }
 
 int cmdAhead(Session& s, const std::optional<std::string>& config, const std::string& file) {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);  // the text as it will be saved, line ends included
+#endif
     const std::string text(std::istreambuf_iterator<char>(std::cin), {});
     if (!findRoot(s)) return kUsage;
     platform::lowerPriority();
