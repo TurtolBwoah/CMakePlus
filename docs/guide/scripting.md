@@ -1,38 +1,42 @@
 # Build scripts
 
-`windhover.toml` is a plain list of settings. When a project needs more than that (the same
-library described ten times, a target per file, options, values from git), describe it with a
-script named `windhover.build` instead. A script has variables, functions, loops and
+This is a whole `windhover.build`:
+
+```text
+executable("hello", "src/*.cpp")
+```
+
+You can use it in place of a `windhover.toml`, which is a plain list of settings. When a project needs more than that (the same
+library described ten times, a target per file, options, values from git), a script
+is shorter. A script has variables, functions, loops and
 conditions, and it sets the same keys as the [manifest](manifest.md).
 
 ```text
 project("game", version = "1.4.0", cxx_std = "c++20")
 
-let vulkan = option("vulkan", true, "Render with Vulkan")
+vulkan = option("vulkan", true, "Render with Vulkan")
 
 fn module(name, uses = []) {
-    return static_library(name) {
-        sources = ["src/${name}/*.cpp"]
-        public.includes = ["include"]
+    return static_library(name, "src/${name}/*.cpp") {
+        public.includes = "include"
         public_deps = uses
     }
 }
 
-module("core")
-module("audio", uses = ["core"])
-module("render", uses = ["core"]) {
-    if vulkan { defines += ["USE_VULKAN"] }
-    if windows { link_libraries += ["gdi32.lib"] }
+core = module("core")
+audio = module("audio", uses = core)
+render = module("render", uses = core) {
+    if vulkan { defines += "USE_VULKAN" }
+    if windows { link_libraries += "gdi32.lib" }
 }
 
-executable("game") {
-    sources = ["app/*.cpp"]
-    deps = ["audio", "render"]
-    if config == "release" { defines += ["SHIPPING"] }
+executable("game", "app/*.cpp") {
+    deps = [audio, render]
+    if config == "release" { defines += "SHIPPING" }
 }
 
 for file in glob("tests/*.cpp") {
-    test(stem(file), sources = [file], deps = ["core"])
+    test(stem(file), file, deps = core)
 }
 ```
 
@@ -48,14 +52,13 @@ Keep `windhover.toml` alone while it is enough: it is easier to read, and editor
 ## Targets and settings
 
 `project`, `executable`, `static_library`, `shared_library`, `object_library` and `test` take a name.
-Settings go into the call, into the block after it, or both. Inside the block, a plain name is a key of
-the target:
+For a target, the sources can follow the name. Settings go into the call, into the block after it, or both. Inside
+the block, a plain name is a key of the target:
 
 ```text
-let app = executable("app", subsystem = "windows") {
-    sources = ["app/*.cpp"]
-    public.includes = ["include"]                 # one key of a subtable
-    public { defines = ["API"]; includes += ["gen"] }   # or several
+app = executable("app", "app/*.cpp", subsystem = "windows") {
+    public.includes = "include"                   # one key of a subtable
+    public { defines = "API"; includes += "gen" }       # or several
     generate {                                    # one more generate step each time
         name = "schema"
         tool = "flatc"
@@ -63,9 +66,12 @@ let app = executable("app", subsystem = "windows") {
         outputs = ["monster_generated.h"]
     }
 }
-app.defines += ["LATER"]                          # also after the block
-target("app").deps += ["core"]                    # by name
+app.defines += "LATER"                            # also after the block
+target("app").deps += "core"                      # by name
 ```
+
+A list with one string in it needs no brackets, so `sources = "a.cpp"` means `sources = ["a.cpp"]`. `deps` and `public_deps` take
+the name of a target or the target itself. Without a `project(...)`, the project is named after its folder.
 
 A function that ends with `return static_library(...)` can be followed by a block too. In a
 block, `this` is the target, to pass it to a function.
@@ -76,7 +82,7 @@ All other tables of the manifest are written with their names:
 defaults.warnings = "high"
 configs.release.lto = "thin"
 configs.asan { inherits = "debug" }
-tools.flatc.find = ["flatc"]
+tools.flatc.find = "flatc"
 dependencies { fmt = "*"; "nlohmann-json" = "*" }
 workspace.members = ["libs/*", "app"]
 ```
@@ -92,8 +98,8 @@ can read, but an `if` on them works inside a target:
 
 ```text
 executable("app") {
-    if config == "release" and compiler != "msvc" { compile_options += ["-fno-plt"] }
-    else if config in ["debug", "asan"] { defines += ["CHECKS"] }
+    if config == "release" and compiler != "msvc" { compile_options += "-fno-plt" }
+    else if config in ["debug", "asan"] { defines += "CHECKS" }
 }
 ```
 
@@ -110,8 +116,8 @@ this machine first and then again for that system.
 ## Options
 
 ```text
-let gui = option("gui", true, "Build the user interface")
-let backend = option("backend", "gl", "Renderer", choices = ["gl", "vulkan"])
+gui = option("gui", true, "Build the user interface")
+backend = option("backend", "gl", "Renderer", choices = ["gl", "vulkan"])
 ```
 
 ```console

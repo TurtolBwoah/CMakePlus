@@ -24,13 +24,13 @@ surprises. `str(x)`, `int(x)` and `compare_versions(a, b)` say what you mean.
 ## Variables and expressions
 
 ```text
-let files = glob("src/*.cpp")          # a new variable
-files += ["extra.cpp"]                 # change it; -= removes elements
-let names = [stem(f) for f in files if f != "src/main.cpp"]
-let flags = windows ? ["/W4"] : ["-Wall"]
-let first = files[0]                   # files[-1] is the last
-let limits = { fast = 1, slow = 60 }
-let t = limits.slow                    # or limits["slow"]
+files = glob("src/*.cpp")              # a new variable
+files += "extra.cpp"                   # change it; -= removes elements
+names = [stem(f) for f in files if f != "src/main.cpp"]
+flags = windows ? ["/W4"] : ["-Wall"]
+first = files[0]                       # files[-1] is the last
+limits = { fast = 1, slow = 60 }
+t = limits.slow                        # or limits["slow"]
 ```
 
 Operators, from the weakest: `? :`, `or`, `and`, `not`, then `==` `!=` `<` `<=` `>` `>=` `in` `not in`,
@@ -53,15 +53,20 @@ fn library(name, uses = []) {          # a parameter can have a default
 library("net", uses = ["core"])
 ```
 
-A function sees the variables around it. Whatever a `let` creates in a block, loop or function
-exists only there.
+A function sees the variables around it. A variable that a function creates exists only in the function. One that an `if`
+or a loop creates still exists after it.
+
+### When you need `let`
+
+In the block of a target, `name = value` changes a setting of the target. Write `let name = value` to create a variable there. It
+works everywhere, and the variable exists only in the block, loop or function that has the `let`.
 
 ## Built-in functions
 
 | Function | Result |
 |---|---|
-| `project(name, ...)` | Sets `[project]` |
-| `executable(name, ...)`, `static_library`, `shared_library`, `object_library`, `test` | A new target |
+| `project(name, ...)` | Sets `[project]`. Without it, the project has the name of its folder. |
+| `executable(name, sources, ...)`, `static_library`, `shared_library`, `object_library`, `test` | A new target |
 | `target(name)` | A target that already exists |
 | `option(name, default, help, choices = [...])` | The value of an option |
 | `include(file)` | Runs another script |
@@ -90,14 +95,14 @@ A program that takes long, or that writes files, belongs in a
 
 | CMake | Script |
 |---|---|
-| `set(FILES a.cpp b.cpp)`, `list(APPEND FILES c.cpp)` | `let files = ["a.cpp", "b.cpp"]`, `files += ["c.cpp"]` |
+| `set(FILES a.cpp b.cpp)`, `list(APPEND FILES c.cpp)` | `files = ["a.cpp", "b.cpp"]`, `files += "c.cpp"` |
 | `foreach(m IN LISTS MODULES) ... endforeach()` | `for m in modules { ... }` |
 | `function(add_module name) ... endfunction()` | `fn add_module(name) { ... }` |
-| `cmake_parse_arguments` | Named arguments: `add_module("a", deps = ["b"])` |
-| `option(GUI "help" ON)`, `cmake -DGUI=OFF` | `let gui = option("gui", true, "help")`, `wind build -D gui=off` |
+| `cmake_parse_arguments` | Named arguments: `add_module("a", deps = "b")` |
+| `option(GUI "help" ON)`, `cmake -DGUI=OFF` | `gui = option("gui", true, "help")`, `wind build -D gui=off` |
 | `if(WIN32)`, `if(MSVC)` | `if windows`, `if compiler == "msvc"` inside a target |
-| `$<$<CONFIG:Release>:FAST>` | `if config == "release" { defines += ["FAST"] }` |
-| `execute_process(COMMAND git ... OUTPUT_VARIABLE v)` | `let v = run(["git", ...])` |
+| `$<$<CONFIG:Release>:FAST>` | `if config == "release" { defines += "FAST" }` |
+| `execute_process(COMMAND git ... OUTPUT_VARIABLE v)` | `v = run(["git", ...])` |
 | `include(rules.cmake)` | `include("rules.build")` |
 | `file(GLOB ... CONFIGURE_DEPENDS ...)` | `glob("...")`; new files are always noticed |
 | `message(STATUS ...)`, `message(FATAL_ERROR ...)` | `print(...)`, `fail(...)` |
