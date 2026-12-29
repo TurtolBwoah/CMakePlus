@@ -259,7 +259,7 @@ Two things make such tests run even less:
   functions changed, or data they can reach, or code that runs before `main`. Without LTO,
   sanitizers and shared libraries of the project; other tests run when their program changes. A
   test that reads its own program file needs `--rerun` or no `inputs` key.
-- **Passes in the cache.** With [Kestrel's own cache](caching.md#cmakes-own-cache), a pass
+- **Passes in the cache.** With [Kestrel's own cache](caching.md#kestrels-own-cache), a pass
   also counts in another folder, after a `clean`, and through a shared cache on another
   computer, if the program and everything above are the same there (not for debug builds with MSVC and clang-cl, whose incremental links
   differ each time). Environment variables count

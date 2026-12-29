@@ -1,5 +1,8 @@
 site_name: Kestrel
-site_description: A simple, fast, MSVC- and vcpkg-first C++ build system. Independent project, not affiliated with Kitware.
+site_description: A fast build system for C and C++ on Windows, Linux and macOS, with packages from vcpkg.
+site_url: https://turtolbwoah.github.io/Kestrel/
+repo_url: https://github.com/TurtolBwoah/Kestrel
+repo_name: TurtolBwoah/Kestrel
 docs_dir: docs
 site_dir: site
 strict: true
@@ -7,26 +10,32 @@ strict: true
 theme:
   name: material
   features:
+    - navigation.tabs
     - navigation.sections
     - navigation.top
     - navigation.footer
-    - navigation.indexes
     - search.highlight
+    - search.suggest
     - content.code.copy
     - toc.follow
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-night
         name: Dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-sunny
         name: Light mode
+
+extra_css:
+  - stylesheets/extra.css
 
 markdown_extensions:
   - tables
@@ -48,27 +57,54 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Guide:
+      - Getting started: guide/index.md
+      - Using Kestrel:
+          - Dependencies: guide/dependencies.md
+          - Build scripts: guide/scripting.md
+          - Other systems and compilers: guide/platforms.md
+          - Migrating from CMake: guide/migrating-from-cmake.md
+      - Speed:
+          - Faster builds: guide/faster-builds.md
+          - Build caching: guide/caching.md
+      - Reference:
+          - kestrel.toml: guide/manifest.md
+          - Commands: guide/commands.md
   - Benchmarks: benchmarks/index.md
-  - Assessment:
-      - Overview: assessment/00-index.md
-      - 1. Executive assessment: assessment/01-executive-assessment.md
-      - 2. Landscape and assumptions: assessment/02-landscape-and-assumptions.md
-      - 3. Architecture: assessment/03-architecture.md
-      - 4. Module specifications: assessment/04-module-specifications.md
-      - 5. Build graph and scheduler: assessment/05-build-graph-and-scheduler.md
-      - 6. Incremental compilation: assessment/06-incremental-compilation.md
-      - 7. Build caching: assessment/07-build-caching.md
-      - 8. Compiler and linker integration: assessment/08-compiler-linker-integration.md
-      - 9. vcpkg integration: assessment/09-vcpkg-integration.md
-      - 10. Configuration format: assessment/10-configuration-format.md
-      - 11. Repository structure: assessment/11-repository-structure.md
-      - 12. Roadmap: assessment/12-roadmap.md
-      - 13. Benchmarking: assessment/13-benchmarking.md
-      - 14. Risk register: assessment/14-risk-register.md
-      - 15. Hardest problems and spikes: assessment/15-hardest-problems.md
-      - 16. First-milestone checklist: assessment/16-first-milestone-checklist.md
-      - 17. Open questions: assessment/17-open-questions.md
-      - 18. Speed strategy: assessment/18-speed-strategy.md
-      - 19. Performance plan: assessment/19-performance-plan.md
-  - Spikes:
-      - S2 package probe: spikes/s2-package-probe.md
+  - Design:
+      - Assessment:
+          - Overview: assessment/00-index.md
+          - 1. Executive assessment: assessment/01-executive-assessment.md
+          - 2. Landscape and assumptions: assessment/02-landscape-and-assumptions.md
+          - 3. Architecture: assessment/03-architecture.md
+          - 4. Module specifications: assessment/04-module-specifications.md
+          - 5. Build graph and scheduler: assessment/05-build-graph-and-scheduler.md
+          - 6. Incremental compilation: assessment/06-incremental-compilation.md
+          - 7. Build caching: assessment/07-build-caching.md
+          - 8. Compiler and linker integration: assessment/08-compiler-linker-integration.md
+          - 9. vcpkg integration: assessment/09-vcpkg-integration.md
+          - 10. Configuration format: assessment/10-configuration-format.md
+          - 11. Repository structure: assessment/11-repository-structure.md
+          - 12. Roadmap: assessment/12-roadmap.md
+          - 13. Benchmarking: assessment/13-benchmarking.md
+          - 14. Risk register: assessment/14-risk-register.md
+          - 15. Hardest problems and spikes: assessment/15-hardest-problems.md
+          - 16. First-milestone checklist: assessment/16-first-milestone-checklist.md
+          - 17. Open questions: assessment/17-open-questions.md
+          - 18. Speed strategy: assessment/18-speed-strategy.md
+          - 19. Performance plan: assessment/19-performance-plan.md
+      - Decisions:
+          - "1. Ninja is the executor through v1.0": design/adr-001-ninja-executor.md
+          - "2. std::expected for expected failures, exceptions only for bugs": design/adr-002-expected-errors.md
+          - "3. /Z7 (debug info in objects) is the default": design/adr-003-z7-default.md
+          - "4. Ninja runs in the toolchain environment; toolchain changes clean the config": design/adr-004-ninja-environment-and-cutoff.md
+          - "5. Gate G1, the native executor, stays deferred (for now)": design/adr-005-gate-g1-native-executor.md
+          - "6. Kestrel's own action cache, with a bazel-remote HTTP remote": design/adr-006-own-action-cache.md
+          - "7. CMake only resolves packages, through a cached File API probe": design/adr-007-cmake-probe.md
+          - "8. No daemon in v1": design/adr-008-no-daemon.md
+          - "9. Precompiled headers picked from the project's own headers": design/adr-009-project-pch.md
+          - "10. An optional build script, kestrel.build": design/adr-010-build-scripts.md
+          - "11. After a header edit, compile only what uses the change": design/adr-011-header-edits.md
+      - Notes:
+          - First milestone: design/m1-notes.md
+          - Package probe: spikes/s2-package-probe.md

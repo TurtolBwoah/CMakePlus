@@ -1,55 +1,72 @@
 # Kestrel
 
-**A very fast C++ build system for Windows, Linux and macOS.**
+Kestrel is a build system for C and C++. You describe the project in a `kestrel.toml` and run `kestrel build`. There is
+no separate configure step.
 
-The kestrel is a small, fast falcon. This one makes debug builds of real C++ projects **1.7 to 3.3 times as fast as CMake**
-with the same Visual Studio compiler, and **3.5 to 5 times as fast** on Linux with its own tuned Clang.
-You describe your project in one short file, and there is no configure step.
+It runs on Windows, Linux and macOS with MSVC, GCC or Clang, and gets packages from vcpkg.
 
-## Benchmarks
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-dark.svg">
+    <img alt="Bar chart: build times of abseil, protobuf and Apache Arrow on Windows with Kestrel, CMake and Meson" src="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-light.svg">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-dark.svg">
+    <img alt="Bar chart: build times of abseil, protobuf and Apache Arrow on Linux with Kestrel, CMake and Meson" src="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-light.svg">
+  </picture>
+</p>
 
-Full debug builds from an empty folder, in seconds. Lower is better.
+*Full debug builds, all three tools with the same compiler. The charts come from the last run of the
+[benchmarks workflow](https://github.com/TurtolBwoah/Kestrel/actions/workflows/benchmarks.yml).
+[Release builds, small edits and Kestrel's own Clang](https://turtolbwoah.github.io/Kestrel/benchmarks/) are on the website.*
 
-| Windows, MSVC | CMake | Meson | Kestrel |
-|---|---:|---:|---:|
-| abseil | 53.9 | 57.5 | **17.2** |
-| protobuf | 90.1 | 89.9 | **27.4** |
-| Apache Arrow | 176.0 | 185.5 | **105.3** |
+## Example
 
-| Linux, GCC | CMake | Meson | Kestrel | Kestrel with its own Clang |
-|---|---:|---:|---:|---:|
-| abseil | 23.9 | 21.1 | **12.1** | **4.8** |
-| protobuf | 49.6 | 52.4 | **24.7** | **10.5** |
-| Apache Arrow | 249.5 | 254.1 | **193.1** | **72.3** |
+```toml
+format = 1
 
-A rebuild with nothing changed takes 0.02 seconds or less. After a change to one source file, the Windows builds
-above take 0.2 to 2.3 seconds, against 0.8 to 2.7 with CMake.
+[project]
+name = "hello"
+cxx_std = "c++20"
 
-Measured on GitHub's 4-core machines on 2026-12-27, with projects imported by `kestrel import cmake`. Release builds gain less when the compiler is the same:
-[all results and how to repeat them](bench/README.md#cmake-meson-and-kestrel-2026-12-27).
+[dependencies]
+fmt = "*"
 
-## Why it is fast
+[target.hello]
+type = "executable"
+sources = ["src/*.cpp"]
+packages = ["fmt"]
+```
 
-- **Shared headers are read once.** Kestrel can precompile the headers that many files include, and picks them itself.
-  Two settings in the quick start turn this on, and `kestrel import cmake` writes them for you.
-- **Needless work is skipped.** Changing a comment usually recompiles nothing, and the same compile never runs twice.
-- **Finished work is reused.** A built-in cache, local or shared with your team, brings back earlier builds.
-- **It comes with a tuned Clang**, which it offers to install for you.
+```console
+kestrel build               # writes out/debug/bin/hello
+kestrel build -c release
+kestrel test                # builds and runs the test targets
+```
 
-## Features
+## Why is it faster?
 
-- One readable `kestrel.toml`, or a small [scripting language](docs/guide/scripting.md) when you need more
-- [vcpkg packages](docs/guide/dependencies.md) without writing any CMake
-- Imports existing CMake projects
-- C++20 modules and `import std`
-- Parallel test runner
-- Builds for [Android, iOS, WebAssembly and more](docs/guide/platforms.md)
-- Works with MSVC, Clang, GCC, Visual Studio, VS Code and clangd
+A C++ compiler spends much of its time reading the same headers again for every source file. Precompiled headers fix that,
+but in most build systems you have to write one and keep it up to date. Kestrel looks at what your files include and makes
+them for you:
+
+```toml
+[defaults]
+std_pch = true      # standard library headers
+project_pch = true  # headers of your own that many files include
+```
+
+These are off in a new project, since they can clash with some code. The benchmarks use them.
+
+Kestrel also compares what the compiler sees, not only when a file was saved, so editing a comment usually
+compiles nothing. It has a [build cache](docs/guide/caching.md) that you can share with your team.
+
+It can't do much about code that is slow to compile by itself. Apache Arrow is full of heavy templates, and
+an optimized build of it is only a little faster than with CMake.
 
 ## Install
 
-There is no ready-made download yet, so build it from source. You need CMake and a C++23 compiler: Visual Studio 2022,
-GCC 14 or Clang 18, or newer.
+There are no downloads yet, so you build it yourself. You need CMake and Visual Studio 2022, GCC 14 or Clang 18, or newer.
 
 ```console
 git clone https://github.com/TurtolBwoah/Kestrel
@@ -58,60 +75,39 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```
 
-Then add the folder with the new `kestrel` program to your `PATH`: `build/bin/Release` on Windows with Visual Studio,
-`build/bin` elsewhere.
+Put `build/bin` on your `PATH` (`build\bin\Release` with Visual Studio), then run `kestrel doctor` in a project to see which
+compiler it found.
 
-## Quick start
+## Trying it on a CMake project
 
-Put this in `kestrel.toml`, next to a `src` folder with your code:
-
-```toml
-format = 1
-
-[project]
-name = "hello"
-
-[defaults]
-std_pch = true      # precompile the standard headers
-project_pch = true  # and your own that many files include
-
-[target.hello]
-type = "executable"
-sources = ["src/*.cpp"]
-```
+Kestrel can write a first `kestrel.toml` from a configured CMake build folder. Your CMake files stay as they are.
 
 ```console
-kestrel build
-```
-
-The program is now in `out/debug/bin`. For a fast release build, use `kestrel build -c release`.
-
-**Coming from CMake?** Configure your project once, then let Kestrel write the file for you:
-
-```console
+cmake -S . -B build
 kestrel import cmake build
 kestrel build
 ```
 
+Custom commands and a few other things don't carry over. They are marked `TODO` in the file, and the
+[migration guide](docs/guide/migrating-from-cmake.md) says what to do with them.
+
 ## Documentation
 
-- [User guide](docs/guide/index.md)
-- [All commands](docs/guide/commands.md)
-- [All settings](docs/guide/manifest.md)
-- [Moving from CMake](docs/guide/migrating-from-cmake.md)
-- [Faster builds](docs/guide/faster-builds.md)
+The docs are at [turtolbwoah.github.io/Kestrel](https://turtolbwoah.github.io/Kestrel/). Good places to start:
+
+- [Getting started](docs/guide/index.md)
+- [`kestrel.toml` reference](docs/guide/manifest.md)
+- [Making builds faster](docs/guide/faster-builds.md)
 
 ## Status
 
-Kestrel is early software (0.0.x). It is tested on Windows, Linux and macOS, but settings can still change.
-It was called CMake+ until December 2026, and [old projects still build](docs/guide/index.md#coming-from-cmake).
+Kestrel is at version 0.0.x. It builds real projects, and every change is tested on Windows, Linux and macOS, but settings may
+still change between versions. If you used it as CMake+, its name until December 2026, your
+[old project files still work](docs/guide/index.md#coming-from-cmake).
 
-## Contributing
-
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test Kestrel.
+Found a bug, or a project it can't build? Please [open an issue](https://github.com/TurtolBwoah/Kestrel/issues).
+To work on Kestrel itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[Apache 2.0](LICENSE). The code in `third_party` keeps its own licenses.
-
-Kestrel is an independent project, not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
+[Apache 2.0](LICENSE). Kestrel is not affiliated with Kitware, the makers of CMake.
