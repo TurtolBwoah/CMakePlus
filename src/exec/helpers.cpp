@@ -317,6 +317,8 @@ private:
 
     // Returns what went wrong.
     std::string connect(Peer& p) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto passed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
         const auto self = platform::readFile(platform::fromUtf8(tools_.self));
         if (!self) return "cannot read " + tools_.self;
         std::string name, copy;
@@ -353,6 +355,7 @@ private:
         Reader greeting{*hello};
         const auto cores = static_cast<unsigned>(greeting.number());
         if (!greeting.ok || cores == 0) return "it gave an answer that kestrel does not understand";
+        const double greeted = passed();
 
         const Project& project = theProject();
         Writer w;
@@ -369,24 +372,34 @@ private:
         for (const auto& [exe, print] : project.compilers) w.put(exe).put(print);
         w.put(project.files.size());
         for (const auto& f : project.files) w.put(f.path).put(f.hash.hex());
+        const double listed = passed();
         if (!send(p, w.bytes)) return "the connection ended";
         const auto answer = p.channel->receive();
         if (!answer) return "the connection ended";
         Reader needs{*answer};
         if (const auto refused = needs.get(); !refused.empty()) return std::string(refused);
-        Writer files;
-        const auto n = needs.count();
-        files.put(n);
-        for (std::uint64_t i = 0; i < n; ++i) {
+        const double compared = passed();
+        std::vector<const File*> missing(static_cast<std::size_t>(needs.count()));
+        for (auto& f : missing) {
             const auto at = needs.number();
             if (!needs.ok || at >= project.files.size()) return "it gave an answer that kestrel does not understand";
-            const auto& f = project.files[static_cast<std::size_t>(at)];
-            auto content = platform::readFile(platform::fromUtf8(map_.root + "/" + f.path)).value_or("");
-            if (isOwnWrapper(f.path, content)) content = map_.toPortable(content);
-            files.put(f.path).put(cache::encodeBlob(content));
+            f = &project.files[static_cast<std::size_t>(at)];
         }
+        const std::size_t n = missing.size();
+        std::vector<std::string> packed(n);
+        platform::forEachRange(n, [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) {
+                auto content = platform::readFile(platform::fromUtf8(map_.root + "/" + missing[i]->path)).value_or("");
+                if (isOwnWrapper(missing[i]->path, content)) content = map_.toPortable(content);
+                packed[i] = cache::encodeBlob(content);
+            }
+        }, 32);
+        Writer files;
+        files.put(n);
+        for (std::size_t i = 0; i < n; ++i) files.put(missing[i]->path).put(packed[i]);
         if (!send(p, files.bytes)) return "the connection ended";
-        diag::debug("{}: {} cores, {} files sent, {}", p.host, cores, n, sizeText(files.bytes.size()));
+        diag::debug("{}: {} cores, {} files sent, {}; answered after {:.1f} s, files listed {:.1f}, compared {:.1f}, sent {:.1f}", p.host, cores, n,
+                    sizeText(files.bytes.size()), greeted, listed, compared, passed());
         std::lock_guard lock(mutex_);
         p.cores = cores;
         for (const auto& f : project.files) p.files.emplace(f.path, f.hash);
@@ -797,21 +810,33 @@ private:
     }
 
     bool takeFiles(Reader& r) {
-        for (auto n = r.count(); n > 0; --n) {
-            const std::string path(r.get());
-            auto content = cache::decodeBlob(r.get());
-            if (!r.ok || !content || !inside(path)) return false;
-            if (isOwnWrapper(path, *content)) content = map_.toLocal(*content);
-            const fs::path p = platform::fromUtf8(path);
-            std::error_code ec;
-            fs::create_directories(p.parent_path(), ec);
-            if (!platform::atomicWriteUnflushed(p, *content)) return false;
-            // The cache does not store compiles of files that are just being edited.
-            fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::seconds(10), ec);
-            facts_->setContent(path, *content);
-            facts_->setContent(map_.root + "/" + path, *content);
+        std::vector<std::pair<std::string, std::string_view>> files(static_cast<std::size_t>(r.count()));
+        for (auto& [path, packed] : files) {
+            path = r.get();
+            packed = r.get();
+            if (!r.ok || !inside(path)) return false;
         }
-        return r.ok;
+        // Several at once: Windows takes milliseconds for each.
+        std::atomic<bool> ok = true;
+        platform::forEachRange(files.size(), [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) {
+                const std::string& path = files[i].first;
+                auto content = cache::decodeBlob(files[i].second);
+                if (content && isOwnWrapper(path, *content)) content = map_.toLocal(*content);
+                const fs::path p = platform::fromUtf8(path);
+                std::error_code ec;
+                fs::create_directories(p.parent_path(), ec);
+                if (!content || !platform::atomicWriteUnflushed(p, *content)) {
+                    ok = false;
+                    return;
+                }
+                // The cache does not store compiles of files that are just being edited.
+                fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::seconds(10), ec);
+                facts_->setContent(path, *content);
+                facts_->setContent(map_.root + "/" + path, *content);
+            }
+        }, 16);
+        return r.ok && ok;
     }
 
     void work() {

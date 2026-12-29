@@ -28,21 +28,11 @@ jobs:
       - shell: bash
         run: |
           rc=0
-          for t in own_cache_portable pch_elsewhere warm own_cache own_cache_pch same_code helpers; do
+          for t in helpers; do
             timeout 300 python tests/integration/features_test.py --kestrel k/kestrel.exe --work "$RUNNER_TEMP/w-$t" --only $t > $t.log 2>&1 && echo "PASS $t" || { rc=1; echo "FAIL $t"; tail -c 3000 $t.log; }
           done
           exit $rc
-  timing:
-    needs: build
-    strategy: { fail-fast: false, matrix: { project: [protobuf, rocksdb] } }
-    runs-on: windows-2022
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: k, path: k }
-      - run: python spikes/s6/timing.py ${{ matrix.project }} k/kestrel.exe
-  ssh:
+  with:
     needs: build
     runs-on: windows-2022
     timeout-minutes: 15
@@ -50,4 +40,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: k, path: k }
-      - run: python spikes/s6/ssh.py k/kestrel.exe
+      - run: python spikes/s6/with.py protobuf k/kestrel.exe

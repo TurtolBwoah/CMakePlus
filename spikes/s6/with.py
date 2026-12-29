@@ -14,7 +14,7 @@ def built(what, store, *args, keep=False):
     t = time.time(); seen = 0
     p = subprocess.Popen([kestrel, "--log=debug", "build", "-j2", *args], cwd=one, env=dict(env, KESTREL_CACHE_DIR=str(W / store)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     for l in p.stdout:
-        if "desk" in l or "PCH" in l or "time: " in l and " ms" in l or l.startswith("cache:"): print(f"     {time.time() - t:6.1f}", l.strip()[:200])
+        if "desk" in l or l.startswith("cache:"): print(f"     {time.time() - t:6.1f}", l.strip()[:200])
     print(f"{what:40} {time.time() - t:6.2f} s rc={p.wait()}", flush=True)
 helper = Path.home() / "AppData/Local/kestrel/helper"
 built("warm up", "s0")
