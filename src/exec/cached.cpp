@@ -86,6 +86,14 @@ double verifyRate(bool remoteHit) {
 
 // Outputs that are valid but not byte-reproducible: never verified.
 bool reproducible(const CachedRun& run) {
+#ifdef __APPLE__
+    // Apple's linker writes the objects' absolute paths into the program, so one linked in another folder differs.
+    if (run.portable && !run.direct && std::ranges::any_of(run.outputs, [](const std::string& o) {
+            const auto ext = platform::fromUtf8(o).extension();
+            return ext.empty() || ext == ".dylib" || ext == ".so";
+        }))
+        return false;
+#endif
     return std::ranges::none_of(run.outputs, [](const std::string& o) { return o.ends_with(".gch") || o.ends_with(".pch") || o.ends_with(".gcm"); });
 }
 
