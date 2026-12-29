@@ -1,11 +1,11 @@
 // Two-way byte channels: to a child process, to this process's own stdin and
-// stdout, and between processes of one user on this computer. POSIX only so
-// far; on Windows every function that opens one fails.
+// stdout, and between processes of one user on this computer.
 #pragma once
 
 #include <kestrel/diag/error.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,13 +39,18 @@ public:
     [[nodiscard]] std::optional<std::string> receive();
     // Just the bytes, for a shell at the other end.
     [[nodiscard]] bool sendRaw(std::string_view bytes);
-    // Ends the receive() of another thread.
+    // Ends the receive() of another thread. (On Windows only with a child.)
     void shutdown() noexcept;
 
 private:
     friend class LocalServer;
-    Channel(int in, int out, int child) : in_(in), out_(out), child_(child) {}
-    int in_ = -1, out_ = -1, child_ = -1;
+#ifdef _WIN32
+    using Handle = std::intptr_t;
+#else
+    using Handle = int;
+#endif
+    Channel(Handle in, Handle out, Handle child) : in_(in), out_(out), child_(child) {}
+    Handle in_ = -1, out_ = -1, child_ = -1;
 };
 
 // Listens for other processes of this user.
@@ -63,9 +68,10 @@ public:
     void stop() noexcept;
 
 private:
-    LocalServer(int fd, int wake, int waker, std::string address) : fd_(fd), wake_(wake), waker_(waker), address_(std::move(address)) {}
-    int fd_ = -1;
-    int wake_ = -1, waker_ = -1;  // a pipe: a byte in it ends accept()
+    using Handle = Channel::Handle;
+    LocalServer(Handle fd, Handle wake, Handle waker, std::string address) : fd_(fd), wake_(wake), waker_(waker), address_(std::move(address)) {}
+    Handle fd_ = -1;
+    Handle wake_ = -1, waker_ = -1;  // a pipe: a byte in it ends accept(). Windows: an event
     std::string address_;
 };
 

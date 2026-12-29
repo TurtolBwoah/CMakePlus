@@ -2750,22 +2750,49 @@ def test_helpers(kestrel, work):
     """build --with <host>: another computer (here a stand-in for ssh with a home
     of its own) compiles, too. Its objects are the ones made here, its cache is
     used, and whatever goes wrong there is done here."""
-    if WINDOWS:
-        return  # not available there yet
     base = os.path.join(work, "helpers")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(os.path.join(base, "bin"))
-    fake = os.path.join(base, "bin", "ssh")
-    with open(fake, "w", encoding="utf-8") as f:
-        f.write(textwrap.dedent(f"""\
-            #!/bin/sh
-            while [ "$1" != -- ]; do shift; done
-            [ "$2" = desk ] || exit 255
-            export HOME={base}/desk KESTREL_CACHE_DIR={base}/desk/store
-            unset XDG_CACHE_HOME KESTREL_HELPERS
-            mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
-            """))
-    os.chmod(fake, 0o755)
+    fake = os.path.join(base, "bin", "ssh" + EXE)
+    if WINDOWS:
+        desk = os.path.join(base, "desk").replace("\\", "/")
+        os.makedirs(desk)
+        stand_in = os.path.join(base, "stand-in")
+        write(stand_in, {
+            "kestrel.toml": """
+                format = 1
+                [project]
+                name = "ssh"
+                [target.ssh]
+                type = "executable"
+                sources = ["ssh.cpp"]
+            """,
+            "ssh.cpp": f"""
+                #include <cstdlib>
+                #include <cstring>
+                int main(int, char** argv) {{
+                    while (std::strcmp(*argv, "--")) ++argv;
+                    if (std::strcmp(argv[1], "desk")) return 255;
+                    _putenv_s("LOCALAPPDATA", "{desk}");
+                    _putenv_s("KESTREL_CACHE_DIR", "{desk}/store");
+                    _putenv_s("KESTREL_HELPERS", "");
+                    return std::system(argv[2]);
+                }}
+            """,
+        })
+        run(kestrel, stand_in, "build")
+        shutil.copy(os.path.join(stand_in, "out", "debug", "bin", "ssh.exe"), fake)
+    else:
+        with open(fake, "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent(f"""\
+                #!/bin/sh
+                while [ "$1" != -- ]; do shift; done
+                [ "$2" = desk ] || exit 255
+                export HOME={base}/desk KESTREL_CACHE_DIR={base}/desk/store
+                unset XDG_CACHE_HOME KESTREL_HELPERS
+                mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
+                """))
+        os.chmod(fake, 0o755)
     root = os.path.join(base, "here")
     n = 40
     write(root, {
@@ -2777,7 +2804,7 @@ def test_helpers(kestrel, work):
             backend = "kestrel"
             portable = true
             [tools.python]
-            find = ["python3"]
+            find = ["python3", "python"]
             [target.app]
             type = "executable"
             sources = ["src/*.cpp"]
@@ -2806,7 +2833,7 @@ def test_helpers(kestrel, work):
         found = {}
         for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")):
             for name in fs:
-                if name.endswith(".o"):
+                if name.endswith((".o", ".obj")):
                     with open(os.path.join(d, name), "rb") as f:
                         found[name] = f.read()
         return found
@@ -2817,7 +2844,9 @@ def test_helpers(kestrel, work):
     out = build("store2", "--with", "desk")
     there = re.search(r"desk: (\d+) compiled there, 0 from its cache", out)
     check(there and int(there[1]) > 0 and "done here after all" not in out, f"desk did not help:\n{out}")
-    check(objects() == expected, "the other computer made other objects")
+    # (MSVC's name the folder they were made in.)
+    check(WINDOWS or objects() == expected, "the other computer made other objects")
+    check("LNK4" not in out, f"debug information is lost:\n{out}")
     check(program(root, "debug", "app") == str(2 * n), "wrong output")
     check("no work to do" in build("store2", "--with", "desk"), "the second build does something")
 

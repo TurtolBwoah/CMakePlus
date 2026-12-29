@@ -26,6 +26,12 @@ using namespace detail;
 
 namespace {
 
+#ifdef _WIN32
+constexpr bool kWindows = true;
+#else
+constexpr bool kWindows = false;
+#endif
+
 // ---- messages: fields, each a length and its bytes. Both ends are the same binary.
 
 struct Writer {
@@ -72,6 +78,17 @@ struct Reader {
 std::string compilerFingerprint(const std::string& exe) {
     const auto binary = platform::readFile(platform::fromUtf8(exe));
     if (!binary) return "none";
+    if (kWindows) {  // cl.exe only starts the DLLs next to it
+        std::vector<fs::path> parts;
+        std::error_code ec;
+        for (fs::directory_iterator it(platform::fromUtf8(exe).parent_path(), ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().extension() == ".dll") parts.push_back(it->path());
+        std::ranges::sort(parts);
+        fp::Hasher h;
+        h.field("exe", fp::hashBytes(*binary));
+        for (const auto& p : parts) h.field(platform::toUtf8(p.filename()), fp::hashBytes(platform::readFile(p).value_or("")));
+        return h.finish().hex();
+    }
     std::string said;
     for (const auto& [tool, arg] : {std::pair<std::string, const char*>{exe, "-v"}, {"as", "--version"}}) {
         platform::ProcessSpec spec;
@@ -83,9 +100,10 @@ std::string compilerFingerprint(const std::string& exe) {
     return fp::hashBytes(*binary).hex() + fp::hashBytes(said).hex();
 }
 
-// Variables that change what GCC and Clang do.
+// Variables that change what the compilers do.
 constexpr std::string_view kVariables[] = {"CPATH",  "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "GCC_EXEC_PREFIX",
-                                           "COMPILER_PATH", "SOURCE_DATE_EPOCH", "CCC_OVERRIDE_OPTIONS", "LANG", "LC_ALL", "LC_MESSAGES", "LC_CTYPE"};
+                                           "COMPILER_PATH", "SOURCE_DATE_EPOCH", "CCC_OVERRIDE_OPTIONS", "LANG", "LC_ALL", "LC_MESSAGES", "LC_CTYPE",
+                                           "INCLUDE", "EXTERNAL_INCLUDE", "CL", "_CL_", "VSLANG"};
 
 struct StoredStep {
     fp::Hash256 k1, key;
@@ -127,6 +145,57 @@ bool store(cache::Store& to, Reader& r, const fp::Hash256& expected) {
 
 // A place for each running compile and each result on its way.
 std::string sizeText(std::uint64_t bytes) { return std::format("{:.1f} MB", static_cast<double>(bytes) / 1e6); }
+
+// PowerShell's -EncodedCommand: base64 of UTF-16. (The script is ASCII.)
+std::string encodedCommand(std::string_view script) {
+    constexpr std::string_view kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string bytes, out;
+    for (const char c : script) bytes += {c, '\0'};
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        std::uint32_t v = 0;
+        for (std::size_t k = 0; k < 3; ++k) v = (v << 8) | (i + k < bytes.size() ? static_cast<unsigned char>(bytes[i + k]) : 0u);
+        for (std::size_t k = 0; k < 4; ++k) out += i + k <= bytes.size() ? kDigits[(v >> (18 - 6 * k)) & 63] : '=';
+    }
+    return out;
+}
+
+// What starts this binary on the other computer, whose copy is made once: both
+// ends are always the same version. (The frames are Channel's: a length of 8
+// bytes, then the text.) `system`: gets the kind that both must be.
+Result<std::string> bootstrap(const std::string& self, std::string& system) {
+    const std::string id = fp::hashBytes(self).hexPrefix(24);
+    if (kWindows) {
+        system = "Windows " + platform::getEnv("PROCESSOR_ARCHITECTURE").value_or("AMD64");
+        // The new process gets this one's stdin and stdout; PowerShell's own way to run one would read and change them.
+        const std::string script = std::format(
+            "$ErrorActionPreference='Stop';$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();"
+            "function say($s){{$b=[BitConverter]::GetBytes([uint64]$s.Length)+[Text.Encoding]::ASCII.GetBytes($s);$o.Write($b,0,$b.Length);$o.Flush()}}"
+            "if(\"Windows $env:PROCESSOR_ARCHITECTURE\" -ne '{0}'){{say 'other';exit 1}}"
+            "$d=\"$env:LOCALAPPDATA\\kestrel\\helper\\bin-{1}\";"
+            "if(!(Test-Path \"$d\\kestrel.exe\")){{[void](New-Item -ItemType Directory -Force $d);say 'send';"
+            "$n={2};$b=New-Object byte[] 1048576;$f=[IO.File]::Create(\"$d\\new.$PID\");"
+            "while($n -gt 0){{$r=$i.Read($b,0,[Math]::Min($n,$b.Length));if($r -le 0){{exit 1}};$f.Write($b,0,$r);$n-=$r}};"
+            "$f.Close();Move-Item -Force \"$d\\new.$PID\" \"$d\\kestrel.exe\"}};"
+            "$s=New-Object Diagnostics.ProcessStartInfo \"$d\\kestrel.exe\",'__helper';$s.UseShellExecute=$false;"
+            "$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode",
+            system, id, self.size());
+        return "powershell -NoProfile -NonInteractive -InputFormat None -EncodedCommand " + encodedCommand(script);
+    }
+    platform::ProcessSpec uname;
+    uname.exe = "uname";
+    uname.args = {"-sm"};
+    uname.captureOutput = true;
+    const auto said = platform::runProcess(uname);
+    if (!said) return std::unexpected(said.error());
+    system = said->output.substr(0, said->output.find('\n'));
+    return "exec sh -c " + platform::quoteArgPosix(std::format(
+        "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
+        "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
+        "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
+        "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
+        "exec nice -n 5 \"$d/kestrel\" __helper",
+        system, id, self.size()));
+}
 
 // ------------------------------------------------------------------ this computer
 
@@ -204,7 +273,7 @@ private:
         std::map<std::uint64_t, std::optional<std::string>*> waiting;
     };
 
-    std::string rel(graph::ArtifactId a) const { return fp::relativeTo(g_.artifact(a).path, g_.meta().root, false); }
+    std::string rel(graph::ArtifactId a) const { return fp::relativeTo(g_.artifact(a).path, g_.meta().root, kWindows); }
 
     bool send(Peer& p, const std::string& message) {
         std::lock_guard lock(p.sending);
@@ -246,24 +315,11 @@ private:
     std::string connect(Peer& p) {
         const auto self = platform::readFile(platform::fromUtf8(tools_.self));
         if (!self) return "cannot read " + tools_.self;
-        platform::ProcessSpec uname;
-        uname.exe = "uname";
-        uname.args = {"-sm"};
-        uname.captureOutput = true;
-        const auto system = platform::runProcess(uname);
-        if (!system) return system.error().message;
-        const std::string name = system->output.substr(0, system->output.find('\n'));
-        // This binary goes there once: both ends are always the same version.
-        // (The frames are Channel's: a length of 8 bytes, then the text.)
-        const std::string script = std::format(
-            "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
-            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
-            "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
-            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
-            "exec nice -n 5 \"$d/kestrel\" __helper",
-            name, fp::hashBytes(*self).hexPrefix(24), self->size());
+        std::string name;
+        const auto command = bootstrap(*self, name);
+        if (!command) return command.error().message;
         auto c = platform::Channel::spawn({"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5",
-                                           "-o", "ServerAliveCountMax=3", "--", p.host, "exec sh -c " + platform::quoteArgPosix(script)});
+                                           "-o", "ServerAliveCountMax=3", "--", p.host, *command});
         if (!c) return c.error().message;
         {
             std::lock_guard lock(mutex_);
@@ -285,7 +341,14 @@ private:
         const Project& project = theProject();
         Writer w;
         w.put(project.id).put(g_.meta().family == toolchain::Family::Gcc ? 1 : 0);
-        for (const auto v : kVariables) w.put(platform::getEnv(v).value_or(""));
+        const auto env = stepEnvironment(g_).env;
+        for (const auto v : kVariables) {
+            std::string value = platform::getEnv(v).value_or("");
+            if (env)
+                for (const auto& [name, text] : *env)
+                    if (name == v) value = text;
+            w.put(value);
+        }
         w.put(project.compilers.size());
         for (const auto& [exe, print] : project.compilers) w.put(exe).put(print);
         w.put(project.files.size());
@@ -358,7 +421,7 @@ private:
                     for (auto in : *list)
                         if (!g_.producerOf(in).valid() && g_.artifact(in).path.starts_with(root + "/")) paths.insert(rel(in));
                 for (const std::string_view x : a.argv)
-                    if (x.starts_with("-fplugin=")) paths.insert(fp::relativeTo(std::string(x.substr(9)), root, false));
+                    if (x.starts_with("-fplugin=")) paths.insert(fp::relativeTo(std::string(x.substr(9)), root, kWindows));
             }
             for (const auto& p : paths) project_.files.push_back({p, {}});
             FileFacts facts(root);
@@ -409,10 +472,18 @@ private:
         return job;
     }
 
+    // The precompiled header's own file among the outputs of its step.
+    const std::string& headerPath(graph::ActionId step) const {
+        const auto& a = g_.action(step);
+        for (auto o : a.implicitOutputs)
+            if (isPch(g_.artifact(o).path)) return g_.artifact(o).path;
+        return g_.artifact(a.outputs.front()).path;
+    }
+
     // Its file as the cache packs it, or "" if it names this folder.
     std::string packedHeader(graph::ActionId step) {
-        const std::string path = rel(g_.action(step).outputs.front());
-        const auto key = FileFacts().hash(g_.artifact(g_.action(step).outputs.front()).path);
+        const std::string path = fp::relativeTo(headerPath(step), g_.meta().root, kWindows);
+        const auto key = FileFacts().hash(headerPath(step));
         cache::Store cache(cacheRoot_);
         if (const auto r = key ? cache.getAction(*key) : std::nullopt)
             for (const auto& o : r->outputs)
@@ -471,7 +542,7 @@ private:
                 const auto at = std::ranges::find(argv, std::string("__cache"));
                 // The key of a precompiled header: enough to look up what uses it.
                 const bool pch = g_.action(step).kind == graph::ActionKind::Pch;
-                const auto key = pch ? FileFacts().hash(g_.artifact(g_.action(step).outputs.front()).path) : std::nullopt;
+                const auto key = pch ? FileFacts().hash(headerPath(step)) : std::nullopt;
                 w.put(key ? key->hex() : "").put(headers[&step - job.steps.data()]);
                 w.put(static_cast<std::uint64_t>(argv.end() - at) - 1);
                 for (auto it = at + 1; it != argv.end(); ++it) w.put(map_.toPortable(*it));
@@ -646,7 +717,7 @@ private:
     // Whether `path` stays inside the project's folder.
     static bool inside(const std::string& path) {
         const std::string p = fp::normalizePath(path);
-        return !p.empty() && p.front() != '/' && p != ".." && !p.starts_with("../");
+        return !p.empty() && !fp::isAbsolutePath(p) && !p.contains(':') && p != ".." && !p.starts_with("../");
     }
 
     std::string enter(Reader& r) {
@@ -774,9 +845,20 @@ private:
     std::optional<StoredStep> find(cache::Store& store, const CachedRun& run, const std::vector<std::string>& cmd, const fp::Hash256& k1) {
         const auto dirs = searchDirsFor(run, cmd);
         auto hit = lookupLocal(store, k1, run, dirs, map_, *facts_);
-        if (!hit || !loadContents(store, *hit)) return std::nullopt;
-        StoredStep s{k1, hit->key, {}, std::move(hit->result), {}, std::move(hit->stdoutText)};
-        for (auto& c : hit->contents) s.contents.push_back(std::move(*c));
+        // As the cache keeps it, not as it would be in this folder.
+        auto result = hit ? store.getAction(hit->key) : std::nullopt;
+        if (!result) return std::nullopt;
+        StoredStep s{k1, hit->key, {}, std::move(*result), {}, {}};
+        for (const auto& o : s.result.outputs) {
+            auto c = store.contentOf(o);
+            if (!c) return std::nullopt;
+            s.contents.push_back(std::move(*c));
+        }
+        if (s.result.stdoutDigest) {
+            auto c = store.getBlob(*s.result.stdoutDigest);
+            if (!c) return std::nullopt;
+            s.output = std::move(*c);
+        }
         for (auto& set : store.getManifest(k1))
             if (secondKey(k1, set, dirs, map_, *facts_) == s.key) {
                 s.deps = std::move(set);
@@ -924,7 +1006,7 @@ std::string detail::askForPlace(platform::Channel& helpers, const std::string& o
 Result<std::unique_ptr<Helpers>> Helpers::start(const graph::Graph& g, const Tools& tools, const std::vector<std::string>& hosts, unsigned jobs) {
     if (!g.meta().ownCache || !g.meta().cachePortable) {
         auto e = diag::makeError("", "--with needs Kestrel's own cache with keys that fit other computers");
-        e.help.push_back("put `backend = \"kestrel\"` and `portable = true` under [cache] in kestrel.toml (GCC and Clang)");
+        e.help.push_back("put `backend = \"kestrel\"` and `portable = true` under [cache] in kestrel.toml (not with clang-cl)");
         return std::unexpected(std::move(e));
     }
     const auto root = cache::defaultRoot();
@@ -937,6 +1019,7 @@ Result<std::unique_ptr<Helpers>> Helpers::start(const graph::Graph& g, const Too
 }
 
 int runHelper() {
+    if (kWindows) platform::lowerPriority();  // elsewhere `nice` does it
     const auto root = cache::defaultRoot();
     auto channel = platform::Channel::stdio();
     if (!root || !channel) return 1;
