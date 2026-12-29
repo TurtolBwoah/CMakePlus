@@ -2935,6 +2935,8 @@ def test_warm(wind, work):
     root = os.path.join(base, "mine", "game")
     time.sleep(0.2)
     run(wind, root, "build", env=env)
+    if WINDOWS:  # an object of the same second is compiled again: link.exe would take it for the old one
+        time.sleep(1)
     write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 2\n"})
     g(theirs, "commit", "-qam", "two")
     write(root, {"src/a.cpp": '#include "part.h"\nint a() { return VALUE; }  // mine\n'})
