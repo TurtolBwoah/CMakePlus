@@ -17,11 +17,12 @@
 .site-nav a[aria-current]::before { background: var(--ink); }
 .site-nav a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .site-nav .site-name { font: 700 36px/1 "Galgo", sans-serif; margin-right: 10px; padding: 4px 0; }
-.site-nav .site-repo { margin-left: auto; }
+.site-nav .site-repo { margin-left: auto; display: flex; align-items: center; gap: .45em; }
+.site-nav .site-repo svg { width: 1.2em; height: 1.2em; fill: currentColor; }
 @media (max-width: 800px) {
   .site-nav { flex-wrap: wrap; padding-block: 8px; column-gap: clamp(9px, 3.4vw, 18px); font-size: 14px; }
   .site-nav a:not(.site-name)::before { inset: 6px -5px; }
-  .site-nav .site-name { flex-basis: calc(100% - 80px); }
+  .site-nav .site-name { flex-basis: calc(100% - 105px); }
   .site-nav .site-repo { order: -1; margin: 0; }
   .site-nav .site-name { order: -2; margin: 0; }
   /* The footer has it too, and without it the links fit on one line */
