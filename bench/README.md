@@ -102,6 +102,20 @@ The first build after pulling a change to a header that every file reads, protob
 | GCC 13 | 29.2 | 0.43 | 26.6 |
 | Clang 18 | 17.3 | 0.18 | 15.8 |
 
+The same with MSVC, whose results fit other folders since 29 December 2026. GitHub's windows-2022 (4 cores, MSVC 19.44), debug,
+seconds, one run each:
+
+| Case | rocksdb 8.9.1 | protobuf 3.21.12 |
+|---|---|---|
+| everything compiled | 70.4 | 19.6 |
+| a second checkout at another path (`portable`) | 8.4 | 2.9 |
+| the first edited source there, which also makes that folder's precompiled header | 11.7 | 3.0 |
+| after pulling a header edit | 70.9 | 18.0 |
+| the same after `kestrel warm` | 8.1 | 2.4 |
+| the work in the night | 72.6 | 19.4 |
+
+What is left is the linking, which every folder does for itself (rocksdb: two programs).
+
 A second computer over SSH (`--with`): two network namespaces of one machine, 2 cores each, protobuf in debug,
 nothing cached here, one run each. The link between them is faster than a real network; 14 MB went over it with Clang, 111 MB
 with GCC (69 MB of it precompiled headers, once).
