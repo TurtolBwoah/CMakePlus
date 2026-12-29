@@ -68,7 +68,7 @@ an optimized build of it is only a little faster than with CMake.
 
 ## Install
 
-On Linux and macOS:
+On Linux and Intel Macs (Apple Silicon has no download yet, so build it yourself there):
 
 ```console
 curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.sh | sh
