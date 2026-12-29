@@ -196,8 +196,8 @@ struct Target {
     std::vector<GenerateStep> generates;
     std::optional<Located<bool>> hostTool;  // usable as a generate tool
     // Package references: "port", "port::Target" or "pkg:port[::Target]" (Doc 10 §10.3).
-    StringList packages;        // private
-    StringList publicPackages;  // public
+    StringList packages;
+    StringList publicPackages;
     // Precompiled header (Doc 8 §8.6): a header relative to the target's
     // manifest, or the PCH of another target with the same compile options.
     std::optional<Located<std::string>> pch;
@@ -266,9 +266,9 @@ struct ManualUsage {
     SourceLoc loc;
     StringList includes;
     StringList defines;
-    StringList libs;         // both configurations
-    StringList libsDebug;    // libs.debug
-    StringList libsRelease;  // libs.release
+    StringList libs;  // both configurations
+    StringList libsDebug;
+    StringList libsRelease;
 };
 
 // One entry of [dependencies]: a vcpkg port (Doc 9 §9.3, Doc 10 §10.3).

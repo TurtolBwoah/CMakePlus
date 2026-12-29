@@ -12,7 +12,7 @@ Doc 12 says to build `NativeExecutor` only if at least one of these holds on the
 - (b) mtime-semantics bugs are found in the field that the pre-pass cannot fix cheaply;
 - (c) memory-related slowdowns of more than 15% in LTCG builds that static pools cannot fix.
 
-The benchmark harness (`bench/`, Doc 13) now exists. Its first run was on Linux (4-core VM, GCC 13), not on the Windows reference machine (`bench/README.md`). It shows:
+The benchmark harness (`bench/`, Doc 13) now exists. Its first run was on Linux (4-core VM, GCC 13), not on the Windows reference machine (`bench/measurements.md`). It shows:
 
 - The NinjaExecutor's own cost is small. No-op builds take 8 ms against 16 ms for CMake + Ninja on 201 TUs, and 22 ms against 31 ms on 1,001 TUs.
 - The only per-action overhead Windhover adds is the `__preserve-mtime` wrapper used for early cutoff. It costs about 1.3 ms per compile at `-j1` with empty TUs (+7% on that worst case) and is lost in the noise with real code.

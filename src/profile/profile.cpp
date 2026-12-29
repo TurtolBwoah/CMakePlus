@@ -596,7 +596,6 @@ std::string report(const graph::Graph& g, const std::vector<Step>& last, const s
           "Slowest links and archives");
     topOf([](graph::ActionKind k) { return k == graph::ActionKind::Generate; }, "Slowest generators");
 
-    // Time per target.
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> perTarget;  // compile, other
     std::uint64_t total = 0;
     for (const auto& s : latest) {

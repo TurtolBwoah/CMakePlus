@@ -5,14 +5,14 @@ templates a build spends its time on.
 
 ## Finding where the time goes
 
-Every build that runs steps records them. Afterwards:
+After any build, ask where its time went:
 
 ```console
 > wind report
 ```
 
-shows the build's wall time and parallelism, the slowest compiles and links, time per target,
-and the critical path (the chain of steps that a full build cannot run faster than).
+You see how long it took and how many cores it used, the slowest compiles and links, the time per target, and the critical
+path: the longest chain of steps that have to wait for each other. No number of cores makes a full build faster than that.
 
 For a picture, write a flame graph: targets stacked on the whole build, then folders and
 files, each as wide as its time. Hover a frame for its time, click to zoom.
@@ -46,11 +46,9 @@ Most expensive templates (1m31s instantiating, 42% of compiling):
 header is the one worth removing. An instantiation repeated in many compiles can be shared:
 [shared templates](less-code.md#shared-template-instantiations).
 
-It stays on for the configuration until `--time-trace=off`, and traced compiles bypass the
-cache so the times are real.
+Tracing stays on for the configuration until `--time-trace=off`. Traced compiles don't use the cache, so the times are real.
 
-`--explain` on a build, and `wind explain <file>`, say why a step runs when you expected
-it not to.
+If a step runs and you don't know why, use `wind build --explain` or `wind explain <file>`.
 
 ## A budget for compile time
 

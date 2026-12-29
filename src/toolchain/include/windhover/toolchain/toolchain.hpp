@@ -265,9 +265,9 @@ public:
     // Where the compiler finds <windows.h>, <unistd.h> and the like, in search order. Empty: not known.
     [[nodiscard]] virtual std::vector<std::string> systemIncludeDirs() const { return {}; }
 
-    // Human-readable one-line description for `doctor` and logs.
     [[nodiscard]] virtual PackageBuildInfo packageBuildInfo() const = 0;
 
+    // One line for `doctor` and logs.
     [[nodiscard]] virtual std::string describe() const = 0;
     // Extra lines for `wind doctor`.
     [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> details() const = 0;

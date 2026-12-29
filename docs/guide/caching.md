@@ -1,28 +1,26 @@
 # Build caching
 
-A compile cache stores the results of compiles (and, with Windhover's own cache, archives and
-links) by the exact inputs that produced them. A clean build, a branch switch or a second
-checkout then restores results instead of compiling again.
+A build cache keeps the results of compiles. When the same code is compiled again with the same settings, after a
+`wind clean`, a branch switch or in a second checkout, the result comes from the cache.
 
-Pick one backend in `[cache]`:
-
-| Backend | What it caches | Shared cache | Notes |
-|---|---|---|---|
-| `"windhover"` | Compiles, precompiled headers, links, archives (not the thin ones of Linux, which are quicker to write than to look up), `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
-| `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
-| `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
-| `"none"` | Only the precompiled standard headers of [`std_pch`](precompiled-headers.md#only-the-standard-library) | | The default |
-
-## Windhover's own cache
+It is off in a new project. For most projects, Windhover's own cache is the one to pick:
 
 ```toml
 [cache]
 backend = "windhover"
 ```
 
-That is all. Results are stored in a local folder (the user cache folder, or
-`WINDHOVER_CACHE_DIR`), trimmed to 10 GB by default (`WINDHOVER_CACHE_MAX_SIZE=20G` to
-change it). After each build Windhover prints `cache: N hits, M stored`.
+| Backend | What it caches | Can be shared over | Needs |
+|---|---|---|---|
+| `"windhover"` | Compiles, links and [generate steps](#caching-generate-steps) | HTTP (bazel-remote) | Nothing |
+| `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | `sccache` |
+| `"ccache"` | Compiles | HTTP, Redis, files | `ccache` |
+| `"none"`, the default | Only the headers of [`std_pch`](precompiled-headers.md#only-the-standard-library) | | |
+
+## Windhover's own cache
+
+Results are kept in the user's cache folder, up to 10 GB. `WINDHOVER_CACHE_DIR` and `WINDHOVER_CACHE_MAX_SIZE=20G` change
+that. After each build Windhover says how much came from the cache:
 
 ```console
 > wind clean && wind build
@@ -54,7 +52,7 @@ Tests that declare their [`inputs`](manifest-targets.md#tests-targetnametest) ar
 passed with the same program and inputs does not run again, also in another folder or, with a
 shared cache, on another computer.
 
-What is not cached: module interfaces with MSVC (`import_std` too), compiles with `/Zi` (Windhover uses `/Z7`, so
+What is not cached: static libraries on Linux (writing them is quicker than looking them up), module interfaces with MSVC (`import_std` too), compiles with `/Zi` (Windhover uses `/Z7`, so
 this only matters for your own `compile_options`), and incremental MSVC links.
 `wind explain --cache` lists every step's policy.
 

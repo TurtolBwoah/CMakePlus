@@ -915,7 +915,6 @@ Result<int> runCached(const CachedRun& run, const std::vector<std::string>& argv
     const fp::Hash256 k1 = firstKey(run, files);
     const auto searchDirs = searchDirsFor(run, argv);
 
-    // Lookup.
     std::optional<Hit> hit = lookupLocal(store, k1, run, searchDirs, map, files);
 
     // Remote (Doc 7 §7.10): consulted on a local miss; what it returns is

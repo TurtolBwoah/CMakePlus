@@ -64,7 +64,6 @@ bool isKeyword(std::string_view s) {
                                       "__attribute__", "__declspec", "__extension__", "restrict", "__restrict", "__inline", "__inline__"});
 }
 
-// Whether a file is a module unit.
 bool isModule(const std::vector<Token>& t) { return !t.empty() && (t[0].text == "module" || t[0].text == "export"); }
 
 // Code that sits there whether somebody uses it or not, or names of its own making.

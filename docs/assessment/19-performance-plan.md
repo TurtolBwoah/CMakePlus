@@ -74,7 +74,7 @@ Ninja alone.
 2. **The inner loop is compile + link, and the link runs on GNU ld today.** On Linux Kestrel uses
    the compiler's default linker. lld and mold are 5–7× faster, and 10× with split DWARF.
 3. **The worst scenario is untouched:** a comment in a widely included header recompiles every
-   TU (Doc 18 scenario 4a, 18 s in `bench/README.md`). Early cutoff saves the relink but not the
+   TU (Doc 18 scenario 4a, 18 s in `bench/measurements.md`). Early cutoff saves the relink but not the
    200 compiles. None of the three tools avoids them.
 4. **Kestrel's own overhead is in process spawns, not in its algorithms.** The wrapper start-up
    and `sh -c` cost 19% of CPU on overhead-bound builds. That is why Meson wins no-op and tiny
@@ -354,4 +354,4 @@ Three parts, in order of payoff per effort:
 8. P8, P9, P11, P10.
 
 After each step, re-run `flamegraph/tool-comparison/scripts/prof.sh` and the bench harness, and
-update `bench/README.md` with before/after numbers.
+update `bench/measurements.md` with before/after numbers.

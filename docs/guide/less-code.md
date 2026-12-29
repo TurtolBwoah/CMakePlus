@@ -1,7 +1,7 @@
 # Compiling less code
 
-Ways to give the compiler less work in a full build: larger units, shared templates and simpler
-unoptimized code.
+Ways to give the compiler less work in a full build: fewer repeated headers, templates and
+functions, and simpler machine code for debug builds.
 
 ## Unity builds
 
@@ -65,6 +65,40 @@ Things to know:
   every member of a class, and another compiler or standard library can reject one.
 - To undo it, delete `<target>_templates.cpp`, the `extern template` lines and, if it was
   added, the file's entry in the manifest.
+
+## One copy per function
+
+Without optimization, a compiler writes a copy of every inline function and template instantiation
+into each object file that uses it. Windhover Clang on Linux can
+leave the extra copies out. Run this once for your debug configuration, and commit the file it
+writes:
+
+```console
+> wind templates --share
+wrote shared-functions.debug.txt: 4954 functions are now compiled once for all files that use them; the object files went from 55.6 to 34.9 MB
+```
+
+Clean debug builds then take less time (4 cores, Windhover Clang): protobuf 6.9 instead of 7.9
+seconds, Apache Arrow 39 instead of 45, Windhover itself 24 instead of 29. It helps when a library or
+program has many files that use the same templates; abseil, which is many libraries of a few files,
+gained nothing.
+
+Things to know:
+
+- It works on Linux with Windhover Clang and without optimization, unity builds or C++20 modules. Other compilers
+  ignore the file.
+- The functions of a static library are shared among its own files, those of a program or a shared
+  library among everything that is always linked into it.
+- When an edit removes the use that made a file compile a function for the others, the build
+  notices and compiles the files that need it again. Each time, a bit less is shared, so run
+  `wind templates --share` again now and then.
+- To undo it, delete `shared-functions.<config>.txt`.
+
+## Sources used by several targets
+
+Nothing to configure. When targets compile the same source with the same settings, such as a `test_main.cpp` in every test
+program, Windhover compiles it once and links the object into each. Different `defines`, `includes` or options make it
+a compile of its own.
 
 ## Fast code generation
 

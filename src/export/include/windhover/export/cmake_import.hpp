@@ -33,7 +33,7 @@ struct CmakeImportOptions {
 struct CmakeImport {
     std::string toml;                // the draft manifest
     std::vector<std::string> todos;  // what needs a human (also written into the TOML as comments)
-    std::size_t targets = 0;         // targets written
+    std::size_t targets = 0;
 };
 
 [[nodiscard]] CmakeImport importCmake(const pkg::fileapi::Codemodel& cm, const CmakeImportOptions& opts);

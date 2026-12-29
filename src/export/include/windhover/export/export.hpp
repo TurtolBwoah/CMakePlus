@@ -30,7 +30,6 @@ struct VisualStudioFiles {
 // Graphviz DOT of the target dependency graph.
 [[nodiscard]] std::string targetGraphDot(const graph::Graph& g);
 
-// JSON string escaping (RFC 8259).
 [[nodiscard]] std::string jsonEscape(std::string_view s);
 
 }  // namespace windhover::exporter

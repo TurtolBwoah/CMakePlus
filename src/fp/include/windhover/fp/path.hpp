@@ -1,4 +1,3 @@
-// Path normalization and interning.
 #pragma once
 
 #include <cstdint>

@@ -112,7 +112,6 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
     w.data().append(kMagic);
     w.u32(kVersion);
     w.hash(inputsKey);
-    // meta
     w.str(meta_.projectName);
     w.str(meta_.config);
     w.str(meta_.root);
@@ -146,14 +145,12 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.str(k);
         w.str(v);
     }
-    // artifacts
     w.u32(static_cast<std::uint32_t>(artifacts_.size()));
     for (const auto& a : artifacts_) {
         w.str(a.path);
         w.u8(static_cast<std::uint8_t>(a.kind));
         w.u32(a.producer.v);
     }
-    // actions
     w.u32(static_cast<std::uint32_t>(actions_.size()));
     for (const auto& a : actions_) {
         w.u8(static_cast<std::uint8_t>(a.kind));
@@ -177,7 +174,6 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
         w.ids(a.preserveIfEquivalent);
         w.hash(a.identity);
     }
-    // targets
     w.u32(static_cast<std::uint32_t>(targets_.size()));
     for (const auto& t : targets_) {
         w.str(t.name);

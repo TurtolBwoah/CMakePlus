@@ -1,4 +1,3 @@
-// Windows implementation of the platform layer.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -57,7 +56,6 @@ std::string lastErrorMessage(DWORD err = ::GetLastError()) {
     return msg;
 }
 
-// RAII owner of a Win32 HANDLE.
 class UniqueHandle {
 public:
     UniqueHandle() = default;
