@@ -392,7 +392,8 @@ private:
         if (!o_.fetchOnly && !step.inputsChanged)
             if (auto ahead = takeAhead(g_, a, tools_)) {
                 CachedRun run;
-                run.deps = CachedRun::Deps::Gcc;
+                run.deps = a.depfile.empty() ? CachedRun::Deps::Msvc : CachedRun::Deps::Gcc;
+                run.depsPrefix = g_.meta().showIncludesPrefix;
                 const State s = record(a, run, outs, ahead->output, std::move(ahead->depfile), 0);
                 if (s == State::Current) diag::info("{} (compiled while you typed)", a.description);
                 return s;

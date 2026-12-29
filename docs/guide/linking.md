@@ -44,6 +44,12 @@ Shared libraries behave a little differently from static ones: each has its own 
 `static` variable in a header-only function, and global constructors run when the library is
 loaded. Run your tests in this mode before relying on it.
 
+On Windows only `link_mode = "component"` does this, never `"auto"`: each DLL there also has its own copy of
+inline functions, static data members of templates and `inline` variables, so a program that compares their
+addresses or shares state through them can go wrong without an error. Where the tests pass in this mode it is
+worth setting: an edit in a library that 13 of Kestrel's own programs use went from 1.9 s to 0.4 s with Kestrel
+Clang, and from 1.15 s to 0.5 s with MSVC.
+
 On Windows no `__declspec(dllexport)` is needed: Kestrel reads the functions of each library from
 its object files and exports them. Some code that links statically needs a change, though:
 
