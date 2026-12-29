@@ -224,6 +224,15 @@ TEST_CASE("clang-cl: MSVC options with LLVM tools") {
     CHECK(tc->pchExtends(chained));
     CHECK_FALSE(msvc()->pchExtends(chained));
 
+    // Portable cache keys: names relative to the root, and no symbol named after the header's object.
+    CompileOptions portable = debugOpts();
+    portable.pathMapRoot = "C:/p";
+    portable.pch = PchOptions{PchOptions::Mode::Create, "h.hxx", "h.pch", false};
+    CHECK(join(msvc()->compile(portable, {"a.cpp", "a.obj", ""}).argv).contains("/d1trimfile:C:/p/ "));
+    CHECK(join(msvc()->compile(portable, {"a.cpp", "a.obj", ""}).argv).contains("/Yl- "));
+    portable.pch->mode = PchOptions::Mode::Use;
+    CHECK_FALSE(join(msvc()->compile(portable, {"a.cpp", "a.obj", ""}).argv).contains("/Yl-"));
+
     // A shared std PCH: without optimization its inline functions are compiled once, and a user's own
     // defines give no warning. cl knows none of the flags.
     for (const bool create : {true, false}) {
