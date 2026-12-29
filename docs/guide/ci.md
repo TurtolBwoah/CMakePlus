@@ -21,7 +21,8 @@ jobs:
         run: |
           name=windhover-$VERSION-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-x64
           curl -fsSLO "https://github.com/TurtolBwoah/Windhover/releases/download/v$VERSION/$name.zip"
-          unzip -q "$name.zip" -d "$RUNNER_TEMP"
+          7z x "$name.zip" -o"$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/$name/bin/"*
           echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
       - run: wind build -c release
       - run: wind test -c release
