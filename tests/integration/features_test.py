@@ -2467,7 +2467,7 @@ def test_ahead(kestrel, work):
                     if n.endswith(".obj"):  # COFF: when it was compiled
                         found[n] = found[n][:4] + found[n][8:]
         return found
-    texts = [f'#include "v.h"\nint main() {{ return {i} * (v() - 1); }}\n' for i in range(1, 6)]
+    texts = [f'#include "v.h"\r\nint main() {{ return {i} * (v() - 1); }}\r\n' for i in range(1, 6)]
     if not ahead(texts[0]):
         check(env.get("KESTREL_TOOLCHAIN") != "clang-cl", "ahead: nothing compiled with clang-cl")
         print("ok: ahead (not with this compiler)")

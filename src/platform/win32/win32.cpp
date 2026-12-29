@@ -7,6 +7,8 @@
 #endif
 #include <windows.h>
 #include <winternl.h>
+#include <fcntl.h>
+#include <io.h>
 
 #include <kestrel/diag/log.hpp>
 #include <kestrel/platform/fs.hpp>
@@ -16,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cwctype>
 #include <format>
 #include <thread>
@@ -671,6 +674,8 @@ void consoleSink(diag::Stream s, std::string_view text) {
 }
 
 }  // namespace
+
+void binaryStdin() noexcept { _setmode(_fileno(stdin), _O_BINARY); }
 
 bool stdinIsTerminal() noexcept {
     DWORD mode = 0;
