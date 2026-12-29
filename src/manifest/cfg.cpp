@@ -1,9 +1,9 @@
-#include <kestrel/manifest/cfg.hpp>
+#include <windhover/manifest/cfg.hpp>
 
 #include <array>
 #include <format>
 
-namespace kestrel::manifest {
+namespace windhover::manifest {
 
 namespace {
 
@@ -183,4 +183,4 @@ std::string toString(const CfgExpr& e) {
     return s + ")";
 }
 
-}  // namespace kestrel::manifest
+}  // namespace windhover::manifest

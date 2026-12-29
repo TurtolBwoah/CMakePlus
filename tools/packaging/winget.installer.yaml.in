@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
-PackageIdentifier: TurtolBwoah.Kestrel
+PackageIdentifier: TurtolBwoah.Windhover
 PackageVersion: @VERSION@
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
-  - RelativeFilePath: @ROOT@\bin\kestrel.exe
-    PortableCommandAlias: kestrel
+  - RelativeFilePath: @ROOT@\bin\wind.exe
+    PortableCommandAlias: wind
 Installers:
   - Architecture: @ARCH@
     InstallerUrl: @URL@

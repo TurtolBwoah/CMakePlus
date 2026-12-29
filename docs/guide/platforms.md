@@ -1,17 +1,17 @@
 # Other systems and compilers
 
-Kestrel runs on Windows, Linux and macOS, and builds for many more systems. Name one with
+Windhover runs on Windows, Linux and macOS, and builds for many more systems. Name one with
 `--platform`:
 
 ```console
-> kestrel --platform android-arm64 build
-> kestrel --platform ios-simulator test
-> kestrel -p emscripten build -c release
+> wind --platform android-arm64 build
+> wind --platform ios-simulator test
+> wind -p emscripten build -c release
 ```
 
-The project needs no changes: Kestrel finds the compiler and the SDK by itself. The outputs go to
+The project needs no changes: Windhover finds the compiler and the SDK by itself. The outputs go to
 `out/<platform>/<config>/`, so builds for several systems stay next to each other. Without
-`--platform`, Kestrel builds for the machine it runs on.
+`--platform`, Windhover builds for the machine it runs on.
 
 ## Systems
 
@@ -30,17 +30,17 @@ The project needs no changes: Kestrel finds the compiler and the SDK by itself. 
 A name without a processor means the usual one: `android` is `android-arm64`, `ios` is
 `ios-arm64`. A target triple works too, for example `riscv64-linux-gnu` or `arm-none-eabi`.
 
-On Windows, Kestrel builds with MSVC or Kestrel Clang unless you name a platform.
+On Windows, Windhover builds with MSVC or Windhover Clang unless you name a platform.
 `--platform windows-x86_64` builds with MinGW on Linux and macOS.
 
-`kestrel test` starts tests in the program named in the last column. If it is not installed,
-the tests are built and `kestrel test` stops with E3012. An Android test runs in a temporary folder on the
+`wind test` starts tests in the program named in the last column. If it is not installed,
+the tests are built and `wind test` stops with E3012. An Android test runs in a temporary folder on the
 device. The program and the shared libraries next to it are copied there, but its data files
 and environment variables are not.
 
 ## Settings: `[platform.<name>]`
 
-A table in the root manifest changes how a system is built, or adds one that Kestrel does not know:
+A table in the root manifest changes how a system is built, or adds one that Windhover does not know:
 
 ```toml
 [platform.android-arm64]
@@ -69,7 +69,7 @@ watchOS 9.3 and visionOS 1.0 or newer. The Apple versions are the first ones who
 `std::format`.
 
 To make a system the default for a project, set `[toolchain] platform = "android-arm64"`. The
-environment variable `KESTREL_PLATFORM` does the same for one shell or CI job, and
+environment variable `WINDHOVER_PLATFORM` does the same for one shell or CI job, and
 `--platform` overrides both. `--platform native` means this machine.
 
 ## Settings per system in a target
@@ -101,14 +101,14 @@ An item that ends in `.framework` links an Apple framework. The [manifest refere
   Otherwise the DLLs of the compiler that a program needs are copied next to it.
 - **WebAssembly**: `emscripten` supports C++ exceptions; `wasi` has none, so its code is compiled
   with `-fno-exceptions`.
-- **iOS and its relatives**: Kestrel makes programs and libraries, not signed `.app` bundles. Android
+- **iOS and its relatives**: Windhover makes programs and libraries, not signed `.app` bundles. Android
   builds make programs and `.so` files, not APKs.
 
 ## Packages
 
 vcpkg packages are built for the same system with the same compiler and settings, into
 `out/<platform>/vcpkg_installed/`. Not every port supports every system; vcpkg says so when it
-installs. `pkg_config` dependencies use `<triple>-pkg-config` if it is installed. Otherwise Kestrel
+installs. `pkg_config` dependencies use `<triple>-pkg-config` if it is installed. Otherwise Windhover
 points `pkg-config` at the `sysroot`, or at `/usr/lib/<triple>/pkgconfig`, and never at this
 machine's libraries.
 
@@ -116,11 +116,11 @@ machine's libraries.
 
 | `prefer` | Compiler |
 |---|---|
-| `"kestrel-clang"` | Kestrel Clang, a tuned build of Clang (Linux and Windows on x86-64) |
+| `"windhover-clang"` | Windhover Clang, a tuned build of Clang (Linux and Windows on x86-64) |
 | `"gcc"` | GCC |
 | `"clang"` | Clang; on a Mac, Xcode's |
 | `"msvc"`, `"clang-cl"` | Visual Studio's compiler, and Clang in its place (Windows) |
 | `"intel"` | Intel's `icpx` and `icx` (Linux); run oneAPI's `setvars.sh` first. Counts as `clang` in conditions |
 
-Set it with [`[toolchain] prefer`](manifest.md#toolchain), or with `KESTREL_TOOLCHAIN` for one build. When building for
+Set it with [`[toolchain] prefer`](manifest.md#toolchain), or with `WINDHOVER_TOOLCHAIN` for one build. When building for
 another system, `prefer = ["clang"]` picks Clang over GCC where both can do it.

@@ -1,8 +1,8 @@
-#include <kestrel/cache/cache.hpp>
+#include <windhover/cache/cache.hpp>
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <array>
@@ -19,14 +19,14 @@
 #define ZSTD_STATIC_LINKING_ONLY  // ZSTD_decompressBound (vendored, statically linked)
 #include <zstd.h>
 
-namespace kestrel::cache {
+namespace windhover::cache {
 
 namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view kActionHeader = "kestrel-ac 2\n";
-constexpr std::string_view kManifestHeader = "kestrel-mf 1\n";
+constexpr std::string_view kActionHeader = "windhover-ac 2\n";
+constexpr std::string_view kManifestHeader = "windhover-mf 1\n";
 constexpr std::size_t kMaxDepSets = 8;
 
 // Paths and names in the text formats are written as length-prefixed fields,
@@ -593,7 +593,7 @@ std::vector<Store::Quarantined> Store::quarantined() const {
 }
 
 std::optional<fs::path> defaultRoot() {
-    if (auto dir = platform::getEnv("KESTREL_CACHE_DIR"); dir && !dir->empty()) return platform::fromUtf8(*dir);
+    if (auto dir = platform::getEnv("WINDHOVER_CACHE_DIR"); dir && !dir->empty()) return platform::fromUtf8(*dir);
     if (auto base = platform::userCacheDir()) return *base / "cache" / "v1";
     return std::nullopt;
 }
@@ -616,7 +616,7 @@ std::optional<std::uint64_t> parseSize(std::string_view s) {
 }
 
 std::uint64_t quotaBytes() {
-    if (auto v = platform::getEnv("KESTREL_CACHE_MAX_SIZE"))
+    if (auto v = platform::getEnv("WINDHOVER_CACHE_MAX_SIZE"))
         if (auto n = parseSize(*v)) return *n;
     return 10ull << 30;
 }
@@ -741,4 +741,4 @@ std::vector<DepEntry> describeDep(const std::string& path, const std::vector<std
     return out;
 }
 
-}  // namespace kestrel::cache
+}  // namespace windhover::cache

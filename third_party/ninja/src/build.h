@@ -243,7 +243,7 @@ struct Builder {
   int64_t start_time_millis_;
 
   bool DeferUnityFailure(Edge* edge, const CommandRunner::Result& result);
-  int unity_deferred_ = 0;  ///< Kestrel patch: failed unity chunks left to kestrel.
+  int unity_deferred_ = 0;  ///< Windhover patch: failed unity chunks left to windhover.
 
   std::string lock_file_path_;
   DiskInterface* disk_interface_;

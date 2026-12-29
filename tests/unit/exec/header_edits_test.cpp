@@ -1,18 +1,18 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/exec/header_edits.hpp>
-#include <kestrel/exec/object_lines.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/exec/header_edits.hpp>
+#include <windhover/exec/object_lines.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <filesystem>
 
-using namespace kestrel;
+using namespace windhover;
 namespace fs = std::filesystem;
 
 namespace {
 
 std::string write(std::string_view name, std::string_view text) {
-    const fs::path file = fs::path(KESTREL_TEST_TMP) / "header_edits" / name;
+    const fs::path file = fs::path(WINDHOVER_TEST_TMP) / "header_edits" / name;
     fs::create_directories(file.parent_path());
     REQUIRE(platform::atomicWrite(file, text));
     return platform::toUtf8(file);

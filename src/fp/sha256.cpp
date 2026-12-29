@@ -1,11 +1,11 @@
 // SHA-256 (FIPS 180-4), for digests that remote caches verify (the REAPI
 // HTTP protocol names CAS blobs by SHA-256; Doc 7 §7.10). Everything local
 // uses BLAKE3.
-#include <kestrel/fp/hash.hpp>
+#include <windhover/fp/hash.hpp>
 
 #include <cstring>
 
-namespace kestrel::fp {
+namespace windhover::fp {
 
 namespace {
 
@@ -80,4 +80,4 @@ Hash256 sha256(std::string_view data) {
     return out;
 }
 
-}  // namespace kestrel::fp
+}  // namespace windhover::fp

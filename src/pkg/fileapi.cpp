@@ -1,11 +1,11 @@
-#include <kestrel/pkg/fileapi.hpp>
+#include <windhover/pkg/fileapi.hpp>
 
-#include <kestrel/pkg/json.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/pkg/json.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <system_error>
 
-namespace kestrel::pkg::fileapi {
+namespace windhover::pkg::fileapi {
 
 namespace fs = std::filesystem;
 
@@ -172,4 +172,4 @@ diag::Result<Codemodel> read(const fs::path& build) {
     return out;
 }
 
-}  // namespace kestrel::pkg::fileapi
+}  // namespace windhover::pkg::fileapi

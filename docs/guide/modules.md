@@ -1,6 +1,6 @@
 # Modules
 
-Kestrel builds C++20 modules and `import std` without extra setup.
+Windhover builds C++20 modules and `import std` without extra setup.
 
 ## `import std`
 
@@ -14,7 +14,7 @@ cxx_std = "c++23"
 import_std = true
 ```
 
-Kestrel builds the standard library module once per set of compile settings and shares it
+Windhover builds the standard library module once per set of compile settings and shares it
 between targets. It works with:
 
 - MSVC (Visual Studio 2022 17.5 or later), and clang-cl 20 or later (Visual Studio 2022 ships 19);
@@ -25,7 +25,7 @@ between targets. It works with:
 
 ## C++20 modules
 
-Module files are sources like any other. List them, and Kestrel works out the order:
+Module files are sources like any other. List them, and Windhover works out the order:
 
 ```toml
 [target.math]
@@ -43,9 +43,9 @@ deps = ["math"]  # its sources can `import` the modules of math
   target that has.
 - A source can import the modules of its own target and of every target it depends on,
   directly or not. Module names must be unique within a target (E0427).
-- Kestrel reads the `import` and `module` lines itself while it plans, so there are no scanning
+- Windhover reads the `import` and `module` lines itself while it plans, so there are no scanning
   steps. It does not evaluate `#if`: an import in any branch counts.
-- After a comment edit in an interface nothing is compiled with GCC, Kestrel Clang and other
+- After a comment edit in an interface nothing is compiled with GCC, Windhover Clang and other
   Clangs from version 21 on. With MSVC and older clang-cl the files that import it are compiled
   again.
 - Xcode's Clang has no C++20 modules (E0428). On a Mac, `brew install llvm` and set `CXX` to its `clang++`.

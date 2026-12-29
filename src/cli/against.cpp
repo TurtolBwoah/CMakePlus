@@ -1,15 +1,15 @@
-// `kestrel report --against <commit>`: what the edits since a commit do to
+// `wind report --against <commit>`: what the edits since a commit do to
 // compile times, and which changed file is behind it. Compiles a sample of the
 // files that the edits reach as they are and as they were, both at once, so
 // that a slow or busy computer slows both.
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/prepass.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/prepass.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -18,7 +18,7 @@
 #include <map>
 #include <set>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
@@ -161,7 +161,7 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
     now.index();
     now.readDeps();
 
-    const fs::path scratch = s.root / ".kestrel" / "against", checkout = scratch / "tree";
+    const fs::path scratch = s.root / ".windhover" / "against", checkout = scratch / "tree";
     const auto cleanUp = [&] {
         (void)git(s.root, {"worktree", "remove", "--force", platform::toUtf8(checkout)});
         std::error_code ec;
@@ -330,4 +330,4 @@ int cmdReportAgainst(Session& s, const BuildOptions& o, const std::string& ref, 
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

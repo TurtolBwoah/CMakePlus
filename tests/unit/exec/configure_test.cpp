@@ -2,9 +2,9 @@
 // in tests/integration/features_test.py.
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/exec/configure.hpp>
+#include <windhover/exec/configure.hpp>
 
-using namespace kestrel;
+using namespace windhover;
 
 TEST_CASE("configure: #cmakedefine and @NAME@ follow CMake's configure_file") {
     const exec::ConfigureValues v{{"ON_", "1"}, {"OFF_", "OFF"}, {"ZERO", "0"}, {"NF", "X-NOTFOUND"}, {"LIB", "\"libx.so\""}, {"N", "7"}};

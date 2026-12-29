@@ -1,4 +1,4 @@
-site_name: Kestrel
+site_name: Windhover
 site_description: A fast build system for C and C++ on Windows, Linux and macOS, with packages from vcpkg.
 site_url: https://turtolbwoah.github.io/Kestrel/
 repo_url: https://github.com/TurtolBwoah/Kestrel
@@ -59,7 +59,7 @@ nav:
   - Home: index.md
   - Guide:
       - Getting started: guide/index.md
-      - Using Kestrel:
+      - Using Windhover:
           - Dependencies: guide/dependencies.md
           - Build scripts: guide/scripting.md
           - Other systems and compilers: guide/platforms.md
@@ -75,8 +75,8 @@ nav:
           - Release builds: guide/release-builds.md
           - Build caching: guide/caching.md
       - Reference:
-          - kestrel.toml: guide/manifest.md
-          - Targets in kestrel.toml: guide/manifest-targets.md
+          - windhover.toml: guide/manifest.md
+          - Targets in windhover.toml: guide/manifest-targets.md
           - Commands: guide/commands.md
           - Commands for build speed: guide/commands-speed.md
           - Commands for projects and tools: guide/commands-setup.md
@@ -110,11 +110,11 @@ nav:
           - "3. /Z7 (debug info in objects) is the default": design/adr-003-z7-default.md
           - "4. Ninja runs in the toolchain environment; toolchain changes clean the config": design/adr-004-ninja-environment-and-cutoff.md
           - "5. Gate G1, the native executor, stays deferred (for now)": design/adr-005-gate-g1-native-executor.md
-          - "6. Kestrel's own action cache, with a bazel-remote HTTP remote": design/adr-006-own-action-cache.md
+          - "6. Windhover's own action cache, with a bazel-remote HTTP remote": design/adr-006-own-action-cache.md
           - "7. CMake only resolves packages, through a cached File API probe": design/adr-007-cmake-probe.md
           - "8. No daemon in v1": design/adr-008-no-daemon.md
           - "9. Precompiled headers picked from the project's own headers": design/adr-009-project-pch.md
-          - "10. An optional build script, kestrel.build": design/adr-010-build-scripts.md
+          - "10. An optional build script, windhover.build": design/adr-010-build-scripts.md
           - "11. After a header edit, compile only what uses the change": design/adr-011-header-edits.md
       - Notes:
           - First milestone: design/m1-notes.md

@@ -1,11 +1,11 @@
-#include <kestrel/model/std_headers.hpp>
+#include <windhover/model/std_headers.hpp>
 
-#include <kestrel/model/project_pch.hpp>
+#include <windhover/model/project_pch.hpp>
 
 #include <algorithm>
 #include <array>
 
-namespace kestrel::model {
+namespace windhover::model {
 
 namespace {
 
@@ -193,4 +193,4 @@ std::vector<StdPchHazard> stdPchHazards(std::string_view text) {
     return out;
 }
 
-}  // namespace kestrel::model
+}  // namespace windhover::model

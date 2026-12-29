@@ -6,7 +6,7 @@ summary.py <folder with one folder per run> <out.json> [--commit <sha>] [--url <
 import argparse, datetime, json, statistics, sys
 from pathlib import Path
 
-NAMES = {"cmake": "CMake", "meson": "Meson", "kestrel": "Kestrel", "kestrel-default": "Kestrel Clang"}
+NAMES = {"cmake": "CMake", "meson": "Meson", "windhover": "Windhover", "windhover-default": "Windhover Clang"}
 SYSTEMS = {"win32": "Windows", "linux": "Linux"}
 PROJECTS = {"abseil": "abseil", "protobuf": "protobuf", "arrow": "Apache Arrow"}
 STEPS = {"noop": "Nothing changed", "source": "One source file changed", "header": "A widely used header changed"}

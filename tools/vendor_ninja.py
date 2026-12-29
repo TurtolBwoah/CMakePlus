@@ -6,7 +6,7 @@ Usage: python3 tools/vendor_ninja.py v1.12.1
 Downloads CMakeLists.txt, COPYING, windows/ninja.manifest and every non-test
 source file that the CMakeLists.txt names, plus the headers they include,
 from raw.githubusercontent.com. Tests are not vendored (Ninja is tested
-upstream); BUILD_TESTING is forced off when it is built as part of Kestrel.
+upstream); BUILD_TESTING is forced off when it is built as part of Windhover.
 """
 import pathlib
 import re

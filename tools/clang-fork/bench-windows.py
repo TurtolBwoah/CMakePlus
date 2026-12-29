@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Compares clang-cl builds on Windows: a clean Release build of Kestrel with
-each compiler, then single compiles of a few heavy Kestrel files, interleaved
+"""Compares clang-cl builds on Windows: a clean Release build of Windhover with
+each compiler, then single compiles of a few heavy Windhover files, interleaved
 over many rounds (minimum wall time counts; CI runners are noisy). Objects are
 built with /Brepro and compared byte for byte with the first compiler's.
 Run inside a Visual Studio x64 developer environment.
@@ -56,7 +56,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     build = os.path.join(work, "build")
 
-    print("clean Release build of Kestrel (wall seconds):")
+    print("clean Release build of Windhover (wall seconds):")
     for label, cc in compilers:
         shutil.rmtree(build, ignore_errors=True)
         subprocess.run(["cmake", "-S", repo, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",

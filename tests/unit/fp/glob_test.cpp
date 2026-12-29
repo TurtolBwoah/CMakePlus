@@ -1,11 +1,11 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/fp/glob.hpp>
+#include <windhover/fp/glob.hpp>
 
 #include <filesystem>
 #include <fstream>
 
-using namespace kestrel::fp;
+using namespace windhover::fp;
 namespace fs = std::filesystem;
 
 TEST_CASE("globMatch") {
@@ -34,7 +34,7 @@ TEST_CASE("default excludes") {
 }
 
 TEST_CASE("expandGlob walks, sorts and prunes") {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "glob";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "glob";
     fs::remove_all(root);
     for (const char* f : {"src/b.cpp", "src/a.cpp", "src/a.cpp~", "src/sub/c.cpp", "src/sub/deep/d.cpp",
                           "src/.hidden/e.cpp", "out/debug/gen.cpp", "src/readme.md"}) {

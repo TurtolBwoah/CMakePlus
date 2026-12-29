@@ -1,16 +1,16 @@
 // Fuzz target: the JSON reader, usage-file blocks, File API fragments and the
 // probe cache format (Doc 9 §9.6), and the COFF archive reader (§9.8).
 #include <cstdlib>
-#include <kestrel/pkg/compat.hpp>
-#include <kestrel/pkg/json.hpp>
-#include <kestrel/pkg/probe.hpp>
+#include <windhover/pkg/compat.hpp>
+#include <windhover/pkg/json.hpp>
+#include <windhover/pkg/probe.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    using namespace kestrel;
+    using namespace windhover;
     const std::string_view text(reinterpret_cast<const char*>(data), size);
     if (auto v = pkg::json::parse(text)) {
         (void)v->str("name");

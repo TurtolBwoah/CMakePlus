@@ -1,10 +1,10 @@
-#include <kestrel/exec/checksums.hpp>
+#include <windhover/exec/checksums.hpp>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -12,7 +12,7 @@
 #include <map>
 #include <set>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace {
 
@@ -339,4 +339,4 @@ bool updateChecksums(const graph::Graph& g, const std::vector<ChecksumEdit>& edi
     return ok;
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

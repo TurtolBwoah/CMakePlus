@@ -1,4 +1,4 @@
-// Kestrel patch: see thin_archive.cc.
+// Windhover patch: see thin_archive.cc.
 #ifndef NINJA_THIN_ARCHIVE_H_
 #define NINJA_THIN_ARCHIVE_H_
 

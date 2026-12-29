@@ -1,12 +1,12 @@
 // System libraries described by pkg-config modules: [dependencies] x = { pkg_config = [...] }.
-#include <kestrel/pkg/pkgconfig.hpp>
+#include <windhover/pkg/pkgconfig.hpp>
 
-#include <kestrel/platform/process.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
 
-namespace kestrel::pkg {
+namespace windhover::pkg {
 
 namespace {
 
@@ -109,4 +109,4 @@ diag::Result<std::vector<ResolvedRef>> resolvePkgConfig(const manifest::Manifest
     return out;
 }
 
-}  // namespace kestrel::pkg
+}  // namespace windhover::pkg

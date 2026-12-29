@@ -1,10 +1,10 @@
-#include <kestrel/toolchain/toolchain.hpp>
+#include <windhover/toolchain/toolchain.hpp>
 
-#include <kestrel/platform/process.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <charconv>
 
-namespace kestrel::toolchain {
+namespace windhover::toolchain {
 
 int majorVersion(std::string_view version) {
     int v = 0;
@@ -114,4 +114,4 @@ std::string upFrom(std::string_view dir, std::string_view root) {
     return up;
 }
 
-}  // namespace kestrel::toolchain
+}  // namespace windhover::toolchain

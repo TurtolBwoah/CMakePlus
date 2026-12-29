@@ -1,8 +1,8 @@
-#include <kestrel/platform/process.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <thread>
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 std::string quoteArgWindows(std::string_view arg) {
     // Rules of CommandLineToArgvW / the MSVC CRT: backslashes are literal unless
@@ -63,4 +63,4 @@ std::string joinCommandLine(const std::vector<std::string>& argv) {
     return out;
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

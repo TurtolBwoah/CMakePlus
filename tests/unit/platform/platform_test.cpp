@@ -1,7 +1,7 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -9,12 +9,12 @@
 #include <thread>
 #include <vector>
 
-using namespace kestrel::platform;
+using namespace windhover::platform;
 namespace fs = std::filesystem;
 
 namespace {
 fs::path tmpDir(const char* name) {
-    fs::path d = fs::path(KESTREL_TEST_TMP) / name;
+    fs::path d = fs::path(WINDHOVER_TEST_TMP) / name;
     fs::remove_all(d);
     fs::create_directories(d);
     return d;
@@ -166,14 +166,14 @@ TEST_CASE("runProcess captures output and exit code") {
 TEST_CASE("runProcess passes an explicit environment") {
     ProcessSpec spec;
     Environment env = currentEnvironment();
-    env.emplace_back("KESTREL_TEST_VAR", "value 42");
+    env.emplace_back("WINDHOVER_TEST_VAR", "value 42");
     spec.env = env;
 #ifdef _WIN32
     spec.exe = "cmd.exe";
-    spec.args = {"/d", "/c", "echo %KESTREL_TEST_VAR%"};
+    spec.args = {"/d", "/c", "echo %WINDHOVER_TEST_VAR%"};
 #else
     spec.exe = "/bin/sh";
-    spec.args = {"-c", "echo $KESTREL_TEST_VAR"};
+    spec.args = {"-c", "echo $WINDHOVER_TEST_VAR"};
 #endif
     spec.captureOutput = true;
     auto r = runProcess(spec);
@@ -281,7 +281,7 @@ TEST_CASE("findOnPath and environment access") {
     CHECK(getEnv("PATH").has_value());
 #endif
     CHECK_FALSE(findOnPath("definitely-not-a-real-program-xyz").has_value());
-    CHECK_FALSE(getEnv("KESTREL_SURELY_UNSET_VARIABLE").has_value());
+    CHECK_FALSE(getEnv("WINDHOVER_SURELY_UNSET_VARIABLE").has_value());
 }
 
 TEST_CASE("UTF-8 path conversion round-trips") {

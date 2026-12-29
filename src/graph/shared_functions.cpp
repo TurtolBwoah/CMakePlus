@@ -1,6 +1,6 @@
-#include <kestrel/graph/shared_functions.hpp>
+#include <windhover/graph/shared_functions.hpp>
 
-#include <kestrel/fp/hash.hpp>
+#include <windhover/fp/hash.hpp>
 
 #include <algorithm>
 #include <array>
@@ -9,7 +9,7 @@
 #include <format>
 #include <set>
 
-namespace kestrel::graph {
+namespace windhover::graph {
 
 namespace {
 
@@ -25,7 +25,7 @@ std::optional<std::string> codeOptions(const Action& a) {
             ++i;
             continue;
         }
-        if (x == "-mllvm" && i + 1 < a.argv.size() && a.argv[i + 1].starts_with("-kestrel-")) {  // shareFunctions() was here
+        if (x == "-mllvm" && i + 1 < a.argv.size() && a.argv[i + 1].starts_with("-windhover-")) {  // shareFunctions() was here
             ++i;
             continue;
         }
@@ -161,4 +161,4 @@ FunctionsByObject parseFunctions(std::string_view text) {
     return out;
 }
 
-}  // namespace kestrel::graph
+}  // namespace windhover::graph

@@ -1,11 +1,11 @@
-#include <kestrel/graph/graph.hpp>
+#include <windhover/graph/graph.hpp>
 
-#include <kestrel/fp/path.hpp>
+#include <windhover/fp/path.hpp>
 
 #include <algorithm>
 #include <format>
 
-namespace kestrel::graph {
+namespace windhover::graph {
 
 std::string_view toString(ArtifactKind k) noexcept {
     switch (k) {
@@ -161,7 +161,7 @@ bool isThinArchive(const Action& a) {
 
 namespace {
 
-// Doc 7 §7.1: what Kestrel's own cache may store. Never trade correctness for
+// Doc 7 §7.1: what Windhover's own cache may store. Never trade correctness for
 // hit rate: shared-PDB compiles (/Zi, /ZI), MSVC module interfaces and
 // incremental links (history-dependent .ilk) are not cached.
 ActionCache cachePolicy(const Action& a, const std::vector<Artifact>& artifacts) {
@@ -296,4 +296,4 @@ Result<Graph> GraphBuilder::freeze() && {
     return g;
 }
 
-}  // namespace kestrel::graph
+}  // namespace windhover::graph

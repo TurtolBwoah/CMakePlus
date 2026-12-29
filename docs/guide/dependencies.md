@@ -1,7 +1,7 @@
 # Dependencies with vcpkg
 
-Kestrel gets third-party libraries from [vcpkg](https://vcpkg.io). You name the packages in
-the manifest; Kestrel writes `vcpkg.json` and a triplet that matches your compiler and C
+Windhover gets third-party libraries from [vcpkg](https://vcpkg.io). You name the packages in
+the manifest; Windhover writes `vcpkg.json` and a triplet that matches your compiler and C
 runtime, runs `vcpkg install` when something changed, and reads each package's include
 folders, defines and libraries for you. You never write `find_package`.
 
@@ -9,9 +9,9 @@ folders, defines and libraries for you. You never write `find_package`.
 
 1. Install vcpkg (`git clone https://github.com/microsoft/vcpkg` and run its bootstrap
    script) and set `VCPKG_ROOT` to its folder, or set `[vcpkg] root`. Without either,
-   Kestrel also looks for the copy that comes with Visual Studio and for `vcpkg` on `PATH`.
+   Windhover also looks for the copy that comes with Visual Studio and for `vcpkg` on `PATH`.
 2. CMake must be on `PATH`: vcpkg's ports describe their libraries in CMake files, and
-   Kestrel reads them through one CMake run per set of packages (cached until the packages
+   Windhover reads them through one CMake run per set of packages (cached until the packages
    change).
 
 ## Using a package
@@ -27,14 +27,14 @@ sources = ["src/*.cpp"]
 packages = ["fmt", "spdlog"]
 ```
 
-`kestrel build` installs the packages into `out/vcpkg_installed/` the first time, then
+`wind build` installs the packages into `out/vcpkg_installed/` the first time, then
 builds. Later builds skip vcpkg entirely until `[dependencies]`, the triplet or the compiler
 changes.
 
-`kestrel deps` shows what each package contributes:
+`wind deps` shows what each package contributes:
 
 ```console
-> kestrel deps
+> wind deps
 fmt (port fmt, via usage block 1)
   targets:  fmt::fmt
   debug:
@@ -89,7 +89,7 @@ Packages are static libraries by default. For DLLs:
 linkage = "dynamic"
 ```
 
-On Windows, Kestrel copies the DLLs each program needs next to it after linking (it reads
+On Windows, Windhover copies the DLLs each program needs next to it after linking (it reads
 the program's import table, so only the DLLs actually used are copied). Packages built for
 a different C runtime than the configuration (`/MD` against `/MDd`, say) are reported
 before linking instead of failing with LNK2038.
@@ -103,7 +103,7 @@ If the project already has a `vcpkg.json` that other tools use, keep it:
 manifest = "user"
 ```
 
-Kestrel then reads `vcpkg.json` instead of writing it. Every package that a target uses
+Windhover then reads `vcpkg.json` instead of writing it. Every package that a target uses
 must still be in `[dependencies]` (E0204), and every entry of `[dependencies]` must be listed
 in `vcpkg.json` (E3102). Versions and features come from `vcpkg.json`; `[dependencies]` can
 then just say `fmt = "*"`.
@@ -141,7 +141,7 @@ sources = ["src/*.cpp"]
 packages = ["freetype", "x11"]
 ```
 
-Kestrel asks the `pkg-config` program for the flags (`PKG_CONFIG` names another one, and
+Windhover asks the `pkg-config` program for the flags (`PKG_CONFIG` names another one, and
 `PKG_CONFIG_PATH` adds folders with `.pc` files), so it must be installed.
 For builds for [another system](platforms.md#packages), only that system's modules are used.
 

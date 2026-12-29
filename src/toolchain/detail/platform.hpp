@@ -1,12 +1,12 @@
 // Private: finding the compilers and SDKs of platforms.
 #pragma once
 
-#include <kestrel/toolchain/platform.hpp>
+#include <windhover/toolchain/platform.hpp>
 
 #include <string>
 #include <vector>
 
-namespace kestrel::toolchain::detail {
+namespace windhover::toolchain::detail {
 
 struct PlatformTools {
     std::string cxx, cc, ar;             // absolute; ar empty: the compiler's own
@@ -33,4 +33,4 @@ void setRunner(Platform& p, const PlatformTools& t, const PlatformSettings& s);
 // Everything the search depends on, as text.
 [[nodiscard]] std::string platformRequest(const std::string& name, const PlatformSettings& s, const std::vector<std::string>& prefer);
 
-}  // namespace kestrel::toolchain::detail
+}  // namespace windhover::toolchain::detail

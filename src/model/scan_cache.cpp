@@ -1,13 +1,13 @@
 #include "scan_cache.hpp"
 
-#include <kestrel/fp/hash.hpp>
+#include <windhover/fp/hash.hpp>
 
 #include <cstring>
 
-namespace kestrel::model {
+namespace windhover::model {
 
 namespace {
-constexpr std::string_view kHeader = "kestrel system scans 1\n";
+constexpr std::string_view kHeader = "windhover system scans 1\n";
 constexpr std::size_t kHashSize = 64;  // hex, of all that follows
 
 // The file never leaves the machine, so numbers keep its byte order.
@@ -134,4 +134,4 @@ void ScanCache::store() {
     (void)platform::atomicWriteUnflushed(file_, std::string(kHeader) + fp::hashBytes(body).hex() + body);
 }
 
-}  // namespace kestrel::model
+}  // namespace windhover::model

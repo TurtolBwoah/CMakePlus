@@ -1,8 +1,8 @@
-#include <kestrel/exec/deploy.hpp>
+#include <windhover/exec/deploy.hpp>
 
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -12,7 +12,7 @@
 #include <set>
 #include <system_error>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace fs = std::filesystem;
 
@@ -256,4 +256,4 @@ Result<void> writeElfInterface(const std::string& so, const std::string& out) {
     return platform::atomicWrite(platform::fromUtf8(out), *text);
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

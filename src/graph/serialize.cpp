@@ -4,13 +4,13 @@
 // Layout: "CMPGRAPH" u32(version) key[32] body... checksum[32]
 // The checksum is BLAKE3 over everything before it; any truncation or bit
 // flip makes deserialize() fail, and the caller just re-plans.
-#include <kestrel/graph/graph.hpp>
+#include <windhover/graph/graph.hpp>
 
 #include <charconv>
 #include <cstring>
 #include <future>
 
-namespace kestrel::graph {
+namespace windhover::graph {
 
 namespace {
 
@@ -323,4 +323,4 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     return g;
 }
 
-}  // namespace kestrel::graph
+}  // namespace windhover::graph

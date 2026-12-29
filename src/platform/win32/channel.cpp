@@ -1,6 +1,6 @@
-#include <kestrel/platform/channel.hpp>
+#include <windhover/platform/channel.hpp>
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace {
 std::unexpected<diag::Error> missing() { return diag::fail("", "not available on Windows yet"); }
@@ -20,4 +20,4 @@ std::optional<Channel> LocalServer::accept() { return std::nullopt; }
 void LocalServer::stop() noexcept {}
 LocalServer::~LocalServer() = default;
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

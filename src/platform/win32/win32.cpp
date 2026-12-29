@@ -8,9 +8,9 @@
 #include <windows.h>
 #include <winternl.h>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include "../detail/sys.hpp"
 
@@ -20,7 +20,7 @@
 #include <format>
 #include <thread>
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace {
 
@@ -456,15 +456,15 @@ Result<fs::path> executablePath() {
 }
 
 std::optional<fs::path> userCacheDir() {
-    if (auto l = getEnv("LOCALAPPDATA"); l && !l->empty()) return fromUtf8(*l) / "kestrel";
+    if (auto l = getEnv("LOCALAPPDATA"); l && !l->empty()) return fromUtf8(*l) / "windhover";
     return std::nullopt;
 }
 
 std::optional<std::string> getEnv(std::string_view name) {
     const std::wstring wname = widen(name);
     const DWORD n = ::GetEnvironmentVariableW(wname.c_str(), nullptr, 0);
-    // Settings from when Kestrel was called CMake+ still count: CMAKEPLUS_X where KESTREL_X is not set.
-    if (n == 0 && name.starts_with("KESTREL_")) return getEnv("CMAKEPLUS_" + std::string(name.substr(8)));
+    // Settings from when Windhover was called CMake+ still count: CMAKEPLUS_X where WINDHOVER_X is not set.
+    if (n == 0 && name.starts_with("WINDHOVER_")) return getEnv("CMAKEPLUS_" + std::string(name.substr(8)));
     if (n == 0) return std::nullopt;
     std::wstring v(n, L'\0');
     const DWORD m = ::GetEnvironmentVariableW(wname.c_str(), v.data(), n);
@@ -697,4 +697,4 @@ bool onBattery() {
     return ::GetSystemPowerStatus(&power) && power.ACLineStatus == 0;
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

@@ -1,4 +1,4 @@
-# Bootstrap build of Kestrel itself (stage B0, Doc 11 §11.2).
+# Bootstrap build of Windhover itself (stage B0, Doc 11 §11.2).
 #
 #   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build
@@ -9,31 +9,31 @@
 # so an include that breaks the layering rules fails to compile. The full
 # rule set lives in tools/layers.toml and is checked by tools/check_layering.py.
 cmake_minimum_required(VERSION 3.25)
-project(kestrel VERSION 0.0.1 LANGUAGES C CXX)
+project(windhover VERSION 0.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(KESTREL_WERROR "Treat warnings as errors when building Kestrel itself" OFF)
-option(KESTREL_BUILD_TESTS "Build the unit tests" ON)
-option(KESTREL_BUILD_NINJA "Build the vendored Ninja next to kestrel" ON)
-option(KESTREL_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
+option(WINDHOVER_WERROR "Treat warnings as errors when building Windhover itself" OFF)
+option(WINDHOVER_BUILD_TESTS "Build the unit tests" ON)
+option(WINDHOVER_BUILD_NINJA "Build the vendored Ninja next to windhover" ON)
+option(WINDHOVER_FUZZ "Build libFuzzer fuzz targets (Clang only)" OFF)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT WIN32)
-  # kestrel and ninja start faster without shared C++ libraries to load.
+  # windhover and ninja start faster without shared C++ libraries to load.
   add_link_options(-static-libstdc++ -static-libgcc)
 endif()
 # ---------------------------------------------------------------- third party
 add_subdirectory(third_party)
 
-# Options for Kestrel's own code (set after third_party, which keeps its own flags).
+# Options for Windhover's own code (set after third_party, which keeps its own flags).
 if(MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/permissive-> /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus> /EHsc)
 endif()
-if(KESTREL_FUZZ)
+if(WINDHOVER_FUZZ)
   # Coverage feedback and sanitizers in every module, not only in the fuzz
   # drivers: otherwise libFuzzer cannot see the parsers it is meant to explore.
   add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -g)
@@ -41,7 +41,7 @@ if(KESTREL_FUZZ)
 endif()
 
 # ---------------------------------------------------------------- modules
-function(kestrel_module name)
+function(windhover_module name)
   cmake_parse_arguments(M "" "" "SOURCES;WIN32_SOURCES;POSIX_SOURCES;DEPS;PRIVATE_DEPS" ${ARGN})
   set(srcs ${M_SOURCES})
   if(WIN32)
@@ -51,127 +51,127 @@ function(kestrel_module name)
   endif()
   list(TRANSFORM srcs PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/src/${name}/)
   string(REPLACE "/" "_" lib ${name})
-  add_library(kestrel_${lib} STATIC ${srcs})
-  add_library(kestrel::${lib} ALIAS kestrel_${lib})
-  target_include_directories(kestrel_${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/${name}/include)
-  target_link_libraries(kestrel_${lib} PUBLIC ${M_DEPS} PRIVATE ${M_PRIVATE_DEPS})
-  kestrel_warnings(kestrel_${lib})
+  add_library(windhover_${lib} STATIC ${srcs})
+  add_library(windhover::${lib} ALIAS windhover_${lib})
+  target_include_directories(windhover_${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/${name}/include)
+  target_link_libraries(windhover_${lib} PUBLIC ${M_DEPS} PRIVATE ${M_PRIVATE_DEPS})
+  windhover_warnings(windhover_${lib})
 endfunction()
 
 # The script interpreter recurses (kMaxDepth in src/manifest/script.cpp) deeper than the 1 MiB
-# stack of a Windows program is sure to hold; Linux and macOS give 8 MiB. The same in kestrel.toml.
+# stack of a Windows program is sure to hold; Linux and macOS give 8 MiB. The same in windhover.toml.
 if(MSVC)
   add_link_options(/STACK:8388608)
 endif()
 
-function(kestrel_warnings target)
+function(windhover_warnings target)
   if(MSVC)
     # /we4834: discarding a [[nodiscard]] value is an error (Doc 11 §11.5).
     target_compile_options(${target} PRIVATE /W4 /we4834)
-    if(KESTREL_WERROR)
+    if(WINDHOVER_WERROR)
       target_compile_options(${target} PRIVATE /WX)
     endif()
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror=unused-result)
-    if(KESTREL_WERROR)
+    if(WINDHOVER_WERROR)
       target_compile_options(${target} PRIVATE -Werror)
     endif()
   endif()
 endfunction()
 
-kestrel_module(diag
+windhover_module(diag
   SOURCES error.cpp render.cpp log.cpp codes.cpp)
 
-kestrel_module(platform
+windhover_module(platform
   SOURCES fs_common.cpp quote.cpp http_common.cpp
   WIN32_SOURCES win32/win32.cpp win32/http.cpp win32/channel.cpp
   POSIX_SOURCES posix/posix.cpp posix/http.cpp posix/channel.cpp posix/breakpoints.cpp
-  DEPS kestrel::diag)
+  DEPS windhover::diag)
 if(WIN32)
-  target_link_libraries(kestrel_platform PRIVATE winhttp)
+  target_link_libraries(windhover_platform PRIVATE winhttp)
 else()
   find_package(Threads REQUIRED)
-  target_link_libraries(kestrel_platform PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+  target_link_libraries(windhover_platform PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
-kestrel_module(fp
+windhover_module(fp
   SOURCES decls.cpp glob.cpp hash.cpp path.cpp sha256.cpp tokens.cpp
-  DEPS kestrel::platform
-  PRIVATE_DEPS kestrel_third_party_blake3)
+  DEPS windhover::platform
+  PRIVATE_DEPS windhover_third_party_blake3)
 
-kestrel_module(manifest
+windhover_module(manifest
   SOURCES manifest.cpp cfg.cpp script.cpp script_parser.cpp workspace.cpp
-  DEPS kestrel::fp
-  PRIVATE_DEPS kestrel_third_party_tomlplusplus)
+  DEPS windhover::fp
+  PRIVATE_DEPS windhover_third_party_tomlplusplus)
 
-kestrel_module(toolchain
+windhover_module(toolchain
   SOURCES toolchain.cpp platform.cpp discover.cpp msvc/msvc.cpp msvc/msvc_discovery.cpp gcc/gcc.cpp gcc/pch_plugin.cpp
-  DEPS kestrel::fp)
+  DEPS windhover::fp)
 
-kestrel_module(pkg
+windhover_module(pkg
   SOURCES json.cpp vcpkg.cpp probe.cpp compat.cpp cps.cpp fileapi.cpp pkgconfig.cpp
-  DEPS kestrel::manifest kestrel::toolchain)
+  DEPS windhover::manifest windhover::toolchain)
 
-kestrel_module(model
+windhover_module(model
   SOURCES model.cpp modules.cpp std_headers.cpp project_pch.cpp scan_cache.cpp
-  DEPS kestrel::manifest kestrel::toolchain kestrel::pkg)
+  DEPS windhover::manifest windhover::toolchain windhover::pkg)
 
-kestrel_module(graph
+windhover_module(graph
   SOURCES graph.cpp builder.cpp serialize.cpp shared_functions.cpp
-  DEPS kestrel::model)
+  DEPS windhover::model)
 
-kestrel_module(cache
+windhover_module(cache
   SOURCES store.cpp remote.cpp
-  DEPS kestrel::fp
-  PRIVATE_DEPS kestrel_third_party_zstd)
+  DEPS windhover::fp
+  PRIVATE_DEPS windhover_third_party_zstd)
 
-kestrel_module(exec
+windhover_module(exec
   SOURCES ahead.cpp ninja.cpp prepass.cpp header_edits.cpp object_lines.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp shared_functions.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
-  DEPS kestrel::graph kestrel::cache)
+  DEPS windhover::graph windhover::cache)
 
-kestrel_module(export
+windhover_module(export
   SOURCES compile_commands.cpp dot.cpp visual_studio.cpp cmake_import.cpp
-  DEPS kestrel::graph)
+  DEPS windhover::graph)
 
-kestrel_module(testrun
+windhover_module(testrun
   SOURCES testrun.cpp history.cpp footprint.cpp
-  DEPS kestrel::graph kestrel::exec)
+  DEPS windhover::graph windhover::exec)
 
-kestrel_module(profile
+windhover_module(profile
   SOURCES profile.cpp templates.cpp
-  DEPS kestrel::graph kestrel::pkg
-  PRIVATE_DEPS kestrel_third_party_flamegrapher)
+  DEPS windhover::graph windhover::pkg
+  PRIVATE_DEPS windhover_third_party_flamegrapher)
 
-add_executable(kestrel src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
-target_link_libraries(kestrel PRIVATE kestrel::exec kestrel::export kestrel::testrun kestrel::profile)
-target_compile_definitions(kestrel PRIVATE KESTREL_VERSION="${PROJECT_VERSION}")
-kestrel_warnings(kestrel)
+add_executable(wind src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
+target_link_libraries(wind PRIVATE windhover::exec windhover::export windhover::testrun windhover::profile)
+target_compile_definitions(wind PRIVATE WINDHOVER_VERSION="${PROJECT_VERSION}")
+windhover_warnings(wind)
 
-if(KESTREL_BUILD_NINJA AND TARGET ninja)
-  # Ship ninja next to kestrel; kestrel looks there first.
-  add_dependencies(kestrel ninja)
+if(WINDHOVER_BUILD_NINJA AND TARGET ninja)
+  # Ship ninja next to windhover; windhover looks there first.
+  add_dependencies(wind ninja)
 endif()
 
 # ---------------------------------------------------------------- install
-# The release layout (Doc 17 Q12): bin/kestrel and bin/ninja side by side,
+# The release layout (Doc 17 Q12): bin/wind and bin/ninja side by side,
 # the license and the notices of what is compiled in. tools/package.py zips
 # it and writes the scoop and winget manifests.
 include(GNUInstallDirs)
-install(TARGETS kestrel RUNTIME DESTINATION bin)
-if(KESTREL_BUILD_NINJA AND TARGET ninja)
+install(TARGETS wind RUNTIME DESTINATION bin)
+if(WINDHOVER_BUILD_NINJA AND TARGET ninja)
   # third_party/ninja is EXCLUDE_FROM_ALL, which drops its own install rules.
   install(TARGETS ninja RUNTIME DESTINATION bin)
   install(FILES third_party/ninja/COPYING DESTINATION licenses RENAME ninja.txt)
 endif()
 install(FILES LICENSE README.md DESTINATION .)
-install(FILES schemas/kestrel-1.schema.json DESTINATION schemas)
+install(FILES schemas/windhover-1.schema.json DESTINATION schemas)
 install(FILES third_party/blake3/LICENSE DESTINATION licenses RENAME blake3.txt)
 install(FILES third_party/tomlplusplus/LICENSE DESTINATION licenses RENAME tomlplusplus.txt)
 install(FILES third_party/zstd/LICENSE DESTINATION licenses RENAME zstd.txt)
 
 # ---------------------------------------------------------------- tests
-if(KESTREL_BUILD_TESTS)
+if(WINDHOVER_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
 endif()

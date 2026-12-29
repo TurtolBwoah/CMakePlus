@@ -4,13 +4,13 @@
 // longer half is skipped.
 #include "cache_step.hpp"
 
-#include <kestrel/platform/fs.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <array>
 #include <system_error>
 
-namespace kestrel::exec::detail {
+namespace windhover::exec::detail {
 
 namespace fs = std::filesystem;
 
@@ -114,4 +114,4 @@ Result<platform::ProcessResult> runSplit(cache::Store& store, cache::Remote* rem
     return second;
 }
 
-}  // namespace kestrel::exec::detail
+}  // namespace windhover::exec::detail

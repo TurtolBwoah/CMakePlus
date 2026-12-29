@@ -1,11 +1,11 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/fp/path.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/fp/path.hpp>
 
 #include <random>
 
-using namespace kestrel::fp;
+using namespace windhover::fp;
 
 TEST_CASE("BLAKE3 known-answer vectors") {
     CHECK(hashBytes("").hex() == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
@@ -94,7 +94,7 @@ TEST_CASE("property: normalizePath is idempotent and separator-agnostic") {
 }
 
 TEST_CASE("mapRoot replaces the root only where a path component ends") {
-    using kestrel::fp::mapRoot;
+    using windhover::fp::mapRoot;
     CHECK(mapRoot("/w/a/src/x.cpp", "/w/a", "$SRC") == "$SRC/src/x.cpp");
     CHECK(mapRoot("-ffile-prefix-map=/w/a=.", "/w/a", "$SRC") == "-ffile-prefix-map=$SRC=.");
     CHECK(mapRoot("/w/a", "/w/a", "$SRC") == "$SRC");

@@ -1,25 +1,25 @@
-// Kestrel Clang (tools/clang-fork): the tuned Clang build Kestrel prefers by
-// default. `kestrel toolchain install` downloads it; a build that would use
+// Windhover Clang (tools/clang-fork): the tuned Clang build Windhover prefers by
+// default. `wind toolchain install` downloads it; a build that would use
 // it while it is missing offers to install it first, and asks once more
 // before the user goes without it.
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <format>
 #include <iostream>
 #include <string>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
 namespace {
 
-// SHA-256 of the published archive; KESTREL_CLANG_SHA256 overrides it.
+// SHA-256 of the published archive; WINDHOVER_CLANG_SHA256 overrides it.
 // Speeds are measured in tools/clang-fork/README.md.
 #ifdef _WIN32
 constexpr std::string_view kUrl =
@@ -86,32 +86,32 @@ int run(const fs::path& exe, std::vector<std::string> args) {
 
 int installTunedClang(bool force) {
     if (!toolchain::tunedClangOffered()) {
-        diag::write(diag::Stream::Err, "error: Kestrel Clang is only published for Linux x64 and Windows x64\n");
+        diag::write(diag::Stream::Err, "error: Windhover Clang is only published for Linux x64 and Windows x64\n");
         return kUsage;
     }
     const auto dir = toolchain::tunedClangDir();
     if (!dir) {
-        diag::write(diag::Stream::Err, "error: no home folder to install Kestrel Clang in (set KESTREL_CLANG_DIR)\n");
+        diag::write(diag::Stream::Err, "error: no home folder to install Windhover Clang in (set WINDHOVER_CLANG_DIR)\n");
         return kUsage;
     }
     std::error_code ec;
     if (installed(*dir) && !force) {
-        diag::info("Kestrel Clang {} is already installed in {}", toolchain::kTunedClangVersion, platform::toUtf8(*dir));
+        diag::info("Windhover Clang {} is already installed in {}", toolchain::kTunedClangVersion, platform::toUtf8(*dir));
         fs::remove(declinedStamp(*dir), ec);
         return kOk;
     }
-    const std::string url = platform::getEnv("KESTREL_CLANG_URL").value_or(
+    const std::string url = platform::getEnv("WINDHOVER_CLANG_URL").value_or(
         std::vformat(kUrl, std::make_format_args(toolchain::kTunedClangVersion)));
-    const std::string want = platform::getEnv("KESTREL_CLANG_SHA256").value_or(std::string(kSha256));
+    const std::string want = platform::getEnv("WINDHOVER_CLANG_SHA256").value_or(std::string(kSha256));
     if (want.empty()) {
-        diag::write(diag::Stream::Err, "error: this kestrel has no checksum for a Kestrel Clang download "
-                                       "(set KESTREL_CLANG_URL and KESTREL_CLANG_SHA256)\n");
+        diag::write(diag::Stream::Err, "error: this windhover has no checksum for a Windhover Clang download "
+                                       "(set WINDHOVER_CLANG_URL and WINDHOVER_CLANG_SHA256)\n");
         return kUsage;
     }
     const auto curl = platform::findOnPath("curl");
     const auto tar = findTar();
     if (!curl || !tar) {
-        diag::write(diag::Stream::Err, "error: installing Kestrel Clang needs the curl and tar programs\n");
+        diag::write(diag::Stream::Err, "error: installing Windhover Clang needs the curl and tar programs\n");
         return kUsage;
     }
 
@@ -119,15 +119,15 @@ int installTunedClang(bool force) {
     fs::remove_all(tmp, ec);
     fs::create_directories(tmp / "x", ec);
     const fs::path archive = tmp / "clang-archive";  // tar -xf detects .tar.xz or .zip from the content
-    diag::info("downloading Kestrel Clang {} from {}", toolchain::kTunedClangVersion, url);
+    diag::info("downloading Windhover Clang {} from {}", toolchain::kTunedClangVersion, url);
     if (run(*curl, {"-fL", "--retry", "3", "--progress-bar", "-o", platform::toUtf8(archive), url}) != 0) {
-        diag::write(diag::Stream::Err, "error: the Kestrel Clang download failed\n");
+        diag::write(diag::Stream::Err, "error: the Windhover Clang download failed\n");
         fs::remove_all(tmp, ec);
         return kUsage;
     }
     auto bytes = platform::readFile(archive);
     if (!bytes || fp::sha256(*bytes).hex() != want) {
-        diag::write(diag::Stream::Err, std::format("error: the Kestrel Clang download does not match its checksum "
+        diag::write(diag::Stream::Err, std::format("error: the Windhover Clang download does not match its checksum "
                                                    "(expected sha256 {}); nothing installed\n", want));
         fs::remove_all(tmp, ec);
         return kUsage;
@@ -135,7 +135,7 @@ int installTunedClang(bool force) {
     bytes = {};
     if (run(*tar, {"-xf", platform::toUtf8(archive), "-C", platform::toUtf8(tmp / "x"), "--strip-components=1"}) != 0 ||
         !installed(tmp / "x")) {
-        diag::write(diag::Stream::Err, "error: the Kestrel Clang archive could not be unpacked; nothing installed\n");
+        diag::write(diag::Stream::Err, "error: the Windhover Clang archive could not be unpacked; nothing installed\n");
         fs::remove_all(tmp, ec);
         return kUsage;
     }
@@ -144,45 +144,45 @@ int installTunedClang(bool force) {
     fs::rename(tmp / "x", *dir, ec);
     fs::remove_all(tmp, ec);
     if (ec || !installed(*dir)) {
-        diag::write(diag::Stream::Err, std::format("error: could not move Kestrel Clang into {}: {}\n",
+        diag::write(diag::Stream::Err, std::format("error: could not move Windhover Clang into {}: {}\n",
                                                    platform::toUtf8(*dir), ec.message()));
         return kInternal;
     }
     fs::remove(declinedStamp(*dir), ec);
-    diag::info("Kestrel Clang {} installed in {}", toolchain::kTunedClangVersion, platform::toUtf8(*dir));
+    diag::info("Windhover Clang {} installed in {}", toolchain::kTunedClangVersion, platform::toUtf8(*dir));
     return kOk;
 }
 
 void offerTunedClang(const std::vector<std::string>& prefer) {
     if (!toolchain::tunedClangOffered()) return;
     const auto order = toolchain::discoveryOrder(prefer);
-    if (order.empty() || order.front() != "kestrel-clang") return;  // the user chose other compilers
+    if (order.empty() || order.front() != "windhover-clang") return;  // the user chose other compilers
     const auto dir = toolchain::tunedClangDir();
     if (!dir || installed(*dir) || platform::statFile(declinedStamp(*dir)).exists) return;
-    if (envOn("KESTREL_CLANG_AUTO_INSTALL")) {
+    if (envOn("WINDHOVER_CLANG_AUTO_INSTALL")) {
         (void)installTunedClang(false);
         return;
     }
     if (!platform::stdinIsTerminal()) {
         // Quiet in scripts and CI, so their output does not change.
-        diag::verbose("Kestrel Clang (builds {}) is not installed, so the system compiler is used; "
-                   "`kestrel toolchain install` adds it",
+        diag::verbose("Windhover Clang (builds {}) is not installed, so the system compiler is used; "
+                   "`wind toolchain install` adds it",
                    kSpeedup);
         return;
     }
     diag::write(diag::Stream::Err,
-                std::format("Kestrel builds with Kestrel Clang by default: a tuned build of Clang {} that compiles {}, "
+                std::format("Windhover builds with Windhover Clang by default: a tuned build of Clang {} that compiles {}, "
                             "and produces the same code. It is not installed yet (a {} download).\n",
                             toolchain::kTunedClangVersion, kSpeedup, kSize));
-    if (ask("Install Kestrel Clang now?", true) ||
-        !ask("Are you sure you don't want to include Kestrel Clang? It is heavily recommended. Build without it?", false)) {
+    if (ask("Install Windhover Clang now?", true) ||
+        !ask("Are you sure you don't want to include Windhover Clang? It is heavily recommended. Build without it?", false)) {
         if (installTunedClang(false) != kOk) diag::info("building with the system compiler instead");
         return;
     }
     std::error_code ec;
     fs::create_directories(dir->parent_path(), ec);
     (void)platform::writeIfChanged(declinedStamp(*dir), "declined\n");
-    diag::info("building with the system compiler; install Kestrel Clang later with `kestrel toolchain install`");
+    diag::info("building with the system compiler; install Windhover Clang later with `wind toolchain install`");
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs Kestrel Clang from build.sh's <work-dir> as a reproducible tar.xz:
+# Packs Windhover Clang from build.sh's <work-dir> as a reproducible tar.xz:
 #   bin/  clang (+ clang++, clang-cpp), lld (+ ld.lld), llvm-ar (+ llvm-ranlib), llvm-profdata
 #   lib/  Clang's resource headers and profile runtime, the TPDE plugin
 # and the licenses.
@@ -24,8 +24,8 @@ cp "$W/src/llvm/LICENSE.TXT" "$ROOT/LICENSE.TXT"
 cp "$W/mimalloc/LICENSE" "$ROOT/LICENSE.mimalloc.txt"
 cat "$W"/tpde/src/LICENSES/{Apache-2.0,LLVM-exception}.txt > "$ROOT/LICENSE.tpde.txt"
 cat > "$ROOT/README.txt" <<TXT
-Kestrel Clang $VERSION: upstream LLVM/Clang ${VERSION%-*} with small patches that do nothing unless
-Kestrel asks for them, built with profile-guided optimization (plain and context-sensitive),
+Windhover Clang $VERSION: upstream LLVM/Clang ${VERSION%-*} with small patches that do nothing unless
+Windhover asks for them, built with profile-guided optimization (plain and context-sensitive),
 ThinLTO and BOLT, with the mimalloc allocator linked in, so it compiles faster.
 The lld linker of the same LLVM version is included, so link-time optimization works, and so are
 the profile runtime with llvm-profdata, and the TPDE code generator as a plugin.

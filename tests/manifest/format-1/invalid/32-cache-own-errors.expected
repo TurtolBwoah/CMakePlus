@@ -1,12 +1,12 @@
-error[E0110]: [cache] backend "kestrel" is built in and takes no 'program'
+error[E0110]: [cache] backend "windhover" is built in and takes no 'program'
  --> 32-cache-own-errors.toml:8:11
   |
 8 | program = "tools/cache"
   |           ^^^^^^^^^^^^^
   = help: remove 'program'
-error[E0110]: [cache].remote 's3://bucket/prefix' is not a URL that kestrel can use
+error[E0110]: [cache].remote 's3://bucket/prefix' is not a URL that windhover can use
  --> 32-cache-own-errors.toml:9:10
   |
 9 | remote = "s3://bucket/prefix"
   |          ^^^^^^^^^^^^^^^^^^^^
-  = help: kestrel takes http(s)://host[:port][/prefix] of an HTTP cache (bazel-remote, or a REAPI server's HTTP endpoint)
+  = help: windhover takes http(s)://host[:port][/prefix] of an HTTP cache (bazel-remote, or a REAPI server's HTTP endpoint)

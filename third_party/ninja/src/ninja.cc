@@ -142,8 +142,8 @@ struct NinjaMain : public BuildLogUser {
   /// @return false on error.
   bool OpenBuildLog(bool recompact_only = false);
 
-  /// Kestrel patch: starts to read the build log next to the manifest while the
-  /// manifest is parsed. kestrel always keeps the two together.
+  /// Windhover patch: starts to read the build log next to the manifest while the
+  /// manifest is parsed. windhover always keeps the two together.
   void ReadBuildLogEarly(const string& manifest);
   thread log_reader_;
   string early_log_path_, early_log_err_;
@@ -1259,32 +1259,32 @@ bool WarningEnable(const string& name, Options* options) {
   }
 }
 
-/// Kestrel patch: waits for the go-ahead of the kestrel that started this
-/// Ninja while it still checked the inputs (KESTREL_NINJA_GATE names a
+/// Windhover patch: waits for the go-ahead of the windhover that started this
+/// Ninja while it still checked the inputs (WINDHOVER_NINJA_GATE names a
 /// pipe). False when it does not come: there is nothing to build after all.
 bool WaitAtGate() {
   static bool waited = false, open = true;
   if (waited)
     return open;
   waited = true;
-  const char* gate = getenv("KESTREL_NINJA_GATE");
+  const char* gate = getenv("WINDHOVER_NINJA_GATE");
   if (!gate || !*gate)
     return true;
   char go;
 #ifdef _WIN32
   HANDLE pipe = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(strtoull(gate, NULL, 10)));
-  _putenv("KESTREL_NINJA_GATE=");
+  _putenv("WINDHOVER_NINJA_GATE=");
   DWORD n = 0;
   open = ReadFile(pipe, &go, 1, &n, NULL) && n == 1;
   CloseHandle(pipe);
 #else
   const int fd = atoi(gate);
-  unsetenv("KESTREL_NINJA_GATE");
+  unsetenv("WINDHOVER_NINJA_GATE");
   ssize_t n;
   while ((n = read(fd, &go, 1)) < 0 && errno == EINTR) {
   }
   if (n < 0)
-    Fatal("KESTREL_NINJA_GATE: %s", strerror(errno));
+    Fatal("WINDHOVER_NINJA_GATE: %s", strerror(errno));
   close(fd);
   open = n == 1;
 #endif
@@ -1292,7 +1292,7 @@ bool WaitAtGate() {
 }
 
 void NinjaMain::ReadBuildLogEarly(const string& manifest) {
-  const char* gate = getenv("KESTREL_NINJA_GATE");
+  const char* gate = getenv("WINDHOVER_NINJA_GATE");
   const size_t slash = manifest.rfind('/');
   if (!gate || !*gate || slash == string::npos || g_metrics)
     return;
@@ -1338,7 +1338,7 @@ bool NinjaMain::OpenBuildLog(bool recompact_only) {
     return success;
   }
 
-  // Windows cannot replace a log that kestrel is still reading.
+  // Windows cannot replace a log that windhover is still reading.
   if (build_log_.needs_recompaction() && !WaitAtGate())
     exit(0);
   if (!config_.dry_run) {
@@ -1414,7 +1414,7 @@ bool NinjaMain::EnsureBuildDirExists() {
   return true;
 }
 
-/// Kestrel patch: stats every known file on several threads; the kernel
+/// Windhover patch: stats every known file on several threads; the kernel
 /// answers in parallel. Files that cannot be examined stay unknown, so the
 /// usual path looks again and reports the error.
 void NinjaMain::StatAllNodes() {
@@ -1689,7 +1689,7 @@ NORETURN void real_main(int argc, char** argv) {
     if (options.tool && options.tool->when == Tool::RUN_AFTER_LOGS)
       exit((ninja.*options.tool->func)(&options, argc, argv));
 
-    // Kestrel patches: see WaitAtGate; the overrides are written before it opens.
+    // Windhover patches: see WaitAtGate; the overrides are written before it opens.
     if (!WaitAtGate())
       exit(0);
     LoadMtimeOverrides((ninja.build_dir_.empty() ? string() : ninja.build_dir_ + "/") + ".ninja_mtimes");

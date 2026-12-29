@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""End-to-end test of `kestrel import cmake` (Doc 10 §10.12).
+"""End-to-end test of `wind import cmake` (Doc 10 §10.12).
 
 Configures a small CMake project (multi-config), imports it, checks the draft
-manifest, then builds and tests the result with kestrel. With VCPKG_ROOT
+manifest, then builds and tests the result with windhover. With VCPKG_ROOT
 set, also imports a project that uses a vcpkg overlay port through the vcpkg
 toolchain file. Exits with 77 (skipped) when cmake is not installed.
 """
@@ -111,7 +111,7 @@ def generator(ninja):
     return ["-G", "Ninja Multi-Config", "-DCMAKE_MAKE_PROGRAM=" + ninja, "-DCMAKE_CONFIGURATION_TYPES=Debug;Release"]
 
 
-def test_project(kestrel, cmake, ninja, work):
+def test_project(wind, cmake, ninja, work):
     root = os.path.join(work, "demo")
     shutil.rmtree(root, ignore_errors=True)
     write(os.path.join(root, "CMakeLists.txt"), CMAKELISTS)
@@ -121,12 +121,12 @@ def test_project(kestrel, cmake, ninja, work):
     configure(cmake, root, build, generator(ninja))
 
     # Not a build tree.
-    out = run([kestrel, "import", "cmake", root], cwd=root, expect=2)
+    out = run([wind, "import", "cmake", root], cwd=root, expect=2)
     check("E3130" in out, f"expected E3130:\n{out}")
 
-    out = run([kestrel, "import", "cmake", "build"], cwd=root)
+    out = run([wind, "import", "cmake", "build"], cwd=root)
     check("wrote" in out and "8 targets" in out, out)
-    toml = read(os.path.join(root, "kestrel.toml"))
+    toml = read(os.path.join(root, "windhover.toml"))
     print(toml)
     expect = [
         'name = "demo"',
@@ -150,23 +150,23 @@ def test_project(kestrel, cmake, ninja, work):
     check("[target.docs]" not in toml and "[target.iface]" not in toml, "utility/interface targets leaked")
 
     # It exists now: refuse without --force, then accept with it.
-    out = run([kestrel, "import", "cmake", "build"], cwd=root, expect=2)
+    out = run([wind, "import", "cmake", "build"], cwd=root, expect=2)
     check("E3131" in out, out)
-    run([kestrel, "import", "cmake", "build", "--force"], cwd=root)
-    check(read(os.path.join(root, "kestrel.toml")) == toml, "re-import must be deterministic")
+    run([wind, "import", "cmake", "build", "--force"], cwd=root)
+    check(read(os.path.join(root, "windhover.toml")) == toml, "re-import must be deterministic")
 
     # From a folder above the project: paths start there.
-    run([kestrel, "import", "cmake", "build", "-o", os.path.join(work, "above.toml"), "--force"], cwd=root)
+    run([wind, "import", "cmake", "build", "-o", os.path.join(work, "above.toml"), "--force"], cwd=root)
     check('sources = ["demo/src/core/*.cpp"]' in read(os.path.join(work, "above.toml")), read(os.path.join(work, "above.toml")))
 
     # The draft builds and its test passes, in both configurations.
-    run([kestrel, "build"], cwd=root)
+    run([wind, "build"], cwd=root)
     p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], capture_output=True, text=True)
     check(p.returncode == 0 and p.stdout.strip() == "answer 42 debug 1", f"debug app: {p.stdout!r}")
-    run([kestrel, "build", "-c", "release"], cwd=root)
+    run([wind, "build", "-c", "release"], cwd=root)
     p = subprocess.run([os.path.join(root, "out", "release", "bin", "app" + EXE)], capture_output=True, text=True)
     check(p.returncode == 0 and p.stdout.strip() == "answer 42 debug 0", f"release app: {p.stdout!r}")
-    out = run([kestrel, "test"], cwd=root)
+    out = run([wind, "test"], cwd=root)
     check("2 passed" in out, out)
     print("ok: import cmake (multi-config project)")
 
@@ -179,7 +179,7 @@ target_link_libraries(app PRIVATE hello::hello)
 """
 
 
-def test_vcpkg(kestrel, cmake, ninja, work, vcpkg_root):
+def test_vcpkg(wind, cmake, ninja, work, vcpkg_root):
     root = os.path.join(work, "usevcpkg")
     shutil.rmtree(root, ignore_errors=True)
     shutil.copytree(os.path.join(HERE, "vcpkg", "ports"), os.path.join(root, "ports"))
@@ -193,14 +193,14 @@ def test_vcpkg(kestrel, cmake, ninja, work, vcpkg_root):
     configure(cmake, root, os.path.join(root, "build"),
               ([] if WINDOWS else ["-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + ninja, "-DCMAKE_BUILD_TYPE=Debug"]),
               ["-DCMAKE_TOOLCHAIN_FILE=" + toolchain], env=env)
-    run([kestrel, "import", "cmake", "build"], cwd=root)
-    toml = read(os.path.join(root, "kestrel.toml"))
+    run([wind, "import", "cmake", "build"], cwd=root)
+    toml = read(os.path.join(root, "windhover.toml"))
     print(toml)
     for e in ['[dependencies]\nhello = "*"', '[vcpkg]\nmanifest = "user"', 'packages = ["hello"]']:
         check(e in toml, f"expected in the imported manifest:\n{e}")
     check("HELLO_LIB" not in toml.split("[target.app]")[1].split("type =")[1],
           "the package's define must come from the package, not the target")
-    run([kestrel, "build"], cwd=root, env=env)
+    run([wind, "build"], cwd=root, env=env)
     p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], capture_output=True, text=True)
     check(p.returncode == 0 and p.stdout.strip() == "answer 42", f"app: {p.stdout!r}")
     print("ok: import cmake (vcpkg toolchain project)")
@@ -208,24 +208,24 @@ def test_vcpkg(kestrel, cmake, ninja, work, vcpkg_root):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kestrel", required=True)
+    ap.add_argument("--wind", required=True)
     ap.add_argument("--work", required=True)
     args = ap.parse_args()
     cmake = shutil.which("cmake")
     if not cmake:
         print("SKIP: cmake not found")
         return 77
-    kestrel = os.path.abspath(args.kestrel)
-    ninja = os.path.join(os.path.dirname(kestrel), "ninja" + EXE)
+    wind = os.path.abspath(args.wind)
+    ninja = os.path.join(os.path.dirname(wind), "ninja" + EXE)
     if not os.path.exists(ninja):
         ninja = shutil.which("ninja") or "ninja"
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
     try:
-        test_project(kestrel, cmake, ninja, work)
+        test_project(wind, cmake, ninja, work)
         vcpkg_root = os.environ.get("VCPKG_ROOT") or os.environ.get("VCPKG_INSTALLATION_ROOT")
         if vcpkg_root and os.path.exists(os.path.join(vcpkg_root, "vcpkg" + EXE)):
-            test_vcpkg(kestrel, cmake, ninja, work, vcpkg_root)
+            test_vcpkg(wind, cmake, ninja, work, vcpkg_root)
         else:
             print("skip: vcpkg part (set VCPKG_ROOT)")
     except Failure as e:

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Benchmark harness (Doc 13): Kestrel against CMake + Ninja on the same project.
+"""Benchmark harness (Doc 13): Windhover against CMake + Ninja on the same project.
 
 Tools (Doc 13 §13.2):
-  F-N    kestrel build
+  F-N    wind build
   B-CN   cmake -G Ninja (matched flags), then ninja
   B-MN   meson setup (matched flags), then ninja      (only with --meson)
-  F-S    Kestrel with [cache] backend = "sccache"     (only with --sccache)
+  F-S    Windhover with [cache] backend = "sccache"     (only with --sccache)
   B-CNS  B-CN with CMAKE_CXX_COMPILER_LAUNCHER=sccache (only with --sccache)
 
 Each tool builds its own copy of the project. Times are wall-clock seconds of
-the whole command, including Kestrel's resolve and plan and CMake's configure
+the whole command, including Windhover's resolve and plan and CMake's configure
 (for clean builds; reported separately as configure_s). The CMake build step
 runs ninja directly, the fastest way to drive a CMake build tree.
 
 Results go to a JSON file with machine metadata (Doc 13 §13.5); a summary
-table with medians and the Kestrel/CMake ratio is printed.
+table with medians and the Windhover/CMake ratio is printed.
 """
 import argparse
 import datetime
@@ -52,15 +52,15 @@ def version_of(cmd):
         return ""
 
 
-class Kestrel:
+class Windhover:
     def __init__(self, name, exe, root, config, sccache=None):
         self.name, self.exe, self.root, self.config = name, exe, root, config
         if sccache:
-            with open(os.path.join(root, "kestrel.toml"), "a", encoding="utf-8") as f:
+            with open(os.path.join(root, "windhover.toml"), "a", encoding="utf-8") as f:
                 f.write(f'\n[cache]\nbackend = "sccache"\nprogram = "{sccache.replace(os.sep, "/")}"\n')
 
     def clean(self):
-        for d in ("out", ".kestrel"):
+        for d in ("out", ".windhover"):
             shutil.rmtree(os.path.join(self.root, d), ignore_errors=True)
 
     def build(self, jobs=None):
@@ -83,7 +83,7 @@ class CMakeNinja:
         cmd = ["cmake", "-S", self.root, "-B", self.bdir, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={self.ninja}",
                f"-DCMAKE_BUILD_TYPE={'Debug' if self.config == 'debug' else 'Release'}"]
         if WINDOWS:
-            # Matched to Kestrel's MSVC defaults (Doc 13 §13.1): /Z7, conformance, UTF-8.
+            # Matched to Windhover's MSVC defaults (Doc 13 §13.1): /Z7, conformance, UTF-8.
             cmd += ["-DCMAKE_POLICY_DEFAULT_CMP0141=NEW", "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded",
                     "-DCMAKE_CXX_FLAGS=/EHsc /permissive- /Zc:__cplusplus /Zc:preprocessor /utf-8 /W3"]
         else:
@@ -117,7 +117,7 @@ class MesonNinja:
 
     def configure(self):
         # Static libraries are PIC by default in Meson (b_staticpic), as in
-        # the CMake tree (CMAKE_POSITION_INDEPENDENT_CODE) and Kestrel.
+        # the CMake tree (CMAKE_POSITION_INDEPENDENT_CODE) and Windhover.
         cmd = ["meson", "setup", self.bdir, self.root, f"--buildtype={'debug' if self.config == 'debug' else 'release'}"]
         return run(cmd, self.root, env=self.env)[0]
 
@@ -158,7 +158,7 @@ def summarize(xs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kestrel", required=True)
+    ap.add_argument("--wind", required=True)
     ap.add_argument("--work", required=True, help="scratch directory (deleted first)")
     ap.add_argument("--scenarios", default=os.path.join(HERE, "scenarios.toml"))
     ap.add_argument("--project", help="benchmark this project instead of the synthetic one")
@@ -166,7 +166,7 @@ def main():
     ap.add_argument("--reps", type=int, help="override every scenario's repetitions")
     ap.add_argument("--size", help="synthetic size override: libs,tus,headers")
     ap.add_argument("--empty", action="store_true", help="near-empty TUs (tool overhead only)")
-    ap.add_argument("--no-cmake", action="store_true", help="Kestrel only")
+    ap.add_argument("--no-cmake", action="store_true", help="Windhover only")
     ap.add_argument("--sccache", action="store_true", help="also run F-S and B-CNS")
     ap.add_argument("--meson", action="store_true", help="also run B-MN (meson on PATH; needs a meson.build)")
     ap.add_argument("--out", help="results JSON (default: <work>/results.json)")
@@ -176,16 +176,16 @@ def main():
         spec = tomllib.load(f)
     defaults = spec.get("defaults", {})
     config = defaults.get("config", "debug")
-    kestrel = os.path.abspath(a.kestrel)
-    # The same ninja for every tool (Doc 13 §13.2): the one Kestrel ships next to itself.
-    ninja = os.path.join(os.path.dirname(kestrel), "ninja" + (".exe" if WINDOWS else ""))
+    wind = os.path.abspath(a.wind)
+    # The same ninja for every tool (Doc 13 §13.2): the one Windhover ships next to itself.
+    ninja = os.path.join(os.path.dirname(wind), "ninja" + (".exe" if WINDOWS else ""))
     if not os.path.exists(ninja):
         ninja = shutil.which("ninja")
 
     shutil.rmtree(a.work, ignore_errors=True)
     src = os.path.join(a.work, "src")
     if a.project:
-        shutil.copytree(a.project, src, ignore=shutil.ignore_patterns("out", ".kestrel", "build*"))
+        shutil.copytree(a.project, src, ignore=shutil.ignore_patterns("out", ".windhover", "build*"))
         info = spec.get("files", {})
     else:
         p = dict(spec.get("project", {}))
@@ -199,7 +199,7 @@ def main():
         shutil.copytree(src, d)
         return d
 
-    tools = [Kestrel("F-N", kestrel, copy("F-N"), config)]
+    tools = [Windhover("F-N", wind, copy("F-N"), config)]
     if not a.no_cmake:
         tools.append(CMakeNinja("B-CN", copy("B-CN"), config, ninja))
     if a.meson:
@@ -210,7 +210,7 @@ def main():
     if a.sccache:
         if not sccache:
             raise SystemExit("--sccache: sccache is not on PATH")
-        tools.append(Kestrel("F-S", kestrel, copy("F-S"), config, sccache))
+        tools.append(Windhover("F-S", wind, copy("F-S"), config, sccache))
         if not a.no_cmake:
             tools.append(CMakeNinja("B-CNS", copy("B-CNS"), config, ninja, sccache))
 
@@ -252,7 +252,7 @@ def main():
         "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "machine": {"system": platform.system(), "release": platform.release(), "machine": platform.machine(),
                     "processor": platform.processor(), "cpus": os.cpu_count()},
-        "versions": {"kestrel": version_of([kestrel, "--version"]), "cmake": version_of(["cmake", "--version"]),
+        "versions": {"windhover": version_of([wind, "--version"]), "cmake": version_of(["cmake", "--version"]),
                      "meson": version_of(["meson", "--version"]) if a.meson else "",
                      "ninja": version_of([ninja, "--version"]), "python": platform.python_version(),
                      "compiler": version_of(["cl"] if WINDOWS else [os.environ.get("CXX", "c++"), "--version"])},

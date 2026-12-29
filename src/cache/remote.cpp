@@ -1,6 +1,6 @@
-#include <kestrel/cache/remote.hpp>
+#include <windhover/cache/remote.hpp>
 
-#include <kestrel/platform/http.hpp>
+#include <windhover/platform/http.hpp>
 
 #include <algorithm>
 #include <format>
@@ -8,7 +8,7 @@
 #define ZSTD_STATIC_LINKING_ONLY  // ZSTD_decompressBound (vendored, statically linked)
 #include <zstd.h>
 
-namespace kestrel::cache {
+namespace windhover::cache {
 
 namespace {
 
@@ -189,7 +189,7 @@ std::optional<RemoteResult> decodeProto(std::string_view bytes) {
 
 fp::Hash256 manifestKey(const fp::Hash256& k1) {
     fp::Hasher h;
-    h.field("kestrel-manifest", k1);
+    h.field("windhover-manifest", k1);
     return h.finish();
 }
 
@@ -278,4 +278,4 @@ bool Remote::putAction(const fp::Hash256& key, const RemoteResult& r) {
     return resp && (resp->status == 200 || resp->status == 201 || resp->status == 204);
 }
 
-}  // namespace kestrel::cache
+}  // namespace windhover::cache

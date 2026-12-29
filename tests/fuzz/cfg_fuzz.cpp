@@ -1,15 +1,15 @@
 // Fuzz target: cfg expressions, generate placeholders and glob matching.
 #include <cstdlib>
-#include <kestrel/manifest/cfg.hpp>
-#include <kestrel/manifest/manifest.hpp>
-#include <kestrel/fp/glob.hpp>
+#include <windhover/manifest/cfg.hpp>
+#include <windhover/manifest/manifest.hpp>
+#include <windhover/fp/glob.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    using namespace kestrel;
+    using namespace windhover;
     const std::string_view text(reinterpret_cast<const char*>(data), size);
     if (auto e = manifest::parseCfg(text, {})) {
         manifest::CfgContext ctx{"linux", "x86_64", "release", "gcc", false};

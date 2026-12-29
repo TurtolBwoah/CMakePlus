@@ -2,15 +2,15 @@
 // discovery parsers. No installed compiler is needed.
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/toolchain/toolchain.hpp>
+#include <windhover/toolchain/toolchain.hpp>
 
 #include "../../../src/toolchain/detail/cache.hpp"
 
 #include <algorithm>
 #include <fstream>
 
-using namespace kestrel;
-using namespace kestrel::toolchain;
+using namespace windhover;
+using namespace windhover::toolchain;
 
 namespace {
 
@@ -285,11 +285,11 @@ TEST_CASE("GCC compile, link and archive") {
     CHECK(tc->naming().pchEnd.empty());
     GccInstall withPlugin;
     withPlugin.cxx = "/usr/bin/g++";
-    withPlugin.pchPlugin = ".kestrel/toolchains/p.so";
+    withPlugin.pchPlugin = ".windhover/toolchains/p.so";
     const auto plugin = makeGcc(withPlugin);
-    CHECK(plugin->naming().pchEnd.find("#pragma kestrel instantiate\n") != std::string::npos);
+    CHECK(plugin->naming().pchEnd.find("#pragma windhover instantiate\n") != std::string::npos);
     o.pch = PchOptions{PchOptions::Mode::Create, "h.hxx", "h.hxx.gch"};
-    CHECK(join(plugin->compile(o, {"h.hxx", "h.hxx.gch", "h.d"}).argv).find(" -fplugin=.kestrel/toolchains/p.so ") != std::string::npos);
+    CHECK(join(plugin->compile(o, {"h.hxx", "h.hxx.gch", "h.d"}).argv).find(" -fplugin=.windhover/toolchains/p.so ") != std::string::npos);
     o.pch->mode = PchOptions::Mode::Use;
     CHECK(join(plugin->compile(o, {"a.cpp", "a.o", "a.d"}).argv).find("-fplugin") == std::string::npos);
     // GCC wants the defines that a precompiled header was not made with after it.
@@ -423,11 +423,11 @@ TEST_CASE("discovery parsers") {
     CHECK(env[1].first == "PATH");
 
     const std::string probe =
-        "kestrel_probe.cpp\r\nNote: including file: C:\\Users\\x\\probe\\kestrel_probe.h\r\n";
-    CHECK(detail::parseShowIncludesPrefix(probe, "kestrel_probe.h") == "Note: including file:");
-    const std::string french = "Remarque : inclusion du fichier :  C:\\p\\kestrel_probe.h\n";
-    CHECK(detail::parseShowIncludesPrefix(french, "kestrel_probe.h") == "Remarque : inclusion du fichier :");
-    CHECK_FALSE(detail::parseShowIncludesPrefix("nothing", "kestrel_probe.h"));
+        "windhover_probe.cpp\r\nNote: including file: C:\\Users\\x\\probe\\windhover_probe.h\r\n";
+    CHECK(detail::parseShowIncludesPrefix(probe, "windhover_probe.h") == "Note: including file:");
+    const std::string french = "Remarque : inclusion du fichier :  C:\\p\\windhover_probe.h\n";
+    CHECK(detail::parseShowIncludesPrefix(french, "windhover_probe.h") == "Remarque : inclusion du fichier :");
+    CHECK_FALSE(detail::parseShowIncludesPrefix("nothing", "windhover_probe.h"));
 
     CHECK(detail::parseClVersion("Microsoft (R) C/C++ Optimizing Compiler Version 19.44.35207 for x64\n") ==
           "19.44.35207");
@@ -441,7 +441,7 @@ TEST_CASE("discovery parsers") {
 
 TEST_CASE("toolchain cache round trip and stamp validation") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(KESTREL_TEST_TMP) / "cache";
+    const fs::path dir = fs::path(WINDHOVER_TEST_TMP) / "cache";
     fs::remove_all(dir);
     fs::create_directories(dir);
     const fs::path tool = dir / "tool";

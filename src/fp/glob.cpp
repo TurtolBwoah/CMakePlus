@@ -1,13 +1,13 @@
-#include <kestrel/fp/glob.hpp>
+#include <windhover/fp/glob.hpp>
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <set>
 #include <span>
 
-namespace kestrel::fp {
+namespace windhover::fp {
 
 namespace {
 
@@ -159,4 +159,4 @@ GlobResult expandGlob(const std::filesystem::path& base, std::string_view rawPat
     return result;
 }
 
-}  // namespace kestrel::fp
+}  // namespace windhover::fp

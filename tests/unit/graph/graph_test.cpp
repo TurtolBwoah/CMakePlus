@@ -1,17 +1,17 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/graph/graph.hpp>
-#include <kestrel/graph/shared_functions.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/graph/graph.hpp>
+#include <windhover/graph/shared_functions.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <random>
 
-using namespace kestrel;
-using namespace kestrel::graph;
+using namespace windhover;
+using namespace windhover::graph;
 namespace fs = std::filesystem;
 
 namespace {
@@ -36,7 +36,7 @@ std::unique_ptr<toolchain::Toolchain> fakeGcc() {
 }
 
 model::ProjectModel skeletonModel(const toolchain::Toolchain& tc) {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "skeleton";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "skeleton";
     fs::remove_all(root);
     for (const char* f : {"m/vec.cpp", "r/canvas.cpp", "r/format.cpp", "a/main.cpp", "a/other/main.cpp"}) {
         fs::create_directories((root / f).parent_path());
@@ -57,7 +57,7 @@ public_deps = ["mathlib"]
 type = "executable"
 sources = ["a/**/*.cpp"]
 deps = ["render"]
-)", "kestrel.toml", d);
+)", "windhover.toml", d);
     REQUIRE(m);
     m->dir = root;
     auto pm = model::buildModel(*m, tc, "debug", d);
@@ -107,7 +107,7 @@ TEST_CASE("plan: MSVC skeleton graph") {
 
 TEST_CASE("plan: a static library without sources is not archived or linked (MSVC writes no .lib)") {
     auto tc = fakeMsvc();
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "flagsonly";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "flagsonly";
     fs::remove_all(root);
     fs::create_directories(root / "a");
     std::ofstream(root / "a/main.cpp") << "int main() {}\n";
@@ -122,7 +122,7 @@ public.compile_options = ["/utf-8"]
 type = "executable"
 sources = ["a/main.cpp"]
 deps = ["flags"]
-)", "kestrel.toml", d);
+)", "windhover.toml", d);
     REQUIRE(m);
     m->dir = root;
     auto pm = model::buildModel(*m, *tc, "debug", d);
@@ -213,7 +213,7 @@ TEST_CASE("identity changes when anything in the command changes") {
 
 TEST_CASE("plan: component builds with MSVC export a static library's symbols from its objects") {
     auto tc = fakeMsvc();
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "component";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "component";
     fs::remove_all(root);
     fs::create_directories(root);
     for (const char* f : {"core.cpp", "tool.cpp", "app.cpp"}) std::ofstream(root / f) << "int x;\n";
@@ -239,7 +239,7 @@ name = "g"
 tool = "tool"
 args = ["${out:g.h}"]
 outputs = ["g.h"]
-)", "kestrel.toml", d);
+)", "windhover.toml", d);
         REQUIRE(m);
         m->dir = root;
         auto pm = model::buildModel(*m, *tc, "debug", d);
@@ -294,7 +294,7 @@ TEST_CASE("graph.bin round trip and corruption detection") {
 
 TEST_CASE("test targets are executables that carry their test settings through graph.bin") {
     auto tc = fakeGcc();
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "tests";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "tests";
     fs::remove_all(root);
     fs::create_directories(root / "t");
     std::ofstream(root / "t/a.cpp") << "int main() {}\n";
@@ -310,7 +310,7 @@ args = ["--fast"]
 timeout = 30
 working_dir = "t"
 labels = ["quick"]
-)", "kestrel.toml", d);
+)", "windhover.toml", d);
     REQUIRE(m);
     m->dir = root;
     auto pm = model::buildModel(*m, *tc, "debug", d);
@@ -424,7 +424,7 @@ namespace {
 
 // core: 6 C++ sources (one unity-excluded), 1 C source and a PCH; tool reuses it.
 model::ProjectModel pchUnityModel(const toolchain::Toolchain& tc, bool unity) {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / (unity ? "pch-unity" : "pch-only");
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / (unity ? "pch-unity" : "pch-only");
     fs::remove_all(root);
     for (const char* f : {"src/a.cpp", "src/b.cpp", "src/c.cpp", "src/d.cpp", "src/e.cpp", "src/alone.cpp", "src/x.c",
                           "src/pch.h", "tool/main.cpp"}) {
@@ -446,7 +446,7 @@ sources = ["tool/*.cpp"]
 pch_reuse_from = "core"
 )";
     if (unity) toml += "[configs.debug]\nunity = { enabled = true, batch = 2 }\n";
-    auto m = manifest::parse(toml, "kestrel.toml", d);
+    auto m = manifest::parse(toml, "windhover.toml", d);
     REQUIRE(m);
     m->dir = root;
     auto pm = model::buildModel(*m, tc, "debug", d);
@@ -473,7 +473,7 @@ TEST_CASE("plan: GCC precompiled header, used by C++ only and by pch_reuse_from"
     const Action* pch = findAction(*g, "PCH src/pch.h");
     REQUIRE(pch);
     CHECK(pch->kind == ActionKind::Pch);
-    const std::string wrapper = g->meta().buildDir + "/obj/core/pch/kestrel_pch.hxx";
+    const std::string wrapper = g->meta().buildDir + "/obj/core/pch/windhover_pch.hxx";
     CHECK(has(pch->argv, "c++-header"));
     CHECK(g->artifact(pch->outputs.at(0)).path == wrapper + ".gch");
     REQUIRE(g->meta().files.size() == 1);
@@ -497,7 +497,7 @@ TEST_CASE("plan: GCC precompiled header, used by C++ only and by pch_reuse_from"
 
 TEST_CASE("plan: a source two targets compile with the same command is compiled once") {
     auto tc = fakeGcc();
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "shared_objects";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "shared_objects";
     fs::remove_all(root);
     fs::create_directories(root);
     for (const char* f : {"main.cpp", "a.cpp", "b.cpp", "c.cpp"}) std::ofstream(root / f) << "int x;\n";
@@ -515,7 +515,7 @@ sources = ["b.cpp", "main.cpp"]
 type = "test"
 sources = ["c.cpp", "main.cpp"]
 defines = ["OTHER"]
-)", "kestrel.toml", d);
+)", "windhover.toml", d);
     REQUIRE(m);
     m->dir = root;
     auto pm = model::buildModel(*m, *tc, "debug", d);
@@ -542,10 +542,10 @@ TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is
     const std::string dir = g->meta().buildDir + "/obj/core/pch";
     const Action* pch = findAction(*g, "PCH src/pch.h");
     REQUIRE(pch);
-    CHECK(has(pch->argv, "/Yc" + dir + "/kestrel_pch.hxx"));
+    CHECK(has(pch->argv, "/Yc" + dir + "/windhover_pch.hxx"));
     CHECK(has(pch->argv, "/Fp" + dir + "/core.pch"));
-    CHECK(has(pch->argv, dir + "/kestrel_pch.cxx"));
-    CHECK(g->artifact(pch->outputs.at(0)).path == dir + "/kestrel_pch.obj");
+    CHECK(has(pch->argv, dir + "/windhover_pch.cxx"));
+    CHECK(g->artifact(pch->outputs.at(0)).path == dir + "/windhover_pch.obj");
     CHECK(g->artifact(pch->implicitOutputs.at(0)).path == dir + "/core.pch");
     // The object goes through the helper that waits for link.exe's 1-second stamps.
     CHECK(pch->preserveIfEquivalent == pch->outputs);
@@ -553,8 +553,8 @@ TEST_CASE("plan: MSVC precompiled header: /Yc stub, /Yu users, the PCH object is
     CHECK(g->meta().files.size() == 3);
     const Action* cxx = findAction(*g, "CXX src/a.cpp");
     REQUIRE(cxx);
-    CHECK(has(cxx->argv, "/Yu" + dir + "/kestrel_pch.hxx"));
-    CHECK(has(cxx->argv, "/FI" + dir + "/kestrel_pch.hxx"));
+    CHECK(has(cxx->argv, "/Yu" + dir + "/windhover_pch.hxx"));
+    CHECK(has(cxx->argv, "/FI" + dir + "/windhover_pch.hxx"));
     for (const char* link : {"LINK out/debug/bin/core.exe", "LINK out/debug/bin/tool.exe"}) {
         const Action* l = findAction(*g, link);
         REQUIRE(l);
@@ -602,10 +602,10 @@ TEST_CASE("plan: MSVC std_pch with <format>: its templates are compiled once, in
             if (path.ends_with(name)) return content;
         return std::string();
     };
-    CHECK(text("/kestrel_pch.hxx").find("\nextern template std::string std::vformat(") != std::string::npos);
-    CHECK(text("/kestrel_format.cxx").find("\ntemplate std::string std::vformat(") != std::string::npos);
+    CHECK(text("/windhover_pch.hxx").find("\nextern template std::string std::vformat(") != std::string::npos);
+    CHECK(text("/windhover_format.cxx").find("\ntemplate std::string std::vformat(") != std::string::npos);
     // Optimized programs would be slower without Clang's inlining.
-    for (const char* name : {"/kestrel_pch.hxx", "/kestrel_format.cxx"})
+    for (const char* name : {"/windhover_pch.hxx", "/windhover_format.cxx"})
         CHECK(text(name).find("!(defined(__clang__) && defined(__OPTIMIZE__))") != std::string::npos);
     const auto defs = std::ranges::find_if(g->actions(), [](const Action& a) { return a.description.starts_with("CXX std::format"); });
     REQUIRE(defs != g->actions().end());
@@ -620,7 +620,7 @@ TEST_CASE("plan: MSVC std_pch with <format>: its templates are compiled once, in
     for (auto& t : pm.targets) t.compile.cxxStd = toolchain::CxxStd::Cxx17;
     g = plan(pm, *tc);
     REQUIRE(g);
-    CHECK(text("/kestrel_format.cxx").empty());
+    CHECK(text("/windhover_format.cxx").empty());
 }
 
 TEST_CASE("plan: unity chunks C++ sources, keeps excluded and C files separate") {
@@ -648,7 +648,7 @@ TEST_CASE("plan: unity chunks C++ sources, keeps excluded and C files separate")
         if (const Action* a = findAction(*g, f); a && !a->unity) ++alone;
     CHECK(members + alone == 5);
     CHECK(unityActions >= 1);
-    // Unity files are written by kestrel and listed with their members.
+    // Unity files are written by windhover and listed with their members.
     std::size_t unityFiles = 0;
     for (const auto& [path, content] : g->meta().files)
         if (path.find("/unity/unity_") != std::string::npos) {
@@ -764,7 +764,7 @@ TEST_CASE("plan: targets with the same sources and settings share unity chunks")
 
 TEST_CASE("plan: an object library's objects go into every target that lists it, and only there") {
     auto tc = fakeGcc();
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "object-library";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "object-library";
     fs::remove_all(root);
     fs::create_directories(root);
     for (const char* f : {"z.cpp", "one.cpp", "two.cpp", "app.cpp"}) std::ofstream(root / f) << "int x;\n";
@@ -793,7 +793,7 @@ deps = ["two"]
 type = "executable"
 sources = ["app.cpp"]
 deps = ["pack"]
-)", "kestrel.toml", d);
+)", "windhover.toml", d);
     REQUIRE(m);
     m->dir = root;
     auto pm = model::buildModel(*m, *tc, "debug", d);

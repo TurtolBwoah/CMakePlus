@@ -2,12 +2,12 @@
 
 [gargantuan](https://github.com/rniraclefire/gargantuan) is a C++23 game engine scripted in Luau.
 These files build it, with SDL3, SDL_image, SDL_ttf, Luau, Box3D and Tracy from its `vendor/`
-folder, with Kestrel and no CMake.
+folder, with Windhover and no CMake.
 
 | File | What it is |
 |---|---|
-| `kestrel.toml` | The build, for the root of a gargantuan checkout |
-| `kestrel/classgen.cpp` | Host tool that runs gargantuan's `scripts/classgen.luau`, so the Seal runtime is not needed |
+| `windhover.toml` | The build, for the root of a gargantuan checkout |
+| `windhover/classgen.cpp` | Host tool that runs gargantuan's `scripts/classgen.luau`, so the Seal runtime is not needed |
 | `source-fixes.patch` | Fixes for errors in gargantuan's own C++ at commit 09976c5, which no build tool can get past |
 
 ## Building on Linux (Ubuntu 24.04)
@@ -21,9 +21,9 @@ sudo apt-get install glslc pkg-config libfreetype-dev libpng-dev libxext-dev lib
 git clone https://github.com/rniraclefire/gargantuan && cd gargantuan
 git checkout 09976c5
 git submodule update --init
-cp -r <kestrel>/examples/gargantuan/kestrel* .
-git apply <kestrel>/examples/gargantuan/source-fixes.patch
-kestrel build -c release
+cp -r <windhover>/examples/gargantuan/windhover* .
+git apply <windhover>/examples/gargantuan/source-fixes.patch
+wind build -c release
 out/release/bin/gargantuan --script examples/wireframe-sphere.luau
 ```
 

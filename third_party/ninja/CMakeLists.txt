@@ -193,7 +193,7 @@ endif()
 if(NINJA_BUILD_BINARY)
 	add_executable(ninja src/ninja.cc)
 	target_link_libraries(ninja PRIVATE libninja libninja-re2c)
-	find_package(Threads REQUIRED)  # Kestrel patch 8
+	find_package(Threads REQUIRED)  # Windhover patch 8
 	target_link_libraries(ninja PRIVATE Threads::Threads)
 
 	if(WIN32)

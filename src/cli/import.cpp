@@ -1,19 +1,19 @@
-// `kestrel import cmake <build-dir>` (Doc 10 §10.12).
+// `wind import cmake <build-dir>` (Doc 10 §10.12).
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/export/cmake_import.hpp>
-#include <kestrel/pkg/fileapi.hpp>
-#include <kestrel/pkg/json.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/export/cmake_import.hpp>
+#include <windhover/pkg/fileapi.hpp>
+#include <windhover/pkg/json.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
 #include <set>
 #include <sstream>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 namespace fa = pkg::fileapi;
@@ -225,7 +225,7 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
               bool force) {
     (void)s;
     if (args.size() != 2 || args.front() != "cmake") {
-        diag::write(diag::Stream::Err, "usage: kestrel import cmake <cmake-build-dir> [-o <file>|-] [--force]\n");
+        diag::write(diag::Stream::Err, "usage: wind import cmake <cmake-build-dir> [-o <file>|-] [--force]\n");
         return kUsage;
     }
     std::error_code ec;
@@ -276,7 +276,7 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
     opts.compilerCxxStandard = compilerVariable(build, "CMAKE_CXX_STANDARD_COMPUTED_DEFAULT");
     for (const char* id : {"CMAKE_CXX_COMPILER_ID", "CMAKE_CXX_SIMULATE_ID"})  // the second: clang-cl
         if (compilerVariable(build, id) == "MSVC") opts.msvc = true;
-    const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "kestrel.toml"));
+    const std::string out = output.value_or(platform::toUtf8(cm->sourceDir / "windhover.toml"));
     // -o in a folder above the CMake project: paths start there.
     if (out != "-") {
         const fs::path dir = fs::absolute(platform::fromUtf8(out), ec).lexically_normal().parent_path();
@@ -303,4 +303,4 @@ int cmdImport(Session& s, const std::vector<std::string>& args, const std::optio
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

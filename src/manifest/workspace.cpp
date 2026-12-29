@@ -1,9 +1,9 @@
 // Workspaces: a root manifest with [workspace] members, each member a
-// directory with its own kestrel.toml (Doc 10 §10.3).
-#include <kestrel/manifest/manifest.hpp>
+// directory with its own windhover.toml (Doc 10 §10.3).
+#include <windhover/manifest/manifest.hpp>
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
@@ -12,7 +12,7 @@
 
 #include "script.hpp"
 
-namespace kestrel::manifest {
+namespace windhover::manifest {
 
 namespace fs = std::filesystem;
 using diag::SourceLoc;
@@ -346,4 +346,4 @@ std::optional<fs::path> findWorkspaceRoot(const fs::path& manifestDir) {
     return std::nullopt;
 }
 
-}  // namespace kestrel::manifest
+}  // namespace windhover::manifest

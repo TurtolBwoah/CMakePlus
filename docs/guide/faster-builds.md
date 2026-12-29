@@ -1,6 +1,6 @@
 # Faster builds
 
-Measure first, then pick the tool that fits. The quickest start is `kestrel tune`: it times the
+Measure first, then pick the tool that fits. The quickest start is `wind tune`: it times the
 settings of these pages on your project and says which ones win (add `--apply` to keep them).
 
 ## Where to start
@@ -29,6 +29,6 @@ settings of these pages on your project and says which ones win (add `--apply` t
 
 ## Windows: Defender and Dev Drive
 
-Real-time virus scanning can slow builds a lot. `kestrel doctor` says whether Defender
+Real-time virus scanning can slow builds a lot. `wind doctor` says whether Defender
 scans the project folder and whether it is on a Dev Drive, which Windows scans in a faster
 mode.

@@ -76,7 +76,7 @@ bool Rule::IsReservedBinding(const string& var) {
       var == "rspfile" ||
       var == "rspfile_content" ||
       var == "msvc_deps_prefix" ||
-      var == "preserve" || var == "dwo_link";  // Kestrel patches 3 and 15
+      var == "preserve" || var == "dwo_link";  // Windhover patches 3 and 15
 }
 
 const map<string, const Rule*>& BindingEnv::GetRules() const {

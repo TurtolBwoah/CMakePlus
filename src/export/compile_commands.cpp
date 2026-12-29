@@ -1,10 +1,10 @@
-#include <kestrel/export/export.hpp>
+#include <windhover/export/export.hpp>
 
-#include <kestrel/platform/fs.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <format>
 
-namespace kestrel::exporter {
+namespace windhover::exporter {
 
 std::string jsonEscape(std::string_view s) {
     std::string out;
@@ -41,7 +41,7 @@ std::string compileCommandsJson(const graph::Graph& g) {
         for (std::size_t i = 0; i < a.argv.size(); ++i) {
             // Tools built on an older Clang (clangd, clang-tidy) reject some values.
             if (i + 1 < a.argv.size() && ((a.argv[i] == "-Xclang" && a.argv[i + 1].starts_with("-gsrc-hash=")) ||
-                                          (a.argv[i] == "-mllvm" && (a.argv[i + 1].starts_with("-kestrel-") || a.argv[i + 1].starts_with("-pgo-cold-func-opt="))))) {
+                                          (a.argv[i] == "-mllvm" && (a.argv[i + 1].starts_with("-windhover-") || a.argv[i + 1].starts_with("-pgo-cold-func-opt="))))) {
                 ++i;
                 continue;
             }
@@ -78,4 +78,4 @@ diag::Result<void> writeCompileCommands(const graph::Graph& g) {
     return {};
 }
 
-}  // namespace kestrel::exporter
+}  // namespace windhover::exporter

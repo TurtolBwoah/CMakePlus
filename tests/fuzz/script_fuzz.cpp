@@ -1,5 +1,5 @@
-// Fuzz target: a kestrel.build script must never crash or hang, whatever the bytes.
-#include <kestrel/manifest/manifest.hpp>
+// Fuzz target: a windhover.build script must never crash or hang, whatever the bytes.
+#include <windhover/manifest/manifest.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -7,9 +7,9 @@
 #include <fstream>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    using namespace kestrel;
+    using namespace windhover;
     static const auto dir = [] {
-        auto d = std::filesystem::temp_directory_path() / "kestrel-script-fuzz";
+        auto d = std::filesystem::temp_directory_path() / "windhover-script-fuzz";
         std::filesystem::create_directories(d);
         return d;
     }();

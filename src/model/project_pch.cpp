@@ -1,12 +1,12 @@
-#include <kestrel/model/project_pch.hpp>
+#include <windhover/model/project_pch.hpp>
 
 #include "scan_cache.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/model/std_headers.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/model/std_headers.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -24,7 +24,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace kestrel::model {
+namespace windhover::model {
 
 namespace tc = toolchain;
 
@@ -48,7 +48,7 @@ std::string_view identAt(std::string_view s) {
 // `asked`: gets the macro if the answer depends on what the project defines.
 std::optional<bool> knownMacro(std::string_view name, const ScanTarget& t, std::vector<std::uint64_t>* asked) {
     if (name == "__cplusplus") return true;
-    // Tools that read headers and are not the compiler, and targets Kestrel does not build for.
+    // Tools that read headers and are not the compiler, and targets Windhover does not build for.
     for (const auto n : {"SWIG", "RC_INVOKED", "Q_MOC_RUN", "DOXYGEN_SHOULD_SKIP_THIS", "__CUDACC__", "__CYGWIN__", "__sun"})
         if (name == n) return false;
     for (const auto& [macro, os] : {std::pair{"__EMSCRIPTEN__", "emscripten"}, std::pair{"__ANDROID__", "android"}, std::pair{"__FreeBSD__", "freebsd"},
@@ -566,7 +566,7 @@ bool shadowsStdHeader(const tc::CompileOptions& c, const std::vector<std::string
 // ---------------------------------------------------------------- the state file
 
 std::string ProjectPchState::serialize() const {
-    std::string o = "kestrel-project-pch 2\n";
+    std::string o = "windhover-project-pch 2\n";
     for (const auto& g : groups) {
         o += "G\t" + g.key + "\n";
         for (const auto& r : g.roots) o += "R\t" + r + "\n";
@@ -585,7 +585,7 @@ std::string ProjectPchState::serialize() const {
 
 ProjectPchState ProjectPchState::parse(std::string_view text) {
     ProjectPchState st;
-    if (!text.starts_with("kestrel-project-pch 2\n") || !text.ends_with("\nEND\n")) return st;
+    if (!text.starts_with("windhover-project-pch 2\n") || !text.ends_with("\nEND\n")) return st;
     while (!text.empty()) {
         const auto nl = text.find('\n');
         const std::string_view line = text.substr(0, nl);
@@ -2045,4 +2045,4 @@ void chooseProjectPchs(ProjectModel& pm, const tc::Toolchain& tc, const std::set
     Chooser(pm, tc, unsafe, state, scanCache).run();
 }
 
-}  // namespace kestrel::model
+}  // namespace windhover::model

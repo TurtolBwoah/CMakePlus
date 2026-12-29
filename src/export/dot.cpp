@@ -1,10 +1,10 @@
-#include <kestrel/export/export.hpp>
+#include <windhover/export/export.hpp>
 
 #include <format>
 #include <map>
 #include <set>
 
-namespace kestrel::exporter {
+namespace windhover::exporter {
 
 std::string targetGraphDot(const graph::Graph& g) {
     // Map each output artifact to its target, then derive edges from the
@@ -41,4 +41,4 @@ std::string targetGraphDot(const graph::Graph& g) {
     return o;
 }
 
-}  // namespace kestrel::exporter
+}  // namespace windhover::exporter

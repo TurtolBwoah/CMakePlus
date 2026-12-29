@@ -1,6 +1,6 @@
 // Explicit template instantiations (Doc 19 P9): which instantiations of a
 // traced build `extern template` can share, and the text edits for it.
-#include <kestrel/profile/profile.hpp>
+#include <windhover/profile/profile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -8,7 +8,7 @@
 #include <set>
 #include <unordered_map>
 
-namespace kestrel::profile {
+namespace windhover::profile {
 
 namespace {
 
@@ -288,4 +288,4 @@ std::optional<std::vector<std::size_t>> probeErrorLines(std::string_view output,
     return std::vector<std::size_t>(all.begin(), all.end());
 }
 
-}  // namespace kestrel::profile
+}  // namespace windhover::profile

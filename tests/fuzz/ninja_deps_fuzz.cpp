@@ -2,13 +2,13 @@
 // toolchain-capture parsers (vcvarsall `set` output, /showIncludes probe,
 // cl banner), which read text produced by other programs, and the PE import
 // reader used for DLL deployment, and the `ninja -n -d explain` / `-t deps`
-// output parsers behind `kestrel explain`, and the .ninja_log reader of
+// output parsers behind `wind explain`, and the .ninja_log reader of
 // the profiler.
 #include <cstdlib>
-#include <kestrel/exec/deploy.hpp>
-#include <kestrel/exec/explain.hpp>
-#include <kestrel/exec/prepass.hpp>
-#include <kestrel/profile/profile.hpp>
+#include <windhover/exec/deploy.hpp>
+#include <windhover/exec/explain.hpp>
+#include <windhover/exec/prepass.hpp>
+#include <windhover/profile/profile.hpp>
 
 #include "../../src/toolchain/detail/cache.hpp"
 
@@ -17,7 +17,7 @@
 #include <string_view>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    using namespace kestrel;
+    using namespace windhover;
     const std::string_view bytes(reinterpret_cast<const char*>(data), size);
     (void)exec::parseNinjaDeps(bytes);
     (void)exec::readPeImports(bytes);

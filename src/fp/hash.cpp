@@ -1,4 +1,4 @@
-#include <kestrel/fp/hash.hpp>
+#include <windhover/fp/hash.hpp>
 
 #include <cstdio>
 #include <format>
@@ -6,7 +6,7 @@
 
 #include "blake3.h"
 
-namespace kestrel::fp {
+namespace windhover::fp {
 
 namespace {
 constexpr char kHex[] = "0123456789abcdef";
@@ -117,4 +117,4 @@ diag::Result<Hash256> hashFile(const std::filesystem::path& p) {
     return h.finish();
 }
 
-}  // namespace kestrel::fp
+}  // namespace windhover::fp
