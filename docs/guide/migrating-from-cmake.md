@@ -12,7 +12,32 @@ wrote windhover.toml: 12 targets; now run `wind build`
 
 Your CMake files stay as they are, so both builds keep working. Windhover needs CMake for this step only.
 
-### What it chooses for you
+## Check the comments in the file
+
+Most of the project carries over by itself. Two kinds of comments say what is different:
+
+- `# TODO:` something is missing until you add it, such as flags for single source files or tests that
+  CMake judges by their output. `wind import` says how many there are.
+- `# Note:` it works as it is, but is good to know.
+
+## What is in the file
+
+- One `[target.X]` per program and library, with sources as globs where a glob lists exactly the same files.
+- Include folders, defines and compile options (also those the project adds with
+  `add_definitions` or to `CMAKE_CXX_FLAGS`), split into `public` and `private` by looking
+  at what dependents inherited.
+- Dependencies between targets (only the direct ones).
+- Tests from `add_test`, with their arguments, labels, timeouts and working folders.
+- Precompiled headers from `target_precompile_headers`.
+- Libraries that CMake downloads with `FetchContent`, as targets of their own.
+- vcpkg packages, when the build used vcpkg's toolchain file, as `packages = [...]` and
+  `[dependencies]`. Packages that came from elsewhere, such as the system, are listed as
+  commented-out `[dependencies]` lines with the vcpkg port they probably match.
+- The optimization level of each optimized configuration, and `debug_info = "none"` where CMake built
+  without `-g`. (Windhover's own release default has line numbers for stack traces and profilers.)
+- `[[target.X.when]] cfg = 'config = "..."'` blocks for `$<CONFIG:...>` values.
+
+## How it runs CMake
 
 Windhover runs CMake in a folder of its own, `.windhover-import`, with the first of these that it finds:
 
@@ -25,7 +50,7 @@ It then makes the sources and headers that the CMake build generates, compiling 
 them. In a Visual Studio build folder that needs a build of the whole project, so it only happens there when
 generated files are missing.
 
-### Choosing the CMake options yourself
+## Choosing the CMake options yourself
 
 Put them after `--custom`. Windhover then uses no preset, and no settings from another build folder:
 
@@ -44,35 +69,12 @@ You can also configure the project yourself and name the build folder:
 A build folder with several configurations (Ninja Multi-Config, Visual Studio) is best, because it shows which
 settings belong to debug or release.
 
-### If CMake fails
+## If CMake fails
 
 Windhover shows CMake's error. If it can tell, it also says what to run: `git submodule update` when submodules are
 missing, or `wind import --custom` with the project's options for leaving out its tests and examples.
 
-### What is in the file
-
-- One `[target.X]` per program and library, with sources as globs where a glob lists exactly the same files.
-- Include folders, defines and compile options (also those the project adds with
-  `add_definitions` or to `CMAKE_CXX_FLAGS`), split into `public` and `private` by looking
-  at what dependents inherited.
-- Dependencies between targets (only the direct ones).
-- Tests from `add_test`, with their arguments, labels, timeouts and working folders.
-- Precompiled headers from `target_precompile_headers`.
-- Libraries that CMake downloads with `FetchContent`, as targets of their own.
-- vcpkg packages, when the build used vcpkg's toolchain file, as `packages = [...]` and
-  `[dependencies]`. Packages that came from elsewhere, such as the system, are listed as
-  commented-out `[dependencies]` lines with the vcpkg port they probably match.
-- The optimization level of each optimized configuration, and `debug_info = "none"` where CMake built
-  without `-g`. (Windhover's own release default has line numbers for stack traces and profilers.)
-- `[[target.X.when]] cfg = 'config = "..."'` blocks for `$<CONFIG:...>` values.
-
-Two kinds of comments say what is different:
-
-- `# TODO:` something is missing until you add it, such as flags for single source files or tests that
-  CMake judges by their output. `wind import` says how many there are.
-- `# Note:` it works as it is, but is good to know.
-
-### Good to know
+## Good to know
 
 - **Generated files** are used from `.windhover-import`, which Git ignores. On another computer,
   the command in the file's note about them makes the folder again without changing `windhover.toml`. The folder is no longer needed once

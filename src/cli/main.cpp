@@ -1,4 +1,3 @@
-// windhover command-line entry point.
 #include "cli.hpp"
 
 #include <windhover/diag/log.hpp>
@@ -523,7 +522,6 @@ int run(std::vector<std::string> argv) {
         return true;
     };
 
-    // Global options.
     while (a.more()) {
         const std::string& x = a.peek();
         if (x.starts_with("-D")) {

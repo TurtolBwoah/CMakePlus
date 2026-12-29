@@ -45,34 +45,6 @@ debug_info = "embedded"  # or "none"
 
 MSVC has no such mode: there `lines` means full debug information, which costs it only about 5%.
 
-## One copy per function
-
-Without optimization, a compiler writes a copy of every inline function and template instantiation
-into each object file that uses it, and the linker throws all copies but one away. Windhover Clang can
-leave the extra copies out. Run this once for your debug configuration, and commit the file it
-writes:
-
-```text
-$ wind templates --share
-wrote shared-functions.debug.txt: 4954 functions are now compiled once for all files that use them; the object files went from 55.6 to 34.9 MB
-```
-
-Clean debug builds then take less time (4 cores, Windhover Clang): protobuf 6.9 instead of 7.9
-seconds, Apache Arrow 39 instead of 45, Windhover itself 24 instead of 29. It helps when a library or
-program has many files that use the same templates; abseil, which is many libraries of a few files,
-gained nothing.
-
-Things to know:
-
-- It works on Linux with Windhover Clang and without optimization, unity builds or C++20 modules. Other compilers
-  ignore the file.
-- The functions of a static library are shared among its own files, those of a program or a shared
-  library among everything that is always linked into it.
-- When an edit removes the use that made a file compile a function for the others, the build
-  notices and compiles the files that need it again. Each time, a bit less is shared, so run
-  `wind templates --share` again now and then.
-- To undo it, delete `shared-functions.<config>.txt`.
-
 ## Optimizing what runs
 
 Most code of a program never runs in normal use, but an optimized build spends as much time on it as on the

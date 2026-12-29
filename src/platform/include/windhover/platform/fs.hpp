@@ -16,7 +16,6 @@ namespace windhover::platform {
 using diag::Result;
 namespace fs = std::filesystem;
 
-// Reads a whole file as bytes.
 [[nodiscard]] Result<std::string> readFile(const fs::path& p);
 
 // Writes `bytes` to `p` atomically: a temp file in the same directory, flushed,

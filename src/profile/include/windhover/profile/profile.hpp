@@ -192,7 +192,6 @@ struct TemplateUse {
 
 // ---- Flame graph (`wind build --flamegraph`, `wind report --flamegraph`)
 
-// One frame of the build flame graph.
 struct FlameFrame {
     std::string name;
     std::string detail;    // steps: description, cache status and whether it ran; headers: full path

@@ -852,7 +852,6 @@ CmakeImport Importer::run() {
             note(n, std::format("CMake built this target as C++{}; Windhover uses one standard per project", d.cxxStd));
     }
 
-    // Emit.
     std::string o;
     o += "# Written by `wind import` from the CMake build folder\n";
     o += std::format("#   {}\n", cm_.buildDir.generic_string());

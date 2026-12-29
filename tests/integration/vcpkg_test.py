@@ -120,7 +120,6 @@ def main():
             check("vcpkg:" not in out and "no work to do" in out, f"platforms must not disturb this machine's packages:\n{out}")
             return 0
 
-        # install
         out = run(wind, root, "build")
         check("vcpkg:" in out, f"expected vcpkg to run:\n{out}")
         check(program(root, "debug") == (0, "answer 42"), f"debug program: {program(root, 'debug')}")
@@ -135,7 +134,6 @@ def main():
         check("vcpkg:" not in out, f"release must reuse the install:\n{out}")
         check(program(root, "release") == (0, "answer 42"), "release program")
 
-        # noop
         out = run(wind, root, "build")
         check("vcpkg:" not in out and "no work to do" in out, f"expected a no-op:\n{out}")
 
@@ -167,7 +165,6 @@ def main():
         check("greet (port greet, via cps)" in show and "GREET_VALUE=7" in show, show)
         os.remove(os.path.join(root, "src", "greet_use.cpp"))
 
-        # errors
         manifest(root, packages='"hello::nope"')
         out = run(wind, root, "build", expect=2)
         check("E3110" in out and "hello::hello" in out, out)
@@ -177,7 +174,6 @@ def main():
         check("E3102" in out, out)
         os.remove(os.path.join(root, "vcpkg.json"))
 
-        # manual
         lib_d, lib_r = ("debug/lib/hello.lib", "lib/hello.lib") if WINDOWS else \
             ("debug/lib/libhello.a", "lib/libhello.a")
         manifest(root, deps=f'hello = {{ manual = {{ includes = ["include"], defines = ["HELLO_LIB=2"], '

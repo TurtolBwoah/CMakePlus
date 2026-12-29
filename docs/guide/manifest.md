@@ -53,14 +53,14 @@ any, it is `debug`.
 |---|---|---|
 | `inherits` | string | Start from `debug`, `release` or another declared configuration |
 | `optimize` | string | `"none"`, `"size"`, `"speed"` or `"max"` |
-| `debug_info` | string | `"none"`, `"lines"` (GCC/Clang: line numbers and function names only, enough for stack traces and profilers, but debuggers show no variables; compiles take clearly less time than with `embedded`; the same as `embedded` on MSVC), `"embedded"` (in the object files: `/Z7` on MSVC, `-g` elsewhere) or `"split"` (GCC/Clang: `-gsplit-dwarf`, a `.dwo` next to each object, so links read far less; the same as `embedded` on MSVC) |
+| `debug_info` | string | `"none"`, `"lines"`, `"split"` or `"embedded"`, see [below](#debug-information) |
 | `runtime` | string | C runtime: `"dynamic"`, `"dynamic-debug"`, `"static"` or `"static-debug"` |
 | `determinism` | string | `"off"` or `"strict"`: reproducible outputs (`/Brepro`, no timestamps in archives) |
 | `defines` | list | Preprocessor definitions for every compile in this configuration |
-| `unity` | table | Unity builds, see [faster builds](less-code.md#unity-builds) |
-| `link_mode` | string | `"static"` (default), `"component"` or `"auto"` (`"component"` on Linux where 8 or more programs use one library): with `"component"`, static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](linking.md#component-builds) |
+| `unity` | table | Unity builds, see [unity builds](less-code.md#unity-builds) |
+| `link_mode` | string | `"static"` (default), `"component"` (build static libraries as shared ones, so that an edit relinks less) or `"auto"`, see [component builds](linking.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [release builds](release-builds.md#link-time-optimization) |
-| `codegen` | string | `"standard"` (default) or `"fast"`: generate unoptimized code with less work, see [faster builds](less-code.md#fast-code-generation) |
+| `codegen` | string | `"standard"` (default) or `"fast"`: generate unoptimized code with less work, see [fast code generation](less-code.md#fast-code-generation) |
 | `function_edits` | bool | After an edit inside functions, compile only those functions (Windhover Clang on Linux; default `false`), see [function edits](small-edits.md#function-edits) |
 | `lto_tests` | bool | With `lto`: optimize test programs at link time too (default `false`), see [release builds](release-builds.md#link-time-optimization) |
 
@@ -88,6 +88,17 @@ inherits = "debug"
 unity = { enabled = false }
 ```
 
+### Debug information
+
+| `debug_info` | What you get |
+|---|---|
+| `"none"` | Nothing |
+| `"lines"` | Line numbers and function names. Enough for stack traces and profilers, but debuggers show no variables. Compiles clearly faster than the two below. |
+| `"split"` | Everything, in a `.dwo` file next to each object, so links read far less (`-gsplit-dwarf`) |
+| `"embedded"` | Everything, inside the object files (`-g`, or `/Z7` with MSVC) |
+
+With MSVC, `"lines"` and `"split"` mean `"embedded"`. With clang-cl, `"split"` does.
+
 ## `[defaults]`
 
 Applies to every target of this manifest.
@@ -111,20 +122,26 @@ Applies to every target of this manifest.
 | `platform` | string | The [system to build for](platforms.md) without `--platform`, e.g. `"android-arm64"` |
 | `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"`, `"bfd"` or `"wild"` |
 
-Without `prefer`, Windhover uses Windhover Clang, then GCC, then Clang on Linux, and Windhover Clang, then MSVC
-on Windows (then GCC and Clang), and Xcode's Clang on macOS. Windhover Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
-compiles faster and produces the same code; see `wind toolchain install`. It counts as `clang` in
-`[[when]] toolchain = "clang"` on Linux and as `clang-cl` on Windows, where it uses the MSVC headers,
-libraries and linker. Setting `prefer` (without `"windhover-clang"`) opts out of it. The environment
-variable `WINDHOVER_TOOLCHAIN` overrides it on one machine, e.g.
-`WINDHOVER_TOOLCHAIN=clang-cl`.
+Without `prefer`, Windhover takes the first of these that it finds:
 
-With `linker = "auto"`, GCC and Clang link with the fastest linker that links a probe program:
-the lld that comes with Windhover Clang, then mold, lld, gold, then the compiler's default (GNU ld). mold
-and lld link 5 to 7 times faster than GNU ld. [Wild](https://github.com/wild-linker/wild) (`"wild"`, with Clang and
-`ld.wild` on `PATH`) links debug builds another 12 to 35% faster, but is young, so it is never chosen by itself. `WINDHOVER_LINKER=bfd` overrides the choice on one machine. `wind doctor`
-shows which linker is used. Static libraries are thin archives: they list their objects instead
-of copying them.
+| System | Order |
+|---|---|
+| Linux | Windhover Clang, GCC, Clang |
+| Windows | Windhover Clang, MSVC, GCC, Clang |
+| macOS | Xcode's Clang, GCC |
+
+[Windhover Clang](commands-setup.md#toolchain-install) is a build of Clang that compiles faster and makes the same code. In
+`[[when]]` conditions it counts as `clang` on Linux and as `clang-cl` on Windows, where it uses Microsoft's headers,
+libraries and linker. To do without it, set `prefer` and leave `"windhover-clang"` out. `WINDHOVER_TOOLCHAIN=gcc`
+overrides `prefer` on one machine.
+
+With `linker = "auto"`, GCC and Clang use the first linker that works: the lld that comes with Windhover Clang, then mold, lld,
+gold and GNU ld. mold and lld are 5 to 7 times faster than GNU ld.
+[Wild](https://github.com/wild-linker/wild) links debug builds another 12 to 35% faster, but it is young, so you have to ask for
+it with `"wild"`. It needs Clang, and `ld.wild` on `PATH`. `WINDHOVER_LINKER=bfd` overrides the choice on one machine, and `wind doctor`
+shows which linker is used.
+
+On Linux, static libraries are thin archives: they list their objects instead of copying them.
 
 ## `[target.<name>]`
 
@@ -172,7 +189,7 @@ Programs used by generate steps.
 ## `[dependencies]`
 
 Packages from vcpkg, libraries installed on the system, or prebuilt libraries described by hand. See
-[Dependencies with vcpkg](dependencies.md).
+[Add a library](dependencies.md).
 
 ```toml
 [dependencies]
@@ -217,4 +234,4 @@ See [Build caching](caching.md).
 | `program` | string | found on `PATH` | Path of sccache or ccache |
 | `remote` | string | none | Shared cache URL |
 | `mode` | string | `"auto"` | Who writes to the remote: `"auto"` (CI only), `"read-only"` or `"read-write"` |
-| `portable` | bool | on with `remote` | `wind` backend: keys do not depend on the checkout folder (GCC, Clang and MSVC) |
+| `portable` | bool | on with `remote` | Windhover's own cache: results also fit other checkout folders (GCC, Clang and MSVC) |

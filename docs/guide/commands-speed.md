@@ -80,13 +80,13 @@ build, so run `wind build --time-trace` first (Clang or clang-cl).
    it is added to the manifest.
 3. It builds the project. If that fails, every file is put back.
 
-See [faster builds](less-code.md#shared-template-instantiations) for when it helps.
+See [shared templates](less-code.md#shared-template-instantiations) for when it helps.
 
 `--share` needs Windhover Clang and a configuration without optimization, but no traced build and no
 edit. It builds, chooses one source file per repeated inline function or template instantiation to
 compile it for the others, writes the choice to `shared-functions.<config>.txt` next to the
 manifest, and builds again. Later builds use the file as long as it exists. See
-[one copy per function](release-builds.md#one-copy-per-function).
+[one copy per function](less-code.md#one-copy-per-function).
 
 ## `pch`
 

@@ -174,7 +174,6 @@ int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
 // What the windhover.build scripts made, as TOML.
 int cmdShow(Session& s);
-// The options of the windhover.build scripts.
 int cmdOptions(Session& s);
 // The -D options of this run on top of the ones that earlier runs saved in .windhover/options.
 [[nodiscard]] manifest::ScriptInputs scriptInputs(const Session& s);  // for s.platform

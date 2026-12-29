@@ -515,7 +515,6 @@ Result<InstallResult> ensureInstalled(const InstallRequest& req) {
     const fs::path manifestFile = req.root / "vcpkg.json";
     const bool userMode = m.vcpkg && m.vcpkg->manifest && m.vcpkg->manifest->value == manifest::VcpkgManifestMode::User;
 
-    // 1. vcpkg.json
     std::string vcpkgJson;
     if (userMode) {
         auto text = platform::readFile(manifestFile);
@@ -543,7 +542,6 @@ Result<InstallResult> ensureInstalled(const InstallRequest& req) {
         if (auto w = platform::writeIfChanged(manifestFile, vcpkgJson); !w) return std::unexpected(w.error());
     }
 
-    // 2. Triplets
     const fs::path tdir = tripletDir(req.root);
     std::error_code ec;
     fs::create_directories(tdir, ec);
@@ -561,13 +559,12 @@ Result<InstallResult> ensureInstalled(const InstallRequest& req) {
     res.triplet = target.name;
     res.installedDir = installRoot(req.root, req.tool.platform.name) / target.name;
 
-    // 3. vcpkg
     auto exe = locateVcpkg(m, req.tool, req.root);
     if (!exe) return std::unexpected(exe.error());
     res.vcpkgExe = *exe;
     const auto args = installArgs(req, target.name, host.name);
 
-    // 4. depsHash (Doc 9 §9.4)
+    // Doc 9 §9.4
     fp::Hasher h;
     h.field("windhover-vcpkg", std::uint64_t{1});
     h.field("vcpkg.json", vcpkgJson);
@@ -603,7 +600,6 @@ Result<InstallResult> ensureInstalled(const InstallRequest& req) {
         return res;
     }
 
-    // 5. Run vcpkg install
     std::error_code rmEc;
     fs::remove(stamp, rmEc);
     fs::create_directories(stamp.parent_path(), ec);

@@ -63,7 +63,6 @@ private:
     bool pasted(std::string_view name, int depth, Words* makers) const;
 };
 
-// A function body.
 struct Body {
     std::size_t first = 0, last = 0;  // tokens, braces included
     std::string name;                 // of the function

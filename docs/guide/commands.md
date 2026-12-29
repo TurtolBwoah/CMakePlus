@@ -4,7 +4,7 @@
 wind [-C <dir>] [-v] <command> [options]
 ```
 
-wind looks for `windhover.toml` in the current folder and its parents, so commands work
+Windhover looks for `windhover.toml` in the current folder and its parents, so commands work
 from any folder inside the project. `wind help` shows the most used commands, `wind help build` the options of one, and `wind help all` everything.
 
 ## All commands
@@ -73,13 +73,20 @@ builds.
 | `--explain` | Print why each step runs |
 | `--with <host>` | Compile on [another computer](shared-cache.md#let-another-computer-help) too, over SSH |
 | `--shard <i>/<n>` | Compile only the i-th of n parts, for [one build on several CI machines](shared-cache.md#one-build-on-several-ci-machines) |
-| `--flamegraph[=<file>]` | After the build, write a flame graph of step times as a [Flamegrapher](https://github.com/TurtolBwoah/Flamergrapher) file (default `out/<config>/build.flamegraph`; open it with `flamegrapher <file>` or by double-clicking). A `.svg`, `.html`, `.png` or `.json` name is converted with `flamegrapher convert`. If Flamegrapher is not installed, Windhover asks to install it in the terminal before building, and does not build if you decline; without a terminal it stops with the install command |
+| `--flamegraph[=<file>]` | After the build, write a flame graph of step times (default `out/<config>/build.flamegraph`), see [flame graphs](#flame-graphs) |
 | `--install-flamegrapher` | With `--flamegraph`: install Flamegrapher without asking if it is missing (or set `FLAMEGRAPHER_AUTO_INSTALL=1`) |
 | `--time-trace[=off]` | Clang and clang-cl: trace every compile so `report` and the flame graph show the time per header. Stays on for this configuration until `--time-trace=off`. |
 
-A build with nothing to do checks one hash and stops; it neither reads the sources nor plans
-again. Every build that runs steps writes a Chrome trace to `out/<config>/trace.json`, which
+Every build that runs steps writes a Chrome trace to `out/<config>/trace.json`, which
 `report` reads and [Perfetto](https://ui.perfetto.dev) opens.
+
+### Flame graphs
+
+`--flamegraph` writes a file for [Flamegrapher](https://github.com/TurtolBwoah/Flamergrapher). Open it with
+`flamegrapher <file>` or a double click. With a name that ends in `.svg`, `.html`, `.png` or `.json` you get that format instead.
+
+If Flamegrapher is missing, Windhover asks whether to install it before it builds. If you say no, it does not build. In scripts
+and CI it stops and prints the install command, unless you add `--install-flamegrapher`.
 
 ## `test`
 

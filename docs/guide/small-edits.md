@@ -1,21 +1,18 @@
 # Rebuilding after an edit
 
-What Windhover does so that a small edit gives a small build. Most of it needs no setup.
+What Windhover does so that a small edit gives a small build. All of it works without setup, except
+[function edits](#function-edits) and [building while you type](#building-while-you-type).
 
-## Early cutoff
+## Unchanged results
 
-Nothing to configure: when an edit leaves an object file unchanged (a comment, say), the
-archive and link steps after it are skipped. Likewise, editing a DLL's implementation does
-not relink the programs that use it when its import library did not change.
+If a compile gives the same object file as before, Windhover skips the archive and link steps after it. If you edit the code
+inside a DLL and its import library stays the same, the programs that use it are not linked again.
 
-## Comment edits do not recompile
+## Comment edits
 
-Nothing to configure. When an edit only changes comments, or whitespace that moves no code
-(text after the last character of a line, a comment appended at the end of a file), Windhover
-proves the compiler would see the same tokens at the same lines and columns, and skips the
-compiles that read the file: fixing a doc comment in a header everything includes costs
-milliseconds instead of a full rebuild. For an edit that moves code (a new line above it, a
-re-indent), see [the next section](#header-edits-compile-only-what-uses-the-change).
+Fix a comment in a header that everything includes, and nothing is compiled. Windhover checks that the compiler would still see the
+same code at the same lines and columns, so the edit must not move any code. If it does, for example with a new line, see
+[header edits](#header-edits).
 
 This applies to the project's own C and C++ files, module interfaces included, with GCC, MSVC, clang-cl 15 or later, and Clang 21 or
 later (Windhover Clang is 23). Files that use `__TIMESTAMP__` turn it off. Set `WINDHOVER_TOKEN_CUTOFF=0`
@@ -39,9 +36,9 @@ After a comment edit in a precompiled header, the next build that compiles somet
 precompiles that header again. The files that use it stay as they are. With MSVC even that is not needed:
 Windhover writes the new checksum into the precompiled header too.
 
-## Header edits compile only what uses the change
+## Header edits
 
-Nothing to configure, on Linux with GCC, or Clang 21 or later. After an edit of a header, Windhover compares its
+On Linux with GCC, or Clang 21 or later: after an edit of a header, Windhover compares its
 declarations with those of the last build. It compiles the files that use a changed one, directly or
 through other declarations, and keeps the objects of the rest. If lines moved, it corrects the line numbers in
 their debug information, so a debugger still shows the right line.
@@ -82,11 +79,10 @@ function_edits = true
 - It needs `optimize = "none"`. It does nothing together with the own cache, a compiler launcher or unity builds.
 - Other compilers ignore the setting; `wind doctor` shows whether yours has "function edits".
 
-## No-op builds
+## Builds with nothing to do
 
-When nothing changed since the last successful build of the same targets, `wind build`
-does not start Ninja at all: it already checked every input, and also checks that every output
-is still there and unchanged.
+If nothing changed since the last successful build, `wind build` only checks that every input and output is still the same.
+It does not start Ninja, plan the build or read the sources.
 
 ## Building while you type
 
@@ -118,10 +114,9 @@ the build compiles the file as usual.
 
 ## Changing a program while it runs
 
-Windhover has no way of its own to do this. On Windows, [Live++](https://liveplusplus.tech) (a commercial tool) can
-put edited functions into a running program. Its
-[documentation](https://liveplusplus.tech/docs/documentation.html) asks for some compiler and linker options. Windhover's debug
-builds with MSVC already use them (`/Z7`, `/DEBUG:FULL`, `/OPT:NOREF`, `/OPT:NOICF`) except one, which you add to the program:
+Windhover can't do this. On Windows, [Live++](https://liveplusplus.tech), a commercial tool, puts edited functions into a
+running program. We have not tried it with Windhover yet. Going by
+[its documentation](https://liveplusplus.tech/docs/documentation.html), debug builds with MSVC need one more linker option:
 
 ```toml
 [[target.game.when]]
@@ -129,5 +124,4 @@ cfg = 'toolchain = "msvc"'
 link_options = ["/FUNCTIONPADMIN"]
 ```
 
-Then start the Live++ agent in your program as its documentation shows. This page follows that documentation;
-the combination has not been tried with Windhover yet.
+Then start the Live++ agent in your program as its documentation shows.

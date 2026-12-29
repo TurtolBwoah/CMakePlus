@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""No-change build times of several cmakeplus binaries on one generated project.
+"""No-change build times of several wind binaries on one generated project.
 
-  python noop.py <work dir> <cmakeplus> [<cmakeplus>...]
+  python noop.py <work dir> <wind> [<wind>...]
 
 Binaries take turns; prints the median wall time and the phases that
 `--log=debug` reports. Each binary has its own copy of the project."""

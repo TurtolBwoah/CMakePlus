@@ -227,7 +227,6 @@ def main():
     check(not steps, f"glob: not a no-op after removal: {steps}")
     print("ok: added and removed sources are noticed")
 
-    # compile_commands.json
     with open(os.path.join(root, "compile_commands.json"), encoding="utf-8") as f:
         cc = json.load(f)
     files = sorted(os.path.relpath(e["file"], root).replace("\\", "/") for e in cc)
@@ -242,7 +241,6 @@ def main():
     check("error[E0201]" in out and "did you mean 'mathlib'?" in out, f"diagnostic missing:\n{out}")
     print("ok: manifest errors are reported")
 
-    # clean
     p.run("clean", "--all")
     check(not os.path.exists(os.path.join(root, "out")), "clean --all left out/")
     print("all skeleton checks passed")

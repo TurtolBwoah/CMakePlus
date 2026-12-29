@@ -3,7 +3,7 @@
 Look up what you would write in CMake, and what to write in `windhover.toml` instead. To convert a whole project, start with
 [`wind import`](migrating-from-cmake.md).
 
-## How CMake concepts map
+## In CMake and in Windhover
 
 | CMake | Windhover |
 |---|---|
@@ -72,6 +72,3 @@ Look up what you would write in CMake, and what to write in `windhover.toml` ins
   [`import std`](modules.md#import-std) work.
 
 If your build depends on one of these, keep CMake for that part for now.
-
-`examples/gargantuan` in the Windhover repository is a complete migration: a game engine with
-SDL, Luau and other libraries built from source.

@@ -53,7 +53,7 @@
 - Remote lookups use up to 64 threads, each with one kept-alive connection. Keys the remote lacked go to `out/<cfg>/remote-misses.txt`, so the wrappers of the same build do not ask again. `wind fetch` is the same phase without writing outputs.
 - Outputs whose encoded form is at most 8 KiB live in the action result (local), and at most 32 KiB in `OutputFile.contents` (remote): fewer files to open, fewer requests. bazel-remote sends other blobs zstd-compressed. HTTPS uses the system's libcurl when it is installed, else the `curl` program.
 - Cache entries and restored outputs are written without fsync: entries are checked on every read. After a power cut an output can be empty although Ninja's log lists it, as with any compiler's output.
-- Linux numbers (4 cores, GCC, Debug, verifier off): see `bench/README.md`.
+- Linux numbers (4 cores, GCC, Debug, verifier off): see `bench/measurements.md`.
 
 ### Shared remote for the own cache (Doc 7 §7.6)
 

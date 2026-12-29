@@ -35,7 +35,7 @@ wind import [<folder>] [-o <file>] [--force] [--custom <CMake options>...]
 
 Writes a `windhover.toml` for the CMake project in this folder, or in the folder you name. It runs
 CMake with settings it chooses, or reads a CMake build folder if you name one. See
-[Migrating from CMake](migrating-from-cmake.md).
+[Move from CMake](migrating-from-cmake.md).
 
 | Option | Meaning |
 |---|---|

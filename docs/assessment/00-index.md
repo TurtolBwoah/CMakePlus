@@ -1,4 +1,10 @@
-# Kestrel Assessment — Index
+# The original plan
+
+> This plan was written in December 2026, before most of the code. It explains why Windhover is built the way it is. Notes in it say
+> where something was built differently. Later decisions are in [`docs/design`](../design/), and how to use Windhover is in the [guide](../guide/index.md). A comment in the code such as
+> "Doc 7 §7.5" means section 7.5 of document 7 here.
+>
+> Windhover was called CMake+ and then Kestrel at the time, so read `kestrel` as `wind` and `kestrel.toml` as `windhover.toml`.
 
 This folder is a critical technical assessment and implementation plan for the build system that was proposed as "Kestrel". It contains no implementation code: only configuration examples, data-structure sketches and interface declarations.
 

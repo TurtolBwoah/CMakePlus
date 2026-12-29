@@ -306,7 +306,7 @@ std::optional<std::string> resolveTool(const char* envVar, std::string_view fall
 }
 
 // The -fuse-ld value to link with (Doc 19 P1): Windhover Clang's own lld, which is
-// faster than mold up to 100 MB (bench/README.md), else the first of mold, lld, gold
+// faster than mold up to 100 MB (bench/measurements.md), else the first of mold, lld, gold
 // that links and runs a probe program, or `want` itself; "" keeps the
 // compiler default (GNU ld). Probing costs a few compiles once per toolchain
 // cache refresh.

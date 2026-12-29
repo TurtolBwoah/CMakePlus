@@ -3,7 +3,6 @@
 When one computer has compiled a file, the others don't have to. There are three ways to do that: a cache server, another
 computer that helps over SSH, and splitting a build over several CI machines.
 
-
 ## A shared team cache
 
 Run an HTTP cache server such as [bazel-remote](https://github.com/buchgr/bazel-remote) and
@@ -55,7 +54,7 @@ portable = true
 - The other computer gets a copy of the project's files (of up to 8 MB each, without hidden folders and `out`), and
   only what changed the next time. Only use computers that may have your source code.
 - What it has built before, by itself or for you, comes from its cache.
-- Its results count only if this computer finds the same content in every source and header that went
+- A result is used only if this computer finds the same content in every source and header that went
   into them. Whatever does not match, fails or gets lost is compiled here.
 - It is asked only when more files need compiling than this computer has cores.
 - Linking, code generation and precompiled headers stay on this computer.
