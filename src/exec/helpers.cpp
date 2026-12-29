@@ -653,7 +653,7 @@ private:
     Project project_;
     std::mutex mutex_;
     std::condition_variable changed_;
-    bool stopping_ = false;
+    std::atomic<bool> stopping_ = false;
     std::uint64_t lastId_ = 0;
     std::vector<std::unique_ptr<Peer>> peers_;
     std::deque<std::thread> serving_;
