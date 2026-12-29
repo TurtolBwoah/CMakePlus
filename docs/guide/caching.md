@@ -11,7 +11,7 @@ Pick one backend in `[cache]`:
 | `"kestrel"` | Compiles, precompiled headers, links, archives (not the thin ones of Linux, which are quicker to write than to look up), `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
 | `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
 | `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
-| `"none"` | Only the precompiled standard headers of [`std_pch`](faster-builds.md#only-the-standard-library) | | The default |
+| `"none"` | Only the precompiled standard headers of [`std_pch`](precompiled-headers.md#only-the-standard-library) | | The default |
 
 ## Kestrel's own cache
 
@@ -50,7 +50,7 @@ How it stays correct:
 - Failed steps are never stored, nor are compiles that use `__DATE__`, `__TIME__` or
   `__TIMESTAMP__`, or whose files changed while they ran.
 
-Tests that declare their [`inputs`](manifest.md#tests-targetnametest) are remembered too: one that
+Tests that declare their [`inputs`](manifest-targets.md#tests-targetnametest) are remembered too: one that
 passed with the same program and inputs does not run again, also in another folder or, with a
 shared cache, on another computer.
 

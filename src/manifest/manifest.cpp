@@ -290,7 +290,8 @@ private:
     void parseConfigures(const toml::node& node, const std::string& where, Target& target);
     void parseDependencies(const toml::key& key, const toml::node& node, Manifest& m);
     void parseDependency(const toml::key& key, const toml::node& node, Dependency& d);
-    void parseManual(const toml::key& key, const toml::node& node, const std::string& where, Dependency& d);
+    std::optional<ManualUsage> parseUsage(const toml::key& key, const toml::node& node, const std::string& where,
+                                          std::string_view base);
     void parseVcpkg(const toml::key& key, const toml::node& node, Manifest& m);
     void checkDefines(const StringList& defines, std::string_view where);
     void parseCache(const toml::key& key, const toml::node& node, Manifest& m);
@@ -548,7 +549,7 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
         return;
     }
     static const std::vector<std::string> kKeys{"version", "features", "default_features", "targets",
-                                                "release_in_debug", "platform", "manual", "pkg_config", "link"};
+                                                "release_in_debug", "platform", "manual", "prebuilt", "pkg_config", "link"};
     for (auto [kp, np] : ordered(*t)) {
         const std::string_view k = kp->str();
         if (k == "version") {
@@ -577,7 +578,9 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
                 }
             }
         } else if (k == "manual") {
-            parseManual(*kp, *np, where, d);
+            d.manual = parseUsage(*kp, *np, where, "the installed triplet directory");
+        } else if (k == "prebuilt") {
+            d.prebuilt = parseUsage(*kp, *np, where, "the manifest and stay inside its folder");
         } else if (k == "pkg_config") {
             getStringList(*kp, *np, where, d.pkgConfig);
             if (np->is_array() && np->as_array()->empty())
@@ -593,17 +596,23 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
             if (const std::string_view k = kp->str(); k != "pkg_config" && k != "link" && k != "platform")
                 error("E0705", std::format("{} sets both 'pkg_config' and '{}'", where, k), keyLoc(*kp),
                       "a pkg_config dependency comes from the system, not from vcpkg; only 'link' and 'platform' go with it");
+    } else if (d.prebuilt) {
+        for (auto [kp, np] : ordered(*t))
+            if (const std::string_view k = kp->str(); k != "prebuilt" && k != "platform")
+                error("E0705", std::format("{} sets both 'prebuilt' and '{}'", where, k), keyLoc(*kp),
+                      "a prebuilt dependency does not come from vcpkg; only 'platform' goes with it");
     } else if (d.link) {
         error("E0705", std::format("{} sets 'link' without 'pkg_config'", where), d.link->loc);
     }
 }
 
-void Parser::parseManual(const toml::key& key, const toml::node& node, const std::string& where, Dependency& d) {
+std::optional<ManualUsage> Parser::parseUsage(const toml::key& key, const toml::node& node, const std::string& where,
+                                              std::string_view base) {
     const toml::table* t = asTable(key, node, where);
-    if (!t) return;
+    if (!t) return std::nullopt;
     ManualUsage mu;
     mu.loc = keyLoc(key);
-    const std::string sub = where + ".manual";
+    const std::string sub = std::format("{}.{}", where, key.str());
     static const std::vector<std::string> kKeys{"includes", "defines", "libs"};
     for (auto [kp, np] : ordered(*t)) {
         const std::string_view k = kp->str();
@@ -630,14 +639,14 @@ void Parser::parseManual(const toml::key& key, const toml::node& node, const std
         for (const auto& p : list)
             if (normalizeRel(p.value).empty())
                 error("E0110",
-                      std::format("{} path '{}' must be relative to the installed triplet directory", sub, p.value),
+                      std::format("{} path '{}' must be relative to {}", sub, p.value, base),
                       p.loc, "e.g. \"include\" or \"debug/lib/foo.lib\"");
     };
     checkRel(mu.includes);
     checkRel(mu.libs);
     checkRel(mu.libsDebug);
     checkRel(mu.libsRelease);
-    d.manual = std::move(mu);
+    return mu;
 }
 
 constexpr std::array kCacheBackends{EnumEntry<CacheBackend>{"none", CacheBackend::None},

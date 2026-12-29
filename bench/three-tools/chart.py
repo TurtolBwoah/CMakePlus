@@ -3,13 +3,14 @@
 
 chart.py <results.json> <out folder>
 """
-import json, sys
+import json, subprocess, sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 TOOLS = ["Kestrel", "CMake", "Meson"]
 # text, quiet text, Kestrel's bar, the other bars
 THEMES = {"light": ("#1f2328", "#59636e", "#b8501c", "#afb8c1"), "dark": ("#f0f6fc", "#9198a1", "#e0793f", "#515963")}
+BACKGROUND = {"light": "#ffffff", "dark": "#0d1117"}  # GitHub's
 WIDTH, LEFT, RIGHT, ROW, BAR = 380, 66, 62, 19, 13
 
 
@@ -44,7 +45,10 @@ def main():
         runs = [r for r in data["runs"] if r["system"] == system and r["config"] == "debug"]
         for theme, colors in THEMES.items():
             title = f"{system}, {runs[0]['compiler'].split()[0]}"
-            (folder / f"chart-{system.lower()}-{theme}.svg").write_text(draw(title, runs, colors), encoding="utf-8")
+            svg = folder / f"chart-{system.lower()}-{theme}.svg"
+            svg.write_text(draw(title, runs, colors), encoding="utf-8")
+            # GitHub's phone app shows no SVG images, so the README uses PNG
+            subprocess.run(["rsvg-convert", "--zoom=2", f"--background-color={BACKGROUND[theme]}", "-o", svg.with_suffix(".png"), svg], check=True)
 
 
 if __name__ == "__main__":

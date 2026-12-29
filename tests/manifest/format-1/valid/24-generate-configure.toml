@@ -6,6 +6,7 @@ name = "configured"
 [dependencies]
 x11 = { pkg_config = ["x11", "xext"], link = false, platform = "linux" }
 freetype = { pkg_config = ["freetype2"] }
+sdk = { prebuilt = { includes = ["sdk/include"], libs.debug = ["sdk/sdkd.lib"], libs.release = ["sdk/sdk.lib"] }, platform = "windows" }
 
 [tools.glslc]
 find = ["glslc"]
