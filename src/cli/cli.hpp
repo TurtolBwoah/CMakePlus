@@ -199,7 +199,8 @@ int cmdShareFunctions(Session& s, const BuildOptions& o);
 int cmdGraph(Session& s, std::optional<std::string> config, bool dot);
 int cmdIde(Session& s, const std::vector<std::string>& args);
 int cmdCache(Session& s, const std::vector<std::string>& args);
-int cmdImport(Session& s, const std::vector<std::string>& args, const std::optional<std::string>& output,
-              bool force);
+// `custom`: the CMake options after --custom.
+int cmdImport(Session& s, std::vector<std::string> args, const std::optional<std::string>& output, bool force,
+              const std::optional<std::vector<std::string>>& custom);
 
 }  // namespace kestrel::cli

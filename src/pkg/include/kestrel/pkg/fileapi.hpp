@@ -1,5 +1,5 @@
 // Reader for the CMake File API (codemodel-v2 and cache-v2 replies), shared by
-// the vcpkg probe (Doc 9 §9.6) and `kestrel import cmake` (Doc 10 §10.12).
+// the vcpkg probe (Doc 9 §9.6) and `kestrel import` (Doc 10 §10.12).
 #pragma once
 
 #include <kestrel/diag/error.hpp>
@@ -53,6 +53,7 @@ struct Target {
     std::vector<CompileGroup> compileGroups;
     std::vector<LinkFragment> link, archive;
     bool hasPrecompileHeaders = false;
+    std::vector<std::string> cxxPrecompileHeaders;  // target_precompile_headers of C++ sources: "/abs/pch.h", "<vector>"
     std::vector<std::string> commands;  // every command of the backtrace graph
 };
 

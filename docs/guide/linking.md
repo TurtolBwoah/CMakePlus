@@ -34,7 +34,7 @@ that one library; adding or removing a function relinks its users too. Release b
 affected.
 
 With `link_mode = "auto"`, Kestrel does this on Linux by itself when at least 8 programs use one
-library, and leaves the libraries static otherwise. `kestrel import cmake` writes it for debug builds
+library, and leaves the libraries static otherwise. `kestrel import` writes it for debug builds
 of projects with that many programs. If some program does not link that way, or would not find
 a symbol when it starts, Kestrel says so and keeps the libraries static until `kestrel clean`. In
 abseil (221 programs), a build after an edit in `raw_logging.cc` went from 2.3 s to 0.1 s. An edit in a

@@ -129,17 +129,55 @@ TEST_CASE("import cmake: usage requirements become public or private") {
     // mid passes core on (app sees core's include through mid only).
     CHECK(toml.find("[target.mid]\ntype = \"shared\"\nsources = [\"mid/m.cpp\"]\npublic_deps = [\"core\"]\n"
                     "defines = [\"MID_BUILDING\"]\n") != std::string::npos);
-    // app: only its direct dep; the unexplained include stays, with a TODO.
+    // app: only its direct dep; the unexplained include stays, with a note.
     CHECK(toml.find("deps = [\"mid\"]\nincludes = [\"iface\"]\nlink_libraries = [\"m\"]") != std::string::npos);
     CHECK(toml.find("INTERFACE or IMPORTED target") != std::string::npos);
     // The test: type, args relative to the project, labels, timeout, TODO for the rest.
     CHECK(toml.find("[target.unit]\n# TODO: test 'unit' sets ENVIRONMENT") != std::string::npos);
     CHECK(toml.find("type = \"test\"") != std::string::npos);
     CHECK(toml.find("test.args = [\"t/data\"]\ntest.labels = [\"fast\"]\ntest.timeout = 30\ntest.working_dir = \"t\"") != std::string::npos);
-    // The custom target is a project-wide TODO; [configs] only says what differs from Kestrel's defaults.
-    CHECK(toml.find("custom target 'docs'") != std::string::npos);
+    // The custom target is a project-wide note; [configs] only says what differs from Kestrel's defaults.
+    CHECK(toml.find("# Note: add_custom_target() commands stay in CMake") != std::string::npos);
+    CHECK(r.todos.size() == 1);  // only ENVIRONMENT needs a person
     CHECK(toml.find("[configs.debug]\n\n[configs.release]\ndebug_info = \"embedded\"\n") != std::string::npos);
     CHECK(toml.find("[target.docs]") == std::string::npos);
+}
+
+TEST_CASE("import cmake: private libraries of shared ones, file names and precompiled headers") {
+    const fs::path root = fs::path(KESTREL_TEST_TMP) / "import-shared";
+    fs::remove_all(root);
+    for (const char* f : {"core.cpp", "extra.cpp", "app.cpp", "pch.h"}) touch(root / f);
+    fa::Codemodel cm;
+    cm.sourceDir = root;
+    cm.buildDir = root / "build";
+    for (const std::string cfg : {"Debug", "Release"}) {
+        fa::Configuration c;
+        c.name = cfg;
+        const std::string postfix = cfg == "Debug" ? "d" : "";
+        auto core = target("core", "SHARED_LIBRARY", {"core.cpp"});
+        core.artifacts = {cfg + "/libcore" + postfix + ".so"};
+        // Links core privately, so app, which uses both, has to name both.
+        auto extra = target("extra", "SHARED_LIBRARY", {"extra.cpp"});
+        extra.dependencies = {"core::@1"};
+        extra.artifacts = {cfg + "/libfancy.so"};
+        extra.link = {{core.artifacts[0], "libraries", {}}};
+        auto twin = target("twin", "SHARED_LIBRARY", {"extra.cpp"});
+        twin.artifacts = {cfg + "/libfancy.so"};
+        auto app = target("app", "EXECUTABLE", {"app.cpp"});
+        app.dependencies = {"core::@1", "extra::@1"};
+        app.link = {{extra.artifacts[0], "libraries", {}}, {core.artifacts[0], "libraries", {}}};
+        app.hasPrecompileHeaders = true;
+        app.cxxPrecompileHeaders = {(root / "pch.h").generic_string()};
+        c.targets = {app, core, extra, twin};
+        cm.configurations.push_back(std::move(c));
+    }
+    const auto r = exporter::importCmake(cm, {});
+    INFO(r.toml);
+    CHECK(r.toml.find("[target.app]\ntype = \"executable\"\npch = \"pch.h\"\nsources = [\"app.cpp\"]\ndeps = [\"extra\", \"core\"]") != std::string::npos);
+    CHECK(r.toml.find("[target.core]\ntype = \"shared\"\nsources") != std::string::npos);  // not "cored"
+    CHECK(r.toml.find("[target.extra]\ntype = \"shared\"\noutput_name = \"fancy\"") != std::string::npos);
+    CHECK(r.toml.find("output_name = \"fancy\"") == r.toml.rfind("output_name = \"fancy\""));  // twin keeps its own name
+    CHECK(r.todos.empty());
 }
 
 TEST_CASE("import cmake: extra configurations keep CMake's first one the default") {

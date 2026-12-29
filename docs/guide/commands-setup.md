@@ -27,19 +27,23 @@ kestrel deps [show|install]
 `show` (the default) lists what each vcpkg package contributes: include folders, defines and
 libraries. `install` runs `vcpkg install` even when nothing changed.
 
-## `import cmake`
+## `import`
 
 ```text
-kestrel import cmake <build-dir> [-o <file>] [--force]
+kestrel import [<folder>] [-o <file>] [--force] [--custom <CMake options>...]
 ```
 
-Drafts a `kestrel.toml` from a configured CMake build folder. See
+Writes a `kestrel.toml` for the CMake project in this folder, or in the folder you name. It runs
+CMake with settings it chooses, or reads a CMake build folder if you name one. See
 [Migrating from CMake](migrating-from-cmake.md).
 
 | Option | Meaning |
 |---|---|
-| `-o`, `--output <file>` | Where to write it (`-` for standard output; default: `kestrel.toml` in the CMake source folder) |
+| `--custom <CMake options>...` | Run CMake with these options, and choose none for you. It comes last: everything after it goes to CMake |
+| `-o`, `--output <file>` | Where to write it (`-` for standard output; default: `kestrel.toml` in the project's folder) |
 | `--force` | Overwrite an existing file |
+
+`kestrel import cmake` is the same command.
 
 ## `ide vs`
 

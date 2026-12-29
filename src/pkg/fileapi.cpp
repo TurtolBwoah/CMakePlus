@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <kestrel/pkg/fileapi.hpp>
 
 #include <kestrel/pkg/json.hpp>
@@ -94,7 +95,11 @@ Target readTarget(const json::Value& t) {
                                    sys && sys->kind == json::Value::Kind::Bool && sys->boolean});
         }
         for (const auto& d : items(g, "defines")) cg.defines.push_back({std::string(d.str("define")), bt.origin(d), false});
-        if (!items(g, "precompileHeaders").empty()) out.hasPrecompileHeaders = true;
+        for (const auto& h : items(g, "precompileHeaders")) {
+            out.hasPrecompileHeaders = true;
+            const std::string header(h.str("header"));
+            if (cg.language == "CXX" && !std::ranges::contains(out.cxxPrecompileHeaders, header)) out.cxxPrecompileHeaders.push_back(header);
+        }
         for (const auto& i : items(g, "sourceIndexes"))
             if (i.kind == json::Value::Kind::Number) cg.sources.push_back(static_cast<std::size_t>(i.number));
         out.compileGroups.push_back(std::move(cg));
