@@ -10,7 +10,7 @@
 ### Release packaging (Doc 12 M6, Doc 17 Q12)
 
 - `cmake --install` gives the release layout: `bin/wind`, `bin/ninja` (installed from the root CMakeLists, because `third_party/ninja` is `EXCLUDE_FROM_ALL` and that drops its own install rules), `LICENSE`, `README.md`, and `licenses/` with the notices of ninja, BLAKE3 and toml++.
-- `tools/package.py` strips, zips and hashes it. The zip is reproducible: sorted entries and a fixed timestamp. The version is read from the packaged `wind --version`. On Windows it also writes `windhover.json` (scoop, with `checkver`/`autoupdate` against GitHub releases) and `winget/manifests/t/TurtolBwoah/Kestrel/<version>/` (manifest schema 1.6, a zip with a nested portable `wind.exe`). The templates are in `tools/packaging/`.
+- `tools/package.py` strips, zips and hashes it. The zip is reproducible: sorted entries and a fixed timestamp. The version is read from the packaged `wind --version`. On Windows it also writes `windhover.json` (scoop, with `checkver`/`autoupdate` against GitHub releases) and `winget/manifests/t/TurtolBwoah/Windhover/<version>/` (manifest schema 1.6, a zip with a nested portable `wind.exe`). The templates are in `tools/packaging/`.
 - winget's portable installs start `wind.exe` through a symlink, so `findNinja` now also looks next to the resolved path.
 - `.github/workflows/release.yml`: on a `v*` tag, Windows and Linux packages go to a draft release (never published automatically). The manifests still have to be submitted to the scoop bucket and winget-pkgs by hand. Not run yet (Actions are blocked by billing).
 - Test: ctest `integration.package` (layout, reproducibility, `.sha256`, the unzipped windhover uses its own ninja directly and through a symlink, manifest contents).

@@ -102,7 +102,7 @@ def main():
     ap.add_argument("--out", required=True, help="where the zip and manifests go")
     ap.add_argument("--os", default=host_os())
     ap.add_argument("--arch", default=host_arch())
-    ap.add_argument("--url-base", default="https://github.com/TurtolBwoah/Kestrel/releases/download/v{version}",
+    ap.add_argument("--url-base", default="https://github.com/TurtolBwoah/Windhover/releases/download/v{version}",
                     help="release download folder; {version} is replaced")
     a = ap.parse_args()
 

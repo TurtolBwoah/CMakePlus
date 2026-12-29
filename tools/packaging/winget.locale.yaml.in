@@ -5,9 +5,9 @@ PackageLocale: en-US
 Publisher: TurtolBwoah
 PublisherUrl: https://github.com/TurtolBwoah
 PackageName: Windhover
-PackageUrl: https://github.com/TurtolBwoah/Kestrel
+PackageUrl: https://github.com/TurtolBwoah/Windhover
 License: Apache-2.0
-LicenseUrl: https://github.com/TurtolBwoah/Kestrel/blob/main/LICENSE
+LicenseUrl: https://github.com/TurtolBwoah/Windhover/blob/main/LICENSE
 ShortDescription: A fast C++ build system for MSVC and vcpkg, configured with windhover.toml
 Tags:
   - build-system

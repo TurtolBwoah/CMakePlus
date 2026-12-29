@@ -11,7 +11,7 @@ TOOLS = ["Windhover", "CMake", "Meson"]
 # text, quiet text, Windhover's bar, the other bars
 THEMES = {"light": ("#1f2328", "#59636e", "#b8501c", "#afb8c1"), "dark": ("#f0f6fc", "#9198a1", "#e0793f", "#515963")}
 BACKGROUND = {"light": "#ffffff", "dark": "#0d1117"}  # GitHub's
-WIDTH, LEFT, RIGHT, ROW, BAR = 380, 66, 62, 19, 13
+WIDTH, LEFT, RIGHT, ROW, BAR = 380, 74, 62, 19, 13
 
 
 def draw(title, runs, colors):
@@ -40,7 +40,8 @@ def draw(title, runs, colors):
 
 
 def main():
-    data, folder = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
+    # Results from before the rename say Kestrel.
+    data, folder = json.loads(Path(sys.argv[1]).read_text().replace('"Kestrel', '"Windhover')), Path(sys.argv[2])
     for system in ("Windows", "Linux"):
         runs = [r for r in data["runs"] if r["system"] == system and r["config"] == "debug"]
         for theme, colors in THEMES.items():
