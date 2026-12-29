@@ -80,8 +80,14 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.ps1 | iex
 ```
 
+Or with [Scoop](https://scoop.sh):
+
+```console
+scoop install https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/bucket/windhover.json
+```
+
 Then open a new terminal and run `wind doctor` in a project to see which compiler it found. Run the same command again to
-update. You still need a C++ compiler: Visual Studio 2022, GCC 14 or Clang 18, or newer.
+update, or `scoop update windhover` with Scoop. You still need a C++ compiler: Visual Studio 2022, GCC 14 or Clang 18, or newer.
 
 <details>
 <summary>Build it yourself instead</summary>

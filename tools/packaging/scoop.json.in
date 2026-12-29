@@ -1,9 +1,12 @@
 {
     "version": "@VERSION@",
-    "description": "A fast C++ build system for MSVC and vcpkg, configured with windhover.toml",
+    "description": "Build tool for C and C++",
     "homepage": "https://github.com/TurtolBwoah/Windhover",
     "license": "Apache-2.0",
     "notes": "ninja.exe ships next to wind.exe and is found there; it is not put on PATH.",
+    "suggest": {
+        "Visual C++ runtime": "extras/vcredist2022"
+    },
     "architecture": {
         "64bit": {
             "url": "@URL@",
