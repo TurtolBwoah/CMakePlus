@@ -70,6 +70,8 @@ nav:
       - Add a library: guide/dependencies.md
       - Use it with your editor: guide/editors.md
       - Where files go: guide/folders.md
+      - Use it in CI: guide/ci.md
+      - Common problems: guide/problems.md
   - Coming from CMake:
       - Move a project: guide/migrating-from-cmake.md
       - Side by side: guide/cmake-reference.md

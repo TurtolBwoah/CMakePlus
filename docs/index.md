@@ -1,6 +1,29 @@
 # Windhover documentation
 
-New here? [Install Windhover](../install/), then make [your first project](guide/index.md). It takes a few minutes.
+## Start
+
+Install Windhover on Windows, in PowerShell:
+
+```powershell
+irm https://turtolbwoah.github.io/Windhover/install.ps1 | iex
+```
+
+Or on Linux and Intel Macs:
+
+```sh
+curl -fsSL https://turtolbwoah.github.io/Windhover/install.sh | sh
+```
+
+Then open a new terminal, and make and run a project:
+
+```console
+> wind new hello
+> cd hello
+> wind run
+```
+
+[Your first project](guide/index.md) explains what these do. You also need a C++ compiler; [Install](../install/) says which ones work,
+and has the other ways to install.
 
 If you have a CMake project, run `wind import` in its folder and read [Move from CMake](guide/migrating-from-cmake.md).
 
@@ -29,4 +52,6 @@ Except for `wind new`, they work in every folder of the project. [All commands](
 | build for a phone or the web? | [Other systems](guide/platforms.md) |
 | make a slow build faster? | [Faster builds](guide/faster-builds.md) |
 | generate code during the build? | [Generated files](guide/manifest-steps.md) |
+| build on GitHub Actions? | [Use it in CI](guide/ci.md) |
+| fix an error? | [Common problems](guide/problems.md) |
 | find a setting? | [`windhover.toml`](guide/manifest.md) and [targets](guide/manifest-targets.md) |

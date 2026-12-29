@@ -77,6 +77,7 @@ jobs:
     env: { WINDHOVER_CACHE_DIR: "${{ github.workspace }}/../cache" }
     steps:
       - uses: actions/checkout@v4
+      # Install Windhover here
       - run: wind build --shard ${{ matrix.part }}/4
       - uses: actions/upload-artifact@v4
         with: { name: "cache-${{ matrix.part }}", path: "${{ env.WINDHOVER_CACHE_DIR }}", compression-level: 0, retention-days: 1 }
@@ -86,10 +87,13 @@ jobs:
     env: { WINDHOVER_CACHE_DIR: "${{ github.workspace }}/../cache" }
     steps:
       - uses: actions/checkout@v4
+      # Install Windhover here
       - uses: actions/download-artifact@v4
         with: { pattern: "cache-*", path: "${{ env.WINDHOVER_CACHE_DIR }}", merge-multiple: true }
       - run: wind build && wind test
 ```
+
+The step that installs Windhover is on the page about [CI](ci.md).
 
 Every machine also starts, checks out and makes the precompiled headers it needs, so this pays off
 for builds of several minutes. With MSVC the last job compiles some files again (101 of 694 in rocksdb).
