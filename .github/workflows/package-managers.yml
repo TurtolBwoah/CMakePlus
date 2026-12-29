@@ -1,14 +1,42 @@
-name: winget
-# Installs the newest release with winget from the manifests that tools/package.py writes, before they go to
-# microsoft/winget-pkgs.
+name: package managers
+# Installs the newest release with Scoop and with winget, whose manifests go to microsoft/winget-pkgs by hand.
 on:
   pull_request:
-    paths: ["tools/packaging/winget.*", ".github/workflows/winget.yml"]
+    paths: ["tools/packaging/*", "bucket/*", ".github/workflows/package-managers.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  install:
+  scoop:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Scoop
+        run: |
+          iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
+          "$HOME\scoop\shims" >> $env:GITHUB_PATH
+      - name: Install Windhover, build a project and uninstall
+        env:
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          REF: ${{ github.event.pull_request.head.sha || 'main' }}
+        run: |
+          scoop install https://raw.githubusercontent.com/$env:REPO/$env:REF/bucket/windhover.json
+          $PSNativeCommandUseErrorActionPreference = $true
+          (Get-Command wind).Source
+          wind --version
+          wind new hello
+          Push-Location hello
+          wind run
+          Pop-Location
+          scoop update windhover
+          scoop uninstall windhover
+          if (Get-Command wind -ErrorAction Ignore) { throw 'wind is still there' }
+
+  winget:
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:

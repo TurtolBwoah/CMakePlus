@@ -1,0 +1,30 @@
+{
+    "version": "0.1.0",
+    "description": "Build tool for C and C++",
+    "homepage": "https://github.com/TurtolBwoah/Windhover",
+    "license": "Apache-2.0",
+    "notes": "ninja.exe ships next to wind.exe and is found there; it is not put on PATH.",
+    "suggest": {
+        "Visual C++ runtime": "extras/vcredist2022"
+    },
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/TurtolBwoah/Windhover/releases/download/v0.1.0/windhover-0.1.0-windows-x64.zip",
+            "hash": "4013d119a148335eab91851841e9f289156ed9067b2cd1617eea03a7b9765475",
+            "extract_dir": "windhover-0.1.0-windows-x64"
+        }
+    },
+    "bin": "bin\\wind.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/TurtolBwoah/Windhover/releases/download/v$version/windhover-$version-windows-x64.zip",
+                "extract_dir": "windhover-$version-windows-x64"
+            }
+        },
+        "hash": {
+            "url": "$url.sha256"
+        }
+    }
+}

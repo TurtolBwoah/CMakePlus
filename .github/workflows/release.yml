@@ -105,3 +105,14 @@ jobs:
           tar -czf winget-manifests.tar.gz -C dist winget
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Windhover $version" "${flags[@]}" --notes-file tools/release-notes.md \
             dist/*.zip dist/*.sha256 dist/windhover.json winget-manifests.tar.gz
+      - name: Update Scoop
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file=repos/$GITHUB_REPOSITORY/contents/bucket/windhover.json
+          email=$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com
+          gh api -X PUT "$file" -f branch=main -f sha="$(gh api "$file?ref=main" --jq .sha)" \
+            -f message="[CHORE] Scoop: Windhover $(jq -r .version dist/windhover.json)" -f content="$(base64 -w0 dist/windhover.json)" \
+            -f "author[name]=$GITHUB_ACTOR" -f "author[email]=$email" \
+            -f "committer[name]=$GITHUB_ACTOR" -f "committer[email]=$email" --jq .commit.sha
