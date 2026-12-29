@@ -1,6 +1,6 @@
 All three fonts are under the SIL Open Font License 1.1, printed below.
 
-Granturismo Bold Condensed Italic, by Nathan Laurent, https://nathanlaurent.github.io/granturismo.html
+Galgo, Copyright (c) 2023 by Giulia Boggio, https://uncut.wtf/display/galgo/
 Uncut Sans, Copyright (c) 2022 Kasper Nordkvist, https://github.com/kaspernordkvist/uncut_sans
 Martian Mono, https://github.com/evilmartians/mono: Copyright 2021 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
 

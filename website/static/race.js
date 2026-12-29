@@ -8,6 +8,18 @@ const lanes = [...race.querySelectorAll(".fill")].map(fill => ({ tool: fill.data
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let runs, frame;
 
+// One cell per source file, compiled in a random order. After an edit only a part of them is.
+const wall = race.querySelector(".files");
+const files = Array.from({ length: 400 }, () => wall.appendChild(document.createElement("span")));
+const order = files.slice().sort(() => Math.random() - .5);
+function compile(share) {
+  order.forEach((file, i) => {
+    const done = i < share * order.length;
+    file.className = done ? "done" : "";
+    file.textContent = done ? ".o" : ".cpp";
+  });
+}
+
 function times() {
   const [config, step] = what.value.split("/");
   const run = runs.find(r => r.project === project.value && r.system === system.value && r.config === config);
@@ -20,11 +32,16 @@ function start(animate) {
   if (!t) return;
   const slowest = Math.max(...lanes.map(l => t[l.tool]));
   const others = lanes.filter(l => l.tool !== "Windhover");
-  const show = now => lanes.forEach(l => {
-    const done = Math.min(now, t[l.tool]);
-    l.fill.style.setProperty("--w", `${done / slowest * 100}%`);
-    l.time.textContent = done < t[l.tool] ? `${done.toFixed(1)} s` : seconds(t[l.tool]);
-  });
+  const full = runs.find(r => r.project === project.value && r.system === system.value && r.config === "debug").full.Windhover;
+  const kept = what.value.includes("/") ? 1 - t.Windhover / full : 0;
+  const show = now => {
+    compile(kept + (1 - kept) * Math.min(now / t.Windhover, 1));
+    lanes.forEach(l => {
+      const done = Math.min(now, t[l.tool]);
+      l.fill.style.setProperty("--w", `${done / slowest * 100}%`);
+      l.time.textContent = done < t[l.tool] ? `${done.toFixed(1)} s` : seconds(t[l.tool]);
+    });
+  };
   // Nobody wants to wait for the real thing: at most 7 seconds.
   const speed = [1, 2, 5, 10, 20, 50, 100, 200].find(s => slowest / s <= 7) ?? 500;
   if (!animate || still.matches) { speedText.textContent = ""; show(slowest); return; }

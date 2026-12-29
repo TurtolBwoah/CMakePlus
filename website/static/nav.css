@@ -1,8 +1,8 @@
 /* The bar on top of every page, the docs included */
-@font-face { font-family: "Granturismo"; src: url(fonts/granturismo.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Galgo"; src: url(fonts/galgo.woff2) format("woff2"); font-weight: 200 700; font-display: swap; }
 @font-face { font-family: "Uncut Sans"; src: url(fonts/uncut-sans.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
 @font-face { font-family: "Martian Mono"; src: url(fonts/martian-mono.woff2) format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap; }
-/* Everything fast leans by the angle of the headline font. */
+/* Bars and buttons lean forward. */
 :root { --yellow: #ffcb2e; --ink: #14222f; --orange: #d8430f; --sky: #cfe8f7; --lean: -17deg; }
 .site-nav {
   display: flex; align-items: center; gap: 4px 26px; box-sizing: border-box;
@@ -16,7 +16,7 @@
 .site-nav a[aria-current] { color: #fff; }
 .site-nav a[aria-current]::before { background: var(--ink); }
 .site-nav a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
-.site-nav .site-name { font: 34px/1 "Granturismo", sans-serif; margin-right: 10px; padding: 4px 0; }
+.site-nav .site-name { font: 700 36px/1 "Galgo", sans-serif; margin-right: 10px; padding: 4px 0; }
 .site-nav .site-repo { margin-left: auto; }
 @media (max-width: 800px) {
   .site-nav { flex-wrap: wrap; padding-block: 8px; column-gap: clamp(9px, 3.4vw, 18px); font-size: 14px; }

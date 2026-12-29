@@ -32,6 +32,11 @@ def code(text, language):
     return markupsafe.Markup(pygments.highlight(text.strip("\n"), pygments.lexers.get_lexer_by_name(language), formatter))
 
 
+def icon(name):
+    body = json.loads((HERE / "icons.json").read_text(encoding="utf-8"))[name]
+    return markupsafe.Markup(f'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">{body}</svg>')
+
+
 def results():
     """The last results when this was built; bench.js then fetches newer ones. Runs from before the rename say Kestrel."""
     return json.loads((HERE / "results.json").read_text(encoding="utf-8").replace('"Kestrel', '"Windhover'))
@@ -46,6 +51,7 @@ def pages():
     env = jinja2.Environment(loader=jinja2.FileSystemLoader([HERE / "pages", HERE / "docs-theme"]), autoescape=True,
                              undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True)
     env.filters["code"] = code
+    env.globals["icon"] = icon
     for source in sorted((HERE / "pages").glob("[!_]*.html")):
         name = source.stem
         folder = "" if name in ("index", "404") else name + "/"

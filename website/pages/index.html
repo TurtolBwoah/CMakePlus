@@ -5,11 +5,16 @@
 {% set first = (results.runs | selectattr("project", "equalto", "protobuf") | selectattr("system", "equalto", "Windows") | selectattr("config", "equalto", "debug") | first).full %}
 {% block main %}
 <section class="hero wrap">
+<div class="pitch">
 <h1>Stop waiting for your builds</h1>
-<p>Windhover is a build tool for C and C++. Write one short file, run <code>wind build</code>, and it is usually done before CMake or Meson. It is free, and it runs on Windows, Linux and macOS.</p>
+<p>Windhover is a build tool for C and C++. Write one short file, run one command, and it is usually done before CMake or Meson. It is free, and it runs on Windows, Linux and macOS.</p>
+{{ "$ wind build" | code("console") }}
 <p><a class="button" href="install/">Get Windhover</a> <a class="button plain" href="docs/guide/">Make a first project</a></p>
+</div>
 
 <div class="race">
+<div class="files" aria-hidden="true"></div>
+<div class="panel">
 <p class="ask">
 <label for="what">Race through</label>
 <select id="what" disabled>
@@ -34,9 +39,11 @@
 </div>
 <p class="small"><span class="speed"></span> Real times on GitHub's 4-core machines, with the same compiler for all three tools. <a href="benchmarks/">All results and how they were measured</a></p>
 </div>
+</div>
 </section>
 
 <section class="wrap">
+{{ icon("file-code-c-plus-plus") }}
 <h2>One file. That is the setup.</h2>
 <div class="columns">
 <div>
@@ -72,14 +79,17 @@ $ wind test
 <h2>Why it is quick</h2>
 <div class="columns three">
 <div>
+{{ icon("book-flip-page") }}
 <h3>Headers get read once</h3>
 <p>A C++ compiler reads the same headers again for every file. Windhover finds the ones that many files share and <a href="docs/guide/precompiled-headers/">precompiles them for you</a>.</p>
 </div>
 <div>
+{{ icon("edit-pencil") }}
 <h3>Small edits stay small</h3>
 <p>Fix a comment in a header, and nothing is compiled. On Linux, a new function in a header compiles <a href="docs/guide/small-edits/">only the files that use it</a>.</p>
 </div>
 <div>
+{{ icon("archive-box") }}
 <h3>Old builds come back</h3>
 <p>Turn on the <a href="docs/guide/caching/">build cache</a>, and switching a branch back takes the results from last time. Your team and CI can <a href="docs/guide/shared-cache/">share one</a>.</p>
 </div>
@@ -90,6 +100,7 @@ $ wind test
 <section class="wrap">
 <div class="columns">
 <div>
+{{ icon("product-launch-laptop") }}
 <h2>Bring your CMake project</h2>
 <p>One command reads your CMake project and writes a <code>windhover.toml</code>. Your CMake files stay as they are, so you can use both and compare.</p>
 <p><a href="from-cmake/">What moves over, and what doesn't</a></p>
@@ -105,6 +116,7 @@ $ wind build
 </section>
 
 <section class="tint wrap">
+{{ icon("laptop-computer-smiley") }}
 <h2>Works where you work</h2>
 <div class="scroll"><table>
 <tr><th scope="row">Runs on</th><td>Windows, Linux and macOS</td></tr>
