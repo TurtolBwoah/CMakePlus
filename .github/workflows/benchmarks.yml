@@ -1,14 +1,20 @@
 # Times abseil, protobuf and Apache Arrow with CMake, Meson and Kestrel. Started by hand; takes a bit over an hour.
-# The Benchmarks page (docs/benchmarks) loads the results from the benchmark-results branch.
+# The Benchmarks page (docs/benchmarks) and the charts in the README come from the benchmark-results branch.
 name: benchmarks
 on:
   workflow_dispatch:
+    inputs:
+      redraw:
+        description: Only redraw the charts from the last results (one minute)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: benchmarks
 jobs:
   tool:
+    if: ${{ !inputs.redraw }}
     strategy:
       matrix: { os: [windows-2022, ubuntu-24.04] }
     runs-on: ${{ matrix.os }}
@@ -73,23 +79,30 @@ jobs:
   # Only when every build worked, so the page never shows a partial set.
   publish:
     needs: bench
+    if: ${{ !cancelled() && (needs.bench.result == 'success' || inputs.redraw) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - if: ${{ !inputs.redraw }}
+        uses: actions/download-artifact@v4
         with: { pattern: "r-*", path: results }
-      - run: python3 bench/three-tools/summary.py results "$RUNNER_TEMP/results.json" --commit "$GITHUB_SHA" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - if: ${{ !inputs.redraw }}
+        run: python3 bench/three-tools/summary.py results "$RUNNER_TEMP/results.json" --commit "$GITHUB_SHA" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - if: inputs.redraw
+        run: git fetch origin benchmark-results && git show FETCH_HEAD:results.json > "$RUNNER_TEMP/results.json"
+      - run: mkdir "$RUNNER_TEMP/out" && mv "$RUNNER_TEMP/results.json" "$RUNNER_TEMP/out" && python3 bench/three-tools/chart.py "$RUNNER_TEMP/out/results.json" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4
-        with: { name: summary, path: "${{ runner.temp }}/results.json" }
+        with: { name: summary, path: "${{ runner.temp }}/out" }
       - name: Store the results on the benchmark-results branch
         if: github.ref == 'refs/heads/main'
         run: |
           git fetch origin benchmark-results:benchmark-results && git switch benchmark-results || git switch --orphan benchmark-results
-          cp "$RUNNER_TEMP/results.json" .
+          cp "$RUNNER_TEMP/out/"* .
+          git add results.json chart-*.svg
+          if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add results.json
           git commit -m "Results of $(date -u +%F) for $GITHUB_SHA"
           git push origin benchmark-results
