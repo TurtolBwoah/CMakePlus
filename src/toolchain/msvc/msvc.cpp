@@ -233,9 +233,6 @@ public:
             a.push_back((create ? "/Yc" : "/Yu") + o.pch->header);
             a.push_back("/Fp" + o.pch->file);
             a.push_back("/FI" + o.pch->header);
-            // Without it the object defines a symbol named after its own path,
-            // which objects compiled with it in another folder would look for.
-            if (create && !clang_ && !o.pathMapRoot.empty()) a.push_back("/Yl-");
             // clang-cl warns about each define that a shared std PCH was built
             // without; the planner only shares it when none of them matter.
             if (clang_ && !create) a.push_back("-Wno-clang-cl-pch");

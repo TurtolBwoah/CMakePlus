@@ -111,6 +111,14 @@ TEST_CASE("signObject replaces the signature of a precompiled header") {
     std::string plain = object(0, "p.obj");
     exec::signObject(plain, 0);
     CHECK(plain == object(0, "p.obj"));
+    // The symbol named after the header's object, in directives and as a string.
+    std::string symbols = "-INCLUDE:__@@_PchSym_@00@UkGUlmvUlfgUkxsOlyq@4B2008FD98C1DD4 /X";
+    symbols += std::string("\0__@@_PchSym_@00@UkGUlmvUlfgUkxsOlyq@4B2008FD98C1DD4\0x", 55);
+    const auto size = symbols.size();
+    exec::signObject(symbols, 0xAB);
+    CHECK(symbols.size() == size);
+    CHECK(symbols.starts_with("-INCLUDE:__@@_PchSym_@kestrel@000000ab "));
+    CHECK(symbols.contains(std::string("\0__@@_PchSym_@kestrel@000000ab\0", 31)));
 }
 
 TEST_CASE("sameCode looks at code, not at debug info") {

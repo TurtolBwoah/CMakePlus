@@ -18,7 +18,8 @@ namespace kestrel::exec {
 
 // cl gives every build of a precompiled header a new signature, and link.exe
 // drops the debug info of objects made with another (LNK4206). This one
-// replaces it, in the header's own object and in those made with it.
+// replaces it, in the header's own object and in those made with it, and gives
+// the symbol by which they ask for that object a name without its folder.
 void signObject(std::string& object, std::uint32_t signature);
 
 // Whether two objects hold the same code and data: debug info, which names the

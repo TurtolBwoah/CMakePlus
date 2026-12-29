@@ -73,6 +73,8 @@ def push(n):
     edit(theirs, header, f"\nvoid kestrelEdit{n}();\n"); run("", theirs, *g, "commit", "-qam", f"edit {n}")
 push(1); run("", mine, *g, "pull", "-q"); time.sleep(0.5)
 run("after pulling a header edit, without warm", mine, kestrel, "build", **S)
+mine = W / "mine2"; run("", W, *g, "clone", "-q", theirs, mine); time.sleep(0.5)  # without the history of the first
+run("another clone", mine, kestrel, "build", **S)
 push(2)
 run("kestrel warm", mine, kestrel, "warm", **S)
 run("", mine, *g, "pull", "-q"); time.sleep(0.5)

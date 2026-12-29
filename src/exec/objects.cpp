@@ -3,6 +3,7 @@
 #include <kestrel/fp/path.hpp>
 
 #include <algorithm>
+#include <format>
 #include <vector>
 
 namespace kestrel::exec {
@@ -201,6 +202,15 @@ void signObject(std::string& d, std::uint32_t signature) {
         }
     }
     for (const auto p : at) wr(d, p, signature);
+    // The symbol that makes the linker take the header's object out of a
+    // library is named after that object's path. In users it stands in .drectve.
+    constexpr std::string_view kSymbol = "__@@_PchSym_@";
+    const std::string name = std::format("{}kestrel@{:08x}", kSymbol, signature);
+    for (std::size_t p = d.find(kSymbol); p != std::string::npos; p = d.find(kSymbol, p + name.size())) {
+        const std::size_t end = d.find_first_of(std::string_view(" \"\0", 3), p);
+        if (end == std::string::npos || end - p < name.size()) return;
+        d.replace(p, end - p, name + std::string(end - p - name.size(), d[end] == '\0' ? '\0' : ' '));
+    }
 }
 
 bool sameCode(std::string_view a, std::string_view b) {

@@ -2694,9 +2694,13 @@ def test_pch_elsewhere(kestrel, work):
             [defaults]
             std_pch = true
             project_pch = true
+            [target.part]
+            type = "static"
+            sources = ["src/s*.cpp"]
             [target.app]
             type = "executable"
-            sources = ["src/*.cpp"]
+            sources = ["src/main.cpp"]
+            deps = ["part"]
         """,
         "src/big.h": big + "inline const char* here() { return __FILE__; }\n",
         **{f"src/s{i}.cpp": f'#include "big.h"\nint s{i}() {{ return big{i}(); }}\n' for i in range(12)},
