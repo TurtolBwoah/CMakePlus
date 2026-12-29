@@ -1,5 +1,5 @@
 """Temporary: what ties cl's output to the folder it was made in."""
-import os, re, shutil, struct, subprocess, sys
+import ctypes, os, re, shutil, struct, subprocess, sys, zlib
 
 W = "D:/p6"
 A, B = W + "/one", W + "/deeper/second-one"
@@ -66,55 +66,107 @@ def compare(x, y):
 def cc(root, flags, src, obj, *extra, quiet=False):
     return run(root, "cl.exe", *flags, "/I" + root + "/inc", *extra, "/c", src, "/Fo" + obj, quiet=quiet)
 
+
+def heads(d):
+    big = d[:4] == b"\0\0\xff\xff"
+    n = struct.unpack_from("<I", d, 44)[0] if big else struct.unpack_from("<H", d, 2)[0]
+    off = 56 if big else 20
+    return [off + 40 * i for i in range(n)]
+def sec(d, h):
+    size, ptr = struct.unpack_from("<II", d, h + 16)
+    return d[h:h + 8].rstrip(b"\0").decode("latin1"), ptr, size
+def subs(b):
+    at = 4; out = []
+    while at + 8 <= len(b):
+        k, n = struct.unpack_from("<II", b, at); out.append((k, at + 8, n)); at = (at + 8 + n + 3) & ~3
+    return out
+def kinds(d):
+    return [[hex(k) for k, _, _ in subs(d[p:p + n])] for h in heads(d) for name, p, n in [sec(d, h)] if name == ".debug$S"][:2]
+
+def resign(path, value=None):
+    """The signature that ties objects to a precompiled header's object: set to `value` (default: a hash of its types)."""
+    d = bytearray(rd(path)); did = []
+    for h in heads(d):
+        name, p, n = sec(d, h)
+        if name in (".debug$P", ".debug$T") and n > 8:
+            at = p + 4
+            while at + 4 <= p + n:
+                ln, leaf = struct.unpack_from("<HH", d, at)
+                if leaf == 0x1509: did.append(("PRECOMP", *struct.unpack_from("<III", d, at + 4))); sig = at + 12; break
+                if leaf == 0x0014: did.append(("ENDPRECOMP", *struct.unpack_from("<I", d, at + 4))); sig = at + 4; break
+                at += 2 + ln
+            else: continue
+            if value is None:
+                value = zlib.crc32(bytes(d[p:sig]) + bytes(d[sig + 4:p + n]))
+            struct.pack_into("<I", d, sig, value)
+    # S_OBJNAME holds the signature, too
+    open(path, "wb").write(d); return value, did
+
+def expand(path, root):
+    """Relative file names in the debug information become absolute ones."""
+    d = bytearray(rd(path)); done = 0
+    for h in heads(d):
+        name, p, n = sec(d, h)
+        if name != ".debug$S": continue
+        b = bytes(d[p:p + n]); S = subs(b)
+        st = [x for x in S if x[0] == 0xF3]; ck = [x for x in S if x[0] == 0xF4]
+        if not st or not ck: continue
+        assert st[-1] == S[-1] or True
+        table = bytearray(b[st[0][1]:st[0][1] + st[0][2]]); nb = bytearray(b)
+        at, end = ck[0][1], ck[0][1] + ck[0][2]
+        while at < end:
+            o, ln = struct.unpack_from("<IB", b, at)
+            f = bytes(table[o:table.index(0, o)])
+            if f[1:2] != b":" and not f.startswith(b"\\\\"):
+                struct.pack_into("<I", nb, at, len(table)); table += root.replace("/", "\\").encode() + b"\\" + f + b"\0"; done += 1
+            at = (at + 6 + ln + 3) & ~3
+        # The old table becomes one to skip; the new one goes to the end, and the section to the end of the file.
+        struct.pack_into("<I", nb, st[0][1] - 8, 0x800000F3)
+        nb += b"\0" * (-len(nb) % 4) + struct.pack("<II", 0xF3, len(table)) + table
+        nb += b"\0" * (-len(nb) % 4)
+        d += b"\0" * (-len(d) % 4); struct.pack_into("<II", d, h + 16, len(nb), len(d)); d += nb
+    open(path, "wb").write(d); return done
+
+LINES = r"""
+import ctypes, sys
+from ctypes import wintypes as w
+d = ctypes.WinDLL("dbghelp"); H = ctypes.c_void_p(77)
+class SI(ctypes.Structure): _fields_=[("SizeOfStruct",w.ULONG),("TypeIndex",w.ULONG),("Reserved",ctypes.c_ulonglong*2),("Index",w.ULONG),("Size",w.ULONG),("ModBase",ctypes.c_ulonglong),("Flags",w.ULONG),("Value",ctypes.c_ulonglong),("Address",ctypes.c_ulonglong),("Register",w.ULONG),("Scope",w.ULONG),("Tag",w.ULONG),("NameLen",w.ULONG),("MaxNameLen",w.ULONG),("Name",ctypes.c_char*512)]
+class L(ctypes.Structure): _fields_=[("SizeOfStruct",w.DWORD),("Key",ctypes.c_void_p),("LineNumber",w.DWORD),("FileName",ctypes.c_char_p),("Address",ctypes.c_ulonglong)]
+d.SymSetOptions(0x10); d.SymInitialize(H, None, False)
+d.SymLoadModuleEx.restype=ctypes.c_ulonglong; d.SymLoadModuleEx.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_char_p,ctypes.c_char_p,ctypes.c_ulonglong,w.DWORD,ctypes.c_void_p,w.DWORD]
+d.SymLoadModuleEx(H,None,sys.argv[1].encode(),None,0x140000000,0,None,0)
+for n in ("here","main","Lib::get","libFile"):
+    s=SI(); s.SizeOfStruct=88; s.MaxNameLen=500
+    ok=d.SymFromName(H,n.encode(),ctypes.byref(s)); l=L(); l.SizeOfStruct=ctypes.sizeof(L); x=w.DWORD()
+    r=d.SymGetLineFromAddr64(H,ctypes.c_ulonglong(s.Address),ctypes.byref(x),ctypes.byref(l)) if ok else 0
+    print("     ", n, bool(ok), l.FileName.decode() if r else None, l.LineNumber, "type", s.TypeIndex)
+"""
+open("lines.py", "w").write(LINES)
+
 setup()
 print(subprocess.run([exe("cl.exe")], env=E, capture_output=True, text=True).stderr.splitlines()[0])
-maps = lambda r: {
-    "plain": [], "Brepro": ["/Brepro"],
-    "trimfile": ["/Brepro", "/d1trimfile:" + r.replace("/", "\\") + "\\"],
-    "trimfile/": ["/Brepro", "/d1trimfile:" + r + "/"],
-    "pathmap": ["/Brepro", f"/pathmap:{r}=."],
-    "pathmap\\": ["/Brepro", "/pathmap:" + r.replace("/", "\\") + "=."],
-    "determ+pathmap": ["/experimental:deterministic", f"/pathmap:{r}=."],
-    "pathmap+trim": ["/Brepro", f"/pathmap:{r}=.", "/d1trimfile:" + r.replace("/", "\\") + "\\"],
-}
-for fl, F in (("debug", DBG), ("release", REL)):
-    for m in maps(A):
-        objs = []
-        for r in (A, B):
-            cc(r, F + maps(r)[m], r + "/src/a.cpp", "out/a.obj"); objs.append(rd(r + "/out/a.obj"))
-        print(f"{fl} {m}: {compare(*objs)}; root in A's: {where(objs[0], A)}")
-        if m in ("pathmap", "pathmap+trim"):
-            s = sorted(set(re.findall(rb"[\x20-\x7e]*a\.cpp[\x20-\x7e]*", objs[0])), key=len)
-            print("    ", [x[:200] for x in s][:6])
-
-print("== precompiled headers")
-def pch(root, h, flags, *extra): return cc(root, flags, root + "/out/stub.cpp", f"out/{h}.obj", f"/Yc{h}.h", f"/Fpout/{h}.pch", f"/FI{h}.h", "/I" + root + "/out", *extra)
+def pch(root, h, flags, *extra): return cc(root, flags, root + "/out/stub.cpp", f"out/{h}.obj", f"/Yc{h}.h", f"/Fpout/{h}.pch", f"/FI{h}.h", "/Ylk1", "/I" + root + "/out", *extra)
 def use(root, h, flags, src, obj, *extra): return cc(root, flags, root + "/" + src, obj, f"/Yu{h}.h", f"/Fpout/{h}.pch", f"/FI{h}.h", "/I" + root + "/out", *extra)
 for r in (A, B): open(r + "/out/stub.cpp", "w").close()
-for fl, F in (("debug", DBG), ("debug Brepro", DBG + ["/Brepro"]), ("release Brepro", REL + ["/Brepro"])):
-  for m in ("plain", "pathmap"):
-    X = lambda r: [f"/pathmap:{r}=."] if m == "pathmap" else []
-    for h in ("std", "pch"):
-        setupd = [pch(r, h, F, *X(r)).returncode for r in (A, B)]
-        pa, pb, oa, ob = rd(f"{A}/out/{h}.pch"), rd(f"{B}/out/{h}.pch"), rd(f"{A}/out/{h}.obj"), rd(f"{B}/out/{h}.obj")
-        nd = sum(1 for x, y in zip(pa, pb) if x != y) if len(pa) == len(pb) else -1
-        print(f"{fl} {m} {h}: rc {setupd} pch sizes {len(pa)} {len(pb)} differing bytes {nd}; A in pch {where.__wrapped__ if 0 else pa.lower().replace(b'/', bytes([92])).count(A[3:].lower().replace('/', chr(92)).encode())}; pch obj {compare(oa, ob)}")
-        for r in (A, B):
-            for s in ("a", "main"): use(r, h, F, f"src/{s}.cpp", f"out/{s}.obj", *X(r))
-        aa, ab = rd(A + "/out/a.obj"), rd(B + "/out/a.obj")
-        print("   a.obj:", compare(aa, ab), "root:", where(aa, A))
-        # A's objects linked with B's precompiled header object
-        l = run(B, "link.exe", "/DEBUG:FULL", "/OUT:out/x.exe", A + "/out/a.obj", "out/main.obj", f"out/{h}.obj")
-        print("   A's object, B's pch.obj: link rc", l.returncode, "|", subprocess.run([B + "/out/x.exe"], capture_output=True, text=True).stdout.strip() if l.returncode == 0 else "")
-        # A's precompiled header used in B
-        shutil.copyfile(f"{A}/out/{h}.pch", f"{B}/out/{h}.pch"); shutil.copyfile(f"{A}/out/{h}.obj", f"{B}/out/{h}.obj")
-        for hide in (False, True):
-            if hide: os.rename(A, A + "-gone")
-            rc = [use(B, h, F, f"src/{s}.cpp", f"out/{s}.obj", *X(B)).returncode for s in ("a", "main")]
-            print(f"   A's pch used in B (A {'gone' if hide else 'there'}): rc {rc}", end="")
-            if not any(rc):
-                n = rd(B + "/out/a.obj")
-                l = run(B, "link.exe", "/DEBUG:FULL", "/OUT:out/x.exe", "out/a.obj", "out/main.obj", f"out/{h}.obj")
-                print("; same as with B's own:", compare(ab, n), "; A in it:", where(n, A), "; link rc", l.returncode, end="")
-            print()
-            if hide: os.rename(A + "-gone", A)
+T = lambda r: ["/d1trimfile:" + r.replace("/", "\\") + "\\"]
+for fl, F in (("debug", DBG), ("debug Brepro", DBG + ["/Brepro"]), ("release", REL)):
+    h = "pch"; print("==", fl)
+    for r in (A, B):
+        pch(r, h, F, *T(r))
+        for s in ("a", "main"): use(r, h, F, f"src/{s}.cpp", f"out/{s}.obj", *T(r))
+    print("  subsections of a.obj", kinds(rd(A + "/out/a.obj")), "pch.obj", kinds(rd(A + "/out/pch.obj")))
+    sig = {}
+    for r in (A, B):
+        sig[r], what = resign(r + "/out/pch.obj"); w2 = [resign(f"{r}/out/{s}.obj", sig[r])[1] for s in ("a", "main")]
+        print("  signatures", hex(sig[r]), what, w2)
+    for o in ("pch", "a", "main"):
+        x, y = rd(f"{A}/out/{o}.obj"), rd(f"{B}/out/{o}.obj")
+        print(f"  {o}.obj: {compare(x, y)} root: {where(x, A)}", [m[:90] for m in re.findall(rb"[\x20-\x7e]*p6.one[\x20-\x7e]*", x)][:3])
+    for o in ("a", "main"): shutil.copyfile(f"{A}/out/{o}.obj", f"{B}/out/{o}A.obj")
+    for inc in ([], ["/INCREMENTAL"]):
+        for ex in (False, True):
+            if ex and not inc: print("  names made absolute:", [expand(f"{B}/out/{o}.obj", B) for o in ("aA", "mainA", "pch")])
+            l = run(B, "link.exe", "/DEBUG:FULL", *inc, "/OUT:out/x.exe", "out/aA.obj", "out/mainA.obj", "out/pch.obj")
+            print("  A's objects, B's pch.obj, link", inc, "rc", l.returncode, "|", subprocess.run([B + "/out/x.exe"], capture_output=True, text=True).stdout.strip() if l.returncode == 0 else "")
+            if l.returncode == 0: print(subprocess.run([sys.executable, "lines.py", B + "/out/x.exe"], capture_output=True, text=True).stdout.rstrip())
