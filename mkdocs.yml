@@ -105,6 +105,7 @@ nav:
           - "9. Precompiled headers picked from the project's own headers": design/adr-009-project-pch.md
           - "10. An optional build script, kestrel.build": design/adr-010-build-scripts.md
           - "11. After a header edit, compile only what uses the change": design/adr-011-header-edits.md
+          - "12. After an edit inside functions, compile only those functions": design/adr-012-function-edits.md
       - Notes:
           - First milestone: design/m1-notes.md
           - Package probe: spikes/s2-package-probe.md

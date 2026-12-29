@@ -53,8 +53,8 @@ These have cost most of the work, and each has a check:
 
 ## How it was checked
 
-53 kinds of edits in one source, linked with lld, mold and GNU ld, with split and embedded debug information; random
-edits in Kestrel (44 rounds, all unit tests) and protobuf (25 rounds, `protoc`'s output). The behaviour was compared with a whole
+56 kinds of edits in one source, linked with lld, mold and GNU ld, with split and embedded debug information; random
+edits in Kestrel (48 rounds, all unit tests) and protobuf (25 rounds, `protoc`'s output). The behaviour was compared with a whole
 compile each time. gdb and lldb stop and step in edited functions and show their variables.
 
 ## Results
