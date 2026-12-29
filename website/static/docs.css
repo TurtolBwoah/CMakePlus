@@ -1,0 +1,16 @@
+:root { --width: 1172px; --md-text-font: "Archivo"; --md-code-font: "Spline Sans Mono"; }
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #263c51; --md-primary-fg-color--dark: #263c51; --md-accent-fg-color: #a5481a;
+  --md-typeset-a-color: #235c91; --md-code-bg-color: #edf1f5;
+}
+[data-md-color-scheme="slate"] {
+  --md-hue: 210; --md-primary-fg-color: #263c51; --md-primary-fg-color--dark: #263c51;
+  --md-accent-fg-color: #ffc83d; --md-typeset-a-color: #8fc1ee;
+}
+.md-typeset h1 { font-weight: 700; font-stretch: 112%; letter-spacing: 0; color: inherit; }
+.md-typeset h2, .md-typeset h3 { font-weight: 650; letter-spacing: 0; }
+.md-header .md-logo { display: none; }
+.md-header__title { margin-left: .6rem !important; }
+/* The bar above already links to the repository */
+.md-header__source { display: none; }
+.md-nav__source { display: none; }

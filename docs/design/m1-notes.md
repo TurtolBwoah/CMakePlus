@@ -10,8 +10,8 @@ M1 retrospective.
 | M0 gate: spikes S1, S4, S6 before product code (Doc 12) | M1 started with only S2 done | The owner asked for implementation to continue. S1 is still needed for acceptance item A5 (no-op ≤ 1.25× CMake + Ninja) and to choose between `/showIncludes` and `/sourceDependencies`; M1 uses `deps = msvc` (`/showIncludes`), which Doc 16 §16.0 allows. |
 | Objects in `out/<cfg>/<target>/` (Doc 5 §5.1) | `out/<cfg>/obj/<target>/<hash8>_<stem>.obj`; executables and DLLs in `out/<cfg>/bin/`, static and import libraries in `out/<cfg>/lib/` | A shared `bin/` means project DLLs are already next to the executables that load them, so no runtime-DLL copy action is needed for project targets (vcpkg DLLs in M2 still need one). A target named `bin` or `lib` cannot collide with these directories because they are one level below the config. |
 | Per-action env wrapper (Doc 5 §5.13) | Ninja runs in the toolchain environment | ADR-004 |
-| Linux in M4 | A minimal GCC/Clang backend exists now | Kestrel is developed partly on Linux; the backend lets the whole pipeline and the integration test run there. It is not a supported user platform yet. |
-| Machine-global toolchain cache in `%LOCALAPPDATA%` (Doc 8 §8.1) | `.kestrel/toolchains/` per project, plus a copy per user in the `toolchains` folder of the user cache (`~/.cache/kestrel`, `%LOCALAPPDATA%\kestrel`) that new projects start from | The probes cost 0.1 to 0.8 s per checkout with GCC and Clang, and `vcvarsall` seconds. A copy is used only while its files are unchanged and the same linkers are on `PATH`. A developer prompt is never shared, and `vswhere` still runs once per project to notice a newer Visual Studio. |
+| Linux in M4 | A minimal GCC/Clang backend exists now | Windhover is developed partly on Linux; the backend lets the whole pipeline and the integration test run there. It is not a supported user platform yet. |
+| Machine-global toolchain cache in `%LOCALAPPDATA%` (Doc 8 §8.1) | `.windhover/toolchains/` per project, plus a copy per user in the `toolchains` folder of the user cache (`~/.cache/windhover`, `%LOCALAPPDATA%\windhover`) that new projects start from | The probes cost 0.1 to 0.8 s per checkout with GCC and Clang, and `vcvarsall` seconds. A copy is used only while its files are unchanged and the same linkers are on `PATH`. A developer prompt is never shared, and `vswhere` still runs once per project to notice a newer Visual Studio. |
 | Bootstrap B1 (`bootstrap.ps1`, Doc 11 §11.2) | Not yet | Not on the M1 checklist; B0 (CMake) is the bootstrap for now. |
 | Fuzz harness for the manifest parser (Doc 16 §16.4) | Done in M2 | `tests/fuzz` (libFuzzer with Clang on Linux; see the notes on [M2](m2-notes.md) and [M6](m6-notes.md)). Not in CI yet. |
 
@@ -23,7 +23,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 |---|---|
 | E0004 | A key or value that is part of format 1 but not implemented in this version |
 | E0005 | TOML syntax error |
-| E0006 | No `kestrel.toml` found |
+| E0006 | No `windhover.toml` found |
 | E0104 | Invalid project, target or config name |
 | E0105 | `inherits` names an unknown config |
 | E0106 | `inherits` cycle |
@@ -36,10 +36,10 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0702 | A `[dependencies]` version constraint without a `[vcpkg] baseline` |
 | E0703 | A dependency `platform` cfg that cannot be written as a vcpkg platform expression |
 | E0704 | Configs mix static and dynamic runtimes while using vcpkg dependencies (one triplet) |
-| E0010 | `kestrel explain` was given a path that is not part of the build |
+| E0010 | `wind explain` was given a path that is not part of the build |
 | E4002 | A Ninja query (`-n -d explain`, `-t deps`) failed |
 | E0801 | The `[cache]` launcher program does not exist or the backend is not on PATH |
-| E0503 | A literal workspace member directory has no `kestrel.toml` |
+| E0503 | A literal workspace member directory has no `windhover.toml` |
 | E0504 | A `default_members` entry is not a member |
 | E0505 | A member path is absolute or leaves the workspace root |
 | W0501 | A members pattern matched no directory with a manifest |
@@ -49,7 +49,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E0606 | A generator exited successfully but did not write a declared output (build time) |
 | E0411 | `type` set inside a `[[when]]` block (a target's kind cannot depend on cfg) |
 | E0311 | A `sources` pattern is absolute or leaves the project directory |
-| E0312 | A matched source file has a type kestrel cannot compile yet |
+| E0312 | A matched source file has a type wind cannot compile yet |
 | E0314 | The `pch` header does not exist |
 | E0422 | A target sets both `pch` and `pch_reuse_from` |
 | E0423 | `pch_reuse_from` names the target itself or a target without `pch` |
@@ -66,7 +66,7 @@ The format's error table (Doc 10 §10.5) is extended with:
 | E3001–E3004 | Toolchain discovery failures |
 | E3100 | vcpkg not found (Doc 9 uses E3001, which toolchain discovery already had) |
 | E3101 | `vcpkg install` failed |
-| E3102, E3103 | User-owned `vcpkg.json` lacks a dependency, or is missing / not generated by kestrel |
+| E3102, E3103 | User-owned `vcpkg.json` lacks a dependency, or is missing / not generated by wind |
 | E3110, E3111 | A named package target does not exist; no usage alternative resolved |
 | E3112, E3113 | The CMake probe failed; cmake not found |
 | E3114 | A package reference was not resolved (internal) |

@@ -23,20 +23,20 @@ It pays off in projects with large headers of their own. RocksDB's release build
 - A file you edit leaves its chunk and compiles on its own until it is committed, so editing
   stays fast.
 - Files that clash with others (static functions with the same name in two files, or a chunk that
-  needs a symbol the program lacks) are found during the build: Kestrel takes them out of their chunk,
+  needs a symbol the program lacks) are found during the build: Windhover takes them out of their chunk,
   finishes the build and names them. It remembers them in `out/<config>/unity-unsafe.txt` until
-  `kestrel clean`. List them in `unity_exclude = ["src/legacy/*.cpp"]`, and a new checkout
+  `wind clean`. List them in `unity_exclude = ["src/legacy/*.cpp"]`, and a new checkout
   does not have to find them again.
 - What still compiles but means something else is not noticed, such as a macro or a
   `using namespace` that reaches the next file. Run your tests on the unity build.
-  `kestrel check --unity` also finds missing includes that another file hides.
+  `wind check --unity` also finds missing includes that another file hides.
 - `compile_commands.json` still lists every file, so editors are unaffected.
 
 ## Shared template instantiations
 
 Every source file that uses `Matrix<float>` compiles its member functions again, and the linker
-throws all copies but one away. After a `--time-trace` build, `kestrel templates` lists the
-instantiations that several files repeat, and `kestrel templates <target> --apply` moves a
+throws all copies but one away. After a `--time-trace` build, `wind templates` lists the
+instantiations that several files repeat, and `wind templates <target> --apply` moves a
 target's into one source file:
 
 ```cpp
@@ -68,7 +68,7 @@ Things to know:
 
 ## Fast code generation
 
-Kestrel Clang on Linux ships [TPDE](https://github.com/tpde2/tpde), which turns unoptimized code into machine code
+Windhover Clang on Linux ships [TPDE](https://github.com/tpde2/tpde), which turns unoptimized code into machine code
 much faster than LLVM does. It writes no debug information, so it suits a configuration for
 building and running tests:
 
@@ -82,8 +82,8 @@ codegen = "fast"
 | Clean build, 4 cores | `standard` | `fast` |
 |---|---|---|
 | Arrow | 38.9 s | 27.3 s |
-| Kestrel | 20.2 s | 17.5 s |
+| Windhover | 20.2 s | 17.5 s |
 | protobuf | 5.7 s | 4.9 s |
 
 Files that TPDE cannot handle, such as those with inline assembly or vector instructions, are compiled the usual way.
-Other compilers ignore the setting; `kestrel doctor` tells whether yours has the "fast code generator".
+Other compilers ignore the setting; `wind doctor` tells whether yours has the "fast code generator".

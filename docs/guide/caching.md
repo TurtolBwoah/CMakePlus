@@ -1,6 +1,6 @@
 # Build caching
 
-A compile cache stores the results of compiles (and, with Kestrel's own cache, archives and
+A compile cache stores the results of compiles (and, with Windhover's own cache, archives and
 links) by the exact inputs that produced them. A clean build, a branch switch or a second
 checkout then restores results instead of compiling again.
 
@@ -8,24 +8,24 @@ Pick one backend in `[cache]`:
 
 | Backend | What it caches | Shared cache | Notes |
 |---|---|---|---|
-| `"kestrel"` | Compiles, precompiled headers, links, archives (not the thin ones of Linux, which are quicker to write than to look up), `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
+| `"windhover"` | Compiles, precompiled headers, links, archives (not the thin ones of Linux, which are quicker to write than to look up), `cacheable` generate steps | HTTP (bazel-remote protocol) | Built in; no extra program |
 | `"sccache"` | Compiles | S3, GCS, Azure Blob, Redis, WebDAV | Needs `sccache` |
 | `"ccache"` | Compiles | HTTP, Redis, files | Needs `ccache` |
 | `"none"` | Only the precompiled standard headers of [`std_pch`](precompiled-headers.md#only-the-standard-library) | | The default |
 
-## Kestrel's own cache
+## Windhover's own cache
 
 ```toml
 [cache]
-backend = "kestrel"
+backend = "windhover"
 ```
 
 That is all. Results are stored in a local folder (the user cache folder, or
-`KESTREL_CACHE_DIR`), trimmed to 10 GB by default (`KESTREL_CACHE_MAX_SIZE=20G` to
-change it). After each build kestrel prints `cache: N hits, M stored`.
+`WINDHOVER_CACHE_DIR`), trimmed to 10 GB by default (`WINDHOVER_CACHE_MAX_SIZE=20G` to
+change it). After each build Windhover prints `cache: N hits, M stored`.
 
 ```console
-> kestrel clean && kestrel build
+> wind clean && wind build
 cache: 212 hits, 0 stored
 ```
 
@@ -46,7 +46,7 @@ How it stays correct:
 - Every stored file is checked against its hash when it is restored.
 - A small share of hits (1%, 5% for a shared cache) is compiled again and compared. If the
   results differ, that kind of step (for example `cl.exe -> .obj`) is quarantined: it runs
-  without the cache until `kestrel cache clear`. Both copies are kept for a bug report.
+  without the cache until `wind cache clear`. Both copies are kept for a bug report.
 - Failed steps are never stored, nor are compiles that use `__DATE__`, `__TIME__` or
   `__TIMESTAMP__`, or whose files changed while they ran.
 
@@ -54,97 +54,12 @@ Tests that declare their [`inputs`](manifest-targets.md#tests-targetnametest) ar
 passed with the same program and inputs does not run again, also in another folder or, with a
 shared cache, on another computer.
 
-What is not cached: module interfaces with MSVC (`import_std` too), compiles with `/Zi` (Kestrel uses `/Z7`, so
+What is not cached: module interfaces with MSVC (`import_std` too), compiles with `/Zi` (Windhover uses `/Z7`, so
 this only matters for your own `compile_options`), and incremental MSVC links.
-`kestrel explain --cache` lists every step's policy.
+`wind explain --cache` lists every step's policy.
 
-Manage it with `kestrel cache` (size and quarantined step kinds), `kestrel cache gc` and
-`kestrel cache clear`.
-
-### A shared team cache
-
-Run an HTTP cache server such as [bazel-remote](https://github.com/buchgr/bazel-remote) and
-point the project at it:
-
-```toml
-[cache]
-backend = "kestrel"
-remote = "https://cache.example.com/game"
-```
-
-- By default (`mode = "auto"`) only CI machines write to it; developers only read. A machine
-  counts as CI when `CI`, `TF_BUILD` or `JENKINS_URL` is set. Set `mode = "read-write"` or
-  `"read-only"` to change it for everyone, or `KESTREL_CACHE_MODE` for one machine.
-- A bearer token goes in `KESTREL_CACHE_TOKEN`. Credentials in the URL are refused.
-- If the server cannot be reached, the build goes on without it and says so in the summary.
-
-With GCC and Clang, keys do not depend on where the project is checked out (`portable`, on
-by default with a `remote`), so results built by CI fit every developer's checkout. That
-includes GCC's precompiled headers. Clang's name their folder: a checkout makes its own when it
-first compiles a file that needs one, and what is compiled with them still comes from the cache. Paths
-outside the project (the compiler, system headers, vcpkg packages) must still match, which
-they do when CI and developers use the same setup. With MSVC, keys contain the project
-folder, so results are shared only between checkouts at the same path; `portable = true` is
-refused there (E3006).
-
-### Let another computer help
-
-```console
-> kestrel build --with me@desk
-desk: 84 compiled there, 0 from its cache
-cache: 0 hits, 98 stored, 84 done by other computers
-```
-
-`--with <host>` (more than once for several, or `KESTREL_WITH="desk laptop"` for every build) lends the
-cores and the cache of another computer to a build. All it needs is a login over SSH that asks for
-no password (a key), the same kind of system, and the same compiler. kestrel copies itself there; nothing has to be
-installed, no server runs, and nothing stays behind but files in `~/.cache/kestrel`. The project needs
-
-```toml
-[cache]
-backend = "kestrel"
-portable = true
-```
-
-- The other computer gets a copy of the project's files (of up to 8 MB each, without hidden folders and `out`), and
-  only what changed the next time. Only use computers that may have your source code.
-- What it has built before, by itself or for you, comes from its cache.
-- Its results count only if this computer finds the same content in every source and header that went
-  into them. Whatever does not match, fails or gets lost is compiled here.
-- It is asked only when more files need compiling than this computer has cores.
-- Linking, code generation and precompiled headers stay on this computer. Not on Windows yet.
-
-### One build on several CI machines
-
-`kestrel build --shard 2/4` compiles the second of four parts and stores the results. Four machines
-do one part each, and a last job runs the plain `kestrel build`, which takes all of it from the cache
-and links. With a `remote` that the CI machines write to, nothing else is needed. Without one, pass each
-machine's cache folder on:
-
-```yaml
-jobs:
-  compile:
-    strategy: { matrix: { part: [1, 2, 3, 4] } }
-    runs-on: ubuntu-24.04
-    env: { KESTREL_CACHE_DIR: "${{ github.workspace }}/../cache" }
-    steps:
-      - uses: actions/checkout@v4
-      - run: kestrel build --shard ${{ matrix.part }}/4
-      - uses: actions/upload-artifact@v4
-        with: { name: "cache-${{ matrix.part }}", path: "${{ env.KESTREL_CACHE_DIR }}", compression-level: 0, retention-days: 1 }
-  link:
-    needs: compile
-    runs-on: ubuntu-24.04
-    env: { KESTREL_CACHE_DIR: "${{ github.workspace }}/../cache" }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { pattern: "cache-*", path: "${{ env.KESTREL_CACHE_DIR }}", merge-multiple: true }
-      - run: kestrel build && kestrel test
-```
-
-Every machine also starts, checks out and makes the precompiled headers it needs, so this pays off
-for builds of several minutes. With MSVC the last job compiles some files again (101 of 694 in rocksdb).
+Manage it with `wind cache` (size and quarantined step kinds), `wind cache gc` and
+`wind cache clear`.
 
 ## sccache or ccache
 
@@ -155,7 +70,7 @@ program = "tools/sccache.exe"          # optional; otherwise found on PATH
 remote = "s3://acme-build-cache/game"  # optional shared cache
 ```
 
-Kestrel runs every compile through the program. `compile_commands.json` still shows the plain
+Windhover runs every compile through the program. `compile_commands.json` still shows the plain
 compiler.
 
 `remote` accepts what the program supports:
@@ -173,5 +88,5 @@ Use `sccache --show-stats` or `ccache -s` for hit rates.
 
 ## Caching generate steps
 
-With `backend = "kestrel"`, a generate step marked `cacheable = true` is cached by its
+With `backend = "windhover"`, a generate step marked `cacheable = true` is cached by its
 tool, arguments and declared inputs. Only mark steps whose output depends on nothing else.

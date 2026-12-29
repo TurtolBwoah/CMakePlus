@@ -1,0 +1,24 @@
+/* The bar on top of every page, the docs included */
+@font-face { font-family: "Archivo"; src: url(fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+@font-face { font-family: "Spline Sans Mono"; src: url(fonts/spline-sans-mono.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
+/* A male kestrel: slate head, yellow feet, chestnut back */
+:root { --slate: #35506a; --slate-deep: #263c51; --yellow: #ffc83d; --chestnut: #a5481a; }
+.site-nav {
+  display: flex; align-items: center; gap: 4px 26px; box-sizing: border-box;
+  padding: 0 max(20px, calc((100vw - var(--width, 1120px)) / 2)); min-height: 56px;
+  background: var(--slate); color: #fff; font: 500 16px/1.2 "Archivo", system-ui, sans-serif;
+  overflow-x: auto; scrollbar-width: none; white-space: nowrap;
+}
+.site-nav a { color: #fff; text-decoration: none; padding: 10px 0; border-bottom: 2px solid transparent; }
+.site-nav a:hover, .site-nav a[aria-current] { border-color: var(--yellow); }
+.site-nav a:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.site-nav .site-name { font-size: 20px; font-weight: 700; font-stretch: 118%; margin-right: 10px; border: 0; }
+.site-nav .site-repo { margin-left: auto; }
+@media (max-width: 800px) {
+  .site-nav { flex-wrap: wrap; padding-block: 8px; column-gap: clamp(7px, 2.4vw, 14px); font-size: 14px; }
+  .site-nav .site-name { flex-basis: calc(100% - 70px); }
+  .site-nav .site-repo { order: -1; margin: 0; }
+  .site-nav .site-name { order: -2; margin: 0; }
+  /* The footer has it too, and without it the links fit on one line */
+  .site-nav a[href$="status/"] { display: none; }
+}

@@ -6,16 +6,16 @@
 
 ## Context
 
-Kestrel owns the build graph (identity, cycle checks, serialization), but something has to
+Windhover owns the build graph (identity, cycle checks, serialization), but something has to
 run the actions: schedule processes, track header dependencies, decide what is out of date
 and survive crashes. Writing that executor is a large, correctness-critical piece of work
 (Doc 5).
 
 ## Decision
 
-The v1 executor is `NinjaExecutor`: Kestrel writes `out/<config>/build.ninja` from its graph
+The v1 executor is `NinjaExecutor`: Windhover writes `out/<config>/build.ninja` from its graph
 and runs a vendored, pinned Ninja (1.12.1, `third_party/ninja`, shipped next to
-`kestrel.exe`). Ninja tracks headers through `deps = msvc` (`/showIncludes`) or
+`windhover.exe`). Ninja tracks headers through `deps = msvc` (`/showIncludes`) or
 `deps = gcc` (depfiles), and its `.ninja_log` / `.ninja_deps` provide crash consistency.
 
 ## Alternatives considered

@@ -1,28 +1,28 @@
 # Commands
 
 ```text
-kestrel [-C <dir>] [-v] <command> [options]
+wind [-C <dir>] [-v] <command> [options]
 ```
 
-kestrel looks for `kestrel.toml` in the current folder and its parents, so commands work
-from any folder inside the project. `kestrel --help` prints them all.
+wind looks for `windhover.toml` in the current folder and its parents, so commands work
+from any folder inside the project. `wind --help` prints them all.
 
 ## All commands
 
 | Command | What it does |
 |---|---|
 | [`build`](#build), [`test`](#test), [`clean`](#clean) | Build the project, run its tests, remove the outputs |
-| [`options`](#options), [`show`](#show) | List the build script's options, print the project as Kestrel sees it |
+| [`options`](#options), [`show`](#show) | List the build script's options, print the project as Windhover sees it |
 | [`doctor`](#doctor), [`version`](#version) | Check the computer's setup, print the version |
 | **[For build speed](commands-speed.md)** | |
 | [`report`](commands-speed.md#report), [`explain`](commands-speed.md#explain), [`check`](commands-speed.md#check) | Show what took the time and why steps ran, check that unity builds and `std_pch` are safe |
 | [`tune`](commands-speed.md#tune), [`templates`](commands-speed.md#templates), [`pch`](commands-speed.md#pch), [`pgo`](commands-speed.md#pgo) | Find faster settings, share templates, suggest a precompiled header, optimize with a profile |
 | [`cache`](commands-speed.md#cache), [`watch`](commands-speed.md#watch), [`warm`](commands-speed.md#warm), [`ahead`](commands-speed.md#ahead) | Look after the cache, build before you ask |
 | **[For projects and tools](commands-setup.md)** | |
-| [`fetch`](commands-setup.md#fetch), [`deps`](commands-setup.md#deps), [`import cmake`](commands-setup.md#import-cmake) | Get packages, show what they contribute, start from a CMake project |
+| [`fetch`](commands-setup.md#fetch), [`deps`](commands-setup.md#deps), [`import`](commands-setup.md#import) | Get packages, show what they contribute, start from a CMake project |
 | [`ide vs`](commands-setup.md#ide-vs), [`graph`](commands-setup.md#graph), [`toolchain install`](commands-setup.md#toolchain-install) | Visual Studio files, the planned steps, a compiler |
 
-Variables such as `KESTREL_TOOLCHAIN` are on the page about [environment variables](environment.md).
+Variables such as `WINDHOVER_TOOLCHAIN` are on the page about [environment variables](environment.md).
 
 ## Global options
 
@@ -39,10 +39,10 @@ Variables such as `KESTREL_TOOLCHAIN` are on the page about [environment variabl
 ## `build`
 
 ```text
-kestrel build [-c <config>] [-j N] [-k] [--explain] [--shard i/n] [--with <host>] [--flamegraph[=<file>]] [--install-flamegrapher] [--time-trace[=off]] [targets...]
+wind build [-c <config>] [-j N] [-k] [--explain] [--shard i/n] [--with <host>] [--flamegraph[=<file>]] [--install-flamegrapher] [--time-trace[=off]] [targets...]
 ```
 
-Builds the named targets, or every target. It is the default command, so `kestrel` alone
+Builds the named targets, or every target. It is the default command, so `wind` alone
 builds.
 
 | Option | Meaning |
@@ -51,9 +51,9 @@ builds.
 | `-j`, `--jobs <n>` | Parallel jobs (default: Ninja's choice) |
 | `-k`, `--keep-going` | Keep building after a failure |
 | `--explain` | Print why each step runs |
-| `--with <host>` | Compile on [another computer](caching.md#let-another-computer-help) too, over SSH |
-| `--shard <i>/<n>` | Compile only the i-th of n parts, for [one build on several CI machines](caching.md#one-build-on-several-ci-machines) |
-| `--flamegraph[=<file>]` | After the build, write a flame graph of step times as a [Flamegrapher](https://github.com/TurtolBwoah/Flamergrapher) file (default `out/<config>/build.flamegraph`; open it with `flamegrapher <file>` or by double-clicking). A `.svg`, `.html`, `.png` or `.json` name is converted with `flamegrapher convert`. If Flamegrapher is not installed, Kestrel asks to install it in the terminal before building, and does not build if you decline; without a terminal it stops with the install command |
+| `--with <host>` | Compile on [another computer](shared-cache.md#let-another-computer-help) too, over SSH |
+| `--shard <i>/<n>` | Compile only the i-th of n parts, for [one build on several CI machines](shared-cache.md#one-build-on-several-ci-machines) |
+| `--flamegraph[=<file>]` | After the build, write a flame graph of step times as a [Flamegrapher](https://github.com/TurtolBwoah/Flamergrapher) file (default `out/<config>/build.flamegraph`; open it with `flamegrapher <file>` or by double-clicking). A `.svg`, `.html`, `.png` or `.json` name is converted with `flamegrapher convert`. If Flamegrapher is not installed, Windhover asks to install it in the terminal before building, and does not build if you decline; without a terminal it stops with the install command |
 | `--install-flamegrapher` | With `--flamegraph`: install Flamegrapher without asking if it is missing (or set `FLAMEGRAPHER_AUTO_INSTALL=1`) |
 | `--time-trace[=off]` | Clang and clang-cl: trace every compile so `report` and the flame graph show the time per header. Stays on for this configuration until `--time-trace=off`. |
 
@@ -64,7 +64,7 @@ again. Every build that runs steps writes a Chrome trace to `out/<config>/trace.
 ## `test`
 
 ```text
-kestrel test [-c <config>] [-j N] [-l <label>] [--exclude-label <label>] [--junit <file>] [--no-build] [--rerun] [--list] [tests...] [-- args...]
+wind test [-c <config>] [-j N] [-l <label>] [--exclude-label <label>] [--junit <file>] [--no-build] [--rerun] [--list] [tests...] [-- args...]
 ```
 
 Builds the selected test targets (`type = "test"`) and their dependencies, runs them in
@@ -97,10 +97,10 @@ and those that take so long that they would hold up the end.
 ## `clean`
 
 ```text
-kestrel clean [-c <config>] [--all]
+wind clean [-c <config>] [--all]
 ```
 
-Removes the build outputs of one configuration, or with `--all` the `out/` and `.kestrel/`
+Removes the build outputs of one configuration, or with `--all` the `out/` and `.windhover/`
 folders.
 
 ## `options`
@@ -128,5 +128,5 @@ Prints the version.
 | 0 | Success |
 | 1 | The build failed, or a `check` found a problem |
 | 2 | Wrong usage, or an error in the manifest or project |
-| 3 | Internal error (a bug in kestrel; please report it) |
+| 3 | Internal error (a bug in Windhover; please report it) |
 | 4 | `test`: a test failed or timed out |

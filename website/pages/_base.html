@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %}</title>
+<meta name="description" content="{% block description %}{% endblock %}">
+<meta name="theme-color" content="#35506a">
+<meta property="og:title" content="{{ self.title() }}">
+<meta property="og:description" content="{{ self.description() }}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ url }}">
+<link rel="preload" href="{{ root }}static/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ root }}static/nav.css">
+<link rel="stylesheet" href="{{ root }}static/site.css">
+{% block head %}{% endblock %}
+</head>
+<body>
+{% with page_name = page %}{% include "partials/site-nav.html" %}{% endwith %}
+<main>
+{% block main %}
+<article class="page wrap">
+{% block content %}{% endblock %}
+</article>
+{% endblock %}
+</main>
+<footer class="wrap">
+<p><a href="{{ root }}docs/">Docs</a> <a href="{{ root }}status/">Status</a> <a href="{{ repo }}">Source code</a> <a href="{{ repo }}/issues">Report a problem</a> <a href="{{ repo }}/blob/main/LICENSE">Apache 2.0 license</a></p>
+<p>Windhover is an independent project. It is not affiliated with or endorsed by Kitware, Inc. CMake is a trademark of Kitware.</p>
+</footer>
+</body>
+</html>

@@ -1,17 +1,18 @@
-# Dependencies with vcpkg
+# Add a library
 
-Kestrel gets third-party libraries from [vcpkg](https://vcpkg.io). You name the packages in
-the manifest; Kestrel writes `vcpkg.json` and a triplet that matches your compiler and C
-runtime, runs `vcpkg install` when something changed, and reads each package's include
-folders, defines and libraries for you. You never write `find_package`.
+Windhover gets libraries from [vcpkg](https://vcpkg.io), which has ready recipes for a few thousand of them. You write
+the name of the library. Windhover installs it and sets the include folders, defines and libraries.
+
+A library that is already on your computer or in your repository works too: see
+[libraries from elsewhere](dependencies-other.md).
 
 ## Setup
 
 1. Install vcpkg (`git clone https://github.com/microsoft/vcpkg` and run its bootstrap
    script) and set `VCPKG_ROOT` to its folder, or set `[vcpkg] root`. Without either,
-   Kestrel also looks for the copy that comes with Visual Studio and for `vcpkg` on `PATH`.
+   Windhover also looks for the copy that comes with Visual Studio and for `vcpkg` on `PATH`.
 2. CMake must be on `PATH`: vcpkg's ports describe their libraries in CMake files, and
-   Kestrel reads them through one CMake run per set of packages (cached until the packages
+   Windhover reads them through one CMake run per set of packages (cached until the packages
    change).
 
 ## Using a package
@@ -27,14 +28,14 @@ sources = ["src/*.cpp"]
 packages = ["fmt", "spdlog"]
 ```
 
-`kestrel build` installs the packages into `out/vcpkg_installed/` the first time, then
+`wind build` installs the packages into `out/vcpkg_installed/` the first time, then
 builds. Later builds skip vcpkg entirely until `[dependencies]`, the triplet or the compiler
 changes.
 
-`kestrel deps` shows what each package contributes:
+`wind deps` shows what each package contributes:
 
 ```console
-> kestrel deps
+> wind deps
 fmt (port fmt, via usage block 1)
   targets:  fmt::fmt
   debug:
@@ -89,61 +90,10 @@ Packages are static libraries by default. For DLLs:
 linkage = "dynamic"
 ```
 
-On Windows, Kestrel copies the DLLs each program needs next to it after linking (it reads
+On Windows, Windhover copies the DLLs each program needs next to it after linking (it reads
 the program's import table, so only the DLLs actually used are copied). Packages built for
 a different C runtime than the configuration (`/MD` against `/MDd`, say) are reported
 before linking instead of failing with LNK2038.
-
-## Writing `vcpkg.json` yourself
-
-If the project already has a `vcpkg.json` that other tools use, keep it:
-
-```toml
-[vcpkg]
-manifest = "user"
-```
-
-Kestrel then reads `vcpkg.json` instead of writing it. Every package that a target uses
-must still be in `[dependencies]` (E0204), and every entry of `[dependencies]` must be listed
-in `vcpkg.json` (E3102). Versions and features come from `vcpkg.json`; `[dependencies]` can
-then just say `fmt = "*"`.
-
-## Prebuilt libraries without vcpkg
-
-A library that comes as headers and `.lib` files can be described by hand. vcpkg is not used for it and need not be installed:
-
-```toml
-[dependencies.sdk]
-prebuilt = { includes = ["third_party/sdk/include"], defines = ["SDK_STATIC"], libs = { debug = ["third_party/sdk/lib/sdkd.lib"], release = ["third_party/sdk/lib/sdk.lib"] } }
-
-[target.app]
-type = "executable"
-sources = ["src/*.cpp"]
-packages = ["sdk"]
-```
-
-The paths are relative to the manifest. When a library file changes, the programs that use it are linked again.
-
-## Libraries installed on the system
-
-On Linux and macOS, a library from the system's package manager is described by its pkg-config
-module, so no vcpkg is needed:
-
-```toml
-[dependencies]
-freetype = { pkg_config = ["freetype2"] }
-# Headers only: SDL opens these libraries itself when it runs.
-x11 = { pkg_config = ["x11", "xext", "xcursor"], link = false }
-
-[target.app]
-type = "executable"
-sources = ["src/*.cpp"]
-packages = ["freetype", "x11"]
-```
-
-Kestrel asks the `pkg-config` program for the flags (`PKG_CONFIG` names another one, and
-`PKG_CONFIG_PATH` adds folders with `.pc` files), so it must be installed.
-For builds for [another system](platforms.md#packages), only that system's modules are used.
 
 ## Binary caching
 

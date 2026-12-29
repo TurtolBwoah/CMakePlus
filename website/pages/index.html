@@ -1,0 +1,117 @@
+{% extends "_base.html" %}
+{% block title %}Windhover: a fast build tool for C and C++{% endblock %}
+{% block description %}Describe your C or C++ project in one short file and run wind build. Works on Windows, Linux and macOS, and installs libraries from vcpkg.{% endblock %}
+{% block head %}<script type="module" src="{{ root }}static/race.js"></script>{% endblock %}
+{% set first = (results.runs | selectattr("project", "equalto", "protobuf") | selectattr("system", "equalto", "Windows") | selectattr("config", "equalto", "debug") | first).full %}
+{% block main %}
+<section class="hero wrap">
+<h1>C++ builds that finish sooner</h1>
+<p>Windhover is a build tool for C and C++. Describe your project in one short file and run <code>wind build</code>. It runs on Windows, Linux and macOS, and it is free and open source.</p>
+<p><a class="button" href="install/">Install Windhover</a> <a class="button plain" href="docs/guide/">Make a first project</a></p>
+
+<div class="race">
+<p class="ask">
+<label for="what">Time for</label>
+<select id="what" disabled>
+<option value="debug">a full debug build</option>
+<option value="release">a full release build</option>
+<option value="debug/A widely used header changed">a build after editing a popular header</option>
+<option value="debug/One source file changed">a build after editing one file</option>
+</select>
+<label for="project">of</label>
+<select id="project" disabled><option>protobuf</option><option>abseil</option><option>Apache Arrow</option></select>
+<label for="system">on</label>
+<select id="system" disabled><option>Windows</option><option>Linux</option></select>
+<button type="button" hidden>Play again</button>
+</p>
+<div class="lanes">
+{% for tool in ["Windhover", "CMake", "Meson"] %}
+{% set own = " own" if tool == "Windhover" else "" %}
+<div class="name{{ own }}">{{ tool }}</div>
+<div class="track{{ own }}"><div class="fill" data-tool="{{ tool }}" style="--w: {{ "%.1f" | format(first[tool] / [first.CMake, first.Meson, first.Windhover] | max * 100) }}%"></div></div>
+<div class="time{{ own }}" data-tool="{{ tool }}">{{ "%.1f" | format(first[tool]) }} s</div>
+{% endfor %}
+</div>
+<p class="small"><span class="speed"></span> Real times on GitHub's 4-core machines, with the same compiler for all three tools. <a href="benchmarks/">All results and how they were measured</a></p>
+</div>
+</section>
+
+<section class="wrap">
+<h2>One file describes the project</h2>
+<div class="columns">
+<div>
+<p>Say what to build, which files it is made of and which libraries it uses. There is nothing to configure first, and new source files are found without changing anything.</p>
+<p>Libraries come from <a href="https://vcpkg.io">vcpkg</a>. Write the name, and Windhover installs the library and sets its include folders and link options.</p>
+<p>For larger projects there are <a href="docs/guide/scripting/">build scripts</a> with variables, loops and functions.</p>
+</div>
+<div>
+{{ '''
+format = 1
+
+[project]
+name = "hello"
+cxx_std = "c++20"
+
+[dependencies]
+fmt = "*"
+
+[target.hello]
+type = "executable"
+sources = ["src/*.cpp"]
+packages = ["fmt"]
+''' | code("toml") }}
+{{ '''
+$ wind build
+$ wind test
+''' | code("console") }}
+</div>
+</div>
+</section>
+
+<section class="tint wrap">
+<h2>Where the time goes, and how Windhover saves it</h2>
+<div class="columns three">
+<div>
+<h3>It reads headers once</h3>
+<p>A C++ compiler reads the same headers again for every file. Windhover finds the ones that many files share and <a href="docs/guide/precompiled-headers/">precompiles them for you</a>.</p>
+</div>
+<div>
+<h3>It checks what an edit changed</h3>
+<p>Fix a comment in a header, and nothing is compiled. On Linux, a new function in a header compiles <a href="docs/guide/small-edits/">only the files that use it</a>.</p>
+</div>
+<div>
+<h3>It remembers earlier builds</h3>
+<p>Turn on the <a href="docs/guide/caching/">build cache</a>, and switching a branch back takes the results from last time. Your team and CI can <a href="docs/guide/shared-cache/">share one</a>.</p>
+</div>
+</div>
+<p>It can't do much about code that is slow to compile by itself. Apache Arrow is full of heavy templates, and an optimized build of it gains the least.</p>
+</section>
+
+<section class="wrap">
+<div class="columns">
+<div>
+<h2>Try it on a CMake project</h2>
+<p>One command reads your CMake project and writes a <code>windhover.toml</code>. Your CMake files stay as they are, so you can use both and compare.</p>
+<p><a href="from-cmake/">What moves over, and what doesn't</a></p>
+</div>
+<div>
+{{ '''
+$ wind import
+wrote windhover.toml: 12 targets; now run `wind build`
+$ wind build
+''' | code("console") }}
+</div>
+</div>
+</section>
+
+<section class="tint wrap">
+<h2>Compilers and systems</h2>
+<div class="scroll"><table>
+<tr><th scope="row">Runs on</th><td>Windows, Linux and macOS</td></tr>
+<tr><th scope="row">Also builds for</th><td>Android, iOS, WebAssembly, FreeBSD and Linux on other processors</td></tr>
+<tr><th scope="row">Compilers</th><td>Visual Studio 2022, GCC, Clang, clang-cl and Intel's compiler</td></tr>
+<tr><th scope="row">Editors</th><td>Visual Studio, VS Code and any editor with clangd</td></tr>
+</table></div>
+<p>Windhover is young: it builds real projects, but settings may still change between versions. <a href="status/">See what works and what is missing</a></p>
+</section>
+{% endblock %}

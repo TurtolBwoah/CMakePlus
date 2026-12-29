@@ -1,0 +1,51 @@
+{% extends "_base.html" %}
+{% block title %}Install Windhover{% endblock %}
+{% block description %}How to install Windhover on Windows, Linux and macOS.{% endblock %}
+{% block content %}
+<h1>Install Windhover</h1>
+<p>For now you build Windhover yourself with the commands below. Ready-made downloads and a one-line installer are being made.</p>
+
+<h2 id="windows">Windows</h2>
+<p>You need <a href="https://visualstudio.microsoft.com/downloads/">Visual Studio 2022</a> or newer with "Desktop development with C++", which includes CMake, and <a href="https://git-scm.com/downloads">Git</a>. Open "Developer PowerShell for VS" from the Start menu:</p>
+{{ ('''
+git clone ''' ~ repo ~ ''' windhover
+cd windhover
+cmake -S . -B build
+cmake --build build --config Release --parallel
+''') | code("powershell") }}
+<p>Then add the folder <code>build\bin\Release</code> to your <code>PATH</code>: search for "environment variables" in the Start menu, open "Edit environment variables for your account", choose <code>Path</code> and add the full path of the folder. Open a new terminal afterwards.</p>
+
+<h2 id="linux">Linux</h2>
+<p>You need Git, CMake and GCC 14 or Clang 18, or newer. On Ubuntu 24.04:</p>
+{{ ('''
+sudo apt install git cmake g++-14
+git clone ''' ~ repo ~ ''' windhover
+cd windhover
+CXX=g++-14 CC=gcc-14 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+echo "export PATH=\\"$PWD/build/bin:\\$PATH\\"" >> ~/.bashrc
+''') | code("bash") }}
+<p>Open a new terminal afterwards.</p>
+
+<h2 id="macos">macOS</h2>
+<p>You need Xcode or its command line tools (<code>xcode-select --install</code>), and CMake (<code>brew install cmake</code>).</p>
+{{ ('''
+git clone ''' ~ repo ~ ''' windhover
+cd windhover
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+echo "export PATH=\\"$PWD/build/bin:\\$PATH\\"" >> ~/.zshrc
+''') | code("bash") }}
+<p>Open a new terminal afterwards.</p>
+
+<h2 id="check">Check that it works</h2>
+{{ '''
+$ wind doctor
+''' | code("console") }}
+<p>It prints the compiler that Windhover found. If the terminal doesn't know <code>wind</code>, the folder is not on your <code>PATH</code> yet.</p>
+<p>To use libraries, you also need vcpkg. <a href="{{ root }}docs/guide/dependencies/#setup">Setting up vcpkg</a> takes two steps.</p>
+<p><a class="button" href="{{ root }}docs/guide/">Make your first project</a></p>
+
+<h2 id="update">Update or remove it</h2>
+<p>To update, run <code>git pull</code> in the <code>windhover</code> folder and the last <code>cmake --build</code> command again. To remove it, delete that folder and take it off your <code>PATH</code>.</p>
+{% endblock %}

@@ -1,7 +1,7 @@
-# Targets in `kestrel.toml`
+# Targets in `windhover.toml`
 
 Each `[target.<name>]` table describes one program, library or step. The rest of the file is on the
-[`kestrel.toml`](manifest.md) page.
+[`windhover.toml`](manifest.md) page.
 
 Target names may contain letters, digits, `_` and `-`.
 
@@ -83,20 +83,20 @@ For `type = "test"` targets.
 | `args` | list | none | Arguments passed to the test program |
 | `timeout` | integer | 1500 | Seconds before the test (and every process it started) is stopped |
 | `working_dir` | string | the manifest folder | Folder the test runs in |
-| `labels` | list | none | Labels for `kestrel test -l <label>` |
+| `labels` | list | none | Labels for `wind test -l <label>` |
 | `parallel_cases` | bool | `false` | GoogleTest or Catch2 3: the test cases may run in several processes at the same time |
 | `inputs` | list | none | Every file and folder the test reads or starts. With it, a pass stands until something changes; `[]` means it needs none |
 
-**`parallel_cases`** makes a test program that takes long use all cores: `kestrel test` starts it
+**`parallel_cases`** makes a test program that takes long use all cores: `wind test` starts it
 several times, each time with another part of its cases. Leave it off when cases depend on each
 other or share a file, a port or a database. A test shorter than 0.2 s still runs as one process,
 and so does one with an argument that writes a report file.
 
-**`inputs`** lets `kestrel test` leave out a test that would only repeat its last pass. Without the
+**`inputs`** lets `wind test` leave out a test that would only repeat its last pass. Without the
 key a test always runs. With it, the test runs again when any of these changed since it passed:
 its program, the shared libraries the program loads, its arguments, working folder or
 environment variables, or a listed file or folder (with everything in it). Files are compared by
-content. A test that failed always runs again. Kestrel cannot see what a test does, so list
+content. A test that failed always runs again. Windhover cannot see what a test does, so list
 everything: data files, programs it starts, plugins it loads with `dlopen` or `LoadLibrary`. Do not
 use the key for a test that depends on the clock, the network, random numbers or timing.
 
@@ -107,116 +107,13 @@ Two things make such tests run even less:
   functions changed, or data they can reach, or code that runs before `main`. Without LTO,
   sanitizers and shared libraries of the project; other tests run when their program changes. A
   test that reads its own program file needs `--rerun` or no `inputs` key.
-- **Passes in the cache.** With [Kestrel's own cache](caching.md#kestrels-own-cache), a pass
+- **Passes in the cache.** With [Windhover's own cache](caching.md#windhovers-own-cache), a pass
   also counts in another folder, after a `clean`, and through a shared cache on another
   computer, if the program and everything above are the same there (not for debug builds with MSVC and clang-cl, whose incremental links
   differ each time). Environment variables count
   when the program contains their name.
 
-`kestrel test --rerun` runs all of them anyway.
-
-## Generated sources: `[[target.<name>.generate]]`
-
-A step that runs a program to write sources or headers before the target compiles.
-
-| Key | Type | Meaning |
-|---|---|---|
-| `name` | string | Step name |
-| `tool` | string | A `[tools]` entry, or an executable target of this project with `host_tool = true` |
-| `args` | list | Arguments. `${in:path}` is an input file (relative to the manifest), `${out:path}` an output, `${gen_dir}` the target's generated folder. |
-| `outputs` | list | Files the step writes, relative to the generated folder |
-| `public_headers` | bool | Dependents may include the outputs too |
-| `restat` | bool | Default `true`: outputs whose content did not change keep their time stamp, so nothing after them rebuilds |
-| `cacheable` | bool | The step is deterministic and may be stored in Kestrel's own cache |
-| `for_each` | list | Globs: the step runs once per matching file. `args` can use `${item}` (the file, an input), and `args` and `outputs` can use `${name}` (its file name) and `${stem}` (the name without extension). |
-| `runtime_dir` | string | For files the program reads when it runs: the outputs are also copied to this folder next to the program |
-
-Outputs with a C or C++ source extension are compiled with the target; the rest are headers.
-The generated folder `out/<config>/gen/<target>/` is an include folder of the target. Every
-file a compile reads from `out/` must be declared as some step's output; otherwise the
-build stops with E2101, because a clean or parallel build could read it too early.
-
-```toml
-[tools.flatc]
-find = ["flatc"]
-
-[target.proto]
-type = "static"
-sources = ["src/*.cpp"]
-
-[[target.proto.generate]]
-name = "schema"
-tool = "flatc"
-args = ["--cpp", "-o", "${gen_dir}", "${in:schema/monster.fbs}"]
-outputs = ["monster_generated.h"]
-public_headers = true
-```
-
-One step per file, with the results in `out/<config>/bin/shaders/`; a shader added later is picked
-up by the next build:
-
-```toml
-[tools.glslc]
-find = ["glslc"]
-
-[[target.game.generate]]
-name = "shaders"
-for_each = ["shaders/*.vert", "shaders/*.frag"]
-tool = "glslc"
-args = ["${item}", "-o", "${out:${name}.spv}"]
-outputs = ["${name}.spv"]
-runtime_dir = "shaders"
-```
-
-A step that only some platforms need goes in a when block: `[[target.<name>.when.generate]]`
-after the `[[target.<name>.when]]` it belongs to.
-
-## Config headers: `[[target.<name>.configure]]`
-
-Writes a header from a CMake `configure_file()` template, so a library that has a
-`config.h.in` builds without its configure step.
-
-| Key | Type | Meaning |
-|---|---|---|
-| `template` | string | The template, relative to the manifest. `#cmakedefine`, `#cmakedefine01`, `@NAME@` and `${NAME}` work as in CMake. |
-| `output` | string | The file written, relative to the generated folder |
-| `defines` | list | Values: `NAME` (the same as `NAME=1`) or `NAME=value`. `0`, `OFF`, `NO`, `FALSE` and an empty value count as false. |
-| `check_headers` | list | Headers to look for. `"sys/types.h"` sets `HAVE_SYS_TYPES_H` when the compiler finds it. |
-| `check_functions` | list | C functions to look for. `"setenv"` sets `HAVE_SETENV` when a program that uses it links. |
-| `check_libraries` | list | Libraries `check_functions` links with, e.g. `"m"` |
-| `public_headers` | bool | Dependents may include the header too |
-
-`defines` win over checks. The checks run with the C compiler of the build, as a build step: they
-run again when the step or the compiler changes, not when a system library is installed
-(`kestrel clean` forces that).
-
-```toml
-[[target.zlib.configure]]
-template = "zlib/config.h.in"
-output = "config.h"
-defines = ["ZLIB_CONST", 'PACKAGE_NAME="zlib"']
-check_headers = ["unistd.h", "sys/types.h"]
-check_functions = ["fseeko", "strerror"]
-```
-
-A program built by the project can be the tool:
-
-```toml
-[target.embed]
-type = "executable"
-sources = ["tools/embed.cpp"]
-host_tool = true
-
-[[target.game.generate]]
-name = "shaders"
-tool = "embed"
-args = ["${in:shaders/main.hlsl}", "${out:shaders.inc}"]
-outputs = ["shaders.inc"]
-```
-
-| Target key | Type | Meaning |
-|---|---|---|
-| `host_tool` | bool | This executable may be used as a generate tool |
+`wind test --rerun` runs all of them anyway.
 
 ## When blocks
 

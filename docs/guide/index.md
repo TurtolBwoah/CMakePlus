@@ -1,43 +1,17 @@
-# Getting started
+# Your first project
 
-This page takes you from installing Kestrel to a project with a library and a test. If your project already builds with
-CMake, [Migrating from CMake](migrating-from-cmake.md) is the shorter way.
+You need Windhover and a C++ compiler. If `wind doctor` prints the name of a compiler, you are ready. If not, start with
+[installing](../../install/).
 
-When something goes wrong, the error has a code such as `E0101`. `kestrel explain E0101` says what it means and
-how to fix it.
-
-## Install
-
-There are no downloads yet, so you build Kestrel yourself. You need CMake and Visual Studio 2022, GCC 14 or Clang 18, or
-newer.
-
-```console
-git clone https://github.com/TurtolBwoah/Kestrel
-cd Kestrel
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --parallel
-```
-
-Put the folder with `kestrel` and the `ninja` it runs on your `PATH`: `build\bin\Release` with Visual Studio, `build/bin`
-elsewhere. Then check, in a project's folder, which compiler it finds:
-
-```console
-> kestrel doctor
-```
-
-On Windows, Kestrel finds Visual Studio 2022 (or its Build Tools) through `vswhere`, so you
-don't need a developer command prompt. On Linux it uses `g++` or `clang++` from `PATH`, and on macOS the compiler of Xcode or its
-command line tools.
-
-## A first project
-
-Make a folder with two files:
+## 1. Make two files
 
 ```text
 hello/
-  kestrel.toml
+  windhover.toml
   src/main.cpp
 ```
+
+`windhover.toml` describes the project:
 
 ```toml
 format = 1
@@ -51,111 +25,57 @@ type = "executable"
 sources = ["src/*.cpp"]
 ```
 
+A *target* is something to build. This one is a program called `hello`, made from every `.cpp` file in `src`.
+
 ```cpp
 // src/main.cpp
 #include <cstdio>
 
-int main() { std::puts("hello from Kestrel"); }
+int main() { std::puts("hello from Windhover"); }
 ```
 
-Build it from the `hello` folder:
+## 2. Build it
+
+Run this in the `hello` folder:
 
 ```console
-> kestrel build
+> wind build
 building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 10.0.26100.0)
 [1/2] CXX src/main.cpp
 [2/2] LINK out/debug/bin/hello.exe
-> out\debug\bin\hello.exe
-hello from Kestrel
 ```
 
-`kestrel` with no command is the same as `kestrel build`. A second build with nothing
-changed does no work. `kestrel build -c release` builds the release configuration into
-`out/release/`.
+## 3. Run it
 
-## Where things go
+=== "Windows"
 
-| Path | Content |
-|---|---|
-| `out/<config>/bin/` | Programs, tests and DLLs (`.so` files on Linux) |
-| `out/<config>/lib/` | Static libraries and import libraries |
-| `out/<config>/obj/<target>/` | Object files |
-| `out/<config>/gen/<target>/` | Generated sources and headers |
-| `out/vcpkg_installed/` | vcpkg packages |
-| `.kestrel/` | Kestrel's own state; safe to delete (it also holds the [options](scripting.md#options) you set with `-D`) |
-| `compile_commands.json` | Written at the project root for clangd and other tools |
+    ```console
+    > out\debug\bin\hello.exe
+    hello from Windhover
+    ```
 
-Add `out/` and `.kestrel/` to `.gitignore`.
+=== "Linux and macOS"
 
-## A library and a test
+    ```console
+    $ out/debug/bin/hello
+    hello from Windhover
+    ```
 
-Targets depend on each other with `deps`. A library's `public` settings reach every target
-that depends on it:
+Add more `.cpp` files to `src` whenever you like. The next `wind build` finds them by itself and compiles only what is new or
+changed.
 
-```toml
-format = 1
+## Debug and release
 
-[project]
-name = "calc"
-cxx_std = "c++20"
-
-[target.calc]
-type = "static"
-sources = ["lib/*.cpp"]
-public.includes = ["include"]
-
-[target.calc-cli]
-type = "executable"
-output_name = "calc"
-sources = ["app/*.cpp"]
-deps = ["calc"]
-
-[target.calc-tests]
-type = "test"
-sources = ["tests/*.cpp"]
-deps = ["calc"]
-```
-
-`kestrel build` builds all three. `kestrel test` builds the test targets and runs them
-in parallel; a test passes when its program exits with 0.
+`wind build` makes a debug build, which compiles quickly and works well in a debugger. For the version you give to other people:
 
 ```console
-> kestrel test
-running 1 test
-[1/1] PASS    calc-tests (0.00s)
-
-test result: ok. 1 passed, 0 failed (1 total) in 0.00s
+> wind build -c release
 ```
 
-## Editor support
+It goes to `out/release/bin/`, next to the debug build, so you can switch between them without building everything again.
 
-- **clangd and VS Code:** clangd reads the `compile_commands.json` that every build writes.
-- **Visual Studio:** `kestrel ide vs` writes "Open Folder" files. Open the folder in Visual
-  Studio; Build runs kestrel and F5 debugs any program or test.
-- **Completion in `kestrel.toml`:** put
-  `#:schema https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/schemas/kestrel-1.schema.json`
-  on the first line. Editors with Taplo (Even Better TOML in VS Code) then complete and check
-  every key.
+## If something goes wrong
 
-## Next steps
+Every error has a code, for example `E0101`. `wind explain E0101` says what it means and how to fix it.
 
-- Add packages from vcpkg: [Dependencies](dependencies.md).
-- Building for Android, iOS, WebAssembly and other systems: [platforms](platforms.md).
-- Different settings per platform or configuration: [`[[target.X.when]]`](manifest-targets.md#when-blocks).
-- Several folders with their own manifests: [workspaces](manifest.md#workspace).
-- Make builds faster: [caching](caching.md) and [faster builds](faster-builds.md).
-
-## Coming from CMake+
-
-Kestrel was called CMake+ until December 2026. Projects from then build without changes:
-
-- `cmakeplus.toml` and `cmakeplus.build` are read in every folder that has no file with the new
-  name (`kestrel.toml`, `kestrel.build`). The settings `backend = "cmakeplus"` and
-  `prefer = ["cmakeplus-clang"]` mean `"kestrel"` and `"kestrel-clang"`.
-- Environment variables that begin with `CMAKEPLUS_` count where the `KESTREL_` one is not set.
-- An installed CMake+ Clang is used as it is. The state folder `.cmakeplus` becomes `.kestrel`
-  at the first build, which keeps the project's `-D` options.
-- The command is now `kestrel`, so scripts and CI jobs that call `cmakeplus` need the new name.
-  For Visual Studio, run `kestrel ide vs` again.
-- The first build compiles everything again and fills a new cache. The old cache can go:
-  `~/.cache/cmakeplus` on Linux and macOS, `%LOCALAPPDATA%\cmakeplus\cache` on Windows.
+Next: [add your own library and tests](library-and-tests.md), or [use a library from vcpkg](dependencies.md).

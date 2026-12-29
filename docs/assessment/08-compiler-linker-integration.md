@@ -12,11 +12,11 @@
 **Environment capture** (once per `(instance, toolset version, host, target, SDK version, spectre libs)`):
 - Run `cmd.exe /d /s /c ""<VS>\VC\Auxiliary\Build\vcvarsall.bat" x64 10.0.26100.0 -vcvars_ver=14.44 && set"` with a minimal parent environment.
 - Diff against the minimal parent environment, and keep `PATH`, `INCLUDE`, `LIB`, `LIBPATH`, `VCToolsInstallDir`, `VCToolsVersion`, `WindowsSdkDir`, `WindowsSDKVersion`, `UCRTVersion`, `UniversalCRTSdkDir`, `VSINSTALLDIR`, `VCINSTALLDIR`.
-- Store the result in `.kestrel/toolchains/<fp>.bin`, plus a machine-global copy in `%LOCALAPPDATA%\kestrel\toolchains` that is shared across projects.
+- Store the result in `.windhover/toolchains/<fp>.bin`, plus a machine-global copy in `%LOCALAPPDATA%\windhover\toolchains` that is shared across projects.
 - Re-validate cheaply on each build. Compare the mtimes of `cl.exe`, `link.exe`, `c1xx.dll`, `c2.dll` and the SDK's `um\windows.h` against the stored signature. Any change → re-fingerprint (hash the binaries again) [Estimated cost: 5 stats ≈ 0.1 ms].
 - **Why not call vcvars per build:** it takes about 1–3 s per run [Estimated: it is a batch script that spawns several `reg query` and `where` processes; Measured in S2: 2.54 s for `vcvarsall x64` with VS 2026]. That would dominate the no-op path.
 
-**Windows SDK:** chosen by constraint, else the newest installed under `Windows Kits\10\Include\*` that has `um\windows.h`. The SDK version is part of the fingerprint. `kestrel doctor` lists the installed SDKs and the one selected.
+**Windows SDK:** chosen by constraint, else the newest installed under `Windows Kits\10\Include\*` that has `um\windows.h`. The SDK version is part of the fingerprint. `wind doctor` lists the installed SDKs and the one selected.
 
 **Fingerprint (`ToolFingerprint`, Doc 4 §4.A.7):** BLAKE3 of `cl.exe` + `c1.dll` + `c1xx.dll` + `c2.dll` + `link.exe` + `lib.exe` + `mspdbcore.dll` (or clang-cl + clang + lld-link), plus version strings parsed from `cl` with no arguments (the banner), plus the SDK version, plus `envHash`. Cost: about 15 MB hashed ≈ 10 ms; done once per toolchain change [Estimated].
 
@@ -98,21 +98,21 @@ Every row is tested in a "flag class" table test (Doc 4 §4.A.7).
 
 ## 8.6 Precompiled headers
 
-- Manifest: `pch = "src/pch.h"` per target. Optionally `pch_reuse_from = "core"` to share a PCH across targets with identical compile options; Kestrel verifies that the options match and refuses otherwise.
+- Manifest: `pch = "src/pch.h"` per target. Optionally `pch_reuse_from = "core"` to share a PCH across targets with identical compile options; Windhover verifies that the options match and refuses otherwise.
 - MSVC: one `Pch` action (`/Yc"pch.h" /Fp<target>.pch`, producing `pch.obj` too), and consumers get `/Yu"pch.h" /Fp... /FI"pch.h"`. The force-include means sources need no `#include "pch.h"` line, which keeps them portable to non-PCH builds.
 - clang-cl: same flags. Clang/GCC: `-include pch.h` with a `.pch`/`.gch`.
 - The PCH object must be linked (`pch.obj`). With `/Z7`, it carries type info that consumers reference.
-- `kestrel report --pch` suggests PCH candidates from header-cost data (the profiler's per-TU header times).
+- `wind report --pch` suggests PCH candidates from header-cost data (the profiler's per-TU header times).
 
 ## 8.7 Unity builds
 
 - `unity = { enabled = true, batch = 16 }` per target or config. The generation algorithm is in Doc 6 §6.6.
 - Files can opt out (`unity_exclude = ["src/weird.cpp"]`) when they have anonymous-namespace collisions or `#define` leakage.
-- `kestrel check --unity-hygiene` builds each unity chunk *and* each member individually in a throwaway config to catch hidden dependencies between chunk members (post-v1).
+- `wind check --unity-hygiene` builds each unity chunk *and* each member individually in a throwaway config to catch hidden dependencies between chunk members (post-v1).
 - Default **off** in Debug (it hurts incremental edits), and **opt-in** in Release.
 
 ## 8.8 Diagnostics quality
 
 - Parse MSVC diagnostics (`file(line,col): error Cxxxx: ...`) into structured records for the summary and for `--message-format=json` (consumed by editors).
 - Paths in diagnostics are made clickable relative to the workspace (`/FC` makes MSVC print full paths).
-- Linker errors: map `LNK2019`/`LNK2001` unresolved symbols back to "which target should have provided this", using symbol tables of built libraries (`dumpbin /symbols`-like reading of COFF archives; post-v1). Map `LNK2038` mismatches to the Kestrel compatibility check (Doc 7 §7.7) with the offending library named.
+- Linker errors: map `LNK2019`/`LNK2001` unresolved symbols back to "which target should have provided this", using symbol tables of built libraries (`dumpbin /symbols`-like reading of COFF archives; post-v1). Map `LNK2038` mismatches to the Windhover compatibility check (Doc 7 §7.7) with the offending library named.
