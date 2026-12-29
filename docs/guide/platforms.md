@@ -87,7 +87,7 @@ sources = ["src/apple/*.mm"]
 link_libraries = ["Foundation.framework"]
 ```
 
-An item that ends in `.framework` links an Apple framework. The [manifest reference](manifest.md#when-blocks) lists all conditions.
+An item that ends in `.framework` links an Apple framework. The [manifest reference](manifest-targets.md#when-blocks) lists all conditions.
 
 ## What differs between systems
 

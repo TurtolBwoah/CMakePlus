@@ -141,7 +141,7 @@ test result: ok. 1 passed, 0 failed (1 total) in 0.00s
 
 - Add packages from vcpkg: [Dependencies](dependencies.md).
 - Building for Android, iOS, WebAssembly and other systems: [platforms](platforms.md).
-- Different settings per platform or configuration: [`[[target.X.when]]`](manifest.md#when-blocks).
+- Different settings per platform or configuration: [`[[target.X.when]]`](manifest-targets.md#when-blocks).
 - Several folders with their own manifests: [workspaces](manifest.md#workspace).
 - Make builds faster: [caching](caching.md) and [faster builds](faster-builds.md).
 

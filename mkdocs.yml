@@ -65,11 +65,22 @@ nav:
           - Other systems and compilers: guide/platforms.md
           - Migrating from CMake: guide/migrating-from-cmake.md
       - Speed:
-          - Faster builds: guide/faster-builds.md
+          - Where to start: guide/faster-builds.md
+          - Finding slow code: guide/measuring.md
+          - Precompiled headers: guide/precompiled-headers.md
+          - Compiling less code: guide/less-code.md
+          - Modules: guide/modules.md
+          - Rebuilding after an edit: guide/small-edits.md
+          - Linking: guide/linking.md
+          - Release builds: guide/release-builds.md
           - Build caching: guide/caching.md
       - Reference:
           - kestrel.toml: guide/manifest.md
+          - Targets in kestrel.toml: guide/manifest-targets.md
           - Commands: guide/commands.md
+          - Commands for build speed: guide/commands-speed.md
+          - Commands for projects and tools: guide/commands-setup.md
+          - Environment variables: guide/environment.md
   - Benchmarks: benchmarks/index.md
   - Design:
       - Assessment:
@@ -108,4 +119,9 @@ nav:
           - "12. After an edit inside functions, compile only those functions": design/adr-012-function-edits.md
       - Notes:
           - First milestone: design/m1-notes.md
+          - Second milestone: design/m2-notes.md
+          - Third milestone: design/m3-notes.md
+          - Fourth milestone: design/m4-notes.md
+          - Fifth milestone: design/m5-notes.md
+          - Sixth milestone: design/m6-notes.md
           - Package probe: spikes/s2-package-probe.md
