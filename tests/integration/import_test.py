@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end test of `kestrel import cmake` (Doc 10 §10.12).
+"""End-to-end test of `kestrel import` (Doc 10 §10.12).
 
 Configures a small CMake project (multi-config), imports it, checks the draft
 manifest, then builds and tests the result with kestrel. With VCPKG_ROOT
@@ -120,8 +120,8 @@ def test_project(kestrel, cmake, ninja, work):
     build = os.path.join(root, "build")
     configure(cmake, root, build, generator(ninja))
 
-    # Not a build tree.
-    out = run([kestrel, "import", "cmake", root], cwd=root, expect=2)
+    # Neither a project nor a build folder.
+    out = run([kestrel, "import", os.path.join(root, "app")], cwd=root, expect=2)
     check("E3130" in out, f"expected E3130:\n{out}")
 
     out = run([kestrel, "import", "cmake", "build"], cwd=root)
@@ -142,8 +142,8 @@ def test_project(kestrel, cmake, ninja, work):
         'type = "test"',
         'test.args = ["data"]\ntest.labels = ["fast"]\ntest.timeout = 30',
         'sources = ["tests/cases.cpp"]\ndefines = ["FROM_FLAGS=1"]\ntest.parallel_cases = true',
-        "custom target 'docs'",
-        "'version.h.in' is read by the configure step",
+        "a script can replace the ones you need: docs",
+        "most likely for configure_file(); a [[target.<name>.configure]] step can write their output instead: version.h.in",
     ]
     for e in expect:
         check(e in toml, f"expected in the imported manifest:\n{e}")
@@ -169,6 +169,93 @@ def test_project(kestrel, cmake, ninja, work):
     out = run([kestrel, "test"], cwd=root)
     check("2 passed" in out, out)
     print("ok: import cmake (multi-config project)")
+
+
+# Needs an option, generates a source and a header with a program of its own, and has a precompiled header.
+EXPRESS_CMAKELISTS = """cmake_minimum_required(VERSION 3.21)
+project(Express CXX)
+option(FANCY "has to be on" OFF)
+option(BUILD_DEMOS "demos" ON)
+if(NOT FANCY)
+  message(FATAL_ERROR "FANCY is off")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+add_executable(gen src/gen.cpp)
+set(made ${CMAKE_BINARY_DIR}/made)
+file(MAKE_DIRECTORY ${made})
+add_custom_command(OUTPUT ${made}/made.h ${made}/made.cpp COMMAND gen ${made} DEPENDS gen)
+add_executable(app src/main.cpp ${made}/made.cpp ${made}/made.h)
+target_include_directories(app PRIVATE ${made})
+target_compile_definitions(app PRIVATE $<$<CONFIG:Debug>:IS_DEBUG>)
+target_precompile_headers(app PRIVATE src/pch.h)
+"""
+
+EXPRESS_SOURCES = {
+    "src/pch.h": "#include <cstdio>\n",
+    "src/gen.cpp": "#include <fstream>\n#include <string>\nint main(int, char** argv) {\n  const std::string dir = argv[1];\n"
+                   "  std::ofstream(dir + \"/made.h\") << \"int made();\\n\";\n"
+                   "  std::ofstream(dir + \"/made.cpp\") << \"#include <made.h>\\nint made() { return 42; }\\n\";\n}\n",
+    # <cstdio> comes from the precompiled header.
+    "src/main.cpp": "#include <made.h>\nint main() {\n#ifdef IS_DEBUG\n  std::printf(\"debug %d\\n\", made());\n#else\n"
+                    "  std::printf(\"release %d\\n\", made());\n#endif\n}\n",
+}
+
+
+def test_express(kestrel, cmake, ninja, work):
+    """`kestrel import` in a project that CMake never configured."""
+    root = os.path.join(work, "express")
+    shutil.rmtree(root, ignore_errors=True)
+    write(os.path.join(root, "CMakeLists.txt"), EXPRESS_CMAKELISTS)
+    for rel, text in EXPRESS_SOURCES.items():
+        write(os.path.join(root, rel), text)
+    manifest = os.path.join(root, "kestrel.toml")
+
+    # CMake fails: its message, and what to do.
+    write(os.path.join(root, ".gitmodules"), '[submodule "lib"]\n\tpath = third_party/lib\n\turl = https://example.com/lib\n')
+    out = run([kestrel, "import"], cwd=root, expect=1)
+    for e in ("E3132", "FANCY is off", "--custom -DBUILD_DEMOS=OFF", "git submodule update --init"):
+        check(e in out, f"expected {e}:\n{out}")
+    check(not os.path.exists(manifest), "wrote a manifest after CMake failed")
+    out = run([kestrel, "-C", root, "build"], cwd=root, expect=2)  # -C: not the manifest of a folder above
+    check("`kestrel import` writes" in out, out)
+    out = run([kestrel, "import", "-DFANCY=ON"], cwd=root, expect=2)
+    check("--custom -DFANCY=ON" in out, out)
+
+    def build_and_run(how):
+        toml = read(manifest)
+        check("TODO:" not in toml and 'pch = "src/pch.h"' in toml, f"{how}:\n{toml}")
+        for config in ("debug", "release"):
+            shutil.rmtree(os.path.join(root, "out"), ignore_errors=True)
+            run([kestrel, "build", "-c", config], cwd=root)
+            p = subprocess.run([os.path.join(root, "out", config, "bin", "app" + EXE)], capture_output=True, text=True)
+            check(p.stdout.strip() == config + " 42", f"{how}, {config}: {p.stdout!r}")
+        return toml
+
+    run([kestrel, "import", "--custom", "-DFANCY=ON"], cwd=root)
+    toml = build_and_run("--custom")
+    check("`kestrel import -o - --custom -DFANCY=ON` makes it again" in toml, toml)
+    # The manifest is kept, before CMake runs.
+    out = run([kestrel, "import", "--custom", "-DFANCY=ON"], cwd=root, expect=2)
+    check("E3131" in out and "running CMake" not in out, out)
+
+    # The options of a build folder that the project already has, here one with a single configuration.
+    os.remove(manifest)
+    if not WINDOWS:  # this Ninja would find cl only in a developer prompt
+        configure(cmake, root, os.path.join(root, "build"), ["-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + ninja, "-DFANCY=ON", "-DCMAKE_BUILD_TYPE=Debug"])
+        out = run([kestrel, "import"], cwd=root)
+        check("with the settings of build" in out, out)
+        build_and_run("existing build folder")
+        shutil.rmtree(os.path.join(root, "build"))
+        os.remove(manifest)
+
+    # The project's preset, from another folder.
+    write(os.path.join(root, "CMakePresets.json"), '{"version": 3, "configurePresets": [{"name": "dev", '
+          '"binaryDir": "${sourceDir}/build", "cacheVariables": {"FANCY": "ON"}}]}')
+    out = run([kestrel, "import", "express"], cwd=work)
+    check("with the preset 'dev'" in out, out)
+    build_and_run("preset")
+    check(not os.path.exists(os.path.join(root, "build")), "configured in the preset's folder")
+    print("ok: import (express and --custom)")
 
 
 VCPKG_CMAKELISTS = """cmake_minimum_required(VERSION 3.21)
@@ -223,6 +310,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     try:
         test_project(kestrel, cmake, ninja, work)
+        test_express(kestrel, cmake, ninja, work)
         vcpkg_root = os.environ.get("VCPKG_ROOT") or os.environ.get("VCPKG_INSTALLATION_ROOT")
         if vcpkg_root and os.path.exists(os.path.join(vcpkg_root, "vcpkg" + EXE)):
             test_vcpkg(kestrel, cmake, ninja, work, vcpkg_root)

@@ -27,7 +27,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0006", "No kestrel.toml or kestrel.build found",
      "kestrel looks for one of them in the current folder and its parents (or in the folder given\n"
      "with -C). Fix: run it inside a project, pass -C <folder>, or create one with a kestrel.toml\n"
-     "(`kestrel import cmake <build-dir>` drafts one from a CMake build)."},
+     "(In a CMake project, `kestrel import` writes one.)"},
     {"E0010", "Not part of the build",
      "`kestrel explain` was given a file or target name that the build of this config does not know.\n"
      "Check the spelling and the config (-c); a source excluded by a [[when]] block or a glob is not part\n"
@@ -287,10 +287,10 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "None of the alternatives in the package's usage file resolved, and it has no CMake config to read.\n"
      "Describe it by hand with includes / libs in [dependencies.<name>]."},
     {"E3112", "CMake File API error",
-     "kestrel reads CMake's File API replies (for package probes and `import cmake`). The build tree has\n"
+     "kestrel reads CMake's File API replies (for package probes and `import`). The build tree has\n"
      "no reply, or the query could not be written. Re-run cmake on that build tree."},
     {"E3113", "cmake not found",
-     "cmake is needed once to read the usage of some packages, and by `import cmake`. Install it or add it\n"
+     "cmake is needed once to read the usage of some packages, and by `import`. Install it or add it\n"
      "to PATH; the result is cached, so later builds do not need it."},
     {"E3114", "Package not resolved",
      "A target uses a package that the dependency step did not resolve, usually after an earlier error.\n"
@@ -304,11 +304,16 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E3120", "Invalid CPS file",
      "A Common Package Specification (.cps) file could not be used: invalid JSON, or missing required\n"
      "fields (name, components, cps_path or prefix)."},
-    {"E3130", "Not a configured CMake build tree",
-     "`kestrel import cmake <dir>` needs a CMake build folder (with CMakeCache.txt) that was configured."},
+    {"E3130", "Not a CMake project",
+     "`kestrel import` works in a folder with a CMakeLists.txt (also in build/cmake or cmake), or on a CMake\n"
+     "build folder (with CMakeCache.txt) that was configured. Run it there, or name the folder."},
     {"E3131", "File already exists",
-     "`kestrel import cmake` does not overwrite an existing kestrel.toml. Pass --force, or -o to write\n"
+     "`kestrel import` does not overwrite an existing kestrel.toml. Pass --force, or -o to write\n"
      "elsewhere (- for the terminal)."},
+    {"E3132", "CMake could not configure the project",
+     "`kestrel import` runs CMake on the project, and CMake failed: its message follows. Usually a library is\n"
+     "not installed, or the project needs an option. Give options with `kestrel import --custom -DNAME=VALUE`,\n"
+     "or configure the project yourself and run `kestrel import <build folder>`."},
     {"E3190", "Invalid JSON",
      "A JSON file kestrel reads (vcpkg.json, CPS, File API replies) is not valid JSON. The offset of the\n"
      "problem is in the message."},

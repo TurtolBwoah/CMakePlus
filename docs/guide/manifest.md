@@ -98,7 +98,7 @@ Applies to every target of this manifest.
 | `warnings_as_errors` | bool | `false` | `/WX`, `-Werror` |
 | `exceptions` | bool | `true` | C++ exceptions |
 | `rtti` | bool | `true` | Run-time type information |
-| `conformance` | bool or `"clang-cl"` | `true` | Standard conformance mode (`/permissive-` and friends on Windows). MSVC itself compiles about 25% faster without it, 10% with precompiled headers; clang-cl is faster with it. `"clang-cl"` turns it on for that compiler alone, as `import cmake` does |
+| `conformance` | bool or `"clang-cl"` | `true` | Standard conformance mode (`/permissive-` and friends on Windows). MSVC itself compiles about 25% faster without it, 10% with precompiled headers; clang-cl is faster with it. `"clang-cl"` turns it on for that compiler alone, as `import` does |
 | `utf8` | bool | `true` | Source and execution character set UTF-8 (`/utf-8`) |
 | `std_pch` | bool | `false` | [Precompile the standard headers](precompiled-headers.md#only-the-standard-library) for every target without a precompiled header of its own |
 | `project_pch` | bool | `false` | [Precompile the project's own headers](precompiled-headers.md#your-own-headers) that many sources include, on top of `std_pch` |

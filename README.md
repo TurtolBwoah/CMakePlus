@@ -80,16 +80,16 @@ compiler it found.
 
 ## Trying it on a CMake project
 
-Kestrel can write a first `kestrel.toml` from a configured CMake build folder. Your CMake files stay as they are.
+Run this in the project's folder. Kestrel runs CMake once to see how the project is built, and writes a
+`kestrel.toml` for it. Your CMake files stay as they are.
 
 ```console
-cmake -S . -B build
-kestrel import cmake build
+kestrel import
 kestrel build
 ```
 
-Custom commands and a few other things don't carry over. They are marked `TODO` in the file, and the
-[migration guide](docs/guide/migrating-from-cmake.md) says what to do with them.
+If the project needs its own CMake options, use `kestrel import --custom -DUSE_SSL=ON`. A few things don't carry
+over. They are marked `TODO` in the file, and the [migration guide](docs/guide/migrating-from-cmake.md) says what to do with them.
 
 ## Documentation
 

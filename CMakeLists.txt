@@ -143,7 +143,7 @@ kestrel_module(profile
   DEPS kestrel::graph kestrel::pkg
   PRIVATE_DEPS kestrel_third_party_flamegrapher)
 
-add_executable(kestrel src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
+add_executable(kestrel src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/import_configure.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
 target_link_libraries(kestrel PRIVATE kestrel::exec kestrel::export kestrel::testrun kestrel::profile)
 target_compile_definitions(kestrel PRIVATE KESTREL_VERSION="${PROJECT_VERSION}")
 kestrel_warnings(kestrel)

@@ -21,7 +21,7 @@ How long three real C++ projects take to build with CMake, Meson and Kestrel, in
 ## How it is measured
 
 - abseil 20250814.1, protobuf 3.21.12 and Apache Arrow 21, on GitHub's own machines. CMake and Meson use each project's
-  own build files, Kestrel the `kestrel.toml` that `kestrel import cmake` writes.
+  own build files, Kestrel the `kestrel.toml` that `kestrel import` writes.
 - A full build starts from an empty folder and includes the configure step. The times are medians of 2 or 3 builds.
 - CMake, Meson and Kestrel use the same compiler. The Kestrel Clang column is Kestrel with its own tuned Clang.
 - GitHub's machines differ a little from run to run, so compare the tools with each other, not one run with the next.

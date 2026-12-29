@@ -1,4 +1,4 @@
-// `kestrel import cmake <build-dir>` (Doc 10 §10.12): a draft
+// `kestrel import` (Doc 10 §10.12): a draft
 // kestrel.toml from the CMake File API reply of a configured build tree.
 #pragma once
 
@@ -26,6 +26,7 @@ struct CmakeImportOptions {
     std::vector<ImportedTest> tests;          // from the CTestTestfile.cmake files
     std::vector<std::string> foreignTests;    // "name (program)": tests that run something else
     std::string compilerCxxStandard;          // the compiler's default C++ standard ("17"); empty: unknown
+    std::string again;                        // the command that makes the build folder again; empty: none
     bool msvc = false;                        // CMake used cl or clang-cl
 };
 
