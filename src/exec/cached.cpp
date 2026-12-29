@@ -794,11 +794,19 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
         if (!k2) return noStore("dependencies changed");
         key = *k2;
     }
-    if (sharesPchObject(run))
+    if (sharesPchObject(run)) {
+        // One object for all folders: link.exe has read the one that was here,
+        // and fails (LNK1236) when another one with the same times takes its place.
+        const auto shared = store.getAction(key);
         for (auto& [path, object] : portable) {
             signObject(object, signatureOf(key));
+            if (shared)
+                for (const auto& o : shared->outputs)
+                    if (o.path == path)
+                        if (auto c = store.contentOf(o)) object = std::move(*c);
             if (auto w = platform::atomicWriteUnflushed(platform::fromUtf8(path), localized(object, run)); !w) return std::unexpected(w.error());
         }
+    }
 
     cache::ActionResult result;
     std::vector<std::string> contents;
