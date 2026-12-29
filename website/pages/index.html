@@ -5,13 +5,13 @@
 {% set first = (results.runs | selectattr("project", "equalto", "protobuf") | selectattr("system", "equalto", "Windows") | selectattr("config", "equalto", "debug") | first).full %}
 {% block main %}
 <section class="hero wrap">
-<h1>C++ builds that finish sooner</h1>
-<p>Windhover is a build tool for C and C++. Describe your project in one short file and run <code>wind build</code>. It runs on Windows, Linux and macOS, and it is free and open source.</p>
-<p><a class="button" href="install/">Install Windhover</a> <a class="button plain" href="docs/guide/">Make a first project</a></p>
+<h1>Stop waiting for your builds</h1>
+<p>Windhover is a build tool for C and C++. Write one short file, run <code>wind build</code>, and it is usually done before CMake or Meson. It is free, and it runs on Windows, Linux and macOS.</p>
+<p><a class="button" href="install/">Get Windhover</a> <a class="button plain" href="docs/guide/">Make a first project</a></p>
 
 <div class="race">
 <p class="ask">
-<label for="what">Time for</label>
+<label for="what">Race through</label>
 <select id="what" disabled>
 <option value="debug">a full debug build</option>
 <option value="release">a full release build</option>
@@ -22,7 +22,7 @@
 <select id="project" disabled><option>protobuf</option><option>abseil</option><option>Apache Arrow</option></select>
 <label for="system">on</label>
 <select id="system" disabled><option>Windows</option><option>Linux</option></select>
-<button type="button" hidden>Play again</button>
+<button type="button" hidden>Race again</button>
 </p>
 <div class="lanes">
 {% for tool in ["Windhover", "CMake", "Meson"] %}
@@ -37,12 +37,12 @@
 </section>
 
 <section class="wrap">
-<h2>One file describes the project</h2>
+<h2>One file. That is the setup.</h2>
 <div class="columns">
 <div>
-<p>Say what to build, which files it is made of and which libraries it uses. There is nothing to configure first, and new source files are found without changing anything.</p>
+<p>Name your program, point at the source files, and build. There is no configure step, and a new <code>.cpp</code> file gets picked up by itself.</p>
 <p>Libraries come from <a href="https://vcpkg.io">vcpkg</a>. Write the name, and Windhover installs the library and sets its include folders and link options.</p>
-<p>For larger projects there are <a href="docs/guide/scripting/">build scripts</a> with variables, loops and functions.</p>
+<p>Need loops and functions? Write a <a href="docs/guide/scripting/">build script</a> instead.</p>
 </div>
 <div>
 {{ '''
@@ -69,28 +69,28 @@ $ wind test
 </section>
 
 <section class="tint wrap">
-<h2>Where the time goes, and how Windhover saves it</h2>
+<h2>Why it is quick</h2>
 <div class="columns three">
 <div>
-<h3>It reads headers once</h3>
+<h3>Headers get read once</h3>
 <p>A C++ compiler reads the same headers again for every file. Windhover finds the ones that many files share and <a href="docs/guide/precompiled-headers/">precompiles them for you</a>.</p>
 </div>
 <div>
-<h3>It checks what an edit changed</h3>
+<h3>Small edits stay small</h3>
 <p>Fix a comment in a header, and nothing is compiled. On Linux, a new function in a header compiles <a href="docs/guide/small-edits/">only the files that use it</a>.</p>
 </div>
 <div>
-<h3>It remembers earlier builds</h3>
+<h3>Old builds come back</h3>
 <p>Turn on the <a href="docs/guide/caching/">build cache</a>, and switching a branch back takes the results from last time. Your team and CI can <a href="docs/guide/shared-cache/">share one</a>.</p>
 </div>
 </div>
-<p>It can't do much about code that is slow to compile by itself. Apache Arrow is full of heavy templates, and an optimized build of it gains the least.</p>
+<p>It is not magic, though. Code full of heavy templates is slow in any build tool. Pick a release build of Apache Arrow in the race above, and the gap gets a lot smaller.</p>
 </section>
 
 <section class="wrap">
 <div class="columns">
 <div>
-<h2>Try it on a CMake project</h2>
+<h2>Bring your CMake project</h2>
 <p>One command reads your CMake project and writes a <code>windhover.toml</code>. Your CMake files stay as they are, so you can use both and compare.</p>
 <p><a href="from-cmake/">What moves over, and what doesn't</a></p>
 </div>
@@ -105,13 +105,13 @@ $ wind build
 </section>
 
 <section class="tint wrap">
-<h2>Compilers and systems</h2>
+<h2>Works where you work</h2>
 <div class="scroll"><table>
 <tr><th scope="row">Runs on</th><td>Windows, Linux and macOS</td></tr>
 <tr><th scope="row">Also builds for</th><td>Android, iOS, WebAssembly, FreeBSD and Linux on other processors</td></tr>
 <tr><th scope="row">Compilers</th><td>Visual Studio 2022, GCC, Clang, clang-cl and Intel's compiler</td></tr>
 <tr><th scope="row">Editors</th><td>Visual Studio, VS Code and any editor with clangd</td></tr>
 </table></div>
-<p>Windhover is young: it builds real projects, but settings may still change between versions. <a href="status/">See what works and what is missing</a></p>
+<p>Windhover is still at version 0.0.x. It builds real projects, but settings may change. <a href="status/">What works and what doesn't</a></p>
 </section>
 {% endblock %}

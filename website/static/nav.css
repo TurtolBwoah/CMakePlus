@@ -1,22 +1,27 @@
 /* The bar on top of every page, the docs included */
-@font-face { font-family: "Archivo"; src: url(fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
-@font-face { font-family: "Spline Sans Mono"; src: url(fonts/spline-sans-mono.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
-/* A male kestrel: slate head, yellow feet, chestnut back */
-:root { --slate: #35506a; --slate-deep: #263c51; --yellow: #ffc83d; --chestnut: #a5481a; }
+@font-face { font-family: "Granturismo"; src: url(fonts/granturismo.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Uncut Sans"; src: url(fonts/uncut-sans.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: "Martian Mono"; src: url(fonts/martian-mono.woff2) format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap; }
+/* Everything fast leans by the angle of the headline font. */
+:root { --yellow: #ffcb2e; --ink: #14222f; --orange: #d8430f; --sky: #cfe8f7; --lean: -17deg; }
 .site-nav {
   display: flex; align-items: center; gap: 4px 26px; box-sizing: border-box;
-  padding: 0 max(20px, calc((100vw - var(--width, 1120px)) / 2)); min-height: 56px;
-  background: var(--slate); color: #fff; font: 500 16px/1.2 "Archivo", system-ui, sans-serif;
-  overflow-x: auto; scrollbar-width: none; white-space: nowrap;
+  padding: 0 max(20px, calc((100vw - var(--width, 1120px)) / 2)); min-height: 64px;
+  background: var(--yellow); color: var(--ink); font: 500 17px/1.2 "Uncut Sans", system-ui, sans-serif;
+  overflow-x: clip; white-space: nowrap;
 }
-.site-nav a { color: #fff; text-decoration: none; padding: 10px 0; border-bottom: 2px solid transparent; }
-.site-nav a:hover, .site-nav a[aria-current] { border-color: var(--yellow); }
-.site-nav a:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
-.site-nav .site-name { font-size: 20px; font-weight: 700; font-stretch: 118%; margin-right: 10px; border: 0; }
+.site-nav a { color: var(--ink); text-decoration: none; padding: 10px 0; position: relative; isolation: isolate; }
+.site-nav a:not(.site-name)::before { content: ""; position: absolute; inset: 5px -9px; z-index: -1; transform: skewX(var(--lean)); }
+.site-nav a:hover::before { background: rgb(255 255 255 / .55); }
+.site-nav a[aria-current] { color: #fff; }
+.site-nav a[aria-current]::before { background: var(--ink); }
+.site-nav a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.site-nav .site-name { font: 34px/1 "Granturismo", sans-serif; margin-right: 10px; padding: 4px 0; }
 .site-nav .site-repo { margin-left: auto; }
 @media (max-width: 800px) {
-  .site-nav { flex-wrap: wrap; padding-block: 8px; column-gap: clamp(7px, 2.4vw, 14px); font-size: 14px; }
-  .site-nav .site-name { flex-basis: calc(100% - 70px); }
+  .site-nav { flex-wrap: wrap; padding-block: 8px; column-gap: clamp(9px, 3.4vw, 18px); font-size: 14px; }
+  .site-nav a:not(.site-name)::before { inset: 6px -5px; }
+  .site-nav .site-name { flex-basis: calc(100% - 80px); }
   .site-nav .site-repo { order: -1; margin: 0; }
   .site-nav .site-name { order: -2; margin: 0; }
   /* The footer has it too, and without it the links fit on one line */

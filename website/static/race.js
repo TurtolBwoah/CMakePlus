@@ -1,7 +1,7 @@
 import { results, seconds } from "./bench.js";
 
 const race = document.querySelector(".race");
-const [project, system, what] = race.querySelectorAll("select");
+const [what, project, system] = race.querySelectorAll("select");
 const again = race.querySelector("button");
 const speedText = race.querySelector(".speed");
 const lanes = [...race.querySelectorAll(".fill")].map(fill => ({ tool: fill.dataset.tool, fill, time: race.querySelector(`.time[data-tool="${fill.dataset.tool}"]`) }));
@@ -19,6 +19,7 @@ function start(animate) {
   const t = times();
   if (!t) return;
   const slowest = Math.max(...lanes.map(l => t[l.tool]));
+  const others = lanes.filter(l => l.tool !== "Windhover");
   const show = now => lanes.forEach(l => {
     const done = Math.min(now, t[l.tool]);
     l.fill.style.setProperty("--w", `${done / slowest * 100}%`);
@@ -27,12 +28,14 @@ function start(animate) {
   // Nobody wants to wait for the real thing: at most 7 seconds.
   const speed = [1, 2, 5, 10, 20, 50, 100, 200].find(s => slowest / s <= 7) ?? 500;
   if (!animate || still.matches) { speedText.textContent = ""; show(slowest); return; }
-  speedText.textContent = speed > 1 ? `Played ${speed} times faster than it was.` : "Played at real speed.";
+  const played = speed > 1 ? `Played ${speed} times faster than it was.` : "Played at real speed.";
   let begin;
   const tick = ms => {
     begin ??= ms;
     const now = (ms - begin) / 1000 * speed;
     show(now);
+    const waiting = others.filter(l => now < t[l.tool]).map(l => l.tool);
+    speedText.textContent = now >= t.Windhover && waiting.length ? `Windhover is done. Still waiting for ${waiting.join(" and ")}.` : played;
     if (now < slowest) frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);
