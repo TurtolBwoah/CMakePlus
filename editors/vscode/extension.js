@@ -1,4 +1,4 @@
-// After a pause in typing, gives a file's unsaved text to `kestrel ahead`.
+// After a pause in typing, gives a file's unsaved text to `wind ahead`.
 const { spawn } = require('child_process');
 const path = require('path');
 const vscode = require('vscode');
@@ -17,13 +17,13 @@ function stop(file) {
 function compile(document) {
   const file = document.fileName;
   if (!document.isDirty) return; // back to what is saved
-  const program = vscode.workspace.getConfiguration('kestrel').get('path');
+  const program = vscode.workspace.getConfiguration('windhover').get('path');
   const child = spawn(program, ['ahead', file],
     { cwd: path.dirname(file), stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
   const job = { child };
   jobs.set(file, job);
   const ended = () => { if (jobs.get(file) === job) jobs.delete(file); };
-  child.on('error', ended); // no kestrel: nothing is compiled ahead
+  child.on('error', ended); // no windhover: nothing is compiled ahead
   child.on('exit', ended);
   child.stdin.on('error', () => {});
   child.stdin.end(document.getText());
@@ -31,7 +31,7 @@ function compile(document) {
 
 function changed({ document, contentChanges }) {
   if (contentChanges.length === 0 || document.uri.scheme !== 'file' || !['c', 'cpp'].includes(document.languageId)) return;
-  if (!vscode.workspace.getConfiguration('kestrel').get('ahead')) return;
+  if (!vscode.workspace.getConfiguration('windhover').get('ahead')) return;
   stop(document.fileName);
   jobs.set(document.fileName, { timer: setTimeout(() => compile(document), PAUSE_MS) });
 }

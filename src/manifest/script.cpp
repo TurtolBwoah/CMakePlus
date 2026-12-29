@@ -1,6 +1,6 @@
-// The interpreter of kestrel.build scripts (docs/guide/scripting.md).
+// The interpreter of windhover.build scripts (docs/guide/scripting.md).
 //
-// A script builds the same tree of tables that kestrel.toml describes, and the
+// A script builds the same tree of tables that windhover.toml describes, and the
 // manifest parser then validates it, so both have the same keys, checks and
 // messages. The one thing a script cannot know is the configuration and the
 // compiler, because one manifest serves all of them: conditions on those stay
@@ -9,11 +9,11 @@
 
 #include "script_ast.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/glob.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/glob.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <variant>
 
-namespace kestrel::manifest {
+namespace windhover::manifest {
 
 namespace script {
 namespace {
@@ -405,7 +405,7 @@ private:
         (*t)->target = target;
         (*t)->prefix = key + ".";
     }
-    // The keys that the [[when]] blocks of a kestrel.toml set.
+    // The keys that the [[when]] blocks of a windhover.toml set.
     static void noteConditional(Table& target, const Value& whens) {
         const auto* l = whens.as<ListPtr>();
         if (!l) return;
@@ -1699,4 +1699,4 @@ diag::Result<ScriptResult> runScript(const std::filesystem::path& dir, const std
     }
 }
 
-}  // namespace kestrel::manifest
+}  // namespace windhover::manifest

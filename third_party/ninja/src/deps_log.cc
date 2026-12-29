@@ -181,7 +181,7 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
     return LOAD_SUCCESS;
   }
 
-  // Kestrel patch: counted, since ftell() asks the system every time.
+  // Windhover patch: counted, since ftell() asks the system every time.
   long offset = ftell(f), next = offset;
   bool read_failed = false;
   int unique_dep_record_count = 0;
@@ -206,7 +206,7 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
 
     if (is_deps) {
       // A damaged log (crash, full disk) must not index past nodes_: treat a
-      // record that does not fit as the end of the readable log (Kestrel patch).
+      // record that does not fit as the end of the readable log (Windhover patch).
       if (size % 4 != 0 || size < 12) {
         read_failed = true;
         break;

@@ -1,18 +1,18 @@
-// `kestrel pch <target> [--apply]` (Doc 18 L6): show the suggested
+// `wind pch <target> [--apply]` (Doc 18 L6): show the suggested
 // precompiled header of one target, or write it and set `pch = ...` in the
 // manifest. Never automatic: the user runs it and sees what changed.
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/fp/glob.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/fp/glob.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
@@ -39,7 +39,7 @@ std::string trim(std::string_view s) {
 
 int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std::string>& args, bool apply) {
     if (args.size() != 1) {
-        diag::write(diag::Stream::Err, "usage: kestrel pch <target> [--apply] [-c <config>]\n");
+        diag::write(diag::Stream::Err, "usage: wind pch <target> [--apply] [-c <config>]\n");
         return kUsage;
     }
     const std::string name = args.front();
@@ -67,7 +67,7 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
         if (mt->pch || mt->pchReuseFrom)
             diag::write(diag::Stream::Out, std::format("\n'{}' already sets {}; nothing to apply\n", name, mt->pch ? "pch" : "pch_reuse_from"));
         else if (!apply)
-            diag::write(diag::Stream::Out, std::format("\nrun `kestrel pch {} --apply` to write this header and set pch in the manifest\n", name));
+            diag::write(diag::Stream::Out, std::format("\nrun `wind pch {} --apply` to write this header and set pch in the manifest\n", name));
         return kOk;
     }
 
@@ -83,7 +83,7 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
         return kUsage;
     }
 
-    // A project can have only a kestrel.build script, which is for its author to edit.
+    // A project can have only a windhover.build script, which is for its author to edit.
     auto text = platform::statFile(manifestFile).exists ? platform::readFile(manifestFile) : diag::Result<std::string>("");
     if (!text) {
         s.report(text.error());
@@ -103,7 +103,7 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
         const std::string t = trim(line.substr(0, line.find('#')).substr(0, line.find('\n')));
         if (!inserted && (t == std::format("[target.{}]", name) || t == std::format("[target.\"{}\"]", name))) {
             if (!edited.ends_with('\n')) edited += '\n';
-            edited += std::format("pch = \"{}\"  # written by kestrel pch --apply\n", rel);
+            edited += std::format("pch = \"{}\"  # written by wind pch --apply\n", rel);
             inserted = true;
             at = lineNo + 1;
         }
@@ -123,7 +123,7 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
         return kInternal;
     }
 
-    std::string header = std::format("#pragma once\n// Precompiled header of target {}, written by `kestrel pch --apply`.\n"
+    std::string header = std::format("#pragma once\n// Precompiled header of target {}, written by `wind pch --apply`.\n"
                                      "// Keep only big, stable headers here: any change rebuilds the whole target.\n", name);
     for (const auto& h : sug->headers) header += std::format("#include <{}>\n", h.header);
     const fs::path headerPath = manifestDir / platform::fromUtf8(rel);
@@ -144,4 +144,4 @@ int cmdPch(Session& s, std::optional<std::string> config, const std::vector<std:
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

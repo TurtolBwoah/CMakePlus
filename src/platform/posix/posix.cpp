@@ -1,7 +1,7 @@
 // POSIX implementation of the platform layer (Linux, macOS, the BSDs).
-#include <kestrel/diag/log.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include "../detail/sys.hpp"
 
@@ -42,7 +42,7 @@
 
 extern char** environ;
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace detail {
 
@@ -188,14 +188,15 @@ Result<fs::path> executableDir() {
 }
 
 std::optional<fs::path> userCacheDir() {
-    if (auto x = getEnv("XDG_CACHE_HOME"); x && !x->empty()) return fromUtf8(*x) / "kestrel";
-    if (auto h = getEnv("HOME"); h && !h->empty()) return fromUtf8(*h) / ".cache" / "kestrel";
+    if (auto x = getEnv("XDG_CACHE_HOME"); x && !x->empty()) return fromUtf8(*x) / "windhover";
+    if (auto h = getEnv("HOME"); h && !h->empty()) return fromUtf8(*h) / ".cache" / "windhover";
     return std::nullopt;
 }
 
 std::optional<std::string> getEnv(std::string_view name) {
     const char* v = std::getenv(std::string(name).c_str());
-    // Settings from when Kestrel was called CMake+ still count: CMAKEPLUS_X where KESTREL_X is not set.
+    // Settings from its former names still count: KESTREL_X where WINDHOVER_X is not set, then CMAKEPLUS_X.
+    if (!v && name.starts_with("WINDHOVER_")) return getEnv("KESTREL_" + std::string(name.substr(10)));
     if (!v && name.starts_with("KESTREL_")) return getEnv("CMAKEPLUS_" + std::string(name.substr(8)));
     if (!v) return std::nullopt;
     return std::string(v);
@@ -517,6 +518,8 @@ int GatedChild::finish() {
     });
 }
 
+void binaryStdin() noexcept {}
+
 bool stdinIsTerminal() noexcept {
     return ::isatty(0) != 0;
 }
@@ -618,4 +621,4 @@ bool onBattery() {
 #endif
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

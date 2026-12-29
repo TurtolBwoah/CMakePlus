@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares compilers on a clean build of Kestrel (Debug and Release), N runs
+# Compares compilers on a clean build of Windhover (Debug and Release), N runs
 # each, and checks that the Release object files are byte-identical between
 # the first compiler and every other (same version: same output). The
 # .comment section (the compiler's version string) is left out of the check.

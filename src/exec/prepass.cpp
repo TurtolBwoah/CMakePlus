@@ -1,16 +1,16 @@
-#include <kestrel/exec/checksums.hpp>
-#include <kestrel/exec/header_edits.hpp>
-#include <kestrel/exec/object_lines.hpp>
-#include <kestrel/exec/prepass.hpp>
+#include <windhover/exec/checksums.hpp>
+#include <windhover/exec/header_edits.hpp>
+#include <windhover/exec/object_lines.hpp>
+#include <windhover/exec/prepass.hpp>
 
 #include "cache_step.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/fp/tokens.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/fp/tokens.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -27,7 +27,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace fs = std::filesystem;
 
@@ -40,7 +40,7 @@ constexpr bool kCaseInsensitive = false;
 #endif
 
 constexpr std::string_view kSigFile = "inputs.sig";
-constexpr std::string_view kSigHeader = "kestrel-inputs 3\n";
+constexpr std::string_view kSigHeader = "windhover-inputs 3\n";
 // The places where a new header would shadow an included one. By far the
 // larger part of the record (sources x headers x include directories), so it
 // has its own file, read only when a watched directory changed.
@@ -283,7 +283,7 @@ using Inputs = std::unordered_map<std::string, Input>;  // by key(path)
 
 // A precompiled header that another one adds to, or a module that a compile
 // imports: a step's output, which Ninja looks at; refreshStalePchs() may write it again.
-bool isStepsOwn(std::string_view name) { return name == "kestrel_pch.hxx.gch" || name.ends_with(".gcm") || name.ends_with(".pcm"); }
+bool isStepsOwn(std::string_view name) { return name == "windhover_pch.hxx.gch" || name.ends_with(".gcm") || name.ends_with(".pcm"); }
 
 // Every input file of the graph with the actions that read it: declared
 // source inputs plus the discovered dependencies of each action's outputs.
@@ -456,7 +456,7 @@ std::string originLine(const graph::Graph& g, const std::string& depsSig) {
 // mtime, the mtime Ninja is told). The O lines are mirrored into
 // .ninja_mtimes for the vendored Ninja.
 constexpr std::string_view kTokensFile = "tokens.sig";
-constexpr std::string_view kTokensHeader = "kestrel-tokens 1\n";
+constexpr std::string_view kTokensHeader = "windhover-tokens 1\n";
 
 struct TokenRecord {
     std::string hash;  // hex; "-" when the lexer gave up
@@ -617,7 +617,7 @@ enum class Cutoff : std::uint8_t { Off, On, OnWithChecksums };
 Cutoff cutoffMode(const graph::Graph& g) {
     const bool coff = g.meta().family == toolchain::Family::Msvc || g.meta().family == toolchain::Family::ClangCl;
     Cutoff mode = Cutoff::On;
-    if (auto v = platform::getEnv("KESTREL_TOKEN_CUTOFF"); v && *v == "0") return Cutoff::Off;
+    if (auto v = platform::getEnv("WINDHOVER_TOKEN_CUTOFF"); v && *v == "0") return Cutoff::Off;
     for (const auto& a : g.actions()) {
         if (a.kind != graph::ActionKind::Compile && a.kind != graph::ActionKind::Pch) continue;
         bool debugInfo = false, checksums = true;
@@ -801,7 +801,7 @@ bool refreshStalePchs(const graph::Graph& g, const Tools& tools, const std::set<
 std::string backgroundLock(const std::string& buildDir) { return buildDir + "/pch-refresh.lock"; }
 
 void refreshStalePchsLater(const graph::Graph& g, const std::vector<std::string>& outputs) {
-    const auto off = platform::getEnv("KESTREL_BACKGROUND");
+    const auto off = platform::getEnv("WINDHOVER_BACKGROUND");
     // On a CI machine nothing comes after the build.
     if ((off && *off == "0") || platform::getEnv("CI")) return;
     auto stale = readStalePchs(g);
@@ -1015,7 +1015,7 @@ KeepLimits keepLimits(const graph::Action& a) {
         for (std::string_view no : {"-fsanitize", "--coverage", "-coverage", "-fprofile", "-ftest-coverage", "-fcs-profile", "-fcoverage",
                                     "-flto", "-finstrument", "-g3", "-ggdb3", "-gembed", "-save-temps", "-fdump", "-fcallgraph", "-fplugin",
                                     "-fpass-plugin", "-fmodules", "-fmodule", "-E", "-S", "-M",
-                                    "-kestrel-"})  // shortcut: not tested with shared functions; lift it once it is
+                                    "-windhover-"})  // shortcut: not tested with shared functions; lift it once it is
             if (x.starts_with(no) && x != "-MD" && x != "-MMD" && x != "-MF" && x != "-MP" && x != "-MT" && x != "-MQ") k.never = true;
         if (x.contains("prefix-map") || x.contains("compilation-dir")) k.noMove = true;
         if (x.starts_with("-O") && x != "-O0") k.optimized = true;
@@ -1709,7 +1709,7 @@ constexpr std::string_view kUpToDateFile = "uptodate.sig";
 std::string upToDateState(const graph::Graph& g, std::string_view previous = {},
                           const std::vector<graph::ActionId>* ran = nullptr) {
     const std::string& bd = g.meta().buildDir;
-    const std::string graphLine = "kestrel-uptodate 1\nG\t" + g.contentHash().hex() + "\n";
+    const std::string graphLine = "windhover-uptodate 1\nG\t" + g.contentHash().hex() + "\n";
     std::string s = graphLine;
     for (const char* f : {"build.ninja", ".ninja_log", ".ninja_deps"})
         s += std::format("N\t{}\t{}\n", f, sigText(platform::fileSignature(platform::fromUtf8(bd) / f)));
@@ -2106,7 +2106,7 @@ std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g, co
     std::vector<UndeclaredInput> result;
     const Deps& deps = loadDeps(g).deps;
     PathMap<graph::ActionId> producers;  // every file of the graph; filled when a compile read a build-folder file
-    PathSet planned;  // written by kestrel while planning (unity chunks, PCH wrappers)
+    PathSet planned;  // written by windhover while planning (unity chunks, PCH wrappers)
 
     // Actions an action waits for, directly or transitively (computed on demand).
     std::unordered_map<std::uint32_t, std::set<std::uint32_t>> ancestors;
@@ -2147,4 +2147,4 @@ std::vector<UndeclaredInput> undeclaredGeneratedInputs(const graph::Graph& g, co
     return result;
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

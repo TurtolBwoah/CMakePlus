@@ -1,7 +1,7 @@
-# 19. Performance Plan: What to Build Next, from Flame Graphs of Windhover, CMake and Meson
+# 19. Performance Plan: What to Build Next, from Flame Graphs of Kestrel, CMake and Meson
 
-Written 2026-12-14. This plan comes from profiling the same projects built by Windhover, CMake + Ninja
-and Meson + Ninja, plus targeted experiments on Windhover's own code. It lists only changes that
+Written 2026-12-14. This plan comes from profiling the same projects built by Kestrel, CMake + Ninja
+and Meson + Ninja, plus targeted experiments on Kestrel's own code. It lists only changes that
 move a number a user feels: clean build time, edit-to-binary time, no-op time, or all-hit cache
 time. It builds on Doc 18 (speed levers L1 to L12) and says which levers the data supports, which
 are already done, and which new ones are worth more than expected.
@@ -12,7 +12,7 @@ Every item must pass the rebuild oracle (`tests/oracle`) before it ships (Ground
 
 - **Machine:** the shared 4-core Linux container (GCC 13.3, Clang 18.1 + libc++, CMake 3.28.3,
   Meson 1.12, the vendored Ninja 1.12.1 for all three tools). Timings move up to ~20% between runs.
-- **Windhover:** a RelWithDebInfo build of `main` (31ea178) with frame pointers, so the profiles
+- **Kestrel:** a RelWithDebInfo build of `main` (31ea178) with frame pointers, so the profiles
   have names.
 - **Profiler:** `perf record -g -F 2999` over the whole process tree (compilers, `sh`, `ar`, `ld`,
   wrappers), folded with Brendan Gregg's FlameGraph scripts. One SVG per tool and scenario.
@@ -27,7 +27,7 @@ Every item must pass the rebuild oracle (`tests/oracle`) before it ships (Ground
 
 ### Results (medians, seconds)
 
-| Scenario | Overhead project: Windhover | CMake | Meson | Real code: Windhover | CMake | Meson |
+| Scenario | Overhead project: Kestrel | CMake | Meson | Real code: Kestrel | CMake | Meson |
 |---|---|---|---|---|---|---|
 | Cold configure / plan | **0.067** | 0.234 | 0.760 | **0.018** | 0.161 | 0.457 |
 | No-op | 0.029 | 0.044 | **0.019** | 0.010 | 0.019 | **0.006** |
@@ -40,15 +40,15 @@ Every item must pass the rebuild oracle (`tests/oracle`) before it ships (Ground
 | Compiler proper (`cc1plus`) | 54% | 95% | 70% |
 | GCC's separate assembler (`as`) | 13% | 3.3% | 2.5% |
 | GCC driver (`g++`) | 9% | 0.5% | 0.9% |
-| **Windhover wrapper processes** (`wind __preserve-mtime`) | **11.6%** | 0.7% | — |
+| **Kestrel wrapper processes** (`kestrel __preserve-mtime`) | **11.6%** | 0.7% | — |
 | `/bin/sh -c` that Ninja puts around every command | 7.3% | 0.4% | 0.4% |
 | Linker (`ld`, GNU BFD) | — | — | **16%** |
-| Windhover main process (prepass, signatures, trace) | — | — | 4.2% |
+| Kestrel main process (prepass, signatures, trace) | — | — | 4.2% |
 
 Of the wrapper's 11.6%, **84% is the dynamic loader** (`_dl_relocate_object`, symbol lookup,
 static initializers of the 87 MB binary), not the wrapper's own work.
 
-In the no-op, Windhover spends about half its time in its own prepass and half running Ninja,
+In the no-op, Kestrel spends about half its time in its own prepass and half running Ninja,
 **which then re-checks the same files the prepass just proved unchanged**. Meson's no-op is
 Ninja alone.
 
@@ -56,27 +56,27 @@ Ninja alone.
 
 | Experiment | Result |
 |---|---|
-| Link `wind` (Debug, Clang, 52 MB): GNU ld / lld / mold | 1.03 s / 0.20 s / 0.15 s |
+| Link `kestrel` (Debug, Clang, 52 MB): GNU ld / lld / mold | 1.03 s / 0.20 s / 0.15 s |
 | Same, objects built with `-gsplit-dwarf` | 0.85 s / 0.13 s / **0.096 s (10.7× faster than today)** |
 | `-gsplit-dwarf` effect on the full Debug build | none measurable (43.5 s vs 43.1 s); binary 52 → 45 MB |
-| 56 Windhover sources, Clang Debug, -j4: no PCH | 122.3 s CPU, 31.3 s wall |
+| 56 Kestrel sources, Clang Debug, -j4: no PCH | 122.3 s CPU, 31.3 s wall |
 | … with a std-header PCH (today's `std_pch`) | 85.8 s CPU, 21.8 s wall (−30%) |
 | … plus `-fpch-instantiate-templates` | 81.4 s CPU, 20.8 s wall |
 | … plus `-fpch-codegen -fpch-debuginfo` | 78.5 s CPU, 20.0 s wall (−9% over plain PCH) |
 | Wrapper start-up (`__preserve-mtime x -- /bin/true`) | 2.26 ms CPU dynamic, 1.76 ms static, 0.71 ms `/bin/true` alone |
-| `-ftime-trace` over Windhover's self-build (109 TUs) | Backend 47 s of 194 s (24%); template instantiation ≥ 65 s; `std::vector` alone 87 s nested, `std::format` family ~10 s |
+| `-ftime-trace` over Kestrel's self-build (109 TUs) | Backend 47 s of 194 s (24%); template instantiation ≥ 65 s; `std::vector` alone 87 s nested, `std::format` family ~10 s |
 
 ## 19.2 What the data says
 
 1. **With real code the compiler is 95% of a clean build.** Anything that does not remove
    compiler or linker work is noise there. The large wins are: compiling less (cutoff, cache),
    compiling cheaper (PCH codegen, templates, modules) and linking cheaper.
-2. **The inner loop is compile + link, and the link runs on GNU ld today.** On Linux Windhover uses
+2. **The inner loop is compile + link, and the link runs on GNU ld today.** On Linux Kestrel uses
    the compiler's default linker. lld and mold are 5–7× faster, and 10× with split DWARF.
 3. **The worst scenario is untouched:** a comment in a widely included header recompiles every
    TU (Doc 18 scenario 4a, 18 s in `bench/README.md`). Early cutoff saves the relink but not the
    200 compiles. None of the three tools avoids them.
-4. **Windhover's own overhead is in process spawns, not in its algorithms.** The wrapper start-up
+4. **Kestrel's own overhead is in process spawns, not in its algorithms.** The wrapper start-up
    and `sh -c` cost 19% of CPU on overhead-bound builds. That is why Meson wins no-op and tiny
    edits. On Windows, where `CreateProcess` is far slower than `fork`/`exec`, this matters more.
 5. **Configure is already won:** 3.5–13× faster than CMake and 11–25× faster than Meson.
@@ -93,7 +93,7 @@ risk and its guardrail, where the code is, and how to prove it.
   and links with `-fuse-ld=` the fastest one that links a probe program. `[toolchain] linker =
   "bfd" | "gold" | "lld" | "mold" | "auto"` overrides. Add `-Wl,--threads` where supported.
   The link step's linker is part of the action identity (already true for argv).
-- **Evidence:** 1.03 s → 0.15 s for Windhover's own Debug link; the linker is 16–18% of CPU on a
+- **Evidence:** 1.03 s → 0.15 s for Kestrel's own Debug link; the linker is 16–18% of CPU on a
   leaf edit even for a tiny 10-library program.
 - **Gain:** 5–7× on every link, the step on the critical path of every edit.
 - **Others:** CMake and Meson use the compiler default (bfd) unless the user knows to change it.
@@ -101,7 +101,7 @@ risk and its guardrail, where the code is, and how to prove it.
   run; fall back with a note; oracle and full ctest with each linker in CI.
 - **Code:** `src/toolchain/gcc/gcc.cpp`, `src/toolchain/discover.cpp` (capabilities cached per
   toolchain, `toolchain/detail/cache.hpp`).
-- **Proof:** bench scenario 3b/3c and a new "big link" scenario (Windhover self-build edit).
+- **Proof:** bench scenario 3b/3c and a new "big link" scenario (Kestrel self-build edit).
 
 ### P2. Split DWARF + GDB index by default in Debug (Linux)
 
@@ -163,17 +163,17 @@ Three parts, in order of payoff per effort:
   exit. **Gain:** no-op roughly halves (29 → ~15 ms on 2,001 files), ahead of Meson.
   **Risk:** outputs deleted by hand; guardrail: the prepass also stats outputs (cheap, one
   `stat` each, already in the signature file).
-- **P4b. Take the wrappers out of process.** Today every compile is `ninja → sh → wind
+- **P4b. Take the wrappers out of process.** Today every compile is `ninja → sh → kestrel
   __preserve-mtime → g++`. Patch the vendored Ninja (we own it: `third_party/ninja`) with a
   native `restat_if_equivalent` edge attribute (compare output bytes before and after, keep the
   old mtime when equal: the same logic as `exec::runPreservingMtime`) and a native cache
-  lookup hook that calls into Windhover's cache library. Short term, link a separate tiny static
-  helper (`windhover-run`, no libstdc++ iostreams, no static initializers) instead of the
+  lookup hook that calls into Kestrel's cache library. Short term, link a separate tiny static
+  helper (`kestrel-run`, no libstdc++ iostreams, no static initializers) instead of the
   87 MB main binary: the loader cost is 84% of the wrapper's time.
   **Gain:** −11.6% CPU on overhead-bound builds; ~1.5 ms less latency per action on Linux,
   far more on Windows. This is the Gate G1 decision (ADR-005) with data.
 - **P4c. Exec without `/bin/sh`.** Ninja on POSIX runs every command through `/bin/sh -c`.
-  Windhover writes the commands itself and never needs a shell; add a `shell = 0` edge flag in
+  Kestrel writes the commands itself and never needs a shell; add a `shell = 0` edge flag in
   the vendored Ninja that `posix_spawn`s the argv directly. **Gain:** −7.3% CPU on
   overhead-bound builds.
 - **Others:** CMake and Meson cannot do this because they don't ship their own executor.
@@ -188,8 +188,8 @@ Three parts, in order of payoff per effort:
   and the remote (parallel HTTP/1.1 keep-alive or HTTP/2 multiplexed; bazel-remote's AC/CAS),
   download hits in parallel, restore outputs, and hand Ninja a graph where hits are already
   up to date. Ninja then runs only the misses.
-- **Plus prefetch:** `wind fetch` (and an optional git `post-checkout`/`post-merge` hook
-  that `wind init` can install) runs the same resolution in the background right after
+- **Plus prefetch:** `kestrel fetch` (and an optional git `post-checkout`/`post-merge` hook
+  that `kestrel init` can install) runs the same resolution in the background right after
   `git pull`, so the build that follows starts with warm objects.
 - **Gain:** an all-hit build becomes "download at line rate + link", with no process per
   action. On Windows that removes thousands of `CreateProcess` calls. Doc 18 L2's 5–20×
@@ -206,11 +206,11 @@ Three parts, in order of payoff per effort:
 
 ### P6. PCH that also shares code generation (Clang, clang-cl)
 
-- **What:** when Windhover builds a PCH (`pch`, `std_pch`) with Clang, add
+- **What:** when Kestrel builds a PCH (`pch`, `std_pch`) with Clang, add
   `-fpch-instantiate-templates`, and in Debug also `-fpch-codegen -fpch-debuginfo`: compile the
-  PCH once more into an object that is linked into the target (Windhover owns the graph, so this
+  PCH once more into an object that is linked into the target (Kestrel owns the graph, so this
   is one extra action and one extra link input). Add `--gc-sections` for that object.
-- **Evidence:** 85.8 s → 78.5 s CPU (−9%) on top of the std PCH on Windhover's own sources; Clang
+- **Evidence:** 85.8 s → 78.5 s CPU (−9%) on top of the std PCH on Kestrel's own sources; Clang
   docs warn it can lose in optimised builds, so Debug only by default.
 - **Others:** CMake's `target_precompile_headers` cannot express the extra object
   ([CMake issue 21133](https://gitlab.kitware.com/cmake/cmake/-/issues/21133), open).
@@ -222,7 +222,7 @@ Three parts, in order of payoff per effort:
 
 - **What:** the vendored Ninja 1.12.1 already has critical-path scheduling, but every edge
   weighs 1 (`EdgeWeightHeuristic` in `third_party/ninja/src/build.cc`). Feed it each action's
-  measured duration from Windhover's `trace.json` history (written into `build.ninja` as an edge
+  measured duration from Kestrel's `trace.json` history (written into `build.ninja` as an edge
   variable, e.g. `weight = 12860`), so the 13 s `catch_amalgamated.cpp` starts first instead of
   whenever Ninja reaches it.
 - **Evidence:** the self-build's critical path is 13.9 s of 57 s at -j4 and is one TU; the
@@ -230,7 +230,7 @@ Three parts, in order of payoff per effort:
 - **Gain:** small at -j4, 10–30% on clean builds on 16–64 cores where one long TU or link
   otherwise ends up last [Hypothesis; measure with `-j16` on a larger box].
 - **Others:** Ninja upstream chose weight 1 because it has no timing history it trusts with
-  ccache ([PR 2177](https://github.com/ninja-build/ninja/pull/2177)). Windhover knows which steps
+  ccache ([PR 2177](https://github.com/ninja-build/ninja/pull/2177)). Kestrel knows which steps
   were cache hits and can exclude them.
 - **Code:** `src/exec/ninja.cpp`, `src/profile/profile.cpp`, `third_party/ninja/src/build.cc`.
 
@@ -249,7 +249,7 @@ Three parts, in order of payoff per effort:
 - **Others:** Chromium's "component build" (hand-written GN). Nobody does it from an unchanged
   manifest.
 - **Risk:** static-init order, ODR differences, `static` state duplicated across libraries.
-  Guardrail: opt-in; `wind check --component` builds and runs tests in both modes; the
+  Guardrail: opt-in; `kestrel check --component` builds and runs tests in both modes; the
   oracle compares like with like.
 - **Code:** `src/model/model.cpp`, `src/graph/builder.cpp`, `src/exec/deploy.cpp` (rpath / DLL
   copy).
@@ -258,7 +258,7 @@ Three parts, in order of payoff per effort:
 
 - **What:** extend `report` (it already reads `-ftime-trace`) with:
   - `report --templates`: the instantiations that cost the most across the build, with how many
-    TUs repeat each one. For the top ones, `wind templates --apply <target>` writes
+    TUs repeat each one. For the top ones, `kestrel templates --apply <target>` writes
     `extern template` declarations into a generated header and one TU with the explicit
     instantiations (suggest-first, like `pch --apply`). Built with the declarations at the
     end of the owning headers instead of a generated header: see "Shared template
@@ -303,9 +303,9 @@ Three parts, in order of payoff per effort:
 
 ### P11. Speculative builds: build before the user asks (new)
 
-- **What:** `wind watch [targets]` (foreground, explicit; not a daemon) runs the normal
+- **What:** `kestrel watch [targets]` (foreground, explicit; not a daemon) runs the normal
   build whenever a source is saved, at low CPU priority, cancelling and restarting on further
-  saves, and writes nothing a normal build would not. `wind build` then finds the work done.
+  saves, and writes nothing a normal build would not. `kestrel build` then finds the work done.
   VS / VS Code integration can start it with the folder.
 - **Gain:** perceived edit-to-binary time goes toward zero for edits followed by a pause.
 - **Others:** IDEs do background *checks*, not real builds; Bazel's `ibazel` is a wrapper.
@@ -317,7 +317,7 @@ Three parts, in order of payoff per effort:
 - **What:** `gcc-ar qcsDT` / `llvm-ar --thin` for internal static libraries (archives that are
   never installed). The archive stores paths instead of copying every object.
 - **Gain:** archive steps become ~constant time; CMake's `ar qc` + `ranlib` was 17% of CPU on
-  the real-code leaf edit (Windhover is already at 2.4% thanks to `gcc-ar`). Small alone; take it
+  the real-code leaf edit (Kestrel is already at 2.4% thanks to `gcc-ar`). Small alone; take it
   with P1.
 - **Risk:** archives that `install`/packaging copy must be full; only for internal ones.
 
@@ -327,7 +327,7 @@ Three parts, in order of payoff per effort:
   `clang-scan-deps` into a content-addressed store and caches `-cc1` by them; upstreaming
   (PRs 114096, 114103) was under review in late 2025
   ([LLVM Discourse](https://discourse.llvm.org/t/llvmcas-upstreaming/72696)). When it lands,
-  Windhover's cache can use it for exact, preprocessor-free keys.
+  Kestrel's cache can use it for exact, preprocessor-free keys.
 - **Automatic header units / reduced BMIs** for external (vcpkg) headers once modules are
   supported in the graph (Doc 5 §5.3). `import std` already works (Clang + libc++).
 - **Incremental linking on Linux** (the Wild linker's stated goal, not shipped as of

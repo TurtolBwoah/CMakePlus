@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Acceptance A6 (Doc 16 §16.10): clangd resolves every file of the skeleton
-example from kestrel's compile_commands.json. Runs `clangd --check` on each
+example from windhover's compile_commands.json. Runs `clangd --check` on each
 entry (it parses the file and exercises hover, go-to-definition and other
 features at each token) and fails on any error. Also checks a target with a
 PCH, std_pch and unity, whose compile commands force-include generated
@@ -20,8 +20,8 @@ def find_clangd():
     return None
 
 
-def check_project(clangd, kestrel, root):
-    r = subprocess.run([kestrel, "-C", root, "build"], capture_output=True, text=True)
+def check_project(clangd, wind, root):
+    r = subprocess.run([wind, "-C", root, "build"], capture_output=True, text=True)
     if r.returncode != 0:
         return [f"build failed in {root}:\n{r.stdout}{r.stderr}"]
     with open(os.path.join(root, "compile_commands.json"), encoding="utf-8") as f:
@@ -41,7 +41,7 @@ def check_project(clangd, kestrel, root):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kestrel", required=True)
+    ap.add_argument("--wind", required=True)
     ap.add_argument("--source", required=True)
     ap.add_argument("--work", required=True)
     a = ap.parse_args()
@@ -53,10 +53,10 @@ def main():
     os.makedirs(a.work)
     skeleton = os.path.join(a.work, "skeleton")
     shutil.copytree(os.path.join(a.source, "examples", "skeleton"), skeleton,
-                    ignore=shutil.ignore_patterns("out", ".kestrel"))
+                    ignore=shutil.ignore_patterns("out", ".windhover"))
     fast = os.path.join(a.work, "fast")
     os.makedirs(os.path.join(fast, "src"))
-    with open(os.path.join(fast, "kestrel.toml"), "w", encoding="utf-8") as f:
+    with open(os.path.join(fast, "windhover.toml"), "w", encoding="utf-8") as f:
         f.write('format = 1\n[project]\nname = "fast"\n[configs.debug]\nunity = { enabled = true, batch = 2 }\n'
                 '[target.core]\ntype = "static"\nsources = ["src/c*.cpp"]\npch = "src/pch.h"\n'
                 '[target.std]\ntype = "static"\nsources = ["src/s*.cpp"]\nstd_pch = true\n')
@@ -69,7 +69,7 @@ def main():
     for rel, text in files.items():
         with open(os.path.join(fast, rel), "w", encoding="utf-8") as f:
             f.write(text)
-    problems = check_project(clangd, a.kestrel, skeleton) + check_project(clangd, a.kestrel, fast)
+    problems = check_project(clangd, a.wind, skeleton) + check_project(clangd, a.wind, fast)
     if problems:
         print("FAIL: clangd reported problems:\n" + "\n".join(problems))
         return 1

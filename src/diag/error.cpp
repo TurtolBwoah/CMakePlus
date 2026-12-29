@@ -1,10 +1,10 @@
-#include <kestrel/diag/error.hpp>
+#include <windhover/diag/error.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <numeric>
 
-namespace kestrel::diag {
+namespace windhover::diag {
 
 Error makeError(std::string code, std::string message) {
     Error e;
@@ -58,4 +58,4 @@ std::optional<std::string> didYouMean(std::string_view word,
     return best;
 }
 
-}  // namespace kestrel::diag
+}  // namespace windhover::diag

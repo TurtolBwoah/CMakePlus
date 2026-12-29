@@ -1,19 +1,19 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/manifest/manifest.hpp>
+#include <windhover/manifest/manifest.hpp>
 
 #include <filesystem>
 #include <fstream>
 #include <map>
 
-using namespace kestrel;
-using namespace kestrel::manifest;
+using namespace windhover;
+using namespace windhover::manifest;
 namespace fs = std::filesystem;
 
 namespace {
 
 fs::path makeTree(const std::string& name, const std::map<std::string, std::string>& files) {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "ws" / name;
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "ws" / name;
     fs::remove_all(root);
     for (const auto& [rel, text] : files) {
         fs::create_directories((root / rel).parent_path());
@@ -34,13 +34,13 @@ const char* kLib = "format = 1\n[project]\nname = \"m\"\n";
 
 TEST_CASE("member patterns expand to directories with a manifest") {
     const auto root = makeTree("expand", {
-        {"libs/a/kestrel.toml", kLib},
-        {"libs/b/kestrel.toml", kLib},
+        {"libs/a/windhover.toml", kLib},
+        {"libs/b/windhover.toml", kLib},
         {"libs/notes/readme.txt", "x"},
-        {"libs/.hidden/kestrel.toml", kLib},
-        {"app/kestrel.toml", kLib},
-        {"tools/x1/kestrel.toml", kLib},
-        {"tools/y1/kestrel.toml", kLib},
+        {"libs/.hidden/windhover.toml", kLib},
+        {"app/windhover.toml", kLib},
+        {"tools/x1/windhover.toml", kLib},
+        {"tools/y1/windhover.toml", kLib},
     });
     diag::Diagnostics d;
     StringList pats{{"libs/*", {}}, {"app", {}}, {"tools/?1", {}}, {"./app/", {}}};
@@ -58,7 +58,7 @@ TEST_CASE("member patterns expand to directories with a manifest") {
 
 TEST_CASE("loadWorkspace merges members with their origin and defaults") {
     const auto root = makeTree("merge", {
-        {"kestrel.toml", R"(format = 1
+        {"windhover.toml", R"(format = 1
 [project]
 name = "ws"
 cxx_std = "c++23"
@@ -71,7 +71,7 @@ rtti = false
 type = "executable"
 deps = ["core"]
 )"},
-        {"libs/core/kestrel.toml", R"(format = 1
+        {"libs/core/windhover.toml", R"(format = 1
 [project]
 name = "core"
 cxx_std = "c++20"
@@ -80,7 +80,7 @@ warnings = "max"
 [target.core]
 type = "static"
 )"},
-        {"app/kestrel.toml", R"(format = 1
+        {"app/windhover.toml", R"(format = 1
 [project]
 name = "app"
 [target.app]
@@ -102,7 +102,7 @@ deps = ["core"]
     const auto& core = m->targets[2];
     REQUIRE(core.origin);
     CHECK(core.origin->relDir == "libs/core");
-    CHECK(core.origin->manifestPath == "libs/core/kestrel.toml");
+    CHECK(core.origin->manifestPath == "libs/core/windhover.toml");
     CHECK(core.origin->defaults.warnings->value == Warnings::Max);
     CHECK(core.origin->defaults.rtti->value == false);
     CHECK(core.origin->cxxStd->value == CxxStd::Cxx20);
@@ -113,7 +113,7 @@ deps = ["core"]
 
 TEST_CASE("workspace errors") {
     const auto root = makeTree("errors", {
-        {"kestrel.toml", R"(format = 1
+        {"windhover.toml", R"(format = 1
 [project]
 name = "ws"
 [workspace]
@@ -122,7 +122,7 @@ default_members = ["c"]
 [target.x]
 type = "static"
 )"},
-        {"a/kestrel.toml", R"(format = 1
+        {"a/windhover.toml", R"(format = 1
 [project]
 name = "a"
 [workspace]
@@ -136,7 +136,7 @@ backend = "ccache"
 [target.x]
 type = "static"
 )"},
-        {"b/kestrel.toml", R"(format = 1
+        {"b/windhover.toml", R"(format = 1
 [project]
 name = "b"
 [target.y]
@@ -152,9 +152,9 @@ deps = ["missing"]
 
 TEST_CASE("findWorkspaceRoot finds the workspace that lists a member") {
     const auto root = makeTree("find", {
-        {"kestrel.toml", "format = 1\n[project]\nname = \"ws\"\n[workspace]\nmembers = [\"libs/*\"]\n"},
-        {"libs/a/kestrel.toml", kLib},
-        {"other/kestrel.toml", kLib},
+        {"windhover.toml", "format = 1\n[project]\nname = \"ws\"\n[workspace]\nmembers = [\"libs/*\"]\n"},
+        {"libs/a/windhover.toml", kLib},
+        {"other/windhover.toml", kLib},
     });
     auto ws = findWorkspaceRoot(root / "libs" / "a");
     REQUIRE(ws);

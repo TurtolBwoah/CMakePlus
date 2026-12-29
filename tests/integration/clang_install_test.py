@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kestrel Clang (tools/clang-fork): `kestrel toolchain install` checks the
+"""Windhover Clang (tools/clang-fork): `wind toolchain install` checks the
 download's SHA-256 and installs it, discovery then prefers it, and a terminal
 build without it asks to install it, then "are you sure?" before going without
 it. Uses a stand-in archive whose clang/clang++ forward to the system Clang.
@@ -18,7 +18,7 @@ if sys.platform != "linux":
 import pty  # noqa: E402
 import tarfile
 
-VERSION = "23.1.7-4"
+VERSION = "23.1.7-5"
 
 
 class Failure(Exception):
@@ -76,7 +76,7 @@ def make_archive(work):
 
 def make_project(d, prefer=None):
     os.makedirs(os.path.join(d, "src"))
-    with open(os.path.join(d, "kestrel.toml"), "w") as f:
+    with open(os.path.join(d, "windhover.toml"), "w") as f:
         f.write('format = 1\n\n[project]\nname = "hello"\nversion = "0.1.0"\n\n')
         if prefer:
             f.write(f'[toolchain]\nprefer = {prefer}\n\n')
@@ -87,31 +87,31 @@ def make_project(d, prefer=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kestrel", required=True)
+    ap.add_argument("--wind", required=True)
     ap.add_argument("--work", required=True)
     a = ap.parse_args()
     if platform.system() != "Linux" or platform.machine() not in ("x86_64", "AMD64"):
-        print("Kestrel Clang is offered on Linux x64 only; skipping")
+        print("Windhover Clang is offered on Linux x64 only; skipping")
         return 77
     if not all(shutil.which(t) for t in ("clang", "clang++", "curl", "tar", "g++")):
         print("needs clang, g++, curl and tar; skipping")
         return 77
-    cmp = os.path.abspath(a.kestrel)
+    cmp = os.path.abspath(a.wind)
     work = os.path.abspath(a.work)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     archive, sha = make_archive(work)
     base_env = {k: v for k, v in os.environ.items()
-                if k not in ("KESTREL_TOOLCHAIN", "KESTREL_CLANG_DIR", "KESTREL_CLANG_AUTO_INSTALL",
+                if k not in ("WINDHOVER_TOOLCHAIN", "WINDHOVER_CLANG_DIR", "WINDHOVER_CLANG_AUTO_INSTALL",
                              "XDG_DATA_HOME", "CC", "CXX")}
-    base_env["KESTREL_CLANG_URL"] = "file://" + archive
+    base_env["WINDHOVER_CLANG_URL"] = "file://" + archive
 
     def env_for(home, sha256=sha):
-        e = dict(base_env, HOME=home, KESTREL_CLANG_SHA256=sha256)
+        e = dict(base_env, HOME=home, WINDHOVER_CLANG_SHA256=sha256)
         os.makedirs(home, exist_ok=True)
         return e
 
-    installed = lambda home: os.path.join(home, ".local", "share", "kestrel", "clang", VERSION)
+    installed = lambda home: os.path.join(home, ".local", "share", "windhover", "clang", VERSION)
     try:
         # 1. A wrong checksum installs nothing.
         home = os.path.join(work, "home1")
@@ -127,26 +127,26 @@ def main():
         make_project(proj)
         r = run([cmp, "doctor"], env_for(home), proj)
         check(r.returncode == 0 and installed(home) in r.stdout + r.stderr,
-              f"doctor does not show Kestrel Clang:\n{r.stdout}{r.stderr}")
+              f"doctor does not show Windhover Clang:\n{r.stdout}{r.stderr}")
         r = run([cmp, "build"], env_for(home), proj)
-        check(r.returncode == 0, f"build with Kestrel Clang failed:\n{r.stdout}{r.stderr}")
+        check(r.returncode == 0, f"build with Windhover Clang failed:\n{r.stdout}{r.stderr}")
 
         # 3. Scripts (no terminal) fall back to the system compiler without asking.
         home = os.path.join(work, "home2")
         proj = os.path.join(work, "p2")
         make_project(proj)
         r = run([cmp, "build"], env_for(home), proj)
-        check(r.returncode == 0 and "Install Kestrel Clang" not in r.stderr, f"non-terminal build:\n{r.stdout}{r.stderr}")
+        check(r.returncode == 0 and "Install Windhover Clang" not in r.stderr, f"non-terminal build:\n{r.stdout}{r.stderr}")
         check(not os.path.exists(installed(home)), "installed without being asked")
 
         # 4. Terminal: "no", then "yes, build without it": declined and remembered.
         code, out = run_tty([cmp, "build"], env_for(home), proj, "n\ny\n")
         check(code == 0, f"declining build failed:\n{out}")
-        check("Install Kestrel Clang now?" in out and "Are you sure" in out and "heavily recommended" in out,
+        check("Install Windhover Clang now?" in out and "Are you sure" in out and "heavily recommended" in out,
               f"prompts missing:\n{out}")
         check(not os.path.exists(installed(home)), "installed after declining twice")
         code, out = run_tty([cmp, "build"], env_for(home), proj, "")
-        check(code == 0 and "Install Kestrel Clang" not in out, f"asked again after declining:\n{out}")
+        check(code == 0 and "Install Windhover Clang" not in out, f"asked again after declining:\n{out}")
 
         # 5. Terminal: "no", then "no, I'm not sure": installs.
         home = os.path.join(work, "home3")
@@ -154,12 +154,12 @@ def main():
         check(code == 0 and os.path.exists(os.path.join(installed(home), "bin", "clang++")),
               f"second-chance install failed:\n{out}")
 
-        # 6. [toolchain] prefer without kestrel-clang opts out: no prompt.
+        # 6. [toolchain] prefer without windhover-clang opts out: no prompt.
         home = os.path.join(work, "home4")
         proj = os.path.join(work, "p3")
         make_project(proj, '["gcc"]')
         code, out = run_tty([cmp, "build"], env_for(home), proj, "")
-        check(code == 0 and "Install Kestrel Clang" not in out, f"asked despite [toolchain] prefer:\n{out}")
+        check(code == 0 and "Install Windhover Clang" not in out, f"asked despite [toolchain] prefer:\n{out}")
     except Failure as e:
         print(f"FAILED: {e}")
         return 1

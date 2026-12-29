@@ -1,14 +1,14 @@
-// Private to the manifest module: running a kestrel.build script.
+// Private to the manifest module: running a windhover.build script.
 #pragma once
 
-#include <kestrel/manifest/manifest.hpp>
+#include <windhover/manifest/manifest.hpp>
 
 #include <toml.hpp>
 
-namespace kestrel::manifest {
+namespace windhover::manifest {
 
 struct ScriptResult {
-    // What the script built, as if it had been read from a kestrel.toml.
+    // What the script built, as if it had been read from a windhover.toml.
     // Nodes carry the script's source positions; the `end` of a key's region
     // is {0, n} for the n-th key, because positions do not give the order in
     // a loop (Parser::ordered).
@@ -17,8 +17,8 @@ struct ScriptResult {
     std::vector<ScriptOption> options;
 };
 
-// Runs `<dir>/kestrel.build`. `display` names it in diagnostics and `base` is
-// the parsed kestrel.toml next to it (nullptr: none). Every file read
+// Runs `<dir>/windhover.build`. `display` names it in diagnostics and `base` is
+// the parsed windhover.toml next to it (nullptr: none). Every file read
 // as script goes to `files`.
 [[nodiscard]] diag::Result<ScriptResult> runScript(const std::filesystem::path& dir, const std::string& display,
                                                    const toml::table* base, const ScriptInputs& inputs,
@@ -32,4 +32,4 @@ struct ScriptResult {
 [[nodiscard]] std::optional<Manifest> parseTable(const toml::table& root, std::string displayPath, diag::Diagnostics& diags,
                                                  ParseOptions options);
 
-}  // namespace kestrel::manifest
+}  // namespace windhover::manifest

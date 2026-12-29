@@ -2,28 +2,28 @@
 """End-to-end tests for M2 manifest features, on small generated projects.
 
   when   [[target.X.when]] blocks apply per configuration
-  test   `kestrel test`: build + run, filters, timeouts, JUnit, exit codes
+  test   `wind test`: build + run, filters, timeouts, JUnit, exit codes
   footprints  tests run again only when a function they entered changed
   shared   test passes in the cache
   early    failed and long tests start before the rest is built
-  tune     `kestrel tune`
-  against  `kestrel report --against <commit>`
+  tune     `wind tune`
+  against  `wind report --against <commit>`
   ws     workspaces: members, cross-member deps, running inside a member
   gen    [[generate]] steps: [tools] and host_tool generators, generated
          headers and sources, write-if-changed (restat)
   cache  [cache] runs compiles (and only compiles) through the launcher
-  explain  `kestrel explain` for targets, sources, headers and outputs
-  report   the Chrome trace written by each build and `kestrel report`
+  explain  `wind explain` for targets, sources, headers and outputs
+  report   the Chrome trace written by each build and `wind report`
   prebuilt  [dependencies.X] prebuilt, a library used without vcpkg
   pch      precompiled headers (pch, pch_reuse_from) and unity builds
   project_pch  precompiled headers picked from the project's own headers
-  check    `kestrel check --unity` finds unity-unsafe code
-  pchapply `kestrel pch <target> --apply` writes a pch.h and sets pch
-  warm     `kestrel warm`, the main branch built ahead of a pull
-  helpers  `kestrel build --with <host>`, compiles on another computer
-  shard    `kestrel build --shard i/n`, one build on several machines
-  templates `kestrel templates <target> --apply` shares repeated instantiations
-  script   kestrel.build scripts: examples/script, options, what makes them run anew
+  check    `wind check --unity` finds unity-unsafe code
+  pchapply `wind pch <target> --apply` writes a pch.h and sets pch
+  warm     `wind warm`, the main branch built ahead of a pull
+  helpers  `wind build --with <host>`, compiles on another computer
+  shard    `wind build --shard i/n`, one build on several machines
+  templates `wind templates <target> --apply` shares repeated instantiations
+  script   windhover.build scripts: examples/script, options, what makes them run anew
 """
 import argparse
 import glob
@@ -60,12 +60,12 @@ def write(root, files):
             f.write(textwrap.dedent(text).lstrip())
 
 
-def run(kestrel, root, *args, expect=0, env=None):
-    p = subprocess.run([kestrel, *args], cwd=root, capture_output=True, text=True, encoding="utf-8",
+def run(wind, root, *args, expect=0, env=None):
+    p = subprocess.run([wind, *args], cwd=root, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", env=env)
     out = p.stdout + p.stderr
     if p.returncode != expect:
-        raise Failure(f"kestrel {' '.join(args)} exited {p.returncode}, expected {expect}:\n{out}")
+        raise Failure(f"wind {' '.join(args)} exited {p.returncode}, expected {expect}:\n{out}")
     return out
 
 
@@ -74,10 +74,10 @@ def program(root, config, name):
     return p.stdout.strip()
 
 
-def test_when(kestrel, work):
+def test_when(wind, work):
     root = os.path.join(work, "when")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "when"
@@ -100,17 +100,17 @@ def test_when(kestrel, work):
             int main() { std::printf("%s %s %s\\n", BASE, MODE, HOST); }
         """,
     })
-    run(kestrel, root, "build")
-    run(kestrel, root, "build", "--config", "release")
+    run(wind, root, "build")
+    run(wind, root, "build", "--config", "release")
     check(program(root, "debug", "app") == "base debug known", "when: debug defines")
     check(program(root, "release", "app") == "base release known", "when: release defines")
     print("ok: [[when]] blocks apply per configuration")
 
 
-def test_tests(kestrel, work):
+def test_tests(wind, work):
     root = os.path.join(work, "tests")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "tests"
@@ -163,43 +163,43 @@ def test_tests(kestrel, work):
             int main() { std::this_thread::sleep_for(std::chrono::seconds(60)); }
         """,
     })
-    out = run(kestrel, root, "test", "--list")
+    out = run(wind, root, "test", "--list")
     out = "\n".join(l for l in out.splitlines() if not l.startswith("capturing the MSVC environment"))
     check(out.split() == ["unit", "[fast]", "failing", "[fast,", "broken]", "hang", "[slow]"], f"test --list:\n{out}")
 
-    out = run(kestrel, root, "test", "unit")
+    out = run(wind, root, "test", "unit")
     check("PASS" in out and "test result: ok. 1 passed" in out, f"test unit:\n{out}")
     check(not os.path.exists(os.path.join(root, "out", "debug", "bin", "failing" + EXE)),
           "test unit built tests that were not selected")
 
     junit = os.path.join(root, "report.xml")
-    out = run(kestrel, root, "test", "--junit", junit, expect=4)
+    out = run(wind, root, "test", "--junit", junit, expect=4)
     check("FAIL" in out and "assertion failed: 1 == 2" in out, f"failure output not shown:\n{out}")
     check("TIMEOUT" in out and "hang" in out, f"timeout not reported:\n{out}")
     check("1 passed, 2 failed (3 total)" in out, f"summary:\n{out}")
     suite = ET.parse(junit).getroot()
     check(suite.get("tests") == "3" and suite.get("failures") == "2", f"junit counts: {suite.attrib}")
 
-    out = run(kestrel, root, "test", "-l", "fast", "--exclude-label", "broken")
+    out = run(wind, root, "test", "-l", "fast", "--exclude-label", "broken")
     check("1 passed, 0 failed (1 total)" in out, f"label filter:\n{out}")
 
-    out = run(kestrel, root, "test", "units", expect=2)
+    out = run(wind, root, "test", "units", expect=2)
     check("did you mean 'unit'?" in out, f"unknown test:\n{out}")
-    out = run(kestrel, root, "test", "core", expect=2)
+    out = run(wind, root, "test", "core", expect=2)
     check("'core' is not a test target" in out, f"non-test target:\n{out}")
 
-    # `kestrel build` builds tests too, and stays a no-op afterwards.
-    run(kestrel, root, "build")
-    out = run(kestrel, root, "build")
+    # `wind build` builds tests too, and stays a no-op afterwards.
+    run(wind, root, "build")
+    out = run(wind, root, "build")
     check("no work to do" in out, f"build after test is not a no-op:\n{out}")
-    print("ok: kestrel test")
+    print("ok: wind test")
 
 
-def test_test_reuse(kestrel, work):
+def test_test_reuse(wind, work):
     """[target.X.test] inputs (a pass stands until something changes) and parallel_cases."""
     root = os.path.join(work, "test-reuse")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "reuse"
@@ -246,31 +246,31 @@ def test_test_reuse(kestrel, work):
             }
         """,
     })
-    out = run(kestrel, root, "test", "-v", "-j", "3")
+    out = run(wind, root, "test", "-v", "-j", "3")
     check("3 passed, 0 failed (3 total)" in out, f"first run:\n{out}")
     check(all(f"shard {i}/3" in out for i in range(3)), f"parallel_cases did not split the run:\n{out}")
-    out = run(kestrel, root, "test")
+    out = run(wind, root, "test")
     check("3 passed (1 unchanged, not run), 0 failed (3 total)" in out, f"second run:\n{out}")
     check("reads" not in out and "always" in out, f"second run:\n{out}")
     junit = os.path.join(root, "report.xml")
-    run(kestrel, root, "test", "--junit", junit)
+    run(wind, root, "test", "--junit", junit)
     check(ET.parse(junit).getroot().get("tests") == "3", "junit leaves out the reused test")
-    check("not run" not in run(kestrel, root, "test", "--rerun"), "--rerun")
-    check("not run" not in run(kestrel, root, "test", "reads"), "a named test must run")
+    check("not run" not in run(wind, root, "test", "--rerun"), "--rerun")
+    check("not run" not in run(wind, root, "test", "reads"), "a named test must run")
 
     write(root, {"data/value.txt": "2\n"})
-    check("1 failed" in run(kestrel, root, "test", expect=4), "changed input: the failure must show")
-    check("1 failed" in run(kestrel, root, "test", expect=4), "a failed test must run again")
+    check("1 failed" in run(wind, root, "test", expect=4), "changed input: the failure must show")
+    check("1 failed" in run(wind, root, "test", expect=4), "a failed test must run again")
     write(root, {"data/value.txt": "1\n"})
-    check("not run" not in run(kestrel, root, "test"), "fixed input: must run")
-    check("1 unchanged" in run(kestrel, root, "test"), "fixed input: the new pass stands")
+    check("not run" not in run(wind, root, "test"), "fixed input: must run")
+    check("1 unchanged" in run(wind, root, "test"), "fixed input: the new pass stands")
     # Only the shared library changes; the test program itself is not relinked.
     write(root, {"lib.cpp": open(os.path.join(root, "lib.cpp")).read().replace("return 1", "return 0")})
-    check("1 failed" in run(kestrel, root, "test", expect=4), "changed shared library: the failure must show")
+    check("1 failed" in run(wind, root, "test", expect=4), "changed shared library: the failure must show")
     print("ok: test inputs and parallel_cases")
 
 
-def test_footprints(kestrel, work):
+def test_footprints(wind, work):
     """Tests with `inputs` run again only when a function they entered changed."""
     if not sys.platform.startswith("linux") or os.uname().machine != "x86_64":
         print("skip: footprints (x86-64 Linux only)")
@@ -318,7 +318,7 @@ def test_footprints(kestrel, work):
         "forks": "if (pid_t p = fork(); p == 0) _exit(used(1) == 2 ? 0 : 1); else { int st = 1; waitpid(p, &st, 0); ok = st == 0; }",
     }
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "footprints"
@@ -347,7 +347,7 @@ def test_footprints(kestrel, work):
     everything = set(checks)
 
     def ran(expect=0):
-        out = run(kestrel, root, "test", expect=expect)
+        out = run(wind, root, "test", expect=expect)
         return set(re.findall(r"^\[ *\d+/\d+\] (?:PASS|FAIL) +(\w+)", out, re.M)), out
 
     check(ran()[0] == everything, "first run")
@@ -380,22 +380,22 @@ def test_footprints(kestrel, work):
     # Runs before main in every program that has it.
     edit("int used(int x) {", "static const int early = [] { return used(3); }();\nint used(int x) {", everything)
     # What a test reads by itself is not in its functions.
-    toml = os.path.join(root, "kestrel.toml")
-    write(root, {"kestrel.toml": open(toml).read().replace("test.inputs = []", 'test.args = ["x"]\ntest.inputs = []', 1)})
+    toml = os.path.join(root, "windhover.toml")
+    write(root, {"windhover.toml": open(toml).read().replace("test.inputs = []", 'test.args = ["x"]\ntest.inputs = []', 1)})
     check(ran()[0] == {"calls"}, "other arguments")
-    check("not run" not in run(kestrel, root, "test", "--rerun"), "--rerun")
+    check("not run" not in run(wind, root, "test", "--rerun"), "--rerun")
     print("ok: only tests that enter a changed function run again")
 
 
-def test_shared_passes(kestrel, work):
+def test_shared_passes(wind, work):
     """The cache knows the tests that passed with the same program and inputs."""
     files = {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "shared"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             [target.reads]
             type = "test"
             sources = ["reads.cpp"]
@@ -410,33 +410,33 @@ def test_shared_passes(kestrel, work):
     }
     root = os.path.join(work, "shared-passes")
     if not WINDOWS:
-        files["kestrel.toml"] = files["kestrel.toml"].replace('backend = "kestrel"', 'backend = "kestrel"\n            portable = true')
-    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "shared-passes-cache"), KESTREL_CACHE_VERIFY="0")
+        files["windhover.toml"] = files["windhover.toml"].replace('backend = "windhover"', 'backend = "windhover"\n            portable = true')
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=os.path.join(work, "shared-passes-cache"), WINDHOVER_CACHE_VERIFY="0")
     config = ["-c", "release"] if WINDOWS else []  # incremental links of debug builds differ each time
     write(root, files)
-    check("[1/1] PASS" in run(kestrel, root, "test", *config, env=env), "first run")
+    check("[1/1] PASS" in run(wind, root, "test", *config, env=env), "first run")
     says = "passed before with the same program and inputs"
     shutil.rmtree(os.path.join(root, "out"))
-    check(says in run(kestrel, root, "test", *config, env=env), "after a clean")
-    check("[1/1] PASS" in run(kestrel, root, "test", *config, "--rerun", env=env), "--rerun")
+    check(says in run(wind, root, "test", *config, env=env), "after a clean")
+    check("[1/1] PASS" in run(wind, root, "test", *config, "--rerun", env=env), "--rerun")
     if not WINDOWS:  # MSVC's keys hold the folder
         other = os.path.join(work, "shared-passes-2")
         write(other, files)
-        out = run(kestrel, other, "test", *config, env=dict(env, SOME_VARIABLE="that the test does not name"))
+        out = run(wind, other, "test", *config, env=dict(env, SOME_VARIABLE="that the test does not name"))
         check(says in out, f"another folder:\n{out}")
         shutil.rmtree(os.path.join(other, "out"))
-        check("1 failed" in run(kestrel, other, "test", *config, env=dict(env, SHARED_TEST_FAILS="1"), expect=4), "a variable that the test reads")
+        check("1 failed" in run(wind, other, "test", *config, env=dict(env, SHARED_TEST_FAILS="1"), expect=4), "a variable that the test reads")
         shutil.rmtree(os.path.join(other, "out"))
         write(other, {"data/value.txt": "2\n"})
-        check("1 failed" in run(kestrel, other, "test", *config, env=env, expect=4), "another input")
+        check("1 failed" in run(wind, other, "test", *config, env=env, expect=4), "another input")
     print("ok: test passes in the cache")
 
 
-def test_early_tests(kestrel, work):
+def test_early_tests(wind, work):
     """Tests that failed last time are built first and run while the rest is built."""
     root = os.path.join(work, "early-tests")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "early"
@@ -458,26 +458,26 @@ def test_early_tests(kestrel, work):
         """,
         "other.cpp": "int main() { return 0; }\n",
     })
-    check("2 passed, 1 failed (3 total)" in run(kestrel, root, "test", expect=4), "first run")
+    check("2 passed, 1 failed (3 total)" in run(wind, root, "test", expect=4), "first run")
     write(root, {"fails.cpp": "int main() { return 2; }\n", "other.cpp": "int main() { return 0 * 2; }\n"})
-    out = run(kestrel, root, "test", expect=4)
+    out = run(wind, root, "test", expect=4)
     check("2 passed, 1 failed (3 total)" in out and out.count("] FAIL") == 1, f"an edit:\n{out}")
     check(out.index("running 2 tests") < out.index("running 1 test\n"), f"the failed and the slow one go first:\n{out}")
     # The rest does not build: the slow test is stopped, and nothing is lost.
     write(root, {"other.cpp": "int main() { return nothing; }\n"})
     start = time.time()
-    run(kestrel, root, "test", expect=1)
+    run(wind, root, "test", expect=1)
     check(time.time() - start < 20, "a build error ends the run")
     write(root, {"other.cpp": "int main() { return 0; }\n", "fails.cpp": "int main() { return 0; }\n"})
-    check("3 passed, 0 failed (3 total)" in run(kestrel, root, "test"), "repaired")
+    check("3 passed, 0 failed (3 total)" in run(wind, root, "test"), "repaired")
     print("ok: failed and long tests start before the rest is built")
 
 
-def test_tune(kestrel, work):
-    """`kestrel tune` measures settings without touching the project's own build."""
+def test_tune(wind, work):
+    """`wind tune` measures settings without touching the project's own build."""
     root = os.path.join(work, "tune")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "tune"
@@ -492,32 +492,32 @@ def test_tune(kestrel, work):
         **{f"src/f{i}.cpp": f"#include <algorithm>\n#include <functional>\n#include <iostream>\n#include <map>\n#include <regex>\n#include <string>\nint f{i}() {{ return 0; }}\n"
            for i in range(16)},
     })
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     commands = open(os.path.join(root, "compile_commands.json")).read()
-    before = open(os.path.join(root, "kestrel.toml")).read()
-    out = run(kestrel, root, "tune")
+    before = open(os.path.join(root, "windhover.toml")).read()
+    out = run(wind, root, "tune")
     check("std_pch = true" in out and "unity = { enabled = true }" in out, out)
-    check(open(os.path.join(root, "kestrel.toml")).read() == before, "tune without --apply changed the manifest")
+    check(open(os.path.join(root, "windhover.toml")).read() == before, "tune without --apply changed the manifest")
     check(open(os.path.join(root, "compile_commands.json")).read() == commands, "tune changed compile_commands.json")
     check(not os.path.exists(os.path.join(root, "out", "tune")), "tune left its builds behind")
-    check("no work to do" in run(kestrel, root, "build"), "tune touched the project's build")
-    out = run(kestrel, root, "tune", "--apply")
-    text = open(os.path.join(root, "kestrel.toml")).read()
+    check("no work to do" in run(wind, root, "build"), "tune touched the project's build")
+    out = run(wind, root, "tune", "--apply")
+    text = open(os.path.join(root, "windhover.toml")).read()
     # With 16 sources that only read standard headers, one of the two must win by far.
     check("std_pch = true  # for now" in text or "unity = { enabled = true }" in text, f"{out}\n{text}")
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     print("ok: tune")
 
 
-def test_against(kestrel, work):
+def test_against(wind, work):
     """`report --against` names the header that made compiles slower."""
     if not shutil.which("git"):
         print("skip: report --against (no git)")
         return
     root = os.path.join(work, "against")
     write(root, {
-        ".gitignore": "/out/\n/.kestrel/\n/compile_commands.json\n",
-        "kestrel.toml": """
+        ".gitignore": "/out/\n/.windhover/\n/compile_commands.json\n",
+        "windhover.toml": """
             format = 1
             [project]
             name = "against"
@@ -540,27 +540,27 @@ def test_against(kestrel, work):
     git("config", "core.autocrlf", "true")  # as Git for Windows sets it; it warns
     git("add", "-A")
     git("commit", "-q", "-m", "first")
-    check("no compile reads anything" in run(kestrel, root, "report", "--against", "HEAD"), "nothing changed")
+    check("no compile reads anything" in run(wind, root, "report", "--against", "HEAD"), "nothing changed")
     write(root, {"src/a.h": "#pragma once\n#include <regex>\n"})
-    out = run(kestrel, root, "report", "--against", "HEAD", "--max-slower", "100")
+    out = run(wind, root, "report", "--against", "HEAD", "--max-slower", "100")
     check("(2 compiles)" in out and re.search(r"\+\d+\.\d+ s +2  src/a\.h \(now includes <regex>\)", out), out)
-    check("more than the 0.01 s" in run(kestrel, root, "report", "--against", "HEAD", "--max-slower", "0.01", expect=1), "over the budget")
-    check(not os.path.exists(os.path.join(root, ".kestrel", "against")), "report --against left its checkout behind")
-    check("cannot compare" in run(kestrel, root, "report", "--against", "nothing", expect=2), "unknown commit")
+    check("more than the 0.01 s" in run(wind, root, "report", "--against", "HEAD", "--max-slower", "0.01", expect=1), "over the budget")
+    check(not os.path.exists(os.path.join(root, ".windhover", "against")), "report --against left its checkout behind")
+    check("cannot compare" in run(wind, root, "report", "--against", "nothing", expect=2), "unknown commit")
     print("ok: report --against")
 
 
-def test_workspace(kestrel, work):
+def test_workspace(wind, work):
     root = os.path.join(work, "ws")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "ws"
             [workspace]
             members = ["libs/*", "app"]
         """,
-        "libs/core/kestrel.toml": """
+        "libs/core/windhover.toml": """
             format = 1
             [project]
             name = "core"
@@ -576,7 +576,7 @@ def test_workspace(kestrel, work):
         "libs/core/include/core/core.hpp": "int core_value();\n",
         "libs/core/src/core.cpp": '#include "core/core.hpp"\nint core_value() { return 21; }\n',
         "libs/core/tests/t.cpp": '#include "core/core.hpp"\nint main() { return core_value() == 21 ? 0 : 1; }\n',
-        "app/kestrel.toml": """
+        "app/windhover.toml": """
             format = 1
             [project]
             name = "app"
@@ -587,19 +587,19 @@ def test_workspace(kestrel, work):
         """,
         "app/src/main.cpp": '#include <cstdio>\n#include "core/core.hpp"\nint main() { std::printf("%d\\n", core_value() * 2); }\n',
     })
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("CXX libs/core/src/core.cpp" in out and "CXX app/src/main.cpp" in out, f"workspace build:\n{out}")
     check(program(root, "debug", "app") == "42", "workspace: app output")
-    check("no work to do" in run(kestrel, root, "build"), "workspace: second build is not a no-op")
+    check("no work to do" in run(wind, root, "build"), "workspace: second build is not a no-op")
 
     # Inside a member: build and test that member, with outputs at the workspace root.
-    out = run(kestrel, os.path.join(root, "libs", "core"), "test")
+    out = run(wind, os.path.join(root, "libs", "core"), "test")
     check("1 passed" in out and "core_tests" in out, f"test inside member:\n{out}")
     check(not os.path.exists(os.path.join(root, "libs", "core", "out")), "member build wrote its own out/")
 
     # A new member directory is noticed without touching the root manifest.
     write(root, {
-        "libs/extra/kestrel.toml": """
+        "libs/extra/windhover.toml": """
             format = 1
             [project]
             name = "extra"
@@ -610,19 +610,19 @@ def test_workspace(kestrel, work):
         """,
         "libs/extra/src/extra.cpp": "int extra() { return 1; }\n",
     })
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("CXX libs/extra/src/extra.cpp" in out, f"new member not built:\n{out}")
 
     # Duplicate target names across members are an error.
-    write(root, {"libs/extra/kestrel.toml": """
+    write(root, {"libs/extra/windhover.toml": """
             format = 1
             [project]
             name = "extra"
             [target.core]
             type = "static"
         """})
-    out = run(kestrel, root, "build", expect=2)
-    check("error[E0501]" in out and "libs/core/kestrel.toml" in out, f"E0501 missing:\n{out}")
+    out = run(wind, root, "build", expect=2)
+    check("error[E0501]" in out and "libs/core/windhover.toml" in out, f"E0501 missing:\n{out}")
     print("ok: workspaces")
 
 
@@ -630,11 +630,11 @@ def steps_of(out):
     return [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
 
 
-def test_generate(kestrel, work):
+def test_generate(wind, work):
     root = os.path.join(work, "gen")
     python = sys.executable.replace("\\", "/")
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "gen"
@@ -686,7 +686,7 @@ def test_generate(kestrel, work):
     # The tool is found on PATH: put this Python's directory first.
     env_path = os.path.dirname(python) + os.pathsep + os.environ.get("PATH", "")
     def build():
-        p = subprocess.run([kestrel, "build"], cwd=root, capture_output=True, text=True,
+        p = subprocess.run([wind, "build"], cwd=root, capture_output=True, text=True,
                            env={**os.environ, "PATH": env_path})
         out = p.stdout + p.stderr
         check(p.returncode == 0, f"gen build failed:\n{out}")
@@ -715,13 +715,13 @@ def test_generate(kestrel, work):
     print("ok: [[generate]]")
 
 
-def test_cache(kestrel, work):
+def test_cache(wind, work):
     if WINDOWS:
         print("skip: [cache] (the fake launcher is a shell script)")
         return
     root = os.path.join(work, "cache")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "cache"
@@ -751,13 +751,13 @@ def test_cache(kestrel, work):
     launcher = os.path.join(root, "tools", "fake-sccache")
     os.chmod(launcher, 0o755)
     log = os.path.join(root, "tools", "launches.txt")
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     check(program(root, "debug", "app") == "42", "cache: program output")
     with open(log, encoding="utf-8") as f:
         launches = f.read().split()
     check(len(launches) == 2, f"cache: expected 2 launched compiles, got {launches}")
     os.remove(launcher)
-    out = run(kestrel, root, "build", expect=2)
+    out = run(wind, root, "build", expect=2)
     check("E0801" in out, f"cache: missing launcher should be E0801:\n{out}")
     print("ok: [cache]")
 
@@ -768,18 +768,18 @@ def cached_steps(out):
     return 4 if WINDOWS and "with lld-link" in out or MAC else 3
 
 
-def test_own_cache(kestrel, work):
-    """Kestrel's own cache (Doc 7): hits after a clean, shadowing headers,
-    corrupted blobs, failed compiles, the verifier and `kestrel cache`."""
+def test_own_cache(wind, work):
+    """Windhover's own cache (Doc 7): hits after a clean, shadowing headers,
+    corrupted blobs, failed compiles, the verifier and `wind cache`."""
     root = os.path.join(work, "own-cache")
     shutil.rmtree(root, ignore_errors=True)
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "owncache"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             [target.lib]
             type = "static"
             sources = ["lib/*.cpp"]
@@ -796,15 +796,15 @@ def test_own_cache(kestrel, work):
     })
     cache_dir = os.path.join(work, "own-cache-store")
     shutil.rmtree(cache_dir, ignore_errors=True)
-    saved = os.environ.get("KESTREL_CACHE_DIR")
-    os.environ["KESTREL_CACHE_DIR"] = cache_dir
+    saved = os.environ.get("WINDHOVER_CACHE_DIR")
+    os.environ["WINDHOVER_CACHE_DIR"] = cache_dir
     try:
         def build(expect=0):
             time.sleep(0.15)  # results of files written in the last 100 ms are not stored
-            return run(kestrel, root, "build", expect=expect)
+            return run(wind, root, "build", expect=expect)
 
         def rebuild_clean():
-            run(kestrel, root, "clean", "--all")
+            run(wind, root, "clean", "--all")
             return build()
 
         out = build()
@@ -833,7 +833,7 @@ def test_own_cache(kestrel, work):
                                    cwd=root, capture_output=True, text=True)
                 check("lib.cpp" in p.stdout and "int (void)" in p.stdout, f"gdb on a restored split-DWARF build:\n{p.stdout}{p.stderr}")
         # The report and the trace say which steps came from the cache.
-        rep = run(kestrel, root, "report")
+        rep = run(wind, root, "report")
         check(f"cache: {n} steps restored" in rep, f"own cache: report:\n{rep}")
         with open(os.path.join(root, "out", "debug", "trace.json"), encoding="utf-8") as f:
             check(f.read().count('"cache": "restored from the cache"') == n, "own cache: trace lacks cache status")
@@ -874,11 +874,11 @@ def test_own_cache(kestrel, work):
               f"own cache: restored source should hit again:\n{out}")
 
         # The verifier rebuilds every hit and finds no difference.
-        os.environ["KESTREL_CACHE_VERIFY"] = "1"
+        os.environ["WINDHOVER_CACHE_VERIFY"] = "1"
         try:
             out = rebuild_clean()
         finally:
-            os.environ["KESTREL_CACHE_VERIFY"] = "0"
+            os.environ["WINDHOVER_CACHE_VERIFY"] = "0"
         check("MISMATCH" not in out and f"cache: {n} hits" in out, f"own cache: verifier:\n{out}")
 
         # __DATE__ and __TIME__ change without any input: never stored.
@@ -893,26 +893,26 @@ def test_own_cache(kestrel, work):
         write(root, {"in.txt": "old"})
         def step(code):
             time.sleep(0.15)
-            return subprocess.run([kestrel, "__cache", "--key", "ab" * 32, "--direct", "--in", "in.txt", "--out", "out.txt",
+            return subprocess.run([wind, "__cache", "--key", "ab" * 32, "--direct", "--in", "in.txt", "--out", "out.txt",
                                    "--", sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
         check(step("open('in.txt', 'w').write('new'); open('out.txt', 'w').write('new')").returncode == 0, "own cache: step")
         write(root, {"in.txt": "old"})
         check(step("raise SystemExit(3)").returncode == 3, "own cache: a result made from a newer input was reused")
 
-        stats = run(kestrel, root, "cache")
+        stats = run(wind, root, "cache")
         check("results:" in stats and cache_dir.replace("\\", "/") in stats.replace("\\", "/"), stats)
-        run(kestrel, root, "cache", "clear")
-        check("results:    0" in run(kestrel, root, "cache", "stats"), "own cache: clear")
+        run(wind, root, "cache", "clear")
+        check("results:    0" in run(wind, root, "cache", "stats"), "own cache: clear")
     finally:
         if saved is None:
-            os.environ.pop("KESTREL_CACHE_DIR", None)
+            os.environ.pop("WINDHOVER_CACHE_DIR", None)
         else:
-            os.environ["KESTREL_CACHE_DIR"] = saved
+            os.environ["WINDHOVER_CACHE_DIR"] = saved
     print("ok: own cache")
 
 
-def test_own_cache_remote(kestrel, work):
-    """[cache] backend = "kestrel" with an HTTP remote (Doc 7 §7.10):
+def test_own_cache_remote(wind, work):
+    """[cache] backend = "windhover" with an HTTP remote (Doc 7 §7.10):
     CI uploads, developers download, verify and never upload; a corrupt or
     unreachable remote only costs time."""
     import json
@@ -930,12 +930,12 @@ def test_own_cache_remote(kestrel, work):
     root = os.path.join(work, "own-cache-remote")
     shutil.rmtree(root, ignore_errors=True)
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "remotecache"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             remote = "{base}"
             [target.lib]
             type = "static"
@@ -950,16 +950,16 @@ def test_own_cache_remote(kestrel, work):
         "lib/lib.cpp": '#include "lib/lib.h"\nint lib_value() { return 42; }\n',
         "app/main.cpp": '#include <cstdio>\n#include "lib/lib.h"\nint main() { std::printf("%d\\n", lib_value()); }\n',
     })
-    base_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "KESTREL_CACHE_MODE")}
+    base_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "WINDHOVER_CACHE_MODE")}
 
     def build(local, ci=False, token="s3cret", clean=True, expect=0):
-        env = dict(base_env, KESTREL_CACHE_DIR=os.path.join(work, local), KESTREL_CACHE_TOKEN=token)
+        env = dict(base_env, WINDHOVER_CACHE_DIR=os.path.join(work, local), WINDHOVER_CACHE_TOKEN=token)
         if ci:
             env["CI"] = "true"
         if clean:
-            subprocess.run([kestrel, "clean", "--all"], cwd=root, capture_output=True, env=env)
+            subprocess.run([wind, "clean", "--all"], cwd=root, capture_output=True, env=env)
         time.sleep(0.15)
-        p = subprocess.run([kestrel, "build"], cwd=root, capture_output=True, text=True, env=env)
+        p = subprocess.run([wind, "build"], cwd=root, capture_output=True, text=True, env=env)
         out = p.stdout + p.stderr
         if p.returncode != expect:
             raise Failure(f"remote cache build exited {p.returncode}:\n{out}")
@@ -983,10 +983,10 @@ def test_own_cache_remote(kestrel, work):
         out = build("rc-dev")
         check(f"cache: {n} hits, 0 stored" in out,
               f"remote cache: second build should hit locally:\n{out}")
-        # `kestrel fetch` does the same without building.
-        env5 = dict(base_env, KESTREL_CACHE_DIR=os.path.join(work, "rc-dev5"), KESTREL_CACHE_TOKEN="s3cret")
-        subprocess.run([kestrel, "clean", "--all"], cwd=root, capture_output=True, env=env5)
-        p = subprocess.run([kestrel, "fetch"], cwd=root, capture_output=True, text=True, env=env5)
+        # `wind fetch` does the same without building.
+        env5 = dict(base_env, WINDHOVER_CACHE_DIR=os.path.join(work, "rc-dev5"), WINDHOVER_CACHE_TOKEN="s3cret")
+        subprocess.run([wind, "clean", "--all"], cwd=root, capture_output=True, env=env5)
+        p = subprocess.run([wind, "fetch"], cwd=root, capture_output=True, text=True, env=env5)
         check(p.returncode == 0 and f"{n} out-of-date steps: 0 already cached here, {n} fetched" in p.stdout + p.stderr,
               f"remote cache: fetch:\n{p.stdout}{p.stderr}")
         out = build("rc-dev5", clean=False)
@@ -1016,7 +1016,7 @@ def test_own_cache_remote(kestrel, work):
     print("ok: own cache with a remote")
 
 
-def test_cache_remote(kestrel, work):
+def test_cache_remote(wind, work):
     if WINDOWS:
         print("skip: [cache] remote (the fake launcher is a shell script)")
         return
@@ -1034,8 +1034,8 @@ def test_cache_remote(kestrel, work):
         sources = ["src/*.cpp"]
     """
     write(root, {
-        "kestrel.toml": manifest,
-        # Named sccache so kestrel manages the server; records its settings.
+        "windhover.toml": manifest,
+        # Named sccache so windhover manages the server; records its settings.
         "tools/sccache": """
             #!/bin/sh
             log="$(dirname "$0")/log.txt"
@@ -1053,12 +1053,12 @@ def test_cache_remote(kestrel, work):
             return f.read().splitlines()
 
     env = dict(os.environ)
-    for v in ("CI", "TF_BUILD", "JENKINS_URL", "KESTREL_CACHE_MODE"):
+    for v in ("CI", "TF_BUILD", "JENKINS_URL", "WINDHOVER_CACHE_MODE"):
         env.pop(v, None)
 
     def build(extra=None):
         e = dict(env, **(extra or {}))
-        p = subprocess.run([kestrel, "build"], cwd=root, capture_output=True, text=True, env=e)
+        p = subprocess.run([wind, "build"], cwd=root, capture_output=True, text=True, env=e)
         if p.returncode != 0:
             raise Failure(f"cache-remote build failed:\n{p.stdout}{p.stderr}")
 
@@ -1081,10 +1081,10 @@ def test_cache_remote(kestrel, work):
     print("ok: [cache] remote")
 
 
-def test_explain(kestrel, work):
+def test_explain(wind, work):
     root = os.path.join(work, "explain")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "explain"
@@ -1101,31 +1101,31 @@ def test_explain(kestrel, work):
         "src/core.cpp": '#include "core.h"\nint core() { return 7; }\n',
         "app/main.cpp": '#include "core.h"\nint main() { return core() == 7 ? 0 : 1; }\n',
     })
-    run(kestrel, root, "build")
-    out = run(kestrel, root, "explain", "app")
+    run(wind, root, "build")
+    out = run(wind, root, "explain", "app")
     check("of target app" in out and "up to date" in out, f"explain app after a build:\n{out}")
-    out = run(kestrel, root, "explain", "src/core.cpp")
-    check('sources pattern "src/*.cpp" (kestrel.toml:6)' in out, f"explain source provenance:\n{out}")
-    out = run(kestrel, root, "explain", "src/core.h")
+    out = run(wind, root, "explain", "src/core.cpp")
+    check('sources pattern "src/*.cpp" (windhover.toml:6)' in out, f"explain source provenance:\n{out}")
+    out = run(wind, root, "explain", "src/core.h")
     check("a header read by 2 compiles" in out, f"explain header:\n{out}")
     # Paths relative to the current directory work too.
-    out = run(kestrel, os.path.join(root, "src"), "explain", "core.cpp")
+    out = run(wind, os.path.join(root, "src"), "explain", "core.cpp")
     check("of target core" in out, f"explain from a subdirectory:\n{out}")
 
     # Change the header: both objects, the library and the executable would rebuild.
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.h"), "a", encoding="utf-8") as f:
         f.write("#define CORE_UNUSED_CHANGE 1\n")  # a comment would skip the compiles (Doc 19 P3)
-    out = run(kestrel, root, "explain", "app")
+    out = run(wind, root, "explain", "app")
     check("out of date; building it runs 4 steps" in out, f"explain after a header change:\n{out}")
     # (Compiles use restat for early cutoff, so Ninja compares its recorded time.)
     check("is older than its input src/core.h" in out or "was built before its input src/core.h last changed" in out,
           f"explain reason:\n{out}")
     check("CXX src/core.cpp" in out and "CXX app/main.cpp" in out, f"explain steps:\n{out}")
     # explain builds nothing.
-    out = run(kestrel, root, "explain", "app")
+    out = run(wind, root, "explain", "app")
     check("out of date" in out, "explain must not build")
-    out = run(kestrel, root, "build", "--explain")
+    out = run(wind, root, "build", "--explain")
     check("older than most recent input src/core.h" in out, f"build --explain:\n{out}")
     # An unused macro leaves the objects identical: early cutoff skips the
     # archive and the link (Doc 18 L4).
@@ -1136,14 +1136,14 @@ def test_explain(kestrel, work):
     time.sleep(0.05)
     with open(os.path.join(root, "src", "core.cpp"), "w", encoding="utf-8") as f:
         f.write('#include "core.h"\nint core() { volatile int x = 7; return x; }\n')
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("LINK " in out, f"a code change should relink:\n{out}")
-    out = run(kestrel, root, "explain", "nope.cpp", expect=2)
+    out = run(wind, root, "explain", "nope.cpp", expect=2)
     check("E0010" in out, f"explain unknown path:\n{out}")
     print("ok: explain")
 
 
-def test_report(kestrel, work):
+def test_report(wind, work):
     import json
     root = os.path.join(work, "explain")  # reuses the project built by test_explain
     trace_path = os.path.join(root, "out", "debug", "trace.json")
@@ -1153,34 +1153,34 @@ def test_report(kestrel, work):
     check("CXX src/core.cpp" in names and any(n.startswith("LINK") for n in names), f"trace events: {names}")
     # A build with nothing to do keeps the last trace.
     before = os.path.getmtime(trace_path)
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     check(os.path.getmtime(trace_path) == before, "a no-op build rewrote trace.json")
-    out = run(kestrel, root, "report", "--top", "3")
+    out = run(wind, root, "report", "--top", "3")
     for needle in ("Last build:", "Slowest compiles", "Time per target", "Critical path of a full build",
                    "trace.json"):
         check(needle in out, f"report lacks '{needle}':\n{out}")
-    run(kestrel, root, "report", "--top", "x", expect=2)
-    out = run(kestrel, root, "report", "--pch")
+    run(wind, root, "report", "--top", "x", expect=2)
+    out = run(wind, root, "report", "--pch")
     check("No PCH candidates" in out, f"report --pch on a 2-file project:\n{out}")
     # Flame graph SVG: after a build, or from report, at the default or a given path.
-    out = run(kestrel, root, "build", "--flamegraph")
+    out = run(wind, root, "build", "--flamegraph")
     check("flame graph:" in out and os.path.exists(os.path.join(root, "out", "debug", "build.flamegraph")),
           f"build --flamegraph:\n{out}")
     svg = os.path.join(work, "build-flame.svg")
-    run(kestrel, root, "report", f"--flamegraph={svg}")
+    run(wind, root, "report", f"--flamegraph={svg}")
     with open(svg, encoding="utf-8") as f:
         check("core.cpp" in f.read(), "the flame graph SVG lacks core.cpp")
     other = os.path.join(work, "flame.svg")
-    run(kestrel, root, "report", f"--flamegraph={other}")
+    run(wind, root, "report", f"--flamegraph={other}")
     check(os.path.exists(other), "report --flamegraph=<file> wrote nothing")
-    run(kestrel, root, "build", "--flamegraph=", expect=2)
+    run(wind, root, "build", "--flamegraph=", expect=2)
     print("ok: report")
 
 
-def test_ide_vs(kestrel, work):
+def test_ide_vs(wind, work):
     import json
     root = os.path.join(work, "explain")  # reuses the project of test_explain
-    out = run(kestrel, root, "ide", "vs")
+    out = run(wind, root, "ide", "vs")
     for rel in (".vs/tasks.vs.json", ".vs/launch.vs.json", "CppProperties.json"):
         with open(os.path.join(root, rel), encoding="utf-8") as f:
             data = json.load(f)
@@ -1191,11 +1191,11 @@ def test_ide_vs(kestrel, work):
     print("ok: ide vs")
 
 
-def test_pch_unity(kestrel, work):
+def test_pch_unity(wind, work):
     import json
     root = os.path.join(work, "pch")
     files = {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "pch"
@@ -1235,14 +1235,14 @@ def test_pch_unity(kestrel, work):
         return [l.split("] ", 1)[1] for l in out.splitlines() if l.startswith("[") and "] " in l]
 
     for config in ("debug", "fast"):
-        out = run(kestrel, root, "build", "-c", config)
+        out = run(wind, root, "build", "-c", config)
         check("PCH src/pch.h" in out, f"{config}: no PCH step:\n{out}")
         check(len([s for s in steps(out) if s.startswith("PCH")]) == 1, f"{config}: extra must reuse core's PCH")
         check("Winvalid-pch" not in out and "not used because" not in out, f"{config}: PCH not used:\n{out}")
         p = subprocess.run([os.path.join(root, "out", config, "bin", "app" + EXE)])
         check(p.returncode == 0, f"{config}: app exited {p.returncode}")
 
-    out = run(kestrel, root, "build", "-c", "fast")
+    out = run(wind, root, "build", "-c", "fast")
     check("no work to do" in out, f"fast: second build is not a no-op:\n{out}")
     with open(os.path.join(root, "compile_commands.json"), encoding="utf-8") as f:
         cc = json.load(f)
@@ -1254,14 +1254,14 @@ def test_pch_unity(kestrel, work):
     time.sleep(0.05)
     with open(os.path.join(root, "src", "pch.h"), "a", encoding="utf-8") as f:
         f.write("#pragma pack()\n")
-    s = steps(run(kestrel, root, "build", "-c", "fast"))
+    s = steps(run(wind, root, "build", "-c", "fast"))
     check("PCH src/pch.h" in s and "CC src/cfile.c" not in s, f"after a pch.h edit: {s}")
     check(any("(unity, " in x for x in s), f"unity chunks did not rebuild: {s}")
 
     # Adding a source re-chunks locally: most chunks stay as they were.
     with open(os.path.join(root, "src", "f4b.cpp"), "w", encoding="utf-8") as f:
         f.write("int f4b() { return 0; }\n")
-    s = steps(run(kestrel, root, "build", "-c", "fast"))
+    s = steps(run(wind, root, "build", "-c", "fast"))
     compiles = [x for x in s if x.startswith("CXX")]
     check(1 <= len(compiles) <= 3, f"adding one file recompiled {compiles}")
 
@@ -1272,12 +1272,12 @@ def test_pch_unity(kestrel, work):
     time.sleep(0.05)
     with open(f2, "a", encoding="utf-8") as f:
         f.write("int f2_edit_1();\n")
-    s = steps(run(kestrel, root, "build", "-c", "fast"))
+    s = steps(run(wind, root, "build", "-c", "fast"))
     check("CXX src/f2.cpp" in s, f"first edit did not isolate f2.cpp: {s}")
     time.sleep(0.05)
     with open(f2, "a", encoding="utf-8") as f:
         f.write("int f2_edit_2();\n")
-    s = steps(run(kestrel, root, "build", "-c", "fast"))
+    s = steps(run(wind, root, "build", "-c", "fast"))
     compiles = [x for x in s if x.startswith("CXX")]
     check(compiles == ["CXX src/f2.cpp"], f"second edit recompiled {compiles}")
     with open(isolated_txt, encoding="utf-8") as f:
@@ -1294,19 +1294,19 @@ def test_pch_unity(kestrel, work):
         g("init", "-q")
         g("add", "-A")
         g("commit", "-q", "-m", "x")
-        with open(os.path.join(root, "kestrel.toml"), "a", encoding="utf-8") as f:
+        with open(os.path.join(root, "windhover.toml"), "a", encoding="utf-8") as f:
             f.write("# replan\n")
-        s = steps(run(kestrel, root, "build", "-c", "fast"))
+        s = steps(run(wind, root, "build", "-c", "fast"))
         check("CXX src/f2.cpp" not in s, f"committed f2.cpp did not rejoin its chunk: {s}")
         with open(isolated_txt, encoding="utf-8") as f:
             check(f.read().strip() == "", "unity-isolated.txt not emptied after commit")
     print("ok: pch and unity")
 
 
-def test_check_unity(kestrel, work):
+def test_check_unity(wind, work):
     root = os.path.join(work, "check-unity")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "cu"
@@ -1320,7 +1320,7 @@ def test_check_unity(kestrel, work):
         "src/b.cpp": "static int helper() { return 2; }\nint b() { return helper(); }\n",
         "src/c.cpp": "int c() { std::vector<int> v; return 3; }\n",
     })
-    out = run(kestrel, root, "check", "--unity", expect=1)
+    out = run(wind, root, "check", "--unity", expect=1)
     check(("redefinition" in out or "already has a body" in out) and "unity_exclude = [\"src/b.cpp\"]" in out, f"check --unity collision:\n{out}")
     check("CXX src/c.cpp on its own" in out, f"check --unity hidden dependency:\n{out}")
     # Fixed code passes.
@@ -1328,17 +1328,17 @@ def test_check_unity(kestrel, work):
         "src/b.cpp": "namespace { int helper_b() { return 2; } }\nint b() { return helper_b(); }\n",
         "src/c.cpp": "#include <vector>\nint c() { std::vector<int> v; return 3; }\n",
     })
-    out = run(kestrel, root, "check", "--unity")
+    out = run(wind, root, "check", "--unity")
     check("the code is unity-safe" in out, f"check --unity on fixed code:\n{out}")
-    run(kestrel, root, "check", expect=2)
+    run(wind, root, "check", expect=2)
     print("ok: check --unity")
 
 
-def test_unity_clash(kestrel, work):
+def test_unity_clash(wind, work):
     """Sources that do not work in a unity chunk compile on their own, without an error."""
     root = os.path.join(work, "unity-clash")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "uc"
@@ -1364,43 +1364,43 @@ def test_unity_clash(kestrel, work):
         with open(unsafe, encoding="utf-8") as f:
             return sorted(os.path.basename(x) for x in f.read().split())
 
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("redefinition" not in out and "already has a body" not in out, f"the clash's errors were shown:\n{out}")
     check('on their own' in out and '"src/b.cpp"' in out, f"no note about b.cpp:\n{out}")
     check(unsafe_names() == ["b.cpp"], f"unsafe: {unsafe_names()}")
     subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
-    check("no work to do" in run(kestrel, root, "build"), "a build after a clash is not up to date")
+    check("no work to do" in run(wind, root, "build"), "a build after a clash is not up to date")
 
     # Nothing calls missing(), so only a chunk drags it into the program.
-    run(kestrel, root, "clean")
+    run(wind, root, "clean")
     write(root, {"src/d.cpp": "int missing();\nint d() { return missing(); }\n"})
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     check(unsafe_names() == ["a.cpp", "b.cpp", "c.cpp", "d.cpp"], f"unsafe after a failed link: {unsafe_names()}")
     subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
 
     # A real error is reported, and the source goes back to its chunk once fixed.
-    run(kestrel, root, "clean")
+    run(wind, root, "clean")
     write(root, {"src/c.cpp": "int c() { return nonsense; }\n", "src/d.cpp": "int d() { return 4; }\n"})
-    out = run(kestrel, root, "build", expect=1)
+    out = run(wind, root, "build", expect=1)
     check(out.count("nonsense") >= 1, f"the error is missing:\n{out}")
     check("c.cpp" not in unsafe_names(), f"unsafe after a real error: {unsafe_names()}")
     write(root, {"src/c.cpp": "int c() { return 3; }\n"})
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)], check=True)
     # The same for a link.
     write(root, {"app/main.cpp": "int nowhere();\nint main() { return nowhere(); }\n"})
-    check("nowhere" in run(kestrel, root, "build", expect=1), "the link error is missing")
-    run(kestrel, root, "clean")
-    check("nowhere" in run(kestrel, root, "build", expect=1), "the first link's error is missing")
+    check("nowhere" in run(wind, root, "build", expect=1), "the link error is missing")
+    run(wind, root, "clean")
+    check("nowhere" in run(wind, root, "build", expect=1), "the first link's error is missing")
     print("ok: unity clash")
 
 
-def test_std_pch(kestrel, work):
+def test_std_pch(wind, work):
     """std_pch = true (Doc 18 L6): the standard headers the sources include are
     precompiled and force-included; `check --std-pch` lists unsafe directives."""
     root = os.path.join(work, "std_pch")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "stdpch"
@@ -1420,11 +1420,11 @@ def test_std_pch(kestrel, work):
         "src/local.h": "#pragma once\n",
         "app/main.cpp": "int a(); int b();\nint main() { return a() + b() == 5 ? 0 : 1; }\n",
     })
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("PCH std (core)" in out, f"no std PCH step:\n{out}")
     check(out.count("] PCH") == 1, f"app has no std_pch, core has one PCH:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "kestrel_pch.hxx"))
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "windhover_pch.hxx"))
     check(len(found) == 1, f"shared std PCH wrappers: {found}")
     wrapper = found[0]
     with open(wrapper, encoding="utf-8") as f:
@@ -1432,33 +1432,33 @@ def test_std_pch(kestrel, work):
     check("#include <string>\n" in text and "#include <vector>\n" in text and "local.h" not in text, f"wrapper:\n{text}")
     p = subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)])
     check(p.returncode == 0, f"app exited {p.returncode}")
-    check("no work to do" in run(kestrel, root, "build"), "second build is not a no-op")
+    check("no work to do" in run(wind, root, "build"), "second build is not a no-op")
 
     # Without [cache] too, a build from scratch takes the PCH from the last one.
     shutil.rmtree(os.path.join(root, "out"))
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
         log = f.read()
     check(log.count("\n") == 1 and log.startswith("H "), f"the std PCH was made again:\n{log}")
     check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 0, "app with the kept PCH")
-    check("no work to do" in run(kestrel, root, "build"), "the build after the kept PCH is not a no-op")
+    check("no work to do" in run(wind, root, "build"), "the build after the kept PCH is not a no-op")
     if WINDOWS:  # not with older Clangs elsewhere, see test_project_pch
         time.sleep(0.05)
         with open(os.path.join(root, "src", "local.h"), "a", encoding="utf-8") as f:
             f.write("// a comment\n")
-        check("no work to do" in run(kestrel, root, "build"), "a comment edit compiles something")
+        check("no work to do" in run(wind, root, "build"), "a comment edit compiles something")
 
-    out = run(kestrel, root, "check", "--std-pch")
+    out = run(wind, root, "check", "--std-pch")
     check("safe for all of them" in out, out)
 
     # A new file (a replan) with another standard header and a define before it.
     time.sleep(0.05)
     write(root, {"src/c.cpp": "#define _USE_MATH_DEFINES\n#include <map>\nint c() { return int(std::map<int, int>{}.size()); }\n"})
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("PCH std (core)" in out, f"the std PCH did not rebuild for <map>:\n{out}")
     with open(wrapper, encoding="utf-8") as f:
         check("#include <map>" in f.read(), "wrapper lacks <map>")
-    out = run(kestrel, root, "check", "--std-pch", expect=1)
+    out = run(wind, root, "check", "--std-pch", expect=1)
     check("core (std_pch on):" in out and "src/c.cpp:1: #define _USE_MATH_DEFINES  (before <map>)" in out, out)
 
     # Another library with std_pch, other include folders and other defines
@@ -1470,29 +1470,29 @@ def test_std_pch(kestrel, work):
                  "lib3/s.cpp": "#include <vector>\nint s() { return int(std::vector<int>{}.size()); }\n",
                  # cl has no #include_next; this path only exists next to MSVC's own headers
                  "lib3/inc/vector": "#include <../include/vector>\n" if os.name == "nt" else "#include_next <vector>\n"})
-    with open(os.path.join(root, "kestrel.toml"), "a", encoding="utf-8") as f:
+    with open(os.path.join(root, "windhover.toml"), "a", encoding="utf-8") as f:
         f.write('\n[target.lib2]\ntype = "static"\nsources = ["lib2/*.cpp"]\nincludes = ["lib2/inc"]\n'
                 'defines = ["LIB2_BUILD=1"]\nstd_pch = true\n'
                 '\n[target.lib3]\ntype = "static"\nsources = ["lib3/*.cpp"]\nincludes = ["lib3/inc"]\nstd_pch = true\n')
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("PCH std (core +1)" in out or "PCH std (lib2 +1)" in out, f"core and lib2 do not share:\n{out}")
     check("PCH std (lib3)" in out and out.count("] PCH") == 2, f"lib3 should keep its own:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
-    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "kestrel_pch.hxx"))
+    found = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "windhover_pch.hxx"))
     check(len(found) == 1, f"shared std PCH wrappers: {found}")
     with open(found[0], encoding="utf-8") as f:
         text = f.read()
     check("#include <deque>" in text and "#include <map>" in text, f"union of headers:\n{text}")
-    check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "kestrel_pch.hxx")), "lib3 PCH")
+    check(os.path.isfile(os.path.join(root, "out", "debug", "obj", "lib3", "pch", "windhover_pch.hxx")), "lib3 PCH")
 
     # std_pch with pch is E0425.
-    with open(os.path.join(root, "kestrel.toml"), "a", encoding="utf-8") as f:
+    with open(os.path.join(root, "windhover.toml"), "a", encoding="utf-8") as f:
         f.write('\n[target.other]\ntype = "static"\nsources = ["src/a.cpp"]\nstd_pch = true\npch = "src/local.h"\n')
-    out = run(kestrel, root, "build", expect=2)
+    out = run(wind, root, "build", expect=2)
     check("E0425" in out, out)
 
 
-def test_default_std_pch(kestrel, work):
+def test_default_std_pch(wind, work):
     """[defaults] std_pch: every target without a PCH of its own, also with the
     standard headers its project headers include, except where a macro must stay
     ahead of them; and nothing for a handful of sources."""
@@ -1520,35 +1520,35 @@ def test_default_std_pch(kestrel, work):
         """
     files = {f"core/{n}.cpp": f'#include "core.h"\nint {n}() {{ return int(std::vector<int>(2).size()); }}\n' for n in "abcd"}
     write(root, {
-        "kestrel.toml": manifest,
+        "windhover.toml": manifest,
         "inc/core.h": "#pragma once\n#include <vector>\n#if __cplusplus > 209900L\n#include <no_such_header>\n#include <generator>\n#endif\n",
         "macro/early.h": "#define _USE_MATH_DEFINES\n",
         "macro/m.cpp": '#include "early.h"\n#include <cmath>\ndouble m() { return M_PI; }\n',
         **files,
     })
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check(out.count("] PCH") == 1 and "PCH std (core)" in out, f"expected one PCH, for core:\n{out}")
     with open(os.path.join(root, "out", "debug", "build.ninja"), encoding="utf-8") as f:
-        users = [line for line in f if "cmd = " in line and "kestrel_pch.hxx" in line]
+        users = [line for line in f if "cmd = " in line and "windhover_pch.hxx" in line]
     check(len(users) == 5, f"the PCH step and core's four sources should name the PCH, got {len(users)}")
     shutil.rmtree(root)
-    write(root, {"kestrel.toml": manifest, "inc/core.h": "#include <vector>\n", "core/a.cpp": files["core/a.cpp"],
+    write(root, {"windhover.toml": manifest, "inc/core.h": "#include <vector>\n", "core/a.cpp": files["core/a.cpp"],
                  "macro/m.cpp": "int m;\n"})
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("] PCH" not in out, f"two sources do not pay for a PCH:\n{out}")
 
 
-def check_gcc_pch_plugin(kestrel, root):
+def check_gcc_pch_plugin(wind, root):
     """GCC instantiates the templates that a precompiled header uses while it makes
     it: a source that uses none of them does not compile them again."""
-    doctor = run(kestrel, os.path.dirname(root) + "/project_pch", "doctor")
+    doctor = run(wind, os.path.dirname(root) + "/project_pch", "doctor")
     plugin = re.search(r"pch plugin +(\S+)", doctor)[1]
     version = re.search(r"GCC (\d+\.\d+)", doctor)[1]
     if plugin == "none":  # GCC 14.0 to 14.2 crash with it
         check(version.startswith(("14.0", "14.1", "14.2")), f"the plugin does not work with GCC {version}")
         return
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "gccpchplugin"
@@ -1566,30 +1566,30 @@ def check_gcc_pch_plugin(kestrel, root):
                         "    return std::regex_match(s, std::regex(\"[0-9]+\")) ? p->v : 1; }\n",
         **{f"src/s{i}.cpp": f"#include <vector>\nint s{i}() {{ return {i}; }}\n" for i in range(4)},
     })
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("warning" not in out, f"warnings:\n{out}")
     check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app")]).returncode == 3, "app: wrong result")
-    # The plugin is a file of .kestrel: gone, it is made again.
+    # The plugin is a file of .windhover: gone, it is made again.
     os.remove(os.path.join(root, plugin))
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check(os.path.exists(os.path.join(root, plugin)) and "] CXX" not in out, f"the plugin is not made again:\n{out}")
     # Another checkout runs the same commands, but for the cache's part, which is the folder's own.
     copy = root + "_copy"
-    shutil.copytree(root, copy, ignore=shutil.ignore_patterns("out", ".kestrel"))
-    run(kestrel, copy, "build")
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns("out", ".windhover"))
+    run(wind, copy, "build")
     commands = [re.findall(r"^  cmd = (?:.* -- )?(.*c\+\+-header.*)$", open(os.path.join(r, "out", "debug", "build.ninja"), encoding="utf-8").read(), re.M)
                 for r in (root, copy)]
     check(commands[0] and "-fplugin=" in commands[0][0] and commands[0] == commands[1], f"commands differ:\n{commands}")
 
 
-def test_header_edits(kestrel, work):
+def test_header_edits(wind, work):
     """An edit of a header compiles only what uses the changed part (ADR-011)."""
     root = os.path.join(work, "header_edits")
     n = 8
     header = ["#pragma once", "#include <vector>", "struct Box {", "    int get() const { return value; }", "    int value = 1;", "};"] + \
              [f"inline int one{i}(int x) {{ return x + {i}; }}" for i in range(n)]
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "headeredits"
@@ -1603,7 +1603,7 @@ def test_header_edits(kestrel, work):
         **{f"src/s{i}.cpp": f'#include "box.h"\nint s{i}() {{ return one{i}(1); }}\n' for i in range(n)},
         "src/main.cpp": "#include <cstdio>\nint s1();\nint s2();\nint main() { std::printf(\"%d %d\", s1(), s2()); }\n",
     })
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     clang = re.search(r"with Clang (\d+)", out)
     if WINDOWS or MAC or not (clang and int(clang[1]) >= 21 or "with GCC " in out):
         print("skipped: header edits (needs Linux with GCC or Clang 21)")
@@ -1613,7 +1613,7 @@ def test_header_edits(kestrel, work):
         time.sleep(0.05)
         with open(os.path.join(root, "src", "box.h"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines) + "\n")
-        out = run(kestrel, root, "build", expect=expect, env=env)
+        out = run(wind, root, "build", expect=expect, env=env)
         return sorted(re.findall(r"\] CXX src/(\w+)\.cpp", out)), out
 
     done, out = edit(header[:2] + ["// one more line"] + header[2:])
@@ -1636,7 +1636,7 @@ def test_header_edits(kestrel, work):
     check(len(done) >= n, f"another #include compiles only {done}:\n{out}")
 
     # The precompiled header is made again after the build that did not need it.
-    env = {k: v for k, v in os.environ.items() if k not in ("CI", "KESTREL_BACKGROUND")}
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "WINDHOVER_BACKGROUND")}
     pch = [p for p in glob.glob(os.path.join(root, "out", "debug", "**", "*"), recursive=True) if p.endswith((".gch", ".pch"))]
     old = {p: os.stat(p).st_ino for p in pch}
     done, out = edit(header + ["// the end", "inline int last() { return 1; }"], env=env)
@@ -1645,11 +1645,11 @@ def test_header_edits(kestrel, work):
     while time.time() < deadline and not any(os.path.exists(p) and os.stat(p).st_ino != i for p, i in old.items()):
         time.sleep(0.05)
     check(any(os.path.exists(p) and os.stat(p).st_ino != i for p, i in old.items()), "the precompiled header is not made again in the background")
-    check("no work to do" in run(kestrel, root, "build"), "the build after that is not a no-op")
+    check("no work to do" in run(wind, root, "build"), "the build after that is not a no-op")
     print("ok: header edits compile only what uses the change")
 
 
-def test_project_pch(kestrel, work):
+def test_project_pch(wind, work):
     """project_pch = true: headers of the project that many sources include are
     precompiled, and nothing a source sees changes."""
     root = os.path.join(work, "project_pch")
@@ -1660,7 +1660,7 @@ def test_project_pch(kestrel, work):
 
     n = 12
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "projectpch"
@@ -1679,11 +1679,11 @@ def test_project_pch(kestrel, work):
     })
     write(root, {"src/big.h": big("big", "#ifdef MODE\ninline int mode() { return MODE; }\n#else\n"
                                          "inline int mode() { return 0; }\n#endif")})
-    out = first = run(kestrel, root, "build")
+    out = first = run(wind, root, "build")
     check(out.count("] PCH src/big.h") == 1, f"big.h is not precompiled once:\n{out}")
     check("Winvalid-pch" not in out and "not used because" not in out, f"PCH not used:\n{out}")
     check(program(root, "debug", "app") == "1 0", "wrong output")
-    check("no work to do" in run(kestrel, root, "build"), "second build is not a no-op")
+    check("no work to do" in run(wind, root, "build"), "second build is not a no-op")
 
     # A comment in the precompiled header compiles nothing. The next source to
     # compile still gets one that the compiler accepts.
@@ -1695,27 +1695,27 @@ def test_project_pch(kestrel, work):
     clang = re.search(r"with Clang (\d+)", out)
     if WINDOWS or not (clang and int(clang[1]) < 21):
         append("src/big.h", "// a comment\n")
-        check("no work to do" in run(kestrel, root, "build"), "a comment edit in big.h compiles something")
+        check("no work to do" in run(wind, root, "build"), "a comment edit in big.h compiles something")
         append("src/s2.cpp", "int more() { return 1; }\n")
-        out = run(kestrel, root, "build")
+        out = run(wind, root, "build")
         check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
-        if "with MSVC" in first:  # s2.cpp got it from the precompiled header, the others from Kestrel
+        if "with MSVC" in first:  # s2.cpp got it from the precompiled header, the others from Windhover
             with open(os.path.join(root, "src", "big.h"), "rb") as f:
                 now = hashlib.sha256(f.read()).digest()
             objs = [o for o in glob.glob(os.path.join(root, "out", "debug", "obj", "**", "*.obj"), recursive=True) if re.search(r"s\d+(\.cpp)?\.obj$", o)]
             old = [o for o in objs if now not in open(o, "rb").read()]
             check(len(objs) == n and not old, f"objects without the new checksum of big.h: {old} of {objs}")
-        check("no work to do" in run(kestrel, root, "build"), "the build after a comment edit is not a no-op")
-        run(kestrel, root, "build")
+        check("no work to do" in run(wind, root, "build"), "the build after a comment edit is not a no-op")
+        run(wind, root, "build")
 
     # A macro that big.h reads, defined before it in one source: that source
     # may not use the precompiled header any more.
     append("src/config.h", "#define MODE 7\n")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check(program(root, "debug", "app") == "1 7", f"main.cpp does not see MODE in big.h:\n{out}")
     check("s3.cpp" not in out, f"sources without config.h compiled again:\n{out}")
     append("src/big.h", "inline int late() { return 1; }\n[[maybe_unused]] static const int atStart = late();\n")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check(f"s{n - 1}.cpp" in out and "main.cpp" in out, f"an edit in big.h must reach every user:\n{out}")
 
     # A header that only compiles after a system header its users include first:
@@ -1726,14 +1726,14 @@ def test_project_pch(kestrel, work):
     write(root, {"src/needs.h": big("needs", "inline int sig(int) { return SIGINT + int(sizeof(sig_atomic_t)); }"),
                  "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n"})
     os.remove(os.path.join(root, "src", "big.h"))
-    run(kestrel, root, "clean")
-    out = run(kestrel, root, "build")
+    run(wind, root, "clean")
+    out = run(wind, root, "build")
     check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
     check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 0, "app failed")
-    check("no work to do" in run(kestrel, root, "build"), "the build after the fallback is not a no-op")
+    check("no work to do" in run(wind, root, "build"), "the build after the fallback is not a no-op")
     # An error of the source's own is reported.
     append("src/s4.cpp", "int broken() { return missing; }\n")
-    out = run(kestrel, root, "build", expect=1)
+    out = run(wind, root, "build", expect=1)
     check("missing" in out, f"no error for s4.cpp:\n{out}")
 
     # Targets whose defines change nothing in the header share one. GCC would refuse it, since the
@@ -1743,7 +1743,7 @@ def test_project_pch(kestrel, work):
     value, twice = ("VALUE=2", "VALUE * 2") if WINDOWS else ("VALUE(x)=(x)*2", "VALUE(2)")
     use = f"#ifndef EXPORTING\n#error EXPORTING is not defined\n#endif\nstatic_assert(EXPORTING == 3 && {twice} == 4);\n"
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "projectpchdefines"
@@ -1766,24 +1766,24 @@ def test_project_pch(kestrel, work):
         **{f"src/s{i}.cpp": f"#include \"big.h\"\n#ifdef EXPORTING\n#error\n#endif\nint s{i}() {{ return big{i}(); }}\n" for i in range(6)},
         "src/main.cpp": "#include \"big.h\"\nint l1();\nint main() { return l1() - 1; }\n",
     })
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("not used because" not in out and "warning" not in out, f"PCH not used by both targets:\n{out}")
     if not WINDOWS:
         check(out.count("] PCH big.h") == 1, f"big.h is not precompiled once:\n{out}")
-    check("no work to do" in run(kestrel, root, "build"), "the build with defines after the PCH is not a no-op")
-    write(root, {"kestrel.toml": open(os.path.join(root, "kestrel.toml"), encoding="utf-8").read().replace("EXPORTING=3", "EXPORTING=4")})
-    out = run(kestrel, root, "build", expect=1)
+    check("no work to do" in run(wind, root, "build"), "the build with defines after the PCH is not a no-op")
+    write(root, {"windhover.toml": open(os.path.join(root, "windhover.toml"), encoding="utf-8").read().replace("EXPORTING=3", "EXPORTING=4")})
+    out = run(wind, root, "build", expect=1)
     check("static assertion failed" in out or "static_assert" in out or "C2338" in out, f"the changed define does not reach the sources:\n{out}")
 
     if re.search(r"with GCC ", first):
-        check_gcc_pch_plugin(kestrel, os.path.join(work, "gcc_pch_plugin"))
+        check_gcc_pch_plugin(wind, os.path.join(work, "gcc_pch_plugin"))
 
     # Clang: one precompiled header adds to another. A comment edit remakes
     # both, in order, and when the lower one fails its users of any level go without.
     if clang:
         root = os.path.join(work, "project_pch_chain")
         write(root, {
-            "kestrel.toml": """
+            "windhover.toml": """
                 format = 1
                 [project]
                 name = "projectpchchain"
@@ -1800,29 +1800,29 @@ def test_project_pch(kestrel, work):
                                 f"int s{i}() {{ return low{i}(); }}\n" for i in range(n)},
             "src/main.cpp": "int s1();\nint main() { return s1() - 1; }\n",
         })
-        out = run(kestrel, root, "build")
+        out = run(wind, root, "build")
         check(out.count("] PCH") == 3, f"not one precompiled header each for std, low.h and high.h:\n{out}")
         if WINDOWS or int(clang[1]) >= 21:
             append("src/low.h", "// a comment\n")
             append("src/s2.cpp", "int more() { return 1; }\n")
-            out = run(kestrel, root, "build")
+            out = run(wind, root, "build")
             check("CXX src/s2.cpp" in out and "s3.cpp" not in out and "] PCH" not in out, f"not only s2.cpp compiled:\n{out}")
-            check("no work to do" in run(kestrel, root, "build"), "the build after a comment edit is not a no-op")
-        run(kestrel, root, "clean")
+            check("no work to do" in run(wind, root, "build"), "the build after a comment edit is not a no-op")
+        run(wind, root, "clean")
         append("src/low.h", "inline int env(int) { return FE_TONEAREST + int(sizeof(fenv_t)); }\n")
-        out = run(kestrel, root, "build")
+        out = run(wind, root, "build")
         check("error:" not in out, f"the failed precompiled header is reported:\n{out}")
         unsafe = open(os.path.join(root, "out", "debug", "pch-unsafe.txt"), encoding="utf-8").read()
         check("s1.cpp" in unsafe and "s11.cpp" in unsafe, f"not all users go without:\n{unsafe}")
         check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app")]).returncode == 0, "app failed")
-        check("no work to do" in run(kestrel, root, "build"), "the build after the fallback is not a no-op")
+        check("no work to do" in run(wind, root, "build"), "the build after the fallback is not a no-op")
     print("ok: project_pch")
 
 
-def has_kestrel_clang():
+def has_windhover_clang():
     base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else \
         os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.isdir(os.path.join(base or "", "kestrel", "clang"))
+    return os.path.isdir(os.path.join(base or "", "windhover", "clang"))
 
 
 def import_std_toolchains():
@@ -1831,8 +1831,8 @@ def import_std_toolchains():
         yield "msvc", []
         if shutil.which("clang-cl"):
             yield "clang-cl", []
-        if has_kestrel_clang():
-            yield "kestrel-clang", []
+        if has_windhover_clang():
+            yield "windhover-clang", []
         return
     for family, exe, flags, name in (("clang", "clang++", ["-stdlib=libc++"], "libc++.modules.json"),
                                      ("clang", "clang++", [], "libstdc++.modules.json"),
@@ -1845,7 +1845,7 @@ def import_std_toolchains():
             yield family, flags
 
 
-def test_import_std(kestrel, work):
+def test_import_std(wind, work):
     """import_std = true (Doc 18 L7): the std module is built once per flag set
     and `import std;` works, with every compiler here that has the module."""
     found = list(import_std_toolchains())
@@ -1854,18 +1854,18 @@ def test_import_std(kestrel, work):
     for i, (toolchain, flags) in enumerate(found):
         print(f"import_std: {toolchain} {flags}")
         try:
-            check_import_std(kestrel, os.path.join(work, f"import_std{i}"), toolchain, flags)
+            check_import_std(wind, os.path.join(work, f"import_std{i}"), toolchain, flags)
         except Failure as e:
             if "is too old for it" not in str(e):
                 raise
             print("import_std: skipped, the compiler is too old")
 
 
-def check_import_std(kestrel, root, toolchain, options):
+def check_import_std(wind, root, toolchain, options):
     toolchain, flags = json.dumps([toolchain]), json.dumps(options)
     link = flags
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "importstd"
@@ -1899,29 +1899,29 @@ def check_import_std(kestrel, root, toolchain, options):
                         "int main() { std::vector<int> v{1, 5, 3}; std::println(\"{} {}\", greet(int(v.size())), biggest(v)); }\n",
     })
     # [toolchain] prefer decides
-    drop = {"KESTREL_TOOLCHAIN"} if "gcc" in toolchain else {"KESTREL_TOOLCHAIN", "CXX", "CC"}
+    drop = {"WINDHOVER_TOOLCHAIN"} if "gcc" in toolchain else {"WINDHOVER_TOOLCHAIN", "CXX", "CC"}
     env = {k: v for k, v in os.environ.items() if k not in drop}
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     std_steps = [l for l in out.splitlines() if "] STD module" in l]
     # util and util2 share one module; app has its own only if its flags differ (-fPIC on Linux).
     check(1 <= len(std_steps) <= 2, f"expected the std module once per flag set:\n{out}")
     check(program(root, "debug", "app") == "hi 3 5", f"app printed {program(root, 'debug', 'app')!r}")
-    check("no work to do" in run(kestrel, root, "build", env=env), "second build is not a no-op")
+    check("no work to do" in run(wind, root, "build", env=env), "second build is not a no-op")
     time.sleep(0.05)
     write(root, {"lib2/v.cpp": "import std;\nint biggest(const std::vector<int>& v) { return std::ranges::max(v) + 1; }\n"})
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     check("STD module" not in out and "CXX lib2/v.cpp" in out, f"an edit rebuilt the std module:\n{out}")
     got = program(root, "debug", "app")
     check(got == "hi 3 6", f"after the edit the app printed {got!r}; the build said:\n{out}")
 
 
-def test_modules(kestrel, work):
+def test_modules(wind, work):
     """C++20 modules of the project itself: partitions, implementation units and
     imports across targets, with edges that follow the sources."""
     names = ["msvc", "clang-cl"] if os.name == "nt" else ["clang", "gcc"]
     found = [n for n in names if n == "msvc" or shutil.which({"clang": "clang++"}.get(n, n))]
-    if has_kestrel_clang():
-        found.append("kestrel-clang")
+    if has_windhover_clang():
+        found.append("windhover-clang")
     if "gcc" in found:
         out = subprocess.run([os.environ.get("CXX", "g++"), "--version"], capture_output=True, text=True).stdout
         version = re.search(r"\) (\d+)\.", out)
@@ -1930,7 +1930,7 @@ def test_modules(kestrel, work):
     if MAC and "clang" in found:
         found.remove("clang")
         root = os.path.join(work, "modules_xcode")
-        write(root, {"kestrel.toml": """
+        write(root, {"windhover.toml": """
             format = 1
             [project]
             name = "modules"
@@ -1939,15 +1939,15 @@ def test_modules(kestrel, work):
             type = "executable"
             sources = ["*.cppm", "*.cpp"]
         """, "m.cppm": "export module m;\n", "main.cpp": "int main() {}\n"})
-        check("E0428" in run(kestrel, root, "build", expect=2), "modules: Xcode's Clang has none, and nothing says so")
+        check("E0428" in run(wind, root, "build", expect=2), "modules: Xcode's Clang has none, and nothing says so")
     for toolchain in found:
         print(f"modules: {toolchain}")
-        check_modules(kestrel, os.path.join(work, "modules_" + toolchain), toolchain)
+        check_modules(wind, os.path.join(work, "modules_" + toolchain), toolchain)
 
 
-def check_modules(kestrel, root, toolchain):
+def check_modules(wind, root, toolchain):
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "modules"
@@ -1979,12 +1979,12 @@ def check_modules(kestrel, root, toolchain):
         "src/main.cpp": "#include <cstdio>\n#include <string>\nimport math;\nint plain();\n"
                         "int main() { std::printf(\"%s %d %d\\n\", text(Size{2, 3}).c_str(), twice(4), plain()); }\n",
     })
-    drop = {"KESTREL_TOOLCHAIN"} if toolchain == "gcc" else {"KESTREL_TOOLCHAIN", "CXX", "CC"}
+    drop = {"WINDHOVER_TOOLCHAIN"} if toolchain == "gcc" else {"WINDHOVER_TOOLCHAIN", "CXX", "CC"}
     env = {k: v for k, v in os.environ.items() if k not in drop}
 
     def build(*args, expect=0):
         time.sleep(0.05)
-        return run(kestrel, root, "build", *args, expect=expect, env=env)
+        return run(wind, root, "build", *args, expect=expect, env=env)
 
     def app(config="debug"):
         return program(root, config, "app")
@@ -2051,7 +2051,7 @@ def check_modules(kestrel, root, toolchain):
     check("again.cppm" in out and "cycle" in out, f"modules that import each other:\n{out}")
 
 
-def test_shared_msvc(kestrel, work):
+def test_shared_msvc(wind, work):
     """The captured MSVC environment is shared between projects (Doc 8 §8.1)."""
     if os.name != "nt":
         print("shared MSVC environment: skipped (Windows only)")
@@ -2061,12 +2061,12 @@ def test_shared_msvc(kestrel, work):
     os.makedirs(temp)
     # Not a developer prompt: its environment is never shared.
     env = {k: v for k, v in os.environ.items() if k.lower() not in ("vctoolsinstalldir", "include", "lib")}
-    env.update(LOCALAPPDATA=local, KESTREL_TOOLCHAIN="msvc")
+    env.update(LOCALAPPDATA=local, WINDHOVER_TOOLCHAIN="msvc")
 
     def build(name, **extra):
         root = os.path.join(work, "shared_msvc_" + name)
         write(root, {
-            "kestrel.toml": """
+            "windhover.toml": """
                 format = 1
                 [project]
                 name = "shared"
@@ -2077,7 +2077,7 @@ def test_shared_msvc(kestrel, work):
             "main.cpp": '#include <cstdio>\nint main() { std::puts("hi"); }\n',
         })
         start = time.time()
-        out = run(kestrel, root, "build", env={**env, **extra})
+        out = run(wind, root, "build", env={**env, **extra})
         check(program(root, "debug", "app") == "hi", out)
         return "capturing the MSVC environment" in out, time.time() - start
 
@@ -2085,9 +2085,9 @@ def test_shared_msvc(kestrel, work):
     check(captured, "the first project captures the environment")
     captured, second = build("b", TEMP=temp, TMP=temp)
     check(not captured, "the second project reuses it")
-    with open(os.path.join(work, "shared_msvc_b", ".kestrel", "toolchains", "msvc.txt"), encoding="utf-8") as f:
+    with open(os.path.join(work, "shared_msvc_b", ".windhover", "toolchains", "msvc.txt"), encoding="utf-8") as f:
         check("shared_msvc_temp" in f.read(), "the second project uses its own temp folder")
-    shared = os.path.join(local, "kestrel", "toolchains", "msvc.txt")
+    shared = os.path.join(local, "windhover", "toolchains", "msvc.txt")
     with open(shared, encoding="utf-8") as f:
         text = f.read()
     for name, damaged in (("cut", text[:len(text) // 2]),
@@ -2099,7 +2099,7 @@ def test_shared_msvc(kestrel, work):
     print(f"ok: shared MSVC environment (first project {first:.1f} s, next {second:.1f} s)")
 
 
-def test_shared_toolchain(kestrel, work):
+def test_shared_toolchain(wind, work):
     """What the probes found out about GCC or Clang is shared between projects
     (Doc 8 §8.1), until one of the files changes or a linker is added."""
     real = shutil.which(os.environ.get("CXX", "g++"))
@@ -2118,13 +2118,13 @@ def test_shared_toolchain(kestrel, work):
         os.chmod(cxx, 0o755)
 
     compiler()
-    env = dict(os.environ, CXX=cxx, KESTREL_TOOLCHAIN="clang" if clang else "gcc", XDG_CACHE_HOME=os.path.join(work, "shared_tc_cache"),
+    env = dict(os.environ, CXX=cxx, WINDHOVER_TOOLCHAIN="clang" if clang else "gcc", XDG_CACHE_HOME=os.path.join(work, "shared_tc_cache"),
                PATH=bindir + os.pathsep + os.environ["PATH"])
 
     def probes(name):
         root = os.path.join(work, "shared_tc_" + name)
         write(root, {
-            "kestrel.toml": """
+            "windhover.toml": """
                 format = 1
                 [project]
                 name = "shared"
@@ -2135,12 +2135,12 @@ def test_shared_toolchain(kestrel, work):
             "main.cpp": "int main() {}\n",
         })
         open(log, "w").close()
-        run(kestrel, root, "graph", env=env)
+        run(wind, root, "graph", env=env)
         with open(log, encoding="utf-8") as f:
             return len(f.readlines())
 
     def plugin(name):
-        d = os.path.join(work, "shared_tc_" + name, ".kestrel", "toolchains")
+        d = os.path.join(work, "shared_tc_" + name, ".windhover", "toolchains")
         return [f for f in os.listdir(d) if f.endswith(".so")]
 
     check(probes("a") > 0, "the first project probes the compiler")
@@ -2161,7 +2161,7 @@ def test_shared_toolchain(kestrel, work):
     print("ok: shared toolchain cache")
 
 
-def test_lto(kestrel, work):
+def test_lto(wind, work):
     """[configs] lto: a function from a static library is inlined into the
     program, every compiler here links it, and builds repeat byte for byte."""
     if WINDOWS:
@@ -2171,7 +2171,7 @@ def test_lto(kestrel, work):
     for compiler in compilers:
         root = os.path.join(work, f"lto-{compiler or 'default'}")
         write(root, {
-            "kestrel.toml": """
+            "windhover.toml": """
                 format = 1
                 [project]
                 name = "lto"
@@ -2196,12 +2196,12 @@ def test_lto(kestrel, work):
         })
         env = dict(os.environ)
         if compiler:
-            env["KESTREL_TOOLCHAIN"] = compiler
+            env["WINDHOVER_TOOLCHAIN"] = compiler
         exe = os.path.join(root, "out", "release", "bin", "app" + (".exe" if WINDOWS else ""))
         images = []
         for _ in range(2):
-            run(kestrel, root, "clean", "--all", env=env)
-            out = run(kestrel, root, "build", "-c", "release", env=env)
+            run(wind, root, "clean", "--all", env=env)
+            out = run(wind, root, "build", "-c", "release", env=env)
             check(program(root, "release", "app") == "42", f"lto ({compiler}): program")
             with open(exe, "rb") as f:
                 images.append(f.read())
@@ -2220,7 +2220,7 @@ def test_lto(kestrel, work):
         print(f"ok: lto ({compiler or 'default'}{', no LTO linker' if 'lto is off' in out else ''})")
 
 
-def test_component(kestrel, work):
+def test_component(wind, work):
     """[configs] link_mode = "component": static libraries become DLLs or
     shared objects without changes to the code, and an edit inside one relinks
     that one alone."""
@@ -2262,7 +2262,7 @@ def test_component(kestrel, work):
         outputs = ["value.h"]
     """
     write(root, {
-        "kestrel.toml": manifest,
+        "windhover.toml": manifest,
         "quiet.cpp": "static int unused() { return 1; }\nstatic int (*volatile keep)() = unused;\n",
         "core.h": """
             #pragma once
@@ -2315,39 +2315,39 @@ def test_component(kestrel, work):
         return {os.path.basename(s.split()[1]).removeprefix("lib").split(".")[0]
                 for s in steps_of(out) if s.startswith("LINK ")}
 
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check(links(out) >= {"core", "mid", "quiet", "app", "gen"}, f"component: libraries were not linked as shared ones:\n{out}")
     check(program(root, "debug", "app") == "square+shape 4 6 5 10 10", f"component: app printed {program(root, 'debug', 'app')!r}")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("no work to do" in out, f"component: a second build did something:\n{out}")
 
     # Only core is linked again, but what a program generates may change with
     # the libraries it loads.
     text = open(os.path.join(root, "core.cpp"), encoding="utf-8").read()
     write(root, {"core.cpp": text.replace("return 1;", "return 2;")})
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     # Where there is no interface to compare yet (Mach-O), all users are linked again.
     check("core" in links(out) and (MAC or not links(out) & {"mid", "gen", "quiet"}), f"component: an edit relinked users:\n{out}")
     check(program(root, "debug", "app") == "square+shape 4 6 5 20 20", f"component: after an edit: {program(root, 'debug', 'app')!r}\n{out}")
     write(root, {"core.cpp": text.replace("return 1;", "return 2;") + "int core_more() { return 3; }\n"})
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check({"core", "mid", "app"} <= links(out), f"component: a new function did not relink users:\n{out}")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("no work to do" in out, f"component: a no-op build after edits did something:\n{out}")
 
     if WINDOWS:
         write(root, {"core.cpp": text + "int shared_variable = 7;\n",
                      "mid.cpp": "extern int shared_variable;\nint mid_value() { return shared_variable; }\n"})
-        out = run(kestrel, root, "build", expect=1)
+        out = run(wind, root, "build", expect=1)
         check("E4103" in out and "'mid' uses the variable" in out and "library 'core'" in out, f"component: no E4103:\n{out}")
         for setting, why in (('lto = "thin"', "lto"), ('runtime = "static-debug"', "a static runtime")):
-            write(root, {"kestrel.toml": manifest.replace("[configs.debug]", "[configs.debug]\n        " + setting)})
-            out = run(kestrel, root, "build")
+            write(root, {"windhover.toml": manifest.replace("[configs.debug]", "[configs.debug]\n        " + setting)})
+            out = run(wind, root, "build")
             check(f"does not work with {why} " in out and "core" not in links(out), f"component with {setting}:\n{out}")
     print("ok: component")
 
 
-def test_component_auto(kestrel, work):
+def test_component_auto(wind, work):
     """link_mode = "auto": shared libraries when many programs use one, and
     static ones again when that does not link."""
     if WINDOWS or MAC:
@@ -2370,48 +2370,48 @@ def test_component_auto(kestrel, work):
             deps = ["core"]
         """ for i in range(programs))
     core = "int core() { return 1; }\n"
-    write(root, {"kestrel.toml": manifest(7), "core.cpp": core,
+    write(root, {"windhover.toml": manifest(7), "core.cpp": core,
                  **{f"t{i}.cpp": f"int core();\nint main() {{ return core() - 1 + {i} * 0; }}\n" for i in range(8)}})
     linked = lambda out: sum(s.startswith("LINK ") for s in steps_of(out))
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check(linked(out) == 7, f"auto: 7 programs should link statically:\n{out}")
-    write(root, {"kestrel.toml": manifest(8)})
-    out = run(kestrel, root, "test")
+    write(root, {"windhover.toml": manifest(8)})
+    out = run(wind, root, "test")
     check(linked(out) == 9 and "8 passed" in out, f"auto: 8 programs should share core:\n{out}")
     write(root, {"core.cpp": core.replace("return 1", "return 2 - 1")})
-    out = run(kestrel, root, "test")
+    out = run(wind, root, "test")
     check(linked(out) <= 1 and "8 passed" in out, f"auto: an edit relinked the programs:\n{out}")
     # The library now needs a variable of the program, which a shared one cannot have.
     hidden = '__attribute__((visibility("hidden"))) '
-    write(root, {"kestrel.toml": manifest(7)})
-    run(kestrel, root, "build")
-    write(root, {"kestrel.toml": manifest(8), "core.cpp": core,
+    write(root, {"windhover.toml": manifest(7)})
+    run(wind, root, "build")
+    write(root, {"windhover.toml": manifest(8), "core.cpp": core,
                  **{f"t{i}.cpp": f"int core();\n{hidden}int mine = 1;\nint main() {{ return core() - mine; }}\n" for i in range(8)}})
-    out = run(kestrel, root, "test")
+    out = run(wind, root, "test")
     check("stay static" not in out and "8 passed" in out, f"auto: core should be shared:\n{out}")
     write(root, {"core.cpp": "extern int mine;\nint core() { return mine; }\n"})
-    out = run(kestrel, root, "test")
+    out = run(wind, root, "test")
     check("the libraries stay static" in out and "8 passed" in out, f"auto: did not go back to static libraries:\n{out}")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("no work to do" in out, f"auto: a build after going back did something:\n{out}")
     # An error of the user's own is shown, and is no reason to stay static.
-    run(kestrel, root, "clean")
+    run(wind, root, "clean")
     write(root, {"core.cpp": "int nowhere();\nint core() { return nowhere(); }\n"})
-    out = run(kestrel, root, "build", expect=1)
+    out = run(wind, root, "build", expect=1)
     check("nowhere" in out and "stay static" not in out, f"auto: the link error is missing:\n{out}")
     write(root, {"core.cpp": core})
-    out = run(kestrel, root, "test")
+    out = run(wind, root, "test")
     check(linked(out) >= 9 and "8 passed" in out, f"auto: core is not shared after the error was fixed:\n{out}")
     print("ok: component auto")
 
 
-def test_symlinked_root(kestrel, work):
+def test_symlinked_root(wind, work):
     """The same project folder under two names: a build under one must not
     delete files that the plan of the other just wrote."""
     if WINDOWS:
         return  # links need a privilege there
     root, link = os.path.join(work, "linked-root"), os.path.join(work, "linked-root-too")
-    write(root, {"kestrel.toml": """
+    write(root, {"windhover.toml": """
         format = 1
         [project]
         name = "l"
@@ -2424,89 +2424,99 @@ def test_symlinked_root(kestrel, work):
     if not os.path.islink(link):
         os.symlink(root, link)
     for i, where in enumerate((root, link, root)):
-        with open(os.path.join(root, "kestrel.toml"), "a", encoding="utf-8") as f:
+        with open(os.path.join(root, "windhover.toml"), "a", encoding="utf-8") as f:
             f.write(f'defines = ["PLAN={i}"]\n' if i == 0 else f"# planned again {i}\n")
-        run(kestrel, work, "-C", where, "build")
-        wrappers = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "kestrel_pch.hxx"))
+        run(wind, work, "-C", where, "build")
+        wrappers = glob.glob(os.path.join(root, "out", "debug", "pch", "std-*", "windhover_pch.hxx"))
         check(len(wrappers) == 1, f"precompiled header wrappers after build {i}: {wrappers}")
     print("ok: symlinked root")
 
 
-def test_ahead(kestrel, work):
-    """`kestrel ahead`: a build after saving the text that was compiled takes
+def test_ahead(wind, work):
+    """`wind ahead`: a build after saving the text that was compiled takes
     that object, which is the one the build would have made."""
     root = os.path.join(work, "ahead")
-    write(root, {"kestrel.toml": """
+    write(root, {"windhover.toml": """
         format = 1
         [project]
         name = "ahead"
         [target.ahead]
         type = "executable"
         sources = ["src/*.cpp"]
-        """, "src/v.h": "#pragma once\ninline int v() { return 1; }\n",
+        """ + ("""
+        [configs.debug]
+        debug_info = "none"  # clang-cl writes its own command line into it, and ahead adds an option
+        """ if WINDOWS else ""), "src/v.h": "#pragma once\ninline int v() { return 1; }\n",
         "src/main.cpp": '#include "v.h"\nint main() { return v() - 1; }\n'})
-    run(kestrel, root, "build")
+    env = dict(os.environ)
+    if WINDOWS and shutil.which("clang-cl"):
+        env.setdefault("WINDHOVER_TOOLCHAIN", "clang-cl")  # MSVC cannot do this
+    build = lambda: run(wind, root, "build", env=env)
+    build()
     def ahead(text):
-        p = subprocess.run([kestrel, "-C", root, "ahead", os.path.join(root, "src", "main.cpp")], input=text, capture_output=True, text=True)
-        check(p.returncode == 0, f"ahead failed:\n{p.stdout}{p.stderr}")
-        return "1 object compiled ahead" in p.stdout + p.stderr
+        p = subprocess.run([wind, "-C", root, "ahead", os.path.join(root, "src", "main.cpp")], input=text.encode(), capture_output=True, env=env)
+        out = (p.stdout + p.stderr).decode()
+        check(p.returncode == 0, f"ahead failed:\n{out}")
+        return "1 object compiled ahead" in out
     def objects():
         found = {}
         for d, _, names in os.walk(os.path.join(root, "out", "debug", "obj")):
             for n in names:
-                if n.endswith((".o", ".dwo")):
+                if n.endswith((".o", ".dwo", ".obj")):
                     with open(os.path.join(d, n), "rb") as f:
                         found[n] = f.read()
+                    if n.endswith(".obj"):  # COFF: when it was compiled
+                        found[n] = found[n][:4] + found[n][8:]
         return found
-    texts = [f'#include "v.h"\nint main() {{ return {i} * (v() - 1); }}\n' for i in range(1, 6)]
+    texts = [f'#include "v.h"\r\nint main() {{ return {i} * (v() - 1); }}\r\n' for i in range(1, 6)]
     if not ahead(texts[0]):
+        check(env.get("WINDHOVER_TOOLCHAIN") != "clang-cl", "ahead: nothing compiled with clang-cl")
         print("ok: ahead (not with this compiler)")
         return
     write(root, {"src/main.cpp": texts[0]})
-    out = run(kestrel, root, "build")
+    out = build()
     check("(compiled while you typed)" in out and not any(s.startswith("CXX") for s in steps_of(out)), f"ahead: not used:\n{out}")
-    check("no work to do" in run(kestrel, root, "build"), "ahead: the next build did something")
+    check("no work to do" in build(), "ahead: the next build did something")
     got = objects()
     write(root, {"src/main.cpp": texts[1]})
-    run(kestrel, root, "build")
+    build()
     write(root, {"src/main.cpp": texts[0]})
-    run(kestrel, root, "build")
+    build()
     check(objects() == got, "ahead: another object than a build makes")
     # Not used: other text saved, a header changed since, text with errors.
     check(ahead(texts[2]), "ahead: not compiled")
     write(root, {"src/main.cpp": texts[3]})
-    check("CXX src/main.cpp" in steps_of(run(kestrel, root, "build")), "ahead: used for other text")
+    check("CXX src/main.cpp" in steps_of(build()), "ahead: used for other text")
     check(ahead(texts[4]), "ahead: not compiled")
     time.sleep(0.05)
     write(root, {"src/main.cpp": texts[4], "src/v.h": "#pragma once\ninline int v() { return 1 + 0 * 7; }\n"})
-    check("CXX src/main.cpp" in steps_of(run(kestrel, root, "build")), "ahead: used though a header changed")
+    check("CXX src/main.cpp" in steps_of(build()), "ahead: used though a header changed")
     check(not ahead("int main( {"), "ahead: text with an error compiled")
     print("ok: ahead")
 
 
-def test_own_cache_portable(kestrel, work):
+def test_own_cache_portable(wind, work):
     """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
     one cache; the second builds entirely from it and gets the same program;
-    its depfiles name its own files, so a header edit there still rebuilds."""
-    if os.name == "nt":
-        return  # MSVC: portable mode waits on spike S6 (E3006)
+    its depfiles name its own files, so a header edit there still rebuilds.
+    MSVC's debug info names the folder, so there each folder links its own."""
     base = os.path.join(work, "portable")
     cache_dir = os.path.join(base, "cache")
-    env = dict(os.environ, KESTREL_CACHE_DIR=cache_dir)
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=cache_dir)
     def go(root, *args, expect=0):
-        p = subprocess.run([kestrel, *args], cwd=root, capture_output=True, text=True, env=env)
+        p = subprocess.run([wind, *args], cwd=root, capture_output=True, text=True, env=env)
         out = p.stdout + p.stderr
-        check(p.returncode == expect, f"kestrel {' '.join(args)} in {root} exited {p.returncode}:\n{out}")
+        check(p.returncode == expect, f"wind {' '.join(args)} in {root} exited {p.returncode}:\n{out}")
         return out
     roots = [os.path.join(base, "one", "a"), os.path.join(base, "two", "deeper", "b")]
     for root in roots:
         write(root, {
-            "kestrel.toml": """
+            "windhover.toml": """
                 format = 1
                 [project]
                 name = "pt"
                 [cache]
-                backend = "kestrel"
+                backend = "windhover"
                 portable = true
                 [target.lib]
                 type = "static"
@@ -2525,15 +2535,29 @@ def test_own_cache_portable(kestrel, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    n = 5 if WINDOWS or MAC else 4  # thin archives are not stored
-    check(f"{n} stored" in out, f"first checkout:\n{out}")
+    n = 5 if MAC else 4  # thin archives and MSVC's incremental links are not stored
+    check(WINDOWS or f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
-    apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
-    with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
-        check(f1.read() == f2.read(), "the two checkouts produced different programs")
+    check("CXX" not in out and f"cache: {3 if WINDOWS else n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    apps = [os.path.join(r, "out", "debug", "bin", "app" + EXE) for r in roots]
+    if WINDOWS:
+        with open(apps[1].replace(".exe", ".pdb"), "rb") as f:
+            names = f.read().lower()
+        for name in ("src/l1.cpp", "src/main.cpp", "inc/h.h"):
+            for i, root in enumerate(roots):
+                path = os.path.normpath(os.path.join(root, name))
+                check((path.lower().encode() in names) == (i == 1), f"the debug info of the second checkout and {path}")
+    else:
+        with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
+            check(f1.read() == f2.read(), "the two checkouts produced different programs")
     p = subprocess.run([apps[1]], capture_output=True, text=True)
-    check(p.stdout.strip() == "82 src/main.cpp" or p.stdout.strip() == "82 ./src/main.cpp", f"app printed {p.stdout!r}")
+    check(p.stdout.strip().replace("\\", "/") in ("82 src/main.cpp", "82 ./src/main.cpp"), f"app printed {p.stdout!r}")
+    # What was made in the other folder is what would be made here.
+    shutil.rmtree(os.path.join(roots[1], "out"))
+    env["WINDHOVER_CACHE_VERIFY"] = "1"
+    out = go(roots[1], "build")
+    check("mismatch" not in out, out)
+    env["WINDHOVER_CACHE_VERIFY"] = "0"
     time.sleep(0.05)
     write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 50; }\n"})
     out = go(roots[1], "build")
@@ -2544,13 +2568,13 @@ def test_own_cache_portable(kestrel, work):
     check(f"{n} of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
-    check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
+    check(WINDOWS or "cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
 
     # Absolute keys (portable = false): the second checkout shares nothing.
     for root in roots:
-        with open(os.path.join(root, "kestrel.toml"), encoding="utf-8") as f:
+        with open(os.path.join(root, "windhover.toml"), encoding="utf-8") as f:
             text = f.read()
-        with open(os.path.join(root, "kestrel.toml"), "w", encoding="utf-8") as f:
+        with open(os.path.join(root, "windhover.toml"), "w", encoding="utf-8") as f:
             f.write(text.replace("portable = true", "portable = false"))
         shutil.rmtree(os.path.join(root, "out"))
     write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 40; }\n"})
@@ -2560,20 +2584,20 @@ def test_own_cache_portable(kestrel, work):
     check("cache: 0 hits" in out, f"absolute keys were shared across checkouts:\n{out}")
 
 
-def test_own_cache_pch(kestrel, work):
+def test_own_cache_pch(wind, work):
     """Precompiled headers go into the own cache (Doc 6 §6.6): a clean rebuild
     restores the PCH, so the compiles that use it hit too."""
     root = os.path.join(work, "pch_cache")
     store = os.path.join(work, "pch_cache_store")
     for d in (root, store):
         shutil.rmtree(d, ignore_errors=True)
-    env = dict(os.environ, KESTREL_CACHE_DIR=store)
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=store)
     def go(*args):
-        p = subprocess.run([kestrel, *args], cwd=root, capture_output=True, text=True, env=env)
-        check(p.returncode == 0, f"kestrel {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        p = subprocess.run([wind, *args], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"wind {' '.join(args)}:\n{p.stdout}{p.stderr}")
         return p.stdout + p.stderr
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "pchc"
@@ -2582,7 +2606,7 @@ def test_own_cache_pch(kestrel, work):
             sources = ["src/*.cpp"]
             pch = "src/pch.h"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
         """,
         "src/pch.h": "#pragma once\n#include <vector>\n#include <string>\n",
         "src/a.cpp": '#include "pch.h"\n#ifndef EXTRA\n#define EXTRA 0\n#endif\n'
@@ -2597,7 +2621,7 @@ def test_own_cache_pch(kestrel, work):
     with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
         status = f.read()
     # (Named by the first output; with MSVC that is the PCH's object.)
-    check(any(l.startswith("H ") and "/kestrel_pch." in l.replace("\\", "/") for l in status.splitlines()),
+    check(any(l.startswith("H ") and "/windhover_pch." in l.replace("\\", "/") for l in status.splitlines()),
           f"PCH not restored:\n{status}\n{out}")
     check(" 0 stored" in out, f"clean rebuild should be all hits:\n{out}")
     check(program(root, "debug", "app") == "1", "own cache with a PCH: restored program")
@@ -2661,41 +2685,46 @@ def test_own_cache_pch(kestrel, work):
     print("ok: own cache with a PCH")
 
 
-def test_pch_elsewhere(kestrel, work):
+def test_pch_elsewhere(wind, work):
     """Portable cache keys with precompiled headers: a checkout at another path,
     or on another machine, compiles nothing that the first one did. GCC's files
-    name no folder, so the first edit there does not precompile again either."""
-    if WINDOWS:
-        return  # E3006
+    name no folder, so the first edit there does not precompile again either.
+    With MSVC the objects from there must fit a header precompiled here."""
     server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "http_cache_server.py")],
                               stdout=subprocess.PIPE, text=True)
     base = os.path.join(work, "pch_elsewhere")
     shutil.rmtree(base, ignore_errors=True)
     big = "#pragma once\n#include <vector>\n" + "".join(f"inline int big{i}() {{ return {i}; }}\n" for i in range(14000))
     files = {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "elsewhere"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             remote = "http://127.0.0.1:{int(server.stdout.readline())}"
             [defaults]
             std_pch = true
             project_pch = true
+            [target.part]
+            type = "static"
+            sources = ["src/s*.cpp"]
             [target.app]
             type = "executable"
-            sources = ["src/*.cpp"]
+            sources = ["src/main.cpp"]
+            deps = ["part"]
         """,
         "src/big.h": big + "inline const char* here() { return __FILE__; }\n",
         **{f"src/s{i}.cpp": f'#include "big.h"\nint s{i}() {{ return big{i}(); }}\n' for i in range(12)},
-        "src/main.cpp": '#include "big.h"\n#include <cstdio>\nint s1();\nint main() { std::printf("%d %s", s1(), here()); }\n',
+        "src/s12.cpp": '#include "big.h"\nconst char* there() { return here(); }\n',
+        # Without big.h: only the library asks for its object.
+        "src/main.cpp": '#include <cstdio>\nint s1();\nconst char* there();\nint main() { std::printf("%d %s", s1(), there()); }\n',
     }
-    clean_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "KESTREL_CACHE_MODE")}
+    clean_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "WINDHOVER_CACHE_MODE")}
 
     def build(root, cache, **more):
-        env = dict(clean_env, KESTREL_CACHE_DIR=os.path.join(base, cache), KESTREL_CACHE_VERIFY="0", **more)
-        p = subprocess.run([kestrel, "build"], cwd=root, capture_output=True, text=True, env=env)
+        env = dict(clean_env, WINDHOVER_CACHE_DIR=os.path.join(base, cache), WINDHOVER_CACHE_VERIFY="0", **more)
+        p = subprocess.run([wind, "build"], cwd=root, capture_output=True, text=True, env=env)
         check(p.returncode == 0, f"build in {root}:\n{p.stdout}{p.stderr}")
         return p.stdout + p.stderr
 
@@ -2703,11 +2732,11 @@ def test_pch_elsewhere(kestrel, work):
         write(root, {"src/s2.cpp": files["src/s2.cpp"] + "int more() { return 1; }\n"})
         time.sleep(0.2)
         out = build(root, cache, **more)
-        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out, f"after an edit in {root}:\n{out}")
+        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out and "LNK4" not in out, f"after an edit in {root}:\n{out}")
         with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
-            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and ".gch" in l]
+            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and (".gch" in l or "windhover_pch" in l)]
         name = next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj"))
-                    for f in fs if f.endswith("_s2.o"))
+                    for f in fs if f.endswith(("_s2.o", "_s2.obj")))
         with open(name, "rb") as f:
             return f.read(), made
 
@@ -2723,10 +2752,11 @@ def test_pch_elsewhere(kestrel, work):
         expected, _ = edited_object(one, "cache2")
         for root, cache in ((two, "cache1"), (three, "cache3")):
             out = build(root, cache)
-            check(" 0 stored" in out and "CXX " not in out, f"{root} did not build from the cache:\n{out}")
-            check(program(root, "debug", "app").removeprefix("1 ").removeprefix("./") == "src/big.h", "__FILE__ in a precompiled header")
+            check((WINDOWS or " 0 stored" in out) and "CXX " not in out and "LNK4" not in out, f"{root} did not build from the cache:\n{out}")
+            check(program(root, "debug", "app").replace("\\", "/").removeprefix("1 ").removeprefix("./") == "src/big.h", f"__FILE__ in a precompiled header: {program(root, 'debug', 'app')}")
             again, made = edited_object(root, cache)
-            check(again == expected, f"another object in {root}")
+            check(WINDOWS or again == expected, f"another object in {root}")
+            check(not WINDOWS or made, f"not precompiled again in {root}")
             check(not (gcc and made), f"precompiled again in {root}: {made}")
     finally:
         server.kill()
@@ -2734,38 +2764,71 @@ def test_pch_elsewhere(kestrel, work):
     print("ok: precompiled headers in other checkouts")
 
 
-def test_helpers(kestrel, work):
+def test_helpers(wind, work):
     """build --with <host>: another computer (here a stand-in for ssh with a home
     of its own) compiles, too. Its objects are the ones made here, its cache is
     used, and whatever goes wrong there is done here."""
-    if WINDOWS:
-        return  # not available there yet
     base = os.path.join(work, "helpers")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(os.path.join(base, "bin"))
-    fake = os.path.join(base, "bin", "ssh")
-    with open(fake, "w", encoding="utf-8") as f:
-        f.write(textwrap.dedent(f"""\
-            #!/bin/sh
-            while [ "$1" != -- ]; do shift; done
-            [ "$2" = desk ] || exit 255
-            export HOME={base}/desk KESTREL_CACHE_DIR={base}/desk/store
-            unset XDG_CACHE_HOME KESTREL_HELPERS
-            mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
-            """))
-    os.chmod(fake, 0o755)
+    fake = os.path.join(base, "bin", "ssh" + EXE)
+    if WINDOWS:
+        desk = os.path.join(base, "desk").replace("\\", "/")
+        os.makedirs(desk)
+        stand_in = os.path.join(base, "stand-in")
+        write(stand_in, {
+            "windhover.toml": """
+                format = 1
+                [project]
+                name = "ssh"
+                [target.ssh]
+                type = "executable"
+                sources = ["ssh.cpp"]
+            """,
+            "ssh.cpp": f"""
+                #include <cstdlib>
+                #include <cstring>
+                #include <filesystem>
+                #include <string>
+                int main(int, char** argv) {{
+                    const bool scp = std::string(*argv).find("scp") != std::string::npos;
+                    while (std::strcmp(*argv, "--")) ++argv;
+                    if (scp) return !std::filesystem::copy_file(argv[1], "{desk}/" + std::string(argv[2]).substr(5));
+                    if (std::strcmp(argv[1], "desk")) return 255;
+                    _putenv_s("USERPROFILE", "{desk}");
+                    _putenv_s("LOCALAPPDATA", "{desk}/AppData/Local");
+                    _putenv_s("WINDHOVER_CACHE_DIR", "{desk}/store");
+                    _putenv_s("WINDHOVER_HELPERS", "");
+                    return std::system(argv[2]);
+                }}
+            """,
+        })
+        run(wind, stand_in, "build")
+        for name in ("ssh.exe", "scp.exe"):
+            shutil.copy(os.path.join(stand_in, "out", "debug", "bin", "ssh.exe"), os.path.join(base, "bin", name))
+    else:
+        with open(fake, "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent(f"""\
+                #!/bin/sh
+                while [ "$1" != -- ]; do shift; done
+                [ "$2" = desk ] || exit 255
+                export HOME={base}/desk WINDHOVER_CACHE_DIR={base}/desk/store
+                unset XDG_CACHE_HOME WINDHOVER_HELPERS
+                mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
+                """))
+        os.chmod(fake, 0o755)
     root = os.path.join(base, "here")
-    n = 40
+    n = 150 if WINDOWS else 40  # starting PowerShell there takes seconds
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "helped"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             portable = true
             [tools.python]
-            find = ["python3"]
+            find = ["python3", "python"]
             [target.app]
             type = "executable"
             sources = ["src/*.cpp"]
@@ -2785,32 +2848,34 @@ def test_helpers(kestrel, work):
                         "int main() { std::printf(\"%d\", " + " + ".join(f"s{i}()" for i in range(n)) + "); }\n",
     })
     time.sleep(0.2)
-    env = dict(os.environ, PATH=os.path.join(base, "bin") + os.pathsep + os.environ["PATH"], KESTREL_CACHE_VERIFY="0")
+    env = dict(os.environ, PATH=os.path.join(base, "bin") + os.pathsep + os.environ["PATH"], WINDHOVER_CACHE_VERIFY="0")
 
     def build(store, *args, expect=0):
-        return run(kestrel, root, "build", "-j1", *args, expect=expect, env=dict(env, KESTREL_CACHE_DIR=os.path.join(base, store)))
+        return run(wind, root, "build", "-j1", *args, expect=expect, env=dict(env, WINDHOVER_CACHE_DIR=os.path.join(base, store)))
 
     def objects():
         found = {}
         for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")):
             for name in fs:
-                if name.endswith(".o"):
+                if name.endswith((".o", ".obj")):
                     with open(os.path.join(d, name), "rb") as f:
                         found[name] = f.read()
         return found
 
     build("store1")
     expected = objects()
-    run(kestrel, root, "clean")
+    run(wind, root, "clean")
     out = build("store2", "--with", "desk")
     there = re.search(r"desk: (\d+) compiled there, 0 from its cache", out)
     check(there and int(there[1]) > 0 and "done here after all" not in out, f"desk did not help:\n{out}")
-    check(objects() == expected, "the other computer made other objects")
+    # (MSVC's name the folder they were made in.)
+    check(WINDOWS or objects() == expected, "the other computer made other objects")
+    check("LNK4" not in out, f"debug information is lost:\n{out}")
     check(program(root, "debug", "app") == str(2 * n), "wrong output")
     check("no work to do" in build("store2", "--with", "desk"), "the second build does something")
 
     # What it compiled is in its cache now.
-    run(kestrel, root, "clean")
+    run(wind, root, "clean")
     out = build("store3", "--with", "desk")
     # Other files may go there this time; none is compiled there twice.
     again = re.search(r"desk: (\d+) compiled there, (\d+) from its cache", out)
@@ -2820,7 +2885,7 @@ def test_helpers(kestrel, work):
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return nullptr + 1; }\n"})
     time.sleep(0.2)
     out = build("store3", "--with", "desk", expect=1)
-    check("src/part.h:2" in out and "helper/projects" not in out, f"the error does not name this project's file:\n{out}")
+    check((os.path.join(os.path.normpath(root), "src", "part.h") + "(2," if WINDOWS else "src/part.h:2") in out and "helper" + os.sep + "projects" not in out, f"the error does not name this project's file:\n{out}")
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return \"new\"; }\n",
                  "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 3\\n')\n"})
     time.sleep(0.2)
@@ -2830,15 +2895,15 @@ def test_helpers(kestrel, work):
     print("ok: helpers")
 
 
-def test_warm(kestrel, work):
+def test_warm(wind, work):
     """warm builds origin's main branch in a checkout of its own; the build after a pull finds it all."""
     git = shutil.which("git")
-    if WINDOWS or not git:
-        return  # MSVC's results name their folder
+    if not git:
+        return
     base = os.path.join(work, "warm")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(base)
-    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), KESTREL_CACHE_DIR=os.path.join(base, "store"), KESTREL_CACHE_VERIFY="0")
+    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), LOCALAPPDATA=os.path.join(base, "home"), WINDHOVER_CACHE_DIR=os.path.join(base, "store"), WINDHOVER_CACHE_VERIFY="0")
 
     def g(where, *args):
         return subprocess.run([git, "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
@@ -2846,13 +2911,13 @@ def test_warm(kestrel, work):
 
     theirs = os.path.join(base, "theirs")
     write(theirs, {
-        ".gitignore": "out/\n.kestrel/\n",
-        "game/kestrel.toml": """
+        ".gitignore": "out/\n.windhover/\n",
+        "game/windhover.toml": """
             format = 1
             [project]
             name = "warm"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             portable = true
             [target.app]
             type = "executable"
@@ -2868,13 +2933,13 @@ def test_warm(kestrel, work):
     g(base, "clone", "-q", theirs, "mine")
     root = os.path.join(base, "mine", "game")
     time.sleep(0.2)
-    run(kestrel, root, "build", env=env)
+    run(wind, root, "build", env=env)
     write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 2\n"})
     g(theirs, "commit", "-qam", "two")
     write(root, {"src/a.cpp": '#include "part.h"\nint a() { return VALUE; }  // mine\n'})
     before = g(root, "status", "--porcelain"), g(root, "rev-parse", "--abbrev-ref", "HEAD"), g(root, "rev-parse", "HEAD")
     # As from a git hook, which has GIT_DIR set.
-    run(kestrel, root, "warm", env=dict(env, GIT_DIR=os.path.join(base, "mine", ".git"), GIT_WORK_TREE=os.path.join(base, "mine")))
+    run(wind, root, "warm", env=dict(env, GIT_DIR=os.path.join(base, "mine", ".git"), GIT_WORK_TREE=os.path.join(base, "mine")))
     after = g(root, "status", "--porcelain"), g(root, "rev-parse", "--abbrev-ref", "HEAD"), g(root, "rev-parse", "HEAD")
     check(before == after, f"warm changed the checkout: {before} {after}")
     with open(os.path.join(root, "src", "a.cpp"), encoding="utf-8") as f:
@@ -2882,32 +2947,32 @@ def test_warm(kestrel, work):
     g(root, "checkout", "-q", "--", ".")
     g(root, "pull", "-q")
     time.sleep(0.2)
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     check("CXX" not in out and re.search(r"cache: \d+ hits, 0 stored", out), f"the build after the pull compiles:\n{out}")
     check(program(root, "debug", "app") == "4", "wrong output")
     # Again, with another branch, and after somebody deleted the checkout.
     g(theirs, "checkout", "-qb", "next")
     write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 3\n"})
     g(theirs, "commit", "-qam", "three")
-    out = run(kestrel, root, "warm", "next", env=env)
+    out = run(wind, root, "warm", "next", env=env)
     check("CXX src/a.cpp" in out, f"next was not built:\n{out}")
-    shutil.rmtree(os.path.join(base, "home", "kestrel", "warm"))
-    run(kestrel, root, "warm", env=env)
-    check("finding refs/remotes/origin/none failed" in run(kestrel, root, "warm", "none", env=env, expect=1), "no error for a branch that is not there")
+    shutil.rmtree(os.path.join(base, "home", "windhover", "warm"))
+    run(wind, root, "warm", env=env)
+    check("finding refs/remotes/origin/none failed" in run(wind, root, "warm", "none", env=env, expect=1), "no error for a branch that is not there")
     print("ok: warm")
 
 
-def test_shard(kestrel, work):
+def test_shard(wind, work):
     """build --shard i/n: every machine compiles its part, and a build with
     their caches together compiles nothing."""
     root = os.path.join(work, "shard")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "shard"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             [target.lib]
             type = "static"
             sources = ["lib/*.cpp"]
@@ -2921,24 +2986,24 @@ def test_shard(kestrel, work):
         "src/main.cpp": "#include <cstdio>\nint a(); int l2();\nint main() { std::printf(\"%d\", a() + l2()); }\n",
     })
     time.sleep(0.2)
-    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "shard_store"))
-    shutil.rmtree(env["KESTREL_CACHE_DIR"], ignore_errors=True)
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=os.path.join(work, "shard_store"))
+    shutil.rmtree(env["WINDHOVER_CACHE_DIR"], ignore_errors=True)
     compiled = []
     for i in (1, 2, 3):
-        run(kestrel, root, "clean")
-        out = run(kestrel, root, "build", "--shard", f"{i}/3", env=env)
+        run(wind, root, "clean")
+        out = run(wind, root, "build", "--shard", f"{i}/3", env=env)
         compiled += re.findall(r"CXX (\S+)", out)
         check("LINK" not in out, f"part {i} links:\n{out}")
     check(len(compiled) == len(set(compiled)), f"compiled twice: {sorted(compiled)}")
-    run(kestrel, root, "clean")
-    out = run(kestrel, root, "build", env=env)
+    run(wind, root, "clean")
+    out = run(wind, root, "build", env=env)
     check("CXX" not in out and program(root, "debug", "app") == "42", f"the last build compiled something:\n{out}")
     for bad in ("0/2", "3/2", "2", "a/b"):
-        run(kestrel, root, "build", "--shard", bad, expect=2)
+        run(wind, root, "build", "--shard", bad, expect=2)
     print("ok: shard")
 
 
-def test_same_code(kestrel, work):
+def test_same_code(wind, work):
     """An optimized Clang compile whose code means the same after a header edit
     stops half way and reuses the object; one whose code changed does not."""
     if os.name == "nt" or not shutil.which("clang++"):
@@ -2947,16 +3012,16 @@ def test_same_code(kestrel, work):
     root, store = os.path.join(work, "same_code"), os.path.join(work, "same_code_store")
     for d in (root, store):
         shutil.rmtree(d, ignore_errors=True)
-    env = dict(os.environ, KESTREL_CACHE_DIR=store, KESTREL_TOOLCHAIN="clang")
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=store, WINDHOVER_TOOLCHAIN="clang")
     header = "#pragma once\ninline int used() { return %d; }\n%s"
     def build(value, extra=""):
         write(root, {"src/h.h": header % (value, extra)})
         time.sleep(0.2)
-        out = run(kestrel, root, "build", "-c", "release", env=env)
+        out = run(wind, root, "build", "-c", "release", env=env)
         check(program(root, "release", "app") == str(value), f"program after an edit to {value}:\n{out}")
         return out
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "same"
@@ -2966,7 +3031,7 @@ def test_same_code(kestrel, work):
             [configs.release]
             debug_info = "none"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
         """,
         "src/a.cpp": '#include "h.h"\nint a() { return used(); }\n',
         "src/main.cpp": '#include "h.h"\n#include <cstdio>\nint a();\nint main() { std::printf("%d\\n", a()); }\n',
@@ -2990,7 +3055,7 @@ def test_same_code(kestrel, work):
     print("ok: same code")
 
 
-def test_time_trace(kestrel, work):
+def test_time_trace(wind, work):
     """build --time-trace (Doc 4 §4.B.6): Clang -ftime-trace per compile; the
     report lists the most expensive headers and the flame graph stacks them
     above each file. Sticky per config until --time-trace=off."""
@@ -2999,7 +3064,7 @@ def test_time_trace(kestrel, work):
         return
     root = os.path.join(work, "time_trace")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "tt"
@@ -3009,46 +3074,46 @@ def test_time_trace(kestrel, work):
             type = "executable"
             sources = ["src/*.cpp"]
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
         """,
         "src/a.cpp": '#include <map>\n#include <string>\nint a() { return (int)std::map<std::string, int>{{"x", 1}}.size(); }\n',
         "src/main.cpp": '#include <string>\nint a();\nint main() { return a() - 1; }\n',
     })
-    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "time_trace_store"))
-    env.pop("KESTREL_TOOLCHAIN", None)
-    out = run(kestrel, root, "build", "--time-trace", "--flamegraph", env=env)
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=os.path.join(work, "time_trace_store"))
+    env.pop("WINDHOVER_TOOLCHAIN", None)
+    out = run(wind, root, "build", "--time-trace", "--flamegraph", env=env)
     check("not cached while it is on" in out, out)
     obj = os.path.join(root, "out", "debug", "obj", "app")
     traces = [f for f in os.listdir(obj) if f.endswith(".json")]
     check(len(traces) == 2, f"expected two trace files: {os.listdir(obj)}")
-    report = run(kestrel, root, "report", env=env)
+    report = run(wind, root, "report", env=env)
     check("Most expensive headers (2 traced compiles" in report, report)
     check("/string" in report, report)
     svg_path = os.path.join(work, "time-trace.svg")
-    run(kestrel, root, "report", f"--flamegraph={svg_path}", env=env)
+    run(wind, root, "report", f"--flamegraph={svg_path}", env=env)
     with open(svg_path, encoding="utf-8") as f:
         svg = f.read()
     check("(codegen)" in svg and "/map" in svg, "flame graph without includes")
     # Sticky: a plain build (and report) keeps tracing, nothing rebuilds.
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     check("no work to do" in out, out)
     # Off: compiles rebuild without -ftime-trace and the report drops the table.
-    out = run(kestrel, root, "build", "--time-trace=off", env=env)
+    out = run(wind, root, "build", "--time-trace=off", env=env)
     check("CXX src/a.cpp" in out, out)
-    report = run(kestrel, root, "report", env=env)
+    report = run(wind, root, "report", env=env)
     check("Most expensive headers" not in report, report)
     print("ok: build --time-trace")
 
 
-def test_templates(kestrel, work):
+def test_templates(wind, work):
     """templates [--apply] (Doc 19 P9): repeated instantiations move into one
     source file; an edit that breaks a file leaves the project untouched."""
     env = dict(os.environ)
     if WINDOWS:
-        env.setdefault("KESTREL_TOOLCHAIN", "clang-cl")
+        env.setdefault("WINDHOVER_TOOLCHAIN", "clang-cl")
     else:
-        env.pop("KESTREL_TOOLCHAIN", None)
-    if not shutil.which("clang-cl" if WINDOWS else "clang++") and not os.environ.get("KESTREL_CLANG_DIR"):
+        env.pop("WINDHOVER_TOOLCHAIN", None)
+    if not shutil.which("clang-cl" if WINDOWS else "clang++") and not os.environ.get("WINDHOVER_CLANG_DIR"):
         print("templates: skipped (needs Clang)")
         return
     root = os.path.join(work, "templates")
@@ -3057,7 +3122,7 @@ def test_templates(kestrel, work):
                   f"std::vector<T> s(3, v); std::sort(s.begin(), s.end(), [](const T& a, const T& b) {{ return a.x < b.x; }}); "
                   f"return m.at({i}).x < s[0].x ? v : s[0]; }}\n" for i in range(40))
     files = {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "ti"
@@ -3085,49 +3150,49 @@ def test_templates(kestrel, work):
         files[f"app/f{i}.cpp"] = (f"#include <geo.h>\nint f{i}() {{ geo::Table<geo::V> t; geo::V v; {calls} "
                                   "return geo::count(std::vector<geo::V>(2)); }\n")
     write(root, files)
-    out = run(kestrel, root, "templates", env=env, expect=2)
+    out = run(wind, root, "templates", env=env, expect=2)
     check("--time-trace" in out, out)
-    run(kestrel, root, "build", "--time-trace", env=env)
-    out = run(kestrel, root, "templates", env=env)
+    run(wind, root, "build", "--time-trace", env=env)
+    out = run(wind, root, "templates", env=env)
     check("'geo' can instantiate once" in out and "class geo::Table<geo::V>  (geo/include/geo.h)" in out, out)
 
     def snapshot():
-        return {f: open(os.path.join(root, f), encoding="utf-8").read() for f in ("kestrel.toml", "geo/include/geo.h")}
+        return {f: open(os.path.join(root, f), encoding="utf-8").read() for f in ("windhover.toml", "geo/include/geo.h")}
 
     # A member specialized after the declaration no longer compiles.
     before = snapshot()
     good = files["app/f1.cpp"]
     write(root, {"app/f1.cpp": good.replace("int f1()", "template <> inline geo::V geo::Table<geo::V>::m0(geo::V v) { return v; }\nint f1()")})
-    out = run(kestrel, root, "templates", "geo", "--apply", env=env, expect=1)
+    out = run(wind, root, "templates", "geo", "--apply", env=env, expect=1)
     check("nothing was changed" in out and "m0" in out and "including file" not in out, out)
     check(snapshot() == before and not os.path.exists(os.path.join(root, "geo/src/geo_templates.cpp")), "files changed by a failed --apply")
 
     write(root, {"app/f1.cpp": good})
-    out = run(kestrel, root, "templates", "geo", "--apply", env=env)
+    out = run(wind, root, "templates", "geo", "--apply", env=env)
     check("less compile time" in out and "wrote geo/src/geo_templates.cpp" in out, out)
     after = snapshot()
     check("extern template class geo::Table<geo::V>;" in after["geo/include/geo.h"] and after["geo/include/geo.h"].endswith("#endif\n"),
           after["geo/include/geo.h"][-600:])
-    check('sources = ["geo/src/geo_templates.cpp", "geo/src/geo.cpp"]' in after["kestrel.toml"], after["kestrel.toml"])
+    check('sources = ["geo/src/geo_templates.cpp", "geo/src/geo.cpp"]' in after["windhover.toml"], after["windhover.toml"])
     check(program_rc(root, "debug", "app") == 0, "program after --apply")
-    out = run(kestrel, root, "templates", "geo", env=env)
+    out = run(wind, root, "templates", "geo", env=env)
     check("Table" not in out, f"already shared templates are listed again:\n{out}")
     print("ok: templates --apply")
 
 
-def test_share_functions(kestrel, work):
+def test_share_functions(wind, work):
     """templates --share (Doc 19): one object defines a repeated function for the
     others; an edit that ends the owner's own use repairs itself."""
-    clang = os.environ.get("KESTREL_SHARE_CLANG") or os.path.join(os.environ.get("KESTREL_CLANG_DIR", "/nonexistent"), "bin", "clang++")
+    clang = os.environ.get("WINDHOVER_SHARE_CLANG") or os.path.join(os.environ.get("WINDHOVER_CLANG_DIR", "/nonexistent"), "bin", "clang++")
     probe = [clang, "-mllvm", "-kestrel-skip-functions=/dev/null", "-fsyntax-only", "-x", "c++", "/dev/null"]
     if WINDOWS or not os.path.exists(clang) or subprocess.run(probe, capture_output=True).returncode:
-        print("share_functions: skipped (needs a Kestrel Clang that can leave functions out)")
+        print("share_functions: skipped (needs a Windhover Clang that can leave functions out)")
         return
-    env = dict(os.environ, KESTREL_TOOLCHAIN="clang", PATH=os.path.dirname(clang) + os.pathsep + os.environ["PATH"])
+    env = dict(os.environ, WINDHOVER_TOOLCHAIN="clang", PATH=os.path.dirname(clang) + os.pathsep + os.environ["PATH"])
     root = os.path.join(work, "share")
     use = "#include <box.h>\nint {0}() {{ return Box<int>{{{1}}}.twice(); }}\n"
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "share"
@@ -3164,46 +3229,46 @@ def test_share_functions(kestrel, work):
                     out[f.split("_", 1)[1]] = " W _ZNK3BoxIiE5twiceEv" in nm
         return out
 
-    out = run(kestrel, root, "templates", "--share", env=env)
+    out = run(wind, root, "templates", "--share", env=env)
     check("wrote shared-functions.debug.txt" in out, out)
     check(subprocess.run([app], capture_output=True, text=True).stdout == "34\n", "wrong result with shared functions")
     had = copies()
     check(sum(had[f + ".o"] for f in ("a", "b", "c", "noise")) == 1 and not had["noise.o"], had)
     check(sum(had[f + ".o"] for f in "pq") == 1, had)
-    check("no work to do" in run(kestrel, root, "build", env=env), "sharing broke the no-op build")
+    check("no work to do" in run(wind, root, "build", env=env), "sharing broke the no-op build")
     with open(os.path.join(root, "out/debug/compile_commands.json"), encoding="utf-8") as f:
-        check("-kestrel-" not in f.read(), "compile_commands.json has options that clangd does not know")
+        check("-windhover-" not in f.read(), "compile_commands.json has options that clangd does not know")
     # The owners stop using it.
     for folder, names in (("lib", "abc"), ("plugin", "pq")):
         for f in names:
             if had[f + ".o"]:
                 write(root, {f"{folder}/{f}.cpp": f"int {f}() {{ return 0; }}\n"})
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     check("undefined" not in out, out)
     subprocess.run([app], capture_output=True, check=True)
     now = copies()
     check(all(now[f + ".o"] != had[f + ".o"] for f in "abcpq"), (had, now))
     # A new use of it, once nobody defines it for others.
     write(root, {"lib/d.cpp": use.format("d", 7), "app/main.cpp": "int d();\nint main() { return d() - 14; }\n"})
-    run(kestrel, root, "build", env=env)
+    run(wind, root, "build", env=env)
     subprocess.run([app], check=True)
     # A clean build with the list, and one after an error of the user's own.
     shutil.rmtree(os.path.join(root, "out"))
-    run(kestrel, root, "build", env=env)
+    run(wind, root, "build", env=env)
     subprocess.run([app], check=True)
     write(root, {"app/main.cpp": "int missing();\nint main() { return missing(); }\n"})
-    out = run(kestrel, root, "build", env=env, expect=1)
+    out = run(wind, root, "build", env=env, expect=1)
     check("missing()" in out, out)
     print("share_functions: ok")
 
 
-def test_pgo(kestrel, work):
+def test_pgo(wind, work):
     """pgo -- <command>: functions that the command did not run are compiled
     without optimization, the others with the profile."""
-    env = dict(os.environ, KESTREL_TOOLCHAIN="clang")
+    env = dict(os.environ, WINDHOVER_TOOLCHAIN="clang")
     root = os.path.join(work, "pgo")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "pgo"
@@ -3216,36 +3281,36 @@ def test_pgo(kestrel, work):
         "work.cpp": "int hot(int n) { return n * 3; }\nint cold(int n) { int unused = n; return unused * 5; }\n",
     })
     app = os.path.join(root, "out/release/bin/app" + (".exe" if WINDOWS else ""))
-    clang = shutil.which("clang++") or os.path.join(os.environ.get("KESTREL_CLANG_DIR", "/nonexistent"), "bin", "clang++")
+    clang = shutil.which("clang++") or os.path.join(os.environ.get("WINDHOVER_CLANG_DIR", "/nonexistent"), "bin", "clang++")
     probe = os.path.join(root, "probe")
     if WINDOWS or not os.path.exists(clang) or subprocess.run([clang, "-fprofile-generate", os.path.join(root, "work.cpp"),
                                                                os.path.join(root, "main.cpp"), "-o", probe], capture_output=True).returncode:
         print("pgo: skipped (needs Clang with its profile runtime)")
         return
-    out = subprocess.run([kestrel, "pgo", "--", app], cwd=root, capture_output=True, text=True, env=env)
+    out = subprocess.run([wind, "pgo", "--", app], cwd=root, capture_output=True, text=True, env=env)
     out = out.stdout + out.stderr
     if "llvm-profdata was not found" in out:
         print("pgo: skipped (needs llvm-profdata)")
         return
     check("wrote profile.release.profdata" in out, out)
     subprocess.run([app], check=True)
-    check("no work to do" in run(kestrel, root, "build", "-c", "release", env=env), "a build after pgo does work")
+    check("no work to do" in run(wind, root, "build", "-c", "release", env=env), "a build after pgo does work")
     with open(os.path.join(root, "out/release/build.ninja"), encoding="utf-8") as f:
         ninja = f.read()
     check("-fprofile-use=" in ninja and "-fprofile-generate" not in ninja, ninja)
     # Without its profile it is an ordinary build again.
-    out = run(kestrel, root, "pgo", "--", sys.executable, "-c", "raise SystemExit(3)", env=env, expect=2)
+    out = run(wind, root, "pgo", "--", sys.executable, "-c", "raise SystemExit(3)", env=env, expect=2)
     check("exit code 3" in out, out)
     os.remove(os.path.join(root, "profile.release.profdata"))
-    run(kestrel, root, "build", "-c", "release", env=env)
+    run(wind, root, "build", "-c", "release", env=env)
     with open(os.path.join(root, "out/release/build.ninja"), encoding="utf-8") as f:
         check("-fprofile" not in f.read(), "the profile is still used")
-    out = run(kestrel, root, "pgo", "-c", "debug", "--", app, env=env, expect=2)
+    out = run(wind, root, "pgo", "-c", "debug", "--", app, env=env, expect=2)
     check("does not optimize" in out, out)
     print("pgo: ok")
 
 
-def test_fast_codegen(kestrel, work):
+def test_fast_codegen(wind, work):
     """codegen = "fast": TPDE where the compiler has it, the usual code elsewhere;
     a file it cannot compile falls back without a warning."""
     root = os.path.join(work, "fast-codegen")
@@ -3264,7 +3329,7 @@ def test_fast_codegen(kestrel, work):
             codegen = "fast"
         """
     write(root, {
-        "kestrel.toml": manifest,
+        "windhover.toml": manifest,
         "main.cpp": """
             #include <cmath>
             #include <cstdio>
@@ -3299,35 +3364,120 @@ def test_fast_codegen(kestrel, work):
             }
         """,
     })
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     app = os.path.join(root, "out/debug/bin/app" + (".exe" if WINDOWS else ""))
     subprocess.run([app], check=True)
     with open(os.path.join(root, "out/debug/build.ninja"), encoding="utf-8") as f:
         used = "-fpass-plugin=" in f.read()
-    check(used == ("tpde-plugin.so" in run(kestrel, root, "doctor")), "the plugin is there but not used")
-    check("no work to do" in run(kestrel, root, "build"), "the second build does work")
-    write(root, {"kestrel.toml": manifest.replace('debug_info = "none"', "")})
-    check('codegen = "fast" is off' in run(kestrel, root, "build"), "no warning about debug_info")
+    check(used == ("tpde-plugin.so" in run(wind, root, "doctor")), "the plugin is there but not used")
+    check("no work to do" in run(wind, root, "build"), "the second build does work")
+    write(root, {"windhover.toml": manifest.replace('debug_info = "none"', "")})
+    check('codegen = "fast" is off' in run(wind, root, "build"), "no warning about debug_info")
     print("fast codegen: ok" + ("" if used else " (without TPDE)"))
 
 
-def test_cacheable_generate(kestrel, work):
+def test_function_edits(wind, work):
+    """function_edits = true: an edit inside a function compiles only that one, and the
+    program is what a whole build makes; other compilers ignore the setting."""
+    root = os.path.join(work, "function-edits")
+    main = """
+        #include <cstdio>
+        #include <functional>
+        #include <stdexcept>
+        #include <string>
+        #include <vector>
+        static int counter = 10;
+        static const std::string prefix = "p:";
+        struct Shape {
+            virtual ~Shape() = default;
+            virtual int area() const { return 3; }
+        };
+        static int quiet(int x) { return x - 1; }
+        std::string text(int x) {
+            static int calls = 0;
+            ++calls;
+            return prefix + std::to_string(x + calls);
+        }
+        std::function<int(int)> adder(int k) {
+            struct Pair { int a, b; };
+            std::vector<Pair> pairs{{k, 1}, {k, 2}};
+            return [pairs](int v) { return v + pairs.back().a + pairs.back().b; };
+        }
+        int guarded(int x) {
+            try {
+                return quiet(x) + static_cast<int>(text(x).size());
+            } catch (const std::exception& e) {
+                std::printf("caught %s\\n", e.what());
+                return -1;
+            }
+        }
+        int main() {
+            Shape s;
+            const Shape& r = s;
+            std::printf("%s %s %d %d %d %d\\n", text(1).c_str(), text(2).c_str(), adder(3)(4), guarded(5), r.area(), counter);
+            return 0;
+        }
+    """
+    manifest = """
+            format = 1
+            [project]
+            name = "fe"
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            [configs.debug]
+            function_edits = {}
+        """
+    env = dict(os.environ, WINDHOVER_FUNCTION_EDITS="always")  # not only files that take long
+    whole = os.path.join(work, "function-edits-whole")
+    app = os.path.join(root, "out/debug/bin/app" + (".exe" if WINDOWS else ""))
+    write(root, {"windhover.toml": manifest.format("true"), "main.cpp": main})
+    run(wind, root, "build", env=env)
+    used = "edit-plugin.so" in run(wind, root, "doctor", env=env)
+    with open(os.path.join(root, "out/debug/build.ninja"), encoding="utf-8") as f:
+        check(("__edit" in f.read()) == used, "the plugin is there but not used")
+    edits = [  # and whether the function alone can be compiled
+        ("++calls;", "calls += 2;\n\n", True),
+        ("struct Pair { int a, b; };", "struct Pair { int a, b; std::string more = \"longer than any small string is\"; };", True),
+        ("return 3;", "return counter++;", True),
+        ("return prefix +", "if (x == 5) throw std::runtime_error(\"five\"); return prefix +", True),
+        ("return x - 1;", "if (x == 5) throw std::runtime_error(\"quiet\"); return x - 1;", False),  # the caller has no handler for it
+        ("return 0;", "return counter > 1000;", True),
+        ("static int counter = 10;", "static int counter = 20;", False),
+        ("struct Shape {", "struct Shape { int more = 1;", False),
+    ]
+    # The first compile after an edit keeps what the next ones start from.
+    text = main + "\n"
+    for before, after, possible in [("static int counter", "int first;\n        static int counter", False), *edits]:
+        check(before in text, before)
+        text = text.replace(before, after)
+        for folder, setting in ((root, "true"), (whole, "false")):
+            write(folder, {"windhover.toml": manifest.format(setting), "main.cpp": text})
+            run(wind, folder, "build", env=env)
+        out, want = (subprocess.run([app.replace(root, f)], capture_output=True, text=True, check=True).stdout for f in (root, whole))
+        check(out == want, f"after {after!r}: {out!r} instead of {want!r}")
+        alone = bool(glob.glob(os.path.join(root, "out/debug/obj/app/*.o.patch")))
+        check(alone == (used and possible), f"{after!r}: {'only the function' if alone else 'the whole file'} was compiled")
+    print("function edits: ok" + ("" if used else " (without the plugin)"))
+
+
+def test_cacheable_generate(wind, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""
     root = os.path.join(work, "gen_cache")
     python = sys.executable.replace("\\", "/")
-    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "gen_cache_store"))
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=os.path.join(work, "gen_cache_store"))
     def go(*args):
-        p = subprocess.run([kestrel, *args], cwd=root, capture_output=True, text=True, env=env)
-        check(p.returncode == 0, f"kestrel {' '.join(args)}:\n{p.stdout}{p.stderr}")
+        p = subprocess.run([wind, *args], cwd=root, capture_output=True, text=True, env=env)
+        check(p.returncode == 0, f"wind {' '.join(args)}:\n{p.stdout}{p.stderr}")
         return p.stdout + p.stderr
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "gencache"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             [tools.python]
             find = ["{os.path.basename(python)}"]
             [target.app]
@@ -3372,27 +3522,27 @@ def test_cacheable_generate(kestrel, work):
     check("cached (all declared inputs)" in out, out)
 
 
-def test_cache_quarantine(kestrel, work):
+def test_cache_quarantine(wind, work):
     """The sampling verifier (Doc 7 §7.5): a cached output that differs from a
     fresh run turns caching off for that kind of step, keeps both copies for
     a bug report, and `cache clear` turns it back on."""
     root = os.path.join(work, "quarantine")
     python = sys.executable.replace("\\", "/")
-    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "quarantine_store"))
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=os.path.join(work, "quarantine_store"))
     def go(*args, verify=None):
         e = dict(env)
         if verify is not None:
-            e["KESTREL_CACHE_VERIFY"] = verify
-        p = subprocess.run([kestrel, *args], cwd=root, capture_output=True, text=True, env=e)
-        check(p.returncode == 0, f"kestrel {' '.join(args)}:\n{p.stdout}{p.stderr}")
+            e["WINDHOVER_CACHE_VERIFY"] = verify
+        p = subprocess.run([wind, *args], cwd=root, capture_output=True, text=True, env=e)
+        check(p.returncode == 0, f"wind {' '.join(args)}:\n{p.stdout}{p.stderr}")
         return p.stdout + p.stderr
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "quarantine"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             [tools.python]
             find = ["{os.path.basename(python)}"]
             [target.app]
@@ -3432,13 +3582,13 @@ def test_cache_quarantine(kestrel, work):
     print("ok: cache verification quarantine")
 
 
-def test_undeclared_generated_input(kestrel, work):
+def test_undeclared_generated_input(wind, work):
     """E2101 (Doc 5 §5.4): a compile that reads a build-folder file it does not
     wait for fails the build, every time, until the manifest is fixed."""
     root = os.path.join(work, "e2101")
     python = sys.executable.replace("\\", "/")
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "e2101"
@@ -3467,22 +3617,22 @@ def test_undeclared_generated_input(kestrel, work):
         "u/u.cpp": "int u() { return 0; }\n",
     })
     time.sleep(0.2)
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     # core now reads the generator's side output, and user reads core's
     # generated header without depending on core.
     time.sleep(0.05)
     write(root, {"src/c.cpp": '#include "a.h"\n#include "side.h"\nint c() { return A + SIDE; }\n',
                  "u/u.cpp": '#include "a.h"\nint u() { return A; }\n'})
-    out = run(kestrel, root, "build", expect=1)
+    out = run(wind, root, "build", expect=1)
     check("E2101" in out and "read out/debug/gen/core/side.h" in out and "no step declares it" in out, out)
     check("read out/debug/gen/core/a.h" in out and "not ordered after" in out, out)
-    out = run(kestrel, root, "build", expect=1)
+    out = run(wind, root, "build", expect=1)
     check(out.count("error[E2101]") == 2, f"the error did not persist:\n{out}")
 
 
-def test_pch_apply(kestrel, work):
+def test_pch_apply(wind, work):
     root = os.path.join(work, "pch-apply")
-    files = {"kestrel.toml": """
+    files = {"windhover.toml": """
         format = 1
         [project]
         name = "pa"
@@ -3496,29 +3646,29 @@ def test_pch_apply(kestrel, work):
         files[f"lib/src/f{i}.cpp"] = ("#include <vector>\n#include <string>\n#include <lib/own.h>\n"
                                       f"int f{i}() {{ std::vector<std::string> v{{\"a\"}}; return (int)v.size(); }}\n")
     write(root, files)
-    run(kestrel, root, "build")
-    out = run(kestrel, root, "pch", "lib")
+    run(wind, root, "build")
+    out = run(wind, root, "pch", "lib")
     check("#include <vector>" in out and "own.h" not in out and "--apply" in out, f"pch lib:\n{out}")
-    out = run(kestrel, root, "pch", "lib", "--apply")
-    check('set pch = "lib/src/pch.h" in [target.lib] (kestrel.toml:6)' in out, f"pch --apply:\n{out}")
+    out = run(wind, root, "pch", "lib", "--apply")
+    check('set pch = "lib/src/pch.h" in [target.lib] (windhover.toml:6)' in out, f"pch --apply:\n{out}")
     with open(os.path.join(root, "lib", "src", "pch.h"), encoding="utf-8") as f:
         header = f.read()
     check("#include <string>\n#include <vector>\n" in header and "own.h" not in header, f"pch.h:\n{header}")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("PCH lib/src/pch.h" in out, f"build after --apply:\n{out}")
-    out = run(kestrel, root, "pch", "lib", "--apply")
+    out = run(wind, root, "pch", "lib", "--apply")
     check("already sets pch" in out, f"second --apply:\n{out}")
-    run(kestrel, root, "pch", expect=2)
+    run(wind, root, "pch", expect=2)
     print("ok: pch --apply")
 
 
-def test_noop_fast_path(kestrel, work):
+def test_noop_fast_path(wind, work):
     """Doc 19 P4a: Ninja is skipped only when the last build provably made
     the requested outputs and nothing changed since."""
     root = os.path.join(work, "noop")
     shutil.rmtree(root, ignore_errors=True)
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "noop"
@@ -3533,21 +3683,21 @@ def test_noop_fast_path(kestrel, work):
         "lib.cpp": "int lib_value() { return 1; }\n",
         "main.cpp": "#include <cstdio>\nint lib_value();\nint main() { std::printf(\"%d\\n\", lib_value()); }\n",
     })
-    run(kestrel, root, "build")
-    out = run(kestrel, root, "build")
+    run(wind, root, "build")
+    out = run(wind, root, "build")
     check("no work to do" in out and "ninja" not in out, f"no-op build ran Ninja:\n{out}")
     # A partial build after an edit does not prove the other targets up to date.
     # (link.exe /INCREMENTAL compares library members by 1-second time stamps,
     # so an edit within the same second as the last build can go unnoticed.)
     time.sleep(1.1 if WINDOWS else 0.05)
     write(root, {"lib.cpp": "int lib_value() { return 2; }\n"})
-    run(kestrel, root, "build", "lib")
-    out = run(kestrel, root, "build")
+    run(wind, root, "build", "lib")
+    out = run(wind, root, "build")
     got = program(root, "debug", "app")
     check("LINK" in out and got == "2", f"full build after a partial one (app printed {got!r}):\n{out}")
     # An output deleted by hand is rebuilt.
     os.remove(os.path.join(root, "out", "debug", "bin", "app" + EXE))
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("LINK" in out and program(root, "debug", "app") == "2", f"deleted output not rebuilt:\n{out}")
 
     # The recorded inputs: a header that shadows an included one is found with
@@ -3557,51 +3707,51 @@ def test_noop_fast_path(kestrel, work):
         "inc/value.h": "#define VALUE 5\n",
         "main.cpp": "#include <cstdio>\n#include \"value.h\"\nint main() { std::printf(\"%d\\n\", VALUE); }\n",
     })
-    manifest = os.path.join(root, "kestrel.toml")
+    manifest = os.path.join(root, "windhover.toml")
     with open(manifest, encoding="utf-8") as f:
         text = f.read()
-    write(root, {"kestrel.toml": text + 'includes = ["inc"]\n'})
+    write(root, {"windhover.toml": text + 'includes = ["inc"]\n'})
     record = {n: os.path.join(root, "out", "debug", n) for n in ("inputs.sig", "shadows.sig")}
     for damage in ("none", "delete", "truncate"):
-        run(kestrel, root, "build")
+        run(wind, root, "build")
         check(program(root, "debug", "app") == "5", f"shadow record ({damage}): before")
         if damage == "delete":
             os.remove(record["shadows.sig"])
         elif damage == "truncate":
             with open(record["shadows.sig"], "r+b") as f:
                 f.truncate(os.path.getsize(record["shadows.sig"]) // 2)
-        out = run(kestrel, root, "build")
+        out = run(wind, root, "build")
         check("no work to do" in out and "ninja" not in out, f"shadow record ({damage}): no-op build ran Ninja:\n{out}")
         time.sleep(0.05)
         write(root, {"value.h": "#define VALUE 6\n"})
-        out = run(kestrel, root, "build")
+        out = run(wind, root, "build")
         check(program(root, "debug", "app") == "6", f"shadow record ({damage}): shadowing header missed:\n{out}")
         os.remove(os.path.join(root, "value.h"))
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     for damage in ("delete", "truncate"):
         if damage == "delete":
             os.remove(record["inputs.sig"])
         else:
             with open(record["inputs.sig"], "r+b") as f:
                 f.truncate(os.path.getsize(record["inputs.sig"]) - 10)
-        run(kestrel, root, "build")
-        out = run(kestrel, root, "--log=debug", "build")
+        run(wind, root, "build")
+        out = run(wind, root, "--log=debug", "build")
         check("up-to-date check" in out and "time: ninja" not in out, f"signatures ({damage}): not on the fast path again:\n{out}")
     print("ok: no-op fast path")
 
 
-def test_nested_include_dirs(kestrel, work):
+def test_nested_include_dirs(wind, work):
     """A new header shadows one found through a folder inside another searched
     folder: rebuilt, and not from the old cached object."""
     root = os.path.join(work, "nested")
     shutil.rmtree(root, ignore_errors=True)
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "nested"
             [cache]
-            backend = "kestrel"
+            backend = "windhover"
             [target.app]
             type = "executable"
             sources = ["src/main.cpp"]
@@ -3610,31 +3760,31 @@ def test_nested_include_dirs(kestrel, work):
         "a/inc/value.h": "#define VALUE 5\n",
         "src/main.cpp": "#include <cstdio>\n#include \"value.h\"\nint main() { std::printf(\"%d\\n\", VALUE); }\n",
     })
-    env = dict(os.environ, KESTREL_CACHE_DIR=os.path.join(work, "nested-cache"))
+    env = dict(os.environ, WINDHOVER_CACHE_DIR=os.path.join(work, "nested-cache"))
     pause = 1.1 if WINDOWS else 0.2  # the cache does not store inputs written just before the compile
     time.sleep(pause)
-    run(kestrel, root, "build", env=env)
+    run(wind, root, "build", env=env)
     check(program(root, "debug", "app") == "5", "nested include folders: first build")
     time.sleep(pause)
     write(root, {"a/value.h": "#define VALUE 6\n"})
     time.sleep(pause)
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     check(program(root, "debug", "app") == "6", f"nested include folders: shadowing header missed:\n{out}")
     os.remove(os.path.join(root, "a", "value.h"))
     time.sleep(pause)
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     check(program(root, "debug", "app") == "5" and "0 hits" not in out, f"nested include folders: first result not reused:\n{out}")
     print("ok: nested include folders")
 
 
-def test_thin_archive(kestrel, work):
+def test_thin_archive(wind, work):
     """Linux: Ninja writes thin archives itself, byte for byte as ar does, and
     leaves GCC's split debug information in the object."""
     if not sys.platform.startswith("linux") or not shutil.which("g++") or not shutil.which("gcc-ar"):
         return
     root = os.path.join(work, "thin")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "thin"
@@ -3653,12 +3803,12 @@ def test_thin_archive(kestrel, work):
         "util/empty.cpp": "static_assert(true);\n",
         "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
     })
-    env = dict(os.environ, KESTREL_TOOLCHAIN="gcc")
+    env = dict(os.environ, WINDHOVER_TOOLCHAIN="gcc")
     archive = os.path.join(root, "out", "debug", "lib", "libutil.a")
     for value, edit in (("6", None), ("7", "inline int w() { static int n = 4; return n; }\nint b() { return w(); }\nint c() { return 0; }\n")):
         if edit:
             write(root, {"util/deep/b.cpp": edit})
-        run(kestrel, root, "build", env=env)
+        run(wind, root, "build", env=env)
         check(program(root, "debug", "app") == value, "thin archive: wrong program")
         with open(archive, "rb") as f:
             ours = f.read()
@@ -3696,13 +3846,13 @@ def library(data):
     return [*members.values()], {symbol: members[offset][0] for symbol, offset in index.items()}
 
 
-def test_coff_library(kestrel, work):
+def test_coff_library(wind, work):
     """Windows: Ninja writes static libraries itself, as lib.exe does."""
     if not WINDOWS:
         return
     root = os.path.join(work, "coff-library")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "cofflib"
@@ -3723,7 +3873,7 @@ def test_coff_library(kestrel, work):
         "util/c.cpp": "static_assert(true);\n",
         "main.cpp": "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
     })
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     check(program(root, "debug", "app") == "3", "library: wrong program")
     with open(os.path.join(root, "out", "debug", "build.ninja"), encoding="utf-8") as f:
         edge = next(e for e in f.read().split("\nbuild ") if e.startswith("out/debug/lib/util.lib:"))
@@ -3743,11 +3893,11 @@ def test_coff_library(kestrel, work):
     print("ok: static libraries without lib.exe")
 
 
-def test_watch(kestrel, work):
-    """`kestrel watch` (Doc 19 P11): builds, then rebuilds after a save."""
+def test_watch(wind, work):
+    """`wind watch` (Doc 19 P11): builds, then rebuilds after a save."""
     root = os.path.join(work, "watch")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "watch"
@@ -3759,7 +3909,7 @@ def test_watch(kestrel, work):
     })
     import queue
     import threading
-    p = subprocess.Popen([kestrel, "watch"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.Popen([wind, "watch"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = queue.Queue()
     threading.Thread(target=lambda: [lines.put(l) for l in p.stdout], daemon=True).start()
 
@@ -3794,11 +3944,11 @@ def program_rc(root, config, name):
     return subprocess.run([exe]).returncode
 
 
-def test_configure(kestrel, work):
+def test_configure(wind, work):
     """[[configure]] with checks, for_each with runtime_dir, generate steps in [[when]]."""
     root = os.path.join(work, "configure")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "configure"
@@ -3814,7 +3964,7 @@ def test_configure(kestrel, work):
             output = "config.h"
             defines = ['APP_NAME="cfg"', "OPT_OFF=OFF"]
             check_headers = ["stdio.h", "no/such_header.h"]
-            check_functions = ["malloc", "kestrel_no_such_function", "free"]
+            check_functions = ["malloc", "windhover_no_such_function", "free"]
             [[target.app.generate]]
             name = "data"
             for_each = ["data/*.txt"]
@@ -3835,7 +3985,7 @@ def test_configure(kestrel, work):
             #cmakedefine01 HAVE_NO_SUCH_HEADER_H
             #cmakedefine01 HAVE_MALLOC
             #cmakedefine01 HAVE_FREE
-            #cmakedefine01 HAVE_KESTREL_NO_SUCH_FUNCTION
+            #cmakedefine01 HAVE_WINDHOVER_NO_SUCH_FUNCTION
         """,
         "app/main.cpp": """
             #include "config.h"
@@ -3850,7 +4000,7 @@ def test_configure(kestrel, work):
             #endif
             int main() {
                 std::printf("%s %d%d%d%d%d %s\\n", APP_NAME, HAVE_STDIO_H, HAVE_NO_SUCH_HEADER_H, HAVE_MALLOC, HAVE_FREE,
-                            HAVE_KESTREL_NO_SUCH_FUNCTION, MODE);
+                            HAVE_WINDHOVER_NO_SUCH_FUNCTION, MODE);
             }
         """,
         "tools/upper.cpp": """
@@ -3868,30 +4018,30 @@ def test_configure(kestrel, work):
         with open(os.path.join(root, "out", "debug", "bin", "data", name), encoding="utf-8") as f:
             return f.read()
 
-    run(kestrel, root, "build")
+    run(wind, root, "build")
     check(program(root, "debug", "app") == "cfg 10110 debug", f"configure: {program(root, 'debug', 'app')}")
     check(copied("one.up") == "ONE\n", "for_each: output next to the program")
-    check(steps_of(run(kestrel, root, "build")) == [], "configure: second build is not a no-op")
+    check(steps_of(run(wind, root, "build")) == [], "configure: second build is not a no-op")
     # A new matching file is a new step; a changed one updates its copy only.
     write(root, {"data/two.txt": "two\n"})
-    steps = steps_of(run(kestrel, root, "build"))
+    steps = steps_of(run(wind, root, "build"))
     check(steps == ["GEN app/data:two.txt", "COPY out/debug/bin/data/two.up"], f"for_each: new file ran {steps}")
     write(root, {"data/one.txt": "1st\n"})
-    steps = steps_of(run(kestrel, root, "build", "app"))
+    steps = steps_of(run(wind, root, "build", "app"))
     check(steps == ["GEN app/data:one.txt", "COPY out/debug/bin/data/one.up"], f"for_each: changed file ran {steps}")
     check(copied("one.up") == "1ST\n", "for_each: the copy follows its source")
-    run(kestrel, root, "build", "-c", "release")
+    run(wind, root, "build", "-c", "release")
     check(program(root, "release", "app") == "cfg 10110 other", "configure: [[when]] steps apply per configuration")
     print("ok: [[configure]], for_each and runtime_dir")
 
 
-def test_prebuilt(kestrel, work):
+def test_prebuilt(wind, work):
     root = os.path.join(work, "prebuilt")
     sdk = os.path.join(root, "sdk")
 
     def build_sdk(number):
         write(sdk, {
-            "kestrel.toml": """
+            "windhover.toml": """
                 format = 1
                 [project]
                 name = "sdk"
@@ -3901,13 +4051,13 @@ def test_prebuilt(kestrel, work):
             """,
             "sdk.cpp": f"int sdkNumber() {{ return {number}; }}\n",
         })
-        run(kestrel, sdk, "build")
-        run(kestrel, sdk, "build", "-c", "release")
+        run(wind, sdk, "build")
+        run(wind, sdk, "build", "-c", "release")
 
     build_sdk(1)
     lib = "sdk.lib" if WINDOWS else "libsdk.a"
     write(root, {
-        "kestrel.toml": f"""
+        "windhover.toml": f"""
             format = 1
             [project]
             name = "prebuilt"
@@ -3924,30 +4074,30 @@ def test_prebuilt(kestrel, work):
             #include <sdk.h>
             int main() { std::printf("%d %d", sdkNumber(), SDK); }
         """,
-        # The user's own, which Kestrel neither reads nor complains about.
+        # The user's own, which Windhover neither reads nor complains about.
         "vcpkg.json": "{}\n",
     })
     # A vcpkg that would fail if anything looked for it.
     env = {**os.environ, "VCPKG_ROOT": os.path.join(root, "no-vcpkg")}
-    run(kestrel, root, "build", env=env)
-    run(kestrel, root, "build", "-c", "release", env=env)
+    run(wind, root, "build", env=env)
+    run(wind, root, "build", "-c", "release", env=env)
     check(program(root, "debug", "app") == "1 7" and program(root, "release", "app") == "1 7", "prebuilt: wrong output")
-    out = run(kestrel, root, "deps", env=env)
+    out = run(wind, root, "deps", env=env)
     check("via prebuilt" in out and "sdk/out/debug/lib/" + lib in out.replace("\\", "/"), f"prebuilt: deps shows\n{out}")
-    check("no work to do" in run(kestrel, root, "build", env=env), "prebuilt: second build is not a no-op")
+    check("no work to do" in run(wind, root, "build", env=env), "prebuilt: second build is not a no-op")
     build_sdk(2)
-    run(kestrel, root, "build", env=env)
+    run(wind, root, "build", env=env)
     check(program(root, "debug", "app") == "2 7", "prebuilt: a changed library did not relink the program")
     print("ok: prebuilt dependencies")
 
 
-def test_pkg_config(kestrel, work):
+def test_pkg_config(wind, work):
     if not (shutil.which("pkg-config") or shutil.which("pkgconf")):
         print("skipped: pkg-config dependencies (no pkg-config)")
         return
     root = os.path.join(work, "pkgconfig")
     write(root, {
-        "kestrel.toml": """
+        "windhover.toml": """
             format = 1
             [project]
             name = "pc"
@@ -3983,95 +4133,101 @@ def test_pkg_config(kestrel, work):
     if "-DGREET_NAME" not in p.stdout:
         print(f"skipped: pkg-config dependencies ({tool} does not work: {p.stderr.strip()})")
         return
-    run(kestrel, root, "build", env=env)
+    run(wind, root, "build", env=env)
     check(program(root, "debug", "app") == "hello hello", "pkg_config: wrong output")
-    check("no work to do" in run(kestrel, root, "build", env=env), "pkg_config: second build is not a no-op")
-    out = run(kestrel, root, "build", expect=2, env={**os.environ, "PKG_CONFIG_PATH": ""})
+    check("no work to do" in run(wind, root, "build", env=env), "pkg_config: second build is not a no-op")
+    out = run(wind, root, "build", expect=2, env={**os.environ, "PKG_CONFIG_PATH": ""})
     check("E3115" in out, f"pkg_config: missing module gave\n{out}")
     print("ok: pkg_config dependencies")
 
 
-def test_script(kestrel, work):
+def test_script(wind, work):
     root = os.path.join(work, "script")
     example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "script")
-    shutil.copytree(example, root, ignore=shutil.ignore_patterns("out", ".kestrel", "compile_commands.json"))
-    run(kestrel, root, "build")
+    shutil.copytree(example, root, ignore=shutil.ignore_patterns("out", ".windhover", "compile_commands.json"))
+    run(wind, root, "build")
     text = program(root, "debug", "shapes")
     check(text == "hello from shapes 1.4.0: area 12, in color", f"unexpected output: {text}")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("no work to do" in out, f"an unchanged script was planned or built again:\n{out}")
     # One script, every configuration.
-    run(kestrel, root, "build", "-c", "release")
+    run(wind, root, "build", "-c", "release")
     check(program(root, "release", "shapes").endswith("in color, for release"), "the release-only define is missing")
 
     # Options stay set, and go back with an empty value.
-    run(kestrel, root, "build", "-D", "color=off", "-Dgreeting=welcome")
+    run(wind, root, "build", "-D", "color=off", "-Dgreeting=welcome")
     check(program(root, "debug", "shapes") == "welcome from shapes 1.4.0: area 12", "-D did not reach the script")
-    out = run(kestrel, root, "build")
+    out = run(wind, root, "build")
     check("no work to do" in out, f"the options were not kept:\n{out}")
-    out = run(kestrel, root, "options")
+    out = run(wind, root, "options")
     check("color=false  (default: true)" in out and "greeting=welcome" in out and "[hello, welcome]" in out, f"options:\n{out}")
-    run(kestrel, root, "-D", "color=", "build")
+    run(wind, root, "-D", "color=", "build")
     check("in color" in program(root, "debug", "shapes"), "-D color= did not go back to the default")
-    check("E0907" in run(kestrel, root, "build", "-D", "colour=on", expect=2), "an unknown option was accepted")
-    check("E0907" in run(kestrel, root, "build", "-D", "greeting=bye", expect=2), "an invalid choice was accepted")
-    check("greeting=welcome" in run(kestrel, root, "options"), "a refused option was saved")
+    check("E0907" in run(wind, root, "build", "-D", "colour=on", expect=2), "an unknown option was accepted")
+    check("E0907" in run(wind, root, "build", "-D", "greeting=bye", expect=2), "an invalid choice was accepted")
+    check("greeting=welcome" in run(wind, root, "options"), "a refused option was saved")
 
-    # glob(): a new file is a new test, without a word to Kestrel.
-    out = run(kestrel, root, "test")
+    # glob(): a new file is a new test, without a word to Windhover.
+    out = run(wind, root, "test")
     check("2 passed" in out, f"tests:\n{out}")
     write(root, {"tests/third_test.cpp": "int main() { return 0; }\n"})
-    out = run(kestrel, root, "test")
+    out = run(wind, root, "test")
     check("3 passed" in out and "third_test" in out, f"the new test file was not found:\n{out}")
 
     # Everything a script looks at counts: files, environment variables, programs.
-    with open(os.path.join(root, "kestrel.build"), "a", encoding="utf-8") as f:
+    with open(os.path.join(root, "windhover.build"), "a", encoding="utf-8") as f:
         f.write('print("configuring")\n'
                 'let tool = run(["%s", "-c", "print(open(\'tool.txt\').read())"])\n' % sys.executable.replace("\\", "/") +
                 'executable("info", sources = ["info.cpp"]) {\n'
                 '    defines = ["INFO=\\"${trim(read("info.txt"))} ${env("SCRIPT_TEST", "unset")} ${tool}\\""]\n}\n')
     write(root, {"info.cpp": "#include <cstdio>\nint main() { std::puts(INFO); }\n", "info.txt": "one\n", "tool.txt": "t1"})
     env = {k: v for k, v in os.environ.items() if k != "SCRIPT_TEST"}
-    out = run(kestrel, root, "build", env=env)
+    out = run(wind, root, "build", env=env)
     check(out.count("configuring") == 1, f"print() should show once:\n{out}")
     check(program(root, "debug", "info") == "one unset t1", program(root, "debug", "info"))
     write(root, {"info.txt": "two\n", "tool.txt": "t2"})
-    run(kestrel, root, "build", env={**env, "SCRIPT_TEST": "set"})
+    run(wind, root, "build", env={**env, "SCRIPT_TEST": "set"})
     check(program(root, "debug", "info") == "two set t2", program(root, "debug", "info"))
-    check("no work to do" in run(kestrel, root, "build", env={**env, "SCRIPT_TEST": "set"}), "a stable script should cost nothing")
+    check("no work to do" in run(wind, root, "build", env={**env, "SCRIPT_TEST": "set"}), "a stable script should cost nothing")
 
     # `os` and the like are the system built for, wherever its name comes from.
     system = 'project("p")\nexecutable("t", sources = ["${os}-${arch}-${android}-${linux}.cpp"])\n'
-    write(root, {"system/kestrel.build": system})
+    write(root, {"system/windhover.build": system})
     want = "android-aarch64-true-false.cpp"
-    check(want in run(kestrel, root + "/system", "show", "-p", "android", env=env), "--platform did not reach the script")
-    check(want in run(kestrel, root + "/system", "show", env={**env, "KESTREL_PLATFORM": "android-arm64"}), "KESTREL_PLATFORM did not reach the script")
-    write(root, {"system/kestrel.build": system + 'toolchain.platform = "android"\nplatform.board = { target = "riscv64-linux-gnu" }\n'})
-    check(want in run(kestrel, root + "/system", "show", env=env), "toolchain.platform did not reach the script")
-    check("-false-" in run(kestrel, root + "/system", "show", "-p", "native", env=env), "-p native is not this machine")
-    check("linux-riscv64-false-true.cpp" in run(kestrel, root + "/system", "show", "-p", "board", env=env), "the script's own platform did not reach it")
+    check(want in run(wind, root + "/system", "show", "-p", "android", env=env), "--platform did not reach the script")
+    check(want in run(wind, root + "/system", "show", env={**env, "WINDHOVER_PLATFORM": "android-arm64"}), "WINDHOVER_PLATFORM did not reach the script")
+    write(root, {"system/windhover.build": system + 'toolchain.platform = "android"\nplatform.board = { target = "riscv64-linux-gnu" }\n'})
+    check(want in run(wind, root + "/system", "show", env=env), "toolchain.platform did not reach the script")
+    check("-false-" in run(wind, root + "/system", "show", "-p", "native", env=env), "-p native is not this machine")
+    check("linux-riscv64-false-true.cpp" in run(wind, root + "/system", "show", "-p", "board", env=env), "the script's own platform did not reach it")
 
     # An error shows the line of the script, and `clean` still works.
-    write(root, {"kestrel.build": 'project("shapes")\nexecutable("shapes") { sources = [nme] }\n'})
-    out = run(kestrel, root, "build", expect=2)
-    check("error[E0902]: 'nme' has no value" in out and "kestrel.build:2:" in out and "^^^" in out, f"error:\n{out}")
-    run(kestrel, root, "clean")
+    write(root, {"windhover.build": 'project("shapes")\nexecutable("shapes") { sources = [nme] }\n'})
+    out = run(wind, root, "build", expect=2)
+    check("error[E0902]: 'nme' has no value" in out and "windhover.build:2:" in out and "^^^" in out, f"error:\n{out}")
+    run(wind, root, "clean")
     check(not os.path.exists(os.path.join(root, "out", "debug")), "clean left the outputs")
 
 
-def test_old_names(kestrel, work):
-    """Projects from when Kestrel was called CMake+ still build."""
-    root = os.path.join(work, "old-names")
+def test_old_names(wind, work):
+    """Projects from when Windhover was called Kestrel or CMake+ still build."""
+    for old in ("kestrel", "cmakeplus"):
+        check_old_name(wind, work, old)
+    print("ok: old names")
+
+
+def check_old_name(wind, work, old):
+    root = os.path.join(work, "old-names-" + old)
     app = "int lib(); int main() { return lib() - EXPECTED; }\n"
     write(root, {
-        "cmakeplus.toml": """
+        old + ".toml": f"""
             format = 1
             [project]
             name = "old"
             [toolchain]
-            prefer = ["cmakeplus-clang", "msvc", "gcc", "clang"]
+            prefer = ["{old}-clang", "msvc", "gcc", "clang"]
             [cache]
-            backend = "cmakeplus"
+            backend = "{old}"
             [workspace]
             members = ["app"]
             [target.lib]
@@ -4079,27 +4235,26 @@ def test_old_names(kestrel, work):
             sources = ["*.cpp"]
         """,
         "lib.cpp": "int lib() { return 7; }\n",
-        "app/cmakeplus.build": 'project("app")\nlet answer = option("answer", 7, "what lib() returns")\n'
-                               'executable("app", sources = ["*.cpp"], deps = ["lib"], defines = ["EXPECTED=${answer}"])\n',
+        f"app/{old}.build": 'project("app")\nlet answer = option("answer", 7, "what lib() returns")\n'
+                          'executable("app", sources = ["*.cpp"], deps = ["lib"], defines = ["EXPECTED=${answer}"])\n',
         "app/app.cpp": app,
-        ".cmakeplus/options": "answer=5\n",
+        f".{old}/options": "answer=5\n",
     })
-    cache = os.path.join(work, "old-names-cache")
-    env = {k: v for k, v in os.environ.items() if k != "KESTREL_CACHE_DIR"} | {"CMAKEPLUS_CACHE_DIR": cache}
-    run(kestrel, os.path.join(root, "app"), "build", env=env)
+    cache = os.path.join(work, f"old-names-cache-{old}")
+    env = {k: v for k, v in os.environ.items() if k != "WINDHOVER_CACHE_DIR"} | {old.upper() + "_CACHE_DIR": cache}
+    run(wind, os.path.join(root, "app"), "build", env=env)
     check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 2, "the saved option was lost")
-    check(os.path.isdir(cache), "CMAKEPLUS_CACHE_DIR was not read")
-    check(os.path.isdir(os.path.join(root, ".kestrel")) and not os.path.exists(os.path.join(root, ".cmakeplus")), "the state folder was not renamed")
+    check(os.path.isdir(cache), old.upper() + "_CACHE_DIR was not read")
+    check(os.path.isdir(os.path.join(root, ".windhover")) and not os.path.exists(os.path.join(root, "." + old)), "the state folder was not renamed")
     # A new name goes first.
-    write(root, {"app/kestrel.build": 'project("app")\nexecutable("app", sources = ["*.cpp"], deps = ["lib"], defines = ["EXPECTED=6"])\n'})
-    run(kestrel, root, "build", env=env)
-    check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 1, "kestrel.build was not read")
-    print("ok: old names")
+    write(root, {"app/windhover.build": 'project("app")\nexecutable("app", sources = ["*.cpp"], deps = ["lib"], defines = ["EXPECTED=6"])\n'})
+    run(wind, root, "build", env=env)
+    check(subprocess.run([os.path.join(root, "out", "debug", "bin", "app" + EXE)]).returncode == 1, "windhover.build was not read")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kestrel", required=True)
+    ap.add_argument("--wind", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--only", help="run one group, e.g. component")
     a = ap.parse_args()
@@ -4108,16 +4263,16 @@ def main():
     # The sampling verifier rebuilds 1% of cache hits by default; tests that
     # count runs must not depend on it (test_own_cache and the quarantine
     # test turn it on themselves).
-    os.environ["KESTREL_CACHE_VERIFY"] = "0"
-    os.environ["KESTREL_CACHE_DIR"] = os.path.join(os.path.abspath(a.work), "cache")  # std PCHs go there in any project
-    os.environ["KESTREL_BACKGROUND"] = "0"  # work folders are deleted right after a build
+    os.environ["WINDHOVER_CACHE_VERIFY"] = "0"
+    os.environ["WINDHOVER_CACHE_DIR"] = os.path.join(os.path.abspath(a.work), "cache")  # std PCHs go there in any project
+    os.environ["WINDHOVER_BACKGROUND"] = "0"  # work folders are deleted right after a build
     # Run every group and report all failures: a Windows CI round takes over an hour.
     failed = []
     for test in [f for name, f in globals().items() if name.startswith("test_")]:
         if a.only and test.__name__ != "test_" + a.only:
             continue
         try:
-            test(a.kestrel, a.work)
+            test(a.wind, a.work)
         except Failure as e:
             print(f"FAILED ({test.__name__}): {e}", file=sys.stderr)
             failed.append(test.__name__)

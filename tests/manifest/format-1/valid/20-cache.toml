@@ -3,7 +3,7 @@ format = 1
 [project]
 name = "cached"
 
-# Compiles run through sccache (found on PATH) until kestrel has its own cache.
+# Compiles run through sccache (found on PATH) until windhover has its own cache.
 [cache]
 backend = "sccache"
 

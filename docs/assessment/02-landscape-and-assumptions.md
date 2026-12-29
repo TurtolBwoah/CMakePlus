@@ -2,9 +2,9 @@
 
 ## 2.1 Competitive landscape
 
-None of these tools is "slow" at what it was designed for. The question for each is what Windhover must match to be credible, and where a gap is left.
+None of these tools is "slow" at what it was designed for. The question for each is what Kestrel must match to be credible, and where a gap is left.
 
-| Tool | Architecture (short) | Does well | Windhover must match | Real gap Windhover could exploit |
+| Tool | Architecture (short) | Does well | Kestrel must match | Real gap Kestrel could exploit |
 |---|---|---|---|---|
 | **CMake** | A meta-build system. A Turing-complete language is evaluated at configure time. Generators emit Ninja, Makefiles, VS `.sln`/`.vcxproj`, or Xcode projects. `try_compile` probes the toolchain by building tiny projects. | Ubiquity. Every library exports CMake packages. IDE support everywhere (VS, CLion, VS Code). Covers every platform and toolchain. File API for tools. Presets. | Package consumption (via the probe, Doc 9). `compile_commands.json`. IDE "Open Folder" workflows. Multi-config. | Configure-time cost and opacity on Windows (`try_compile` per probe, vcpkg install inside configure). A language most users write badly. Debug/Release pitfalls on MSVC left to the user. `/Zi` default hostile to caching (CMP0141 required to change it). |
 | **Ninja** | A low-level executor. Loads a pre-generated graph, stats inputs, compares mtimes plus a command hash from `.ninja_log`, and runs commands. Depfiles are stored in `.ninja_deps`. Features: pools, `restat`, `dyndep` (≥ 1.10). ([manual](https://ninja-build.org/manual.html)) | Very fast no-op. Simplicity. Correct-enough mtime model. `deps = msvc` parses `/showIncludes` natively. `-t msvc -e` environment blocks on Windows. | Its no-op speed and incremental correctness, exactly. | Little at this project size. Minor gaps: mtime-newer-than semantics (Doc 6 §6.4), no content hashing, no cache, no memory-aware scheduling. **We reuse Ninja rather than compete with it** (D1). |
@@ -20,19 +20,19 @@ None of these tools is "slow" at what it was designed for. The question for each
 | **sccache** | A compiler wrapper with a client/server process. Storage on S3, GCS, Azure, Redis, GHA. MSVC needs `/Z7`, or `/Zi` with a unique `/Fd` per object ([README](https://docs.rs/crate/sccache/0.14.0/source/README.md)). Distributed compilation. | Remote backends. MSVC support. Rust compilation. | Remote backends, at least through REAPI. | Compiles only. One process launch per compile is added. |
 | **IncrediBuild** | Commercial distribution and caching by process virtualization. Deep VS integration. | Distribution of any process tree. VS integration. | Not a target. Distribution is out of scope for v1. | Cost. Closed source. |
 
-### 2.1.1 Gaps Windhover can realistically exploit
+### 2.1.1 Gaps Kestrel can realistically exploit
 
 1. **Configure-step cost and opacity with vcpkg on Windows.** Content-keyed caching of toolchain probes and package resolution, and no CMake-language evaluation for the user's project (Doc 1 §1.2 H and I).
 2. **MSVC correctness defaults.** `/Z7` for cacheability, consistent `/MD` vs `/MDd` and `_ITERATOR_DEBUG_LEVEL` across the whole graph *including dependencies*, deterministic flags, and safe Release-dependency-in-Debug opt-in (Doc 7 §7.8, Doc 9 §9.6).
 3. **A declarative manifest** with usage requirements and conditionals but no Turing-complete language (Doc 10).
-4. **An inspectable, correct action cache** covering compiles, links and custom steps, with `wind explain <output>` answering "why did this rebuild / why was this a miss" (Docs 6 and 7).
+4. **An inspectable, correct action cache** covering compiles, links and custom steps, with `kestrel explain <output>` answering "why did this rebuild / why was this a miss" (Docs 6 and 7).
 5. **Diagnostics and profiling built in:** a critical-path report, per-TU header cost, and a Chrome-trace export (Doc 4, profiler).
 
 ## 2.2 Challenged assumptions
 
 ### Assumption 1: "Replacing CMake removes CMake from the workflow." — **REJECTED**
 
-- **vcpkg ports are CMake scripts.** `portfile.cmake` runs under CMake, and vcpkg downloads its own pinned CMake. Even with Windhover in place, CMake runs every time a port builds.
+- **vcpkg ports are CMake scripts.** `portfile.cmake` runs under CMake, and vcpkg downloads its own pinned CMake. Even with Kestrel in place, CMake runs every time a port builds.
 - **Package metadata is CMake code.** Exported `*Targets.cmake` files use `add_library(... IMPORTED)`, `set_target_properties`, per-config `IMPORTED_LOCATION_<CONFIG>`, `INTERFACE_LINK_LIBRARIES` with generator expressions (`$<$<CONFIG:Debug>:...>`, `$<LINK_ONLY:...>`), and `find_dependency` chains. Many `*Config.cmake` files run arbitrary logic: they search for system libraries, check versions, and branch on platform.
 
 **Options evaluated:**
@@ -71,7 +71,7 @@ What *could* make Ninja the wrong executor later, which is gate G1 in Doc 12:
 Our tool has no rule-analysis phase that is expensive. The manifest is declarative, and loading a cached graph is cheap. So the daemon's main benefit (amortized analysis) does not exist here.
 
 **What a no-daemon design must do to stay competitive:**
-1. Keep the derived graph in a binary, memory-mappable cache file (`.windhover/graph.bin`), validated by a single hash of the manifest set plus the toolchain fingerprint. Never re-derive the graph on no-op.
+1. Keep the derived graph in a binary, memory-mappable cache file (`.kestrel/graph.bin`), validated by a single hash of the manifest set plus the toolchain fingerprint. Never re-derive the graph on no-op.
 2. Stat with batched directory enumeration (`FindFirstFileExW` with `FIND_FIRST_EX_LARGE_FETCH`, or `GetFileInformationByHandleEx(FileIdBothDirectoryInfo)`), parallelized per directory. One directory read replaces N `stat` calls [Hypothesis: 3–10× fewer syscalls for header-dense directories; measured in S1].
 3. **Optionally** use the USN journal as a *hint*. Read the journal from the last recorded USN. If it is contiguous and the volume ID matches, restrict stats to the changed file IDs. On any discontinuity, fall back to a full stat. The hint can only add work; it can never skip a file that a full stat would have found changed. Post-1.0.
 4. Glob evaluation with directory-mtime shortcuts (Doc 2, assumption 5).
@@ -108,7 +108,7 @@ On MSVC, the Debug/Release split changes ABI in several independent ways:
 - Globs must be deterministic: sorted, with case-folding rules documented. NTFS is case-insensitive but case-preserving, so a rename that only changes case must not count as add plus remove.
 - Globs over generated directories are forbidden: generated files must be declared outputs (Doc 10 validation `E0310`).
 
-**Decision:** allow globs. Evaluate them on every build with the directory-mtime fast path. Record the expanded list in the build state. `wind explain` shows which glob produced which file.
+**Decision:** allow globs. Evaluate them on every build with the directory-mtime fast path. Record the expanded list in the build state. `kestrel explain` shows which glob produced which file.
 
 ### Assumption 6: "C++ modules can wait." — **ACCEPTED for shipping, REJECTED for design**
 
@@ -126,19 +126,19 @@ What the v1 graph must already have (Doc 5 §5.3):
 | Item | Assessment | Mitigation |
 |---|---|---|
 | Process creation | `CreateProcess` plus DLL loading is far costlier than `fork`/`exec`. `cl.exe` loads several large DLLs. With 300 compiles the cost is amortized by parallelism (≈ 1 s in scenario A), but it dominates all-cache-hit and wrapper-heavy builds (scenario B) [Estimated]. | Avoid wrapper processes where possible (in-process cache under a native executor, post-1.0 gate G1). Batch compiles: MSVC accepts multiple sources per invocation, and `/MP` inside a batch is an option for unity-less builds, but it breaks per-TU caching. Prefer PCH and unity. |
-| Defender and antivirus | Real-time scanning on file create and close. Each object, PDB and temporary file is scanned. Dev Drive performance mode defers scans ([Microsoft Learn](https://learn.microsoft.com/defender-endpoint/microsoft-defender-endpoint-antivirus-performance-mode)). Vendor claim: up to 30% on builds [Measured/Cited, vendor]. | `wind doctor` reports Defender state and Dev Drive status. It does not add exclusions: that needs admin and is the user's security decision. Minimize temporary-file churn (no response-file spam; reuse response files keyed by hash). |
+| Defender and antivirus | Real-time scanning on file create and close. Each object, PDB and temporary file is scanned. Dev Drive performance mode defers scans ([Microsoft Learn](https://learn.microsoft.com/defender-endpoint/microsoft-defender-endpoint-antivirus-performance-mode)). Vendor claim: up to 30% on builds [Measured/Cited, vendor]. | `kestrel doctor` reports Defender state and Dev Drive status. It does not add exclusions: that needs admin and is the user's security decision. Minimize temporary-file churn (no response-file spam; reuse response files keyed by hash). |
 | NTFS metadata | Per-file `stat` is costlier than ext4. Directory enumeration returns attributes in bulk. Last-access-time updates are disabled by default on modern Windows. | Bulk enumeration (assumption 3). Avoid stat storms; cache the results of one build's stats for its whole duration. |
 | Command-line length | `CreateProcess` limit is 32,767 UTF-16 chars; `cmd.exe` is 8,191. Link lines exceed this easily. | Never go through `cmd.exe`. Use response files (`@file.rsp`) for link and lib always, and for compile when > 8 KiB. **The response-file content is part of the action key** (Doc 6). |
-| Path length | `MAX_PATH` (260) still applies to many tools unless they are long-path-aware *and* the system policy is enabled (needs admin). `cl.exe` and `link.exe` may fail on long object paths. | Keep build-tree paths short: `out/<cfg-hash8>/<target>/<obj-id>.obj` with hashed object names, not mirrored source paths. `wind doctor` warns when the path depth risks 260. Use `\\?\` prefixes in our own file APIs. |
+| Path length | `MAX_PATH` (260) still applies to many tools unless they are long-path-aware *and* the system policy is enabled (needs admin). `cl.exe` and `link.exe` may fail on long object paths. | Keep build-tree paths short: `out/<cfg-hash8>/<target>/<obj-id>.obj` with hashed object names, not mirrored source paths. `kestrel doctor` warns when the path depth risks 260. Use `\\?\` prefixes in our own file APIs. |
 
-### Assumption 8: "The name and file extension are fine." — **EXTENSION REJECTED; RENAMED TO WINDHOVER IN DECEMBER 2026**
+### Assumption 8: "The name and file extension are fine." — **EXTENSION REJECTED; RENAMED TO KESTREL IN DECEMBER 2026**
 
 - **"CMake" is a Kitware trademark.** "CMake+" implies affiliation or an official extension, and invites a cease-and-desist or forced rename after users adopt it. Renaming after adoption is expensive (docs, file names, CI scripts).
 - **`.cpm` and "CPM" collide with CPM.cmake**, a widely used CMake package manager (`CPM.cmake`, `CPMAddPackage`). Search results, issue trackers and user mental models would mix up the two projects.
 - **Recommendation:** use no custom extension. Use a **fixed manifest file name** in the style of `Cargo.toml` and `meson.build`, for example `<name>.toml`. Tools recognize TOML by extension, and the fixed name makes discovery trivial.
-- **Owner decision: the name stays CMake+.** (Until December 2026: the product is now Windhover, which settles this risk.) The extension risk is removed: there is no `.cpm`, and the manifest is `windhover.toml`. The trademark risk is **accepted**, with these mitigations:
-  1. a prominent "CMake+ is an independent project, not affiliated with or endorsed by Kitware" notice in the README, the docs and `wind --version`;
+- **Owner decision: the name stays CMake+.** (Until December 2026: the product is now Kestrel, which settles this risk.) The extension risk is removed: there is no `.cpm`, and the manifest is `kestrel.toml`. The trademark risk is **accepted**, with these mitigations:
+  1. a prominent "CMake+ is an independent project, not affiliated with or endorsed by Kitware" notice in the README, the docs and `kestrel --version`;
   2. no use of CMake logos or visual identity;
   3. before the first public release, ask Kitware whether they object. Their trademark policy and their answer decide whether to keep the name;
-  4. keep the name in one place (product strings, a `WINDHOVER_` prefix), so a forced rename would be a mechanical change, not an architectural one.
-- The name also sets a user expectation: "a better CMake". The positioning should say clearly that Windhover is **not** CMake-language compatible, and that it imports existing projects through `wind import cmake` (Doc 10 §10.12).
+  4. keep the name in one place (product strings, a `KESTREL_` prefix), so a forced rename would be a mechanical change, not an architectural one.
+- The name also sets a user expectation: "a better CMake". The positioning should say clearly that Kestrel is **not** CMake-language compatible, and that it imports existing projects through `kestrel import cmake` (Doc 10 §10.12).

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""schemas/kestrel-1.schema.json (Doc 10 §10.1) stays in step with the parser:
+"""schemas/windhover-1.schema.json (Doc 10 §10.1) stays in step with the parser:
 
 - every valid conformance manifest (and the repository's own manifests) passes it;
 - invalid cases whose errors are all schema-level (E0101 unknown key, E0102
@@ -50,15 +50,15 @@ def parser_keys():
 
 
 def main():
-    with open(os.path.join(ROOT, "schemas", "kestrel-1.schema.json"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "schemas", "windhover-1.schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
     jsonschema.Draft7Validator.check_schema(schema)
     v = jsonschema.Draft7Validator(schema)
     failures = []
 
     valid = sorted(glob.glob(os.path.join(HERE, "format-1", "valid", "*.toml")))
-    valid += [os.path.join(ROOT, "kestrel.toml")]
-    valid += sorted(glob.glob(os.path.join(ROOT, "examples", "**", "kestrel.toml"), recursive=True))
+    valid += [os.path.join(ROOT, "windhover.toml")]
+    valid += sorted(glob.glob(os.path.join(ROOT, "examples", "**", "windhover.toml"), recursive=True))
     for path in valid:
         with open(path, "rb") as f:
             doc = tomllib.load(f)

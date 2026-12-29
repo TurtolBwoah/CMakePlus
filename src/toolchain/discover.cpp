@@ -1,9 +1,9 @@
-#include <kestrel/toolchain/toolchain.hpp>
+#include <windhover/toolchain/toolchain.hpp>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include "detail/cache.hpp"
 #include "detail/platform.hpp"
@@ -17,12 +17,12 @@
 #include <map>
 #include <set>
 
-namespace kestrel::toolchain {
+namespace windhover::toolchain {
 
 namespace detail {
 
 namespace {
-constexpr std::string_view kMagic = "kestrel-toolchain-cache 1";
+constexpr std::string_view kMagic = "windhover-toolchain-cache 1";
 
 std::string escape(std::string_view s) {
     std::string out;
@@ -305,7 +305,7 @@ std::optional<std::string> resolveTool(const char* envVar, std::string_view fall
     return platform::toUtf8(std::filesystem::absolute(*p));
 }
 
-// The -fuse-ld value to link with (Doc 19 P1): Kestrel Clang's own lld, which is
+// The -fuse-ld value to link with (Doc 19 P1): Windhover Clang's own lld, which is
 // faster than mold up to 100 MB (bench/README.md), else the first of mold, lld, gold
 // that links and runs a probe program, or `want` itself; "" keeps the
 // compiler default (GNU ld). Probing costs a few compiles once per toolchain
@@ -328,7 +328,7 @@ std::optional<std::string> pickLtoLinker(const std::string& cxx, bool clang, con
                                          const std::string& linker, const std::filesystem::path& dir,
                                          std::vector<std::string> flags, bool run) {
     std::vector<std::string> candidates{linker, ""};
-    // lld first, the only one with a ThinLTO cache Kestrel knows. An older lld may
+    // lld first, the only one with a ThinLTO cache Windhover knows. An older lld may
     // read the probe's objects and still fail on real code, so its version counts.
     if (clang) {
         candidates.insert(candidates.begin(), "lld");
@@ -449,14 +449,14 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
                                                      const std::filesystem::path* binDir, bool intel) {
     const bool clang = family == Family::Clang;
     const std::filesystem::path cacheFile =
-        req.stateDir / "toolchains" / (binDir ? "kestrel-clang.txt" : intel ? "intel.txt" : clang ? "clang.txt" : "gcc.txt");
+        req.stateDir / "toolchains" / (binDir ? "windhover-clang.txt" : intel ? "intel.txt" : clang ? "clang.txt" : "gcc.txt");
 
     // Relative to the project folder, where compiles run: the same command in every checkout.
     const auto pluginArg = [&](const std::string& name) {
         return name.empty() ? name : platform::toUtf8(req.stateDir.filename() / "toolchains" / name);
     };
 
-    // binDir (Kestrel Clang): only the compilers in that folder; CC/CXX do not apply.
+    // binDir (Windhover Clang): only the compilers in that folder; CC/CXX do not apply.
     auto inBin = [&](const char* name) -> std::optional<std::string> {
         const auto p = *binDir / name;
         if (!platform::statFile(p).exists) return std::nullopt;
@@ -465,7 +465,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     auto cxx = binDir ? inBin("clang++") : resolveTool(nullptr, intel ? "icpx" : clang ? "clang++" : "g++");
     auto cc = binDir ? inBin("clang") : resolveTool(nullptr, intel ? "icx" : clang ? "clang" : "gcc");
     if (binDir && (!cxx || !cc))
-        return diag::fail("E3001", std::format("Kestrel Clang is not installed in {} (run `kestrel toolchain install`)",
+        return diag::fail("E3001", std::format("Windhover Clang is not installed in {} (run `wind toolchain install`)",
                                                platform::toUtf8(binDir->parent_path())));
     // CC and CXX count when they name a compiler of this kind.
     const auto named = [&](const std::string& compiler) {
@@ -488,9 +488,9 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     if (!ar) ar = findArchiver(*cxx, clang);
     if (!ar) return diag::fail("E3001", "'ar' was not found on PATH");
     std::string wantLinker = req.linker;
-    if (auto env = platform::getEnv("KESTREL_LINKER"); env && !env->empty()) wantLinker = *env;
+    if (auto env = platform::getEnv("WINDHOVER_LINKER"); env && !env->empty()) wantLinker = *env;
 
-    // A folder of its own: another kestrel may be probing in this project too.
+    // A folder of its own: another windhover may be probing in this project too.
     const auto probeDir = req.stateDir / "toolchains" /
                           std::format("probe-{}", std::chrono::steady_clock::now().time_since_epoch().count());
 
@@ -516,7 +516,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
                                              rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker") && rec->fields.contains("pch-plugin") &&
-                                             rec->fields.contains("include-dirs") && rec->fields.contains("own-lld") && rec->fields.contains("codegen-plugin")) {
+                                             rec->fields.contains("include-dirs") && rec->fields.contains("own-lld") && rec->fields.contains("codegen-plugin") && rec->fields.contains("edit-plugin")) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -528,6 +528,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             if (const auto lto = rec->field("lto-linker"); lto != "none") gi.ltoLinker = lto;
             gi.pchPlugin = pluginArg(rec->field("pch-plugin"));
             gi.codegenPlugin = rec->field("codegen-plugin");
+            gi.editPlugin = rec->field("edit-plugin");
             gi.includeDirs = splitLines(rec->field("include-dirs"));
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
@@ -545,10 +546,12 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     // links name it in their arguments (-fuse-ld). Its binary is stamped, so
     // removing or updating it re-probes.
     std::error_code ec;
-    std::string codegenPlugin;
-    if (const auto file = std::filesystem::canonical(platform::fromUtf8(*cxx), ec).parent_path().parent_path() / "lib/kestrel/tpde-plugin.so";
-        clang && platform::statFile(file).exists && runCapture(*cxx, {"-fpass-plugin=" + platform::toUtf8(file), "-fsyntax-only", "-x", "c++", "/dev/null"}))
-        codegenPlugin = platform::toUtf8(file);
+    const auto ownPlugin = [&](const char* name, const char* option) {
+        const auto file = std::filesystem::canonical(platform::fromUtf8(*cxx), ec).parent_path().parent_path() / "lib/kestrel" / name;
+        const bool works = clang && platform::statFile(file).exists && runCapture(*cxx, {option + platform::toUtf8(file), "-fsyntax-only", "-x", "c++", "/dev/null"});
+        return works ? platform::toUtf8(file) : std::string();
+    };
+    const std::string codegenPlugin = ownPlugin("tpde-plugin.so", "-fpass-plugin="), editPlugin = ownPlugin("edit-plugin.so", "-fplugin=");
     std::vector<std::string> files{*cxx, *cc, *ar};
     if (!codegenPlugin.empty()) files.push_back(codegenPlugin);
     auto fph = fingerprintFiles(files, {{"version", *version}, {"target", *target}});
@@ -565,10 +568,11 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
 
     CacheRecord rec;
     for (const auto& ld : std::set<std::string>{linker, ltoLinker.value_or("")})
-        // Clang looks next to itself first (Kestrel Clang ships ld.lld there).
+        // Clang looks next to itself first (Windhover Clang ships ld.lld there).
         if (auto p = binDir && !ld.empty() ? inBin(("ld." + ld).c_str()) : std::nullopt;
             !ld.empty() && (p || (p = resolveTool(nullptr, "ld." + ld))))
             files.push_back(*p);
+    if (!editPlugin.empty()) files.push_back(editPlugin);  // whole compiles do not use it: not in the fingerprint
     if (!pchPlugin.empty()) files.push_back(platform::toUtf8(cacheFile.parent_path() / pchPlugin));
     for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
@@ -576,7 +580,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
                   {"target", *target}, {"fingerprint", fph->hex()},
                   {"linker", linker}, {"linker-request", wantLinker}, {"own-lld", ownLld ? "1" : ""},
                   {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin},
-                  {"include-dirs", includeDirs}, {"codegen-plugin", codegenPlugin}};
+                  {"include-dirs", includeDirs}, {"codegen-plugin", codegenPlugin}, {"edit-plugin", editPlugin}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
     // Without the plugin, GCC's record may only fit this project's folder.
     if (const auto file = clang || !pchPlugin.empty() ? sharedFile() : std::nullopt)
@@ -593,6 +597,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.ltoLinker = ltoLinker;
     gi.pchPlugin = pluginArg(pchPlugin);
     gi.codegenPlugin = codegenPlugin;
+    gi.editPlugin = editPlugin;
     gi.includeDirs = splitLines(includeDirs);
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));
@@ -601,7 +606,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
 diag::Result<std::unique_ptr<Toolchain>> discoverPlatform(const DiscoveryRequest& req) {
     const std::string& name = req.platform;  // empty: this Mac
     const std::filesystem::path cacheFile = req.stateDir / "toolchains" / std::format("platform-{}.txt", name.empty() ? "native" : name);
-    const std::string wantLinker = platform::getEnv("KESTREL_LINKER").value_or(req.linker);
+    const std::string wantLinker = platform::getEnv("WINDHOVER_LINKER").value_or(req.linker);
     const std::string request = platformRequest(name, req.settings, req.prefer) + "\n" + wantLinker +
                                 "\n" + (name.empty() ? platform::getEnv("MACOSX_DEPLOYMENT_TARGET").value_or("") : "");
     const auto shared = sharedCacheFile(cacheFile, {request});
@@ -742,7 +747,7 @@ bool tunedClangOffered() noexcept {
 }
 
 std::optional<std::filesystem::path> tunedClangDir() {
-    if (auto d = platform::getEnv("KESTREL_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
+    if (auto d = platform::getEnv("WINDHOVER_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
     std::filesystem::path base;
 #ifdef _WIN32
     if (auto l = platform::getEnv("LOCALAPPDATA"); l && !l->empty()) base = platform::fromUtf8(*l);
@@ -753,23 +758,25 @@ std::optional<std::filesystem::path> tunedClangDir() {
     else return std::nullopt;
 #endif
     const auto dir = [&](const char* name) { return base / name / "clang" / std::string(kTunedClangVersion); };
-    // One installed when Kestrel was called CMake+ serves too.
+    // One installed under a former name serves too.
     std::error_code ec;
-    return !std::filesystem::exists(dir("kestrel"), ec) && std::filesystem::exists(dir("cmakeplus"), ec) ? dir("cmakeplus") : dir("kestrel");
+    for (const char* name : {"windhover", "kestrel", "cmakeplus"})
+        if (std::filesystem::exists(dir(name), ec)) return dir(name);
+    return dir("windhover");
 }
 
 std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) {
     std::vector<std::string> order = prefer;
-    // KESTREL_TOOLCHAIN=clang-cl (one family, or a comma-separated list)
+    // WINDHOVER_TOOLCHAIN=clang-cl (one family, or a comma-separated list)
     // overrides [toolchain] prefer for one shell or CI job.
-    if (auto env = platform::getEnv("KESTREL_TOOLCHAIN"); env && !env->empty()) {
+    if (auto env = platform::getEnv("WINDHOVER_TOOLCHAIN"); env && !env->empty()) {
         order.clear();
         std::string_view rest = *env;
         while (!rest.empty()) {
             const auto comma = rest.find(',');
             std::string name(rest.substr(0, comma));
             std::erase(name, ' ');
-            if (!name.empty()) order.push_back(name == "cmakeplus-clang" ? "kestrel-clang" : name);  // its former name
+            if (!name.empty()) order.push_back(name == "kestrel-clang" || name == "cmakeplus-clang" ? "windhover-clang" : name);  // its former names
             rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
         }
     }
@@ -781,7 +788,7 @@ std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer) 
 #else
         order = {"gcc", "clang"};
 #endif
-        if (tunedClangOffered()) order.insert(order.begin(), "kestrel-clang");
+        if (tunedClangOffered()) order.insert(order.begin(), "windhover-clang");
     }
     return order;
 }
@@ -811,10 +818,10 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
             r = detail::discoverGcc(Family::Clang, req);
         } else if (name == "intel") {
             r = detail::discoverGcc(Family::Clang, req, nullptr, true);
-        } else if (name == "kestrel-clang") {
+        } else if (name == "windhover-clang") {
             const auto dir = tunedClangDir();
             if (!dir) {
-                failures.push_back("kestrel-clang: no home folder to install it in");
+                failures.push_back("windhover-clang: no home folder to install it in");
                 continue;
             }
             const auto bin = *dir / "bin";
@@ -847,4 +854,4 @@ Result<std::unique_ptr<Toolchain>> discover(const DiscoveryRequest& req) {
     return std::unexpected(std::move(e));
 }
 
-}  // namespace kestrel::toolchain
+}  // namespace windhover::toolchain

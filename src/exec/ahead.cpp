@@ -1,14 +1,14 @@
-#include <kestrel/exec/ahead.hpp>
+#include <windhover/exec/ahead.hpp>
 
 #include "cache_step.hpp"
 
-#include <kestrel/platform/fs.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <format>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace fs = std::filesystem;
 
@@ -19,7 +19,7 @@ fs::path noteOf(const graph::Graph& g, const graph::Action& a) {
     return folderOf(g) / (platform::fromUtf8(g.artifact(a.outputs.front()).path).filename().string() + ".note");
 }
 
-// The compiler's own command line, without Kestrel's wrappers around it.
+// The compiler's own command line, without Windhover's wrappers around it.
 std::vector<std::string> compilerArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     std::size_t wrapper = 0;
     auto argv = commandArgv(g, a, tools, &wrapper);
@@ -34,10 +34,16 @@ std::vector<std::string> compilerArgv(const graph::Graph& g, const graph::Action
 
 std::string stampOf(const platform::FileStat& st) { return std::format("{} {}", st.mtimeNs, st.size); }
 
-// shortcut: only Clang takes a source's text from another file and still writes the same object;
-// clang-cl does too, but its headers are reported in another way. Worth adding when asked for.
+#ifdef _WIN32
+constexpr bool kWindows = true;
+#else
+constexpr bool kWindows = false;
+#endif
+
+// Only Clang takes a source's text from another file and still writes the same object.
 bool canCompileAhead(const graph::Graph& g, const graph::Action& a) {
-    return a.kind == graph::ActionKind::Compile && g.meta().family == toolchain::Family::Clang && !a.unity && !a.depfile.empty() &&
+    const bool clangCl = g.meta().family == toolchain::Family::ClangCl;
+    return a.kind == graph::ActionKind::Compile && (clangCl ? a.hasDeps : g.meta().family == toolchain::Family::Clang && !a.depfile.empty()) && !a.unity &&
            a.rspPath.empty() && a.outputs.size() == 1 && !graph::exportsModule(a) &&
            std::ranges::all_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".dwo"); });
 }
@@ -46,11 +52,14 @@ bool canCompileAhead(const graph::Graph& g, const graph::Action& a) {
 
 Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, const std::string& source, std::string_view text) {
     const fs::path root = platform::fromUtf8(g.meta().root), dir = folderOf(g);
-    const auto rel = [&](const std::string& p) { return fp::relativeTo(p, g.meta().root, false); };
+    const auto rel = [&](const std::string& p) { return fp::relativeTo(p, g.meta().root, kWindows); };
+    const bool clangCl = g.meta().family == toolchain::Family::ClangCl;
+    const auto comparable = [](const std::string& p) { return kWindows ? fp::asciiLower(p) : p; };  // editors write c:, plans C:
     std::size_t made = 0;
     std::error_code ec;
     for (const auto& a : g.actions()) {
-        if (!canCompileAhead(g, a) || a.inputs.empty() || g.artifact(a.inputs.front()).path != source) continue;
+        if (!canCompileAhead(g, a) || a.inputs.empty() || comparable(g.artifact(a.inputs.front()).path) != comparable(source)) continue;
+        const std::string main = rel(g.artifact(a.inputs.front()).path);
         fs::create_directories(dir, ec);
         const fs::path note = noteOf(g, a);
         // What was compiled before is out of date now. Names are new each time: a build may be taking the old files.
@@ -64,16 +73,28 @@ Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, cons
         const std::int64_t started = platform::statFile(unsaved).mtimeNs;
 
         auto argv = compilerArgv(g, a, tools);
+        std::string objectName;
         const auto setNext = [&](std::string_view option, const fs::path& value) {
             const auto it = std::ranges::find(argv, option);
             if (it == argv.end() || it + 1 == argv.end()) return false;
             *(it + 1) = platform::toUtf8(value);
             return true;
         };
-        if (argv.empty() || !setNext("-o", object) || !setNext("-MF", depfile)) continue;
+        if (clangCl) {
+            const auto fo = std::ranges::find_if(argv, [](const std::string& x) { return x.starts_with("/Fo"); });
+            if (fo == argv.end()) continue;
+            // With debug information the object names itself, as the driver would write it. What stays
+            // different is the command line in there, which has the -remap-file of below.
+            if (std::ranges::any_of(argv, [](const std::string& x) { return x == "/Z7" || x == "/Zi" || x.starts_with("-g"); }))
+                objectName = platform::toUtf8(fs::path(root).make_preferred() / platform::fromUtf8(fo->substr(3)));
+            *fo = "/Fo" + platform::toUtf8(object);
+        } else if (argv.empty() || !setNext("-o", object) || !setNext("-MF", depfile)) {
+            continue;
+        }
         const auto cc1 = [&](std::string x) { argv.insert(argv.end(), {"-Xclang", std::move(x)}); };
         cc1("-remap-file");
-        cc1(rel(source) + ";" + platform::toUtf8(unsaved));
+        cc1(main + ";" + platform::toUtf8(unsaved));
+        if (!objectName.empty()) cc1("-object-file-name=" + objectName);
         if (!a.implicitOutputs.empty()) {  // the object names the .dwo where a build will have it
             cc1("-split-dwarf-file");
             cc1(rel(g.artifact(a.implicitOutputs.front()).path));
@@ -88,16 +109,18 @@ Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, cons
         spec.stopsWithUs = true;  // the next key press
         const auto ran = platform::runProcess(spec);
         if (!ran) return std::unexpected(ran.error());
-        const auto deps = platform::readFile(depfile);
-        if (ran->exitCode != 0 || !deps) continue;
+        if (ran->exitCode != 0) continue;
+        std::vector<std::string> reads;
+        if (clangCl) reads = cache::parseShowIncludes(ran->output, g.meta().showIncludesPrefix);
+        else if (const auto deps = platform::readFile(depfile)) reads = cache::parseDepfile(*deps);
+        else continue;
 
-        std::string o = std::format("kestrel-ahead 1\n{:x}\n{}\n{}\n", ninjaCommandHash(ninjaCommand(g, a, tools)),
+        std::string o = std::format("windhover-ahead 1\n{:x}\n{}\n{}\n", ninjaCommandHash(ninjaCommand(g, a, tools)),
                                     fp::hashBytes(text).hex(), id);
-        std::vector<std::string> reads = cache::parseDepfile(*deps);
         for (auto input : a.implicitInputs) reads.push_back(g.artifact(input).path);
         bool changed = false;
         for (const auto& r : reads) {
-            if (fp::relativeTo(fp::joinPath(g.meta().root, r), g.meta().root, false) == rel(source)) continue;
+            if (rel(fp::joinPath(g.meta().root, r)) == main) continue;
             const auto st = platform::statFile(root / platform::fromUtf8(r));
             changed |= !st.exists || st.mtimeNs >= started;
             o += std::format("{} {}\n", stampOf(st), r);
@@ -130,7 +153,7 @@ std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, co
         rest.remove_prefix(std::min(nl + 1, rest.size()));
         return l;
     };
-    if (line() != "kestrel-ahead 1" || line() != std::format("{:x}", ninjaCommandHash(ninjaCommand(g, a, tools)))) return std::nullopt;
+    if (line() != "windhover-ahead 1" || line() != std::format("{:x}", ninjaCommandHash(ninjaCommand(g, a, tools)))) return std::nullopt;
     const auto saved = fp::hashFile(platform::fromUtf8(g.artifact(a.inputs.front()).path));
     if (!saved || line() != saved->hex()) return std::nullopt;
     const std::string stem = note.stem().string() + "." + std::string(line());
@@ -140,8 +163,12 @@ std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, co
         const auto st = platform::statFile(root / platform::fromUtf8(l.substr(path + 1)));
         if (!st.exists || stampOf(st) != l.substr(0, path)) return std::nullopt;
     }
-    const auto depfile = platform::readFile(folderOf(g) / (stem + ".d"));
-    if (!depfile) return std::nullopt;
+    std::string depfile;
+    if (!a.depfile.empty()) {
+        auto deps = platform::readFile(folderOf(g) / (stem + ".d"));
+        if (!deps) return std::nullopt;
+        depfile = std::move(*deps);
+    }
     std::error_code ec;
     const auto move = [&](const char* ext, const std::string& to) {
         const fs::path from = folderOf(g) / (stem + ext), out = platform::fromUtf8(to);
@@ -156,9 +183,9 @@ std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, co
         if (!move(".dwo", g.artifact(o).path)) return std::nullopt;
     if (!move(".o", g.artifact(a.outputs.front()).path)) return std::nullopt;
     fs::remove(note, ec);
-    return Ahead{*depfile, std::string(rest)};
+    return Ahead{std::move(depfile), std::string(rest)};
 }
 
 }  // namespace detail
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

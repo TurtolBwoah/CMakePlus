@@ -1,14 +1,14 @@
-#include <kestrel/exec/header_edits.hpp>
+#include <windhover/exec/header_edits.hpp>
 
-#include <kestrel/exec/object_lines.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/exec/object_lines.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <map>
 #include <mutex>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace {
 
@@ -188,4 +188,4 @@ HeaderEditPlan planHeaderEdits(const std::vector<HeaderChange>& changes, const H
     return plan;
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

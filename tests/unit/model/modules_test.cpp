@@ -1,9 +1,9 @@
 // Which module a source declares and imports (model/modules.hpp).
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/model/modules.hpp>
+#include <windhover/model/modules.hpp>
 
-using namespace kestrel::model;
+using namespace windhover::model;
 using Kind = ModuleUnit::Kind;
 using Names = std::vector<std::string>;
 

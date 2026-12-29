@@ -35,19 +35,19 @@
 - Blobs are zstd-compressed (vendored zstd 1.5.6, `third_party/zstd`, no asm, single-threaded): one codec byte (0 raw, 1 zstd level 1 above 4 KiB when smaller), since schema `windhover-cache-2`. GCC debug objects of the synthetic project: 8.4 MB of objects, 2.5 MB in the cache (3.4x). The decoder refuses a frame whose stated size exceeds what its blocks can hold (`ZSTD_decompressBound`; the fuzzer found the unbounded allocation). Remote blobs are addressed by their uncompressed content.
 - GC: LRU by AC/manifest mtime (refreshed on every hit), then mark and sweep of unnamed blobs older than an hour. After a build that stored something, at most once an hour (`gc.stamp`). The quota is `WINDHOVER_CACHE_MAX_SIZE`, default 10G.
 - The sampling verifier (Doc 7 §7.5) rebuilds 1% of local hits and 5% of remote hits and compares (COFF timestamps ignored); `WINDHOVER_CACHE_VERIFY=<rate>` sets both (0 turns it off). PCH outputs are never verified (not byte-reproducible). A mismatch is reported in the build summary and quarantines the step's rule class (the tool's file name and the output's extension, e.g. `g++ -> .o`): later steps of that class run without the cache (`Q` in cache-status.txt). Both copies are kept in `<cache>/quarantine/<id>/` and listed by `wind cache`; `cache clear` lifts it. Deviations: the rule is re-run in the foreground, not in the background, and there is no `cache.verify_rate` manifest key (the environment variable only).
-- Each wrapper appends a line to `out/<cfg>/cache.log`. After the build, wind prints `cache: N hits, M stored` and empties the log. `wind cache [stats|gc|clear]` manages the store.
+- Each wrapper appends a line to `out/<cfg>/cache.log`. After the build, windhover prints `cache: N hits, M stored` and empties the log. `wind cache [stats|gc|clear]` manages the store.
 - `[cache] backend = "windhover"` with `program`, or with a `remote` that is not http(s), is E0110.
 - Tests:
   - unit tests in `tests/unit/cache` (store, corruption, manifests, GC, depfile and /showIncludes parsing, search order) and `ninja_test` (command lines, policy, graph.bin);
   - `features_test.py test_own_cache` (clean rebuild = all hits, shadowing header, poisoned blobs, failed compile, verifier, `wind cache`);
   - ctest `oracle.small.cache`: the oracle with `--cache`; each clean reference build gets an empty cache. Seeds 41–45 on both corpora: zero divergences.
-- Linux numbers: generated project, 212 steps, -j4, Release wind.
+- Linux numbers: generated project, 212 steps, -j4, Release windhover.
   - Cold build with the cache: 19.3 s; without the cache: 19.3–19.7 s.
   - Clean rebuild from the cache: 0.59 s.
 
 ### Restoring before Ninja starts (Doc 19 P5)
 
-- `exec::restoreFromCache` (`src/exec/restore.cpp`) runs inside wind between the pre-pass and Ninja. It walks the needed steps in dependency order on a thread pool, finds the out-of-date ones by Ninja's own rules (outputs, `.ninja_log`, `.ninja_deps`, `.ninja_mtimes`), looks them up with the wrapper's code (`cache_step.hpp`), restores hits and appends what Ninja would have recorded to `.ninja_log` and `.ninja_deps`. An all-hit build then starts no process per step.
+- `exec::restoreFromCache` (`src/exec/restore.cpp`) runs inside windhover between the pre-pass and Ninja. It walks the needed steps in dependency order on a thread pool, finds the out-of-date ones by Ninja's own rules (outputs, `.ninja_log`, `.ninja_deps`, `.ninja_mtimes`), looks them up with the wrapper's code (`cache_step.hpp`), restores hits and appends what Ninja would have recorded to `.ninja_log` and `.ninja_deps`. An all-hit build then starts no process per step.
 - Ninja stays the judge: a step this phase skips or misjudges runs through the `__cache` wrapper as before. A miss blocks every step that needs it. The logged time of a restored step is the build's start, or the newest input this phase wrote, so a source saved meanwhile is still newer.
 - Only with the vendored Ninja, whose log formats are known. A damaged `.ninja_deps` or an unknown log version turns the phase off for that build.
 - Remote lookups use up to 64 threads, each with one kept-alive connection. Keys the remote lacked go to `out/<cfg>/remote-misses.txt`, so the wrappers of the same build do not ask again. `wind fetch` is the same phase without writing outputs.

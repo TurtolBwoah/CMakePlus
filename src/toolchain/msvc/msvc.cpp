@@ -1,16 +1,16 @@
 // MSVC option mapping (Doc 8 §8.3, §8.4). Pure: produces argv only.
 #include "../detail/clang_modules.hpp"
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/toolchain/toolchain.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/toolchain/toolchain.hpp>
 
 #include <algorithm>
 #include <format>
 #include <optional>
 #include <tuple>
 
-namespace kestrel::toolchain {
+namespace windhover::toolchain {
 
 namespace {
 
@@ -189,6 +189,10 @@ public:
         }
         if (!isDebugRuntime(o.runtime)) a.push_back("/DNDEBUG");
         if (o.deterministic) a.push_back("/Brepro");
+        // As -ffile-prefix-map. Undocumented; /pathmap does nothing without
+        // /experimental:deterministic. exec/objects makes the names in the
+        // debug info absolute again.
+        if (!clang_ && !o.pathMapRoot.empty()) a.push_back("/d1trimfile:" + o.pathMapRoot + "/");
         if (o.lto != Lto::Off) a.push_back(!clang_ ? "/GL" : o.lto == Lto::Thin ? "-flto=thin" : "-flto");
 
         for (const auto& d : o.defines) a.push_back("/D" + d);
@@ -379,7 +383,7 @@ std::string msvcLastFunctionObject() {
         0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
         0x03, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
         0x03, 0x00,
-        // symbols: .text$zzz, .xdata, kestrel_last_function
+        // symbols: .text$zzz, .xdata, windhover_last_function
         0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x2e, 0x78,
         0x64, 0x61, 0x74, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x0e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x03, 0x00,
@@ -398,4 +402,4 @@ std::unique_ptr<Toolchain> makeClangCl(ClangClInstall install) {
     return std::make_unique<MsvcToolchain>(std::move(install));
 }
 
-}  // namespace kestrel::toolchain
+}  // namespace windhover::toolchain

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Self-hosting check (stage B2, Doc 11 §11.2).
 
-Copies the sources that kestrel.toml needs into a work directory, then:
-  stage 2: the given kestrel (stage 1, e.g. the CMake-built B0 binary)
-           builds Kestrel from kestrel.toml in release and runs its unit tests;
+Copies the sources that windhover.toml needs into a work directory, then:
+  stage 2: the given windhover (stage 1, e.g. the CMake-built B0 binary)
+           builds Windhover from windhover.toml in release and runs its unit tests;
   stage 3: the stage 2 binary cleans and builds the same tree again.
 Under the release config's deterministic flags, stage 2 and stage 3 must be
 bitwise identical, and both must pass the unit tests. On ELF the comparison
@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 EXE = ".exe" if os.name == "nt" else ""
-COPY = ["kestrel.toml", "src", "tests/unit", "tests/manifest",
+COPY = ["windhover.toml", "src", "tests/unit", "tests/manifest",
         "third_party/blake3", "third_party/catch2", "third_party/flamegrapher", "third_party/tomlplusplus",
         "third_party/zstd", "third_party/ninja/src/thin_archive.cc", "third_party/ninja/src/thin_archive.h"]
 
@@ -49,8 +49,8 @@ def same_binary(a, b, work):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kestrel", required=True, help="stage 1 binary")
-    ap.add_argument("--source", required=True, help="the Kestrel repository")
+    ap.add_argument("--wind", required=True, help="stage 1 binary")
+    ap.add_argument("--source", required=True, help="the Windhover repository")
     ap.add_argument("--work", required=True)
     ap.add_argument("--jobs", default="")
     a = ap.parse_args()
@@ -65,14 +65,14 @@ def main():
             shutil.copy2(src, dst)
     jobs = ["-j", a.jobs] if a.jobs else []
     # Stage 1 may not have a ninja next to it; any ninja on PATH works for this check.
-    built = os.path.join(a.work, "out", "release", "bin", "kestrel" + EXE)
+    built = os.path.join(a.work, "out", "release", "bin", "wind" + EXE)
     stage2 = os.path.join(a.work, "stage2" + EXE)
 
-    out = run([a.kestrel, "build", "-c", "release", *jobs], a.work)
+    out = run([a.wind, "build", "-c", "release", *jobs], a.work)
     if "warning" in out.lower():
         print(out)
         sys.exit("FAILED: the self-hosted build printed warnings")
-    run([a.kestrel, "test", "-c", "release", "--no-build"], a.work)
+    run([a.wind, "test", "-c", "release", "--no-build"], a.work)
     shutil.copy2(built, stage2)
     print("ok: stage 2 built and tested")
 

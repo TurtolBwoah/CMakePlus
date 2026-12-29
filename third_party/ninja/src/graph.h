@@ -37,7 +37,7 @@ struct State;
 
 /// Information about a node in the dependency graph: the file, whether
 /// it's dirty, mtime, etc.
-/// Kestrel patch (Doc 19 P3, pre-compile cutoff): files whose edit cannot
+/// Windhover patch (Doc 19 P3, pre-compile cutoff): files whose edit cannot
 /// change any output (only comments changed) report the mtime they had when
 /// their dependents were built, as long as their real mtime is the one
 /// recorded. Read from $builddir/.ninja_mtimes: "<real>\t<reported>\t<path>".
@@ -229,7 +229,7 @@ struct Edge {
   size_t id_ = 0;
   int64_t critical_path_weight_ = -1;
   bool outputs_ready_ = false;
-  bool keep_mtimes_ = false;  // Kestrel patch: of all outputs but the first
+  bool keep_mtimes_ = false;  // Windhover patch: of all outputs but the first
   bool deps_loaded_ = false;
   bool deps_missing_ = false;
   bool generated_by_dep_loader_ = false;
@@ -237,7 +237,7 @@ struct Edge {
 
   const Rule& rule() const { return *rule_; }
   Pool* pool() const { return pool_; }
-  /// Share of the pool's depth this edge takes: 1, or (Kestrel patch) with a
+  /// Share of the pool's depth this edge takes: 1, or (Windhover patch) with a
   /// `link_memory` binding the memory in MiB that the link may need. Fixed at
   /// the first call, when the edge's inputs are ready.
   int weight() const { return weight_ ? weight_ : (weight_ = ComputeWeight()); }

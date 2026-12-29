@@ -1,14 +1,14 @@
-// Doc 19 P5: resolves a build against Kestrel's own cache before Ninja starts.
+// Doc 19 P5: resolves a build against Windhover's own cache before Ninja starts.
 // A build whose results are all cached then starts no process per step.
 #include "cache_step.hpp"
 #include "../../third_party/ninja/src/thin_archive.h"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/ahead.hpp>
-#include <kestrel/exec/prepass.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/ahead.hpp>
+#include <windhover/exec/prepass.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -23,7 +23,7 @@
 #include <system_error>
 #include <thread>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace fs = std::filesystem;
 using namespace detail;
@@ -294,7 +294,7 @@ private:
     void work() {
         cache::Store store(root_);
         std::optional<cache::Remote> remote;
-        if (remote_) remote.emplace(g_.meta().cacheRemote, platform::getEnv("KESTREL_CACHE_TOKEN").value_or(""),
+        if (remote_) remote.emplace(g_.meta().cacheRemote, platform::getEnv("WINDHOVER_CACHE_TOKEN").value_or(""),
                                     g_.meta().cacheRemoteWritable);
         std::unique_lock lock(mutex_);
         while (true) {
@@ -392,7 +392,8 @@ private:
         if (!o_.fetchOnly && !step.inputsChanged)
             if (auto ahead = takeAhead(g_, a, tools_)) {
                 CachedRun run;
-                run.deps = CachedRun::Deps::Gcc;
+                run.deps = a.depfile.empty() ? CachedRun::Deps::Msvc : CachedRun::Deps::Gcc;
+                run.depsPrefix = g_.meta().showIncludesPrefix;
                 const State s = record(a, run, outs, ahead->output, std::move(ahead->depfile), 0);
                 if (s == State::Current) diag::info("{} (compiled while you typed)", a.description);
                 return s;
@@ -412,7 +413,7 @@ private:
         const auto dirs = searchDirsFor(run, *cmd);
         auto hit = lookupLocal(store, k1, run, dirs, map_, files_, /*withPch=*/false);
         const bool askRemote = remote && !remoteFailed_;
-        if (!hit && askRemote && !run.pch) {
+        if (!hit && askRemote && (!run.pch || sharesPchObject(run))) {
             hit = lookupRemote(*remote, store, k1, run, dirs, map_, files_);
             noteFailure(*remote);
             if (!hit && !remoteFailed_) {
@@ -421,7 +422,7 @@ private:
             }
         }
         if (!hit) {
-            if (!run.pch || pchKeyedByContent(run)) return State::Blocked;
+            if (!run.pch || run.deps == CachedRun::Deps::Msvc) return State::Blocked;
             // Its file is not here, but what is compiled with it can be looked
             // up. It is only built if one of those compiles is not cached.
             const auto key = knownPchKey(store, askRemote ? remote : nullptr, k1, run, dirs, map_, files_);
@@ -499,7 +500,10 @@ private:
     void setFacts(const Hit& hit, const CachedRun& run) {
         for (const auto& out : hit.result.outputs)
             if (o_.fetchOnly || !std::ranges::contains(run.preserve, out.path)) 
-                files_.set(out.path, run.pch && !pchKeyedByContent(run) ? hit.key : out.digest);
+                files_.set(out.path, run.pch && !pchKeyedByContent(run) && !sharesPchObject(run) ? hit.key : out.digest);
+        if (sharesPchObject(run))
+            for (const auto& out : run.outputs)
+                if (isPch(out)) files_.set(out, hit.key);
     }
 
     // Writes down what Ninja would after running the step. `depfile`: its
@@ -660,4 +664,4 @@ RestoreStats restoreFromCache(const graph::Graph& g, const Tools& tools, const R
     return Phase(g, tools, o, *root).run();
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

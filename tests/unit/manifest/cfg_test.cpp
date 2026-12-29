@@ -1,10 +1,10 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/manifest/cfg.hpp>
-#include <kestrel/manifest/manifest.hpp>
+#include <windhover/manifest/cfg.hpp>
+#include <windhover/manifest/manifest.hpp>
 
-using namespace kestrel;
-using namespace kestrel::manifest;
+using namespace windhover;
+using namespace windhover::manifest;
 
 namespace {
 CfgExpr parseOk(std::string_view text) {
@@ -32,7 +32,7 @@ CfgContext winRelease() {
 
 std::optional<Manifest> parseManifest(std::string_view text) {
     diag::Diagnostics d;
-    auto m = parse(text, "kestrel.toml", d);
+    auto m = parse(text, "windhover.toml", d);
     for (const auto& e : d.items()) UNSCOPED_INFO(e.code << ": " << e.message);
     REQUIRE(m.has_value());
     return m;

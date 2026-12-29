@@ -15,7 +15,7 @@ and survive crashes. Writing that executor is a large, correctness-critical piec
 
 The v1 executor is `NinjaExecutor`: Windhover writes `out/<config>/build.ninja` from its graph
 and runs a vendored, pinned Ninja (1.12.1, `third_party/ninja`, shipped next to
-`windhover.exe`). Ninja tracks headers through `deps = msvc` (`/showIncludes`) or
+`wind.exe`). Ninja tracks headers through `deps = msvc` (`/showIncludes`) or
 `deps = gcc` (depfiles), and its `.ninja_log` / `.ninja_deps` provide crash consistency.
 
 ## Alternatives considered

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Keeps the user guide (docs/guide/) in step with the code:
 
-- every key of schemas/kestrel-1.schema.json appears as `key` in a manifest*.md page;
-- every command and option of `kestrel --help` appears in a commands*.md page, and
-  every KESTREL_* variable of the help in environment.md;
+- every key of schemas/windhover-1.schema.json appears as `key` in a manifest*.md page;
+- every command and option of `wind --help` appears in a commands*.md page, and
+  every WINDHOVER_* variable of the help in environment.md;
 - every TOML block in the guide that starts with `format = 1` is valid TOML and passes
   the JSON Schema (skipped without the jsonschema module), and every other TOML
   block is valid TOML;
 - every script in the guide that starts with `project(` runs.
 
-Usage: check_guide.py <kestrel binary>. Exit 1 with a list of problems."""
+Usage: check_guide.py <windhover binary>. Exit 1 with a list of problems."""
 import json
 import pathlib
 import re
@@ -41,7 +41,7 @@ def main():
         print(__doc__)
         return 2
     problems = []
-    schema = json.loads((ROOT / "schemas" / "kestrel-1.schema.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "schemas" / "windhover-1.schema.json").read_text(encoding="utf-8"))
     manifest_md = "\n".join(p.read_text(encoding="utf-8") for p in sorted(GUIDE.glob("manifest*.md")))
     for key in sorted(schema_keys(schema, set())):
         if f"`{key}`" not in manifest_md and f"[{key}]" not in manifest_md and f"[{key}." not in manifest_md and f".{key}]" not in manifest_md:
@@ -65,7 +65,7 @@ def main():
                 if opt not in commands_md:
                     problems.append(f"no commands*.md page mentions the option '{opt}' ({line.strip()})")
         if section == "environment":
-            for var in re.findall(r"\b(KESTREL_[A-Z_]+)", line):
+            for var in re.findall(r"\b(WINDHOVER_[A-Z_]+)", line):
                 if f"`{var}`" not in commands_md:
                     problems.append(f"environment.md does not mention {var}")
 
@@ -92,7 +92,7 @@ def main():
                     problems.append(f"{where}: {'/'.join(map(str, err.path))}: {err.message}")
         for m in re.finditer(r"```text\n(project\(.*?)```", text, re.S):
             with tempfile.TemporaryDirectory() as folder:
-                pathlib.Path(folder, "kestrel.build").write_text(m.group(1), encoding="utf-8")
+                pathlib.Path(folder, "windhover.build").write_text(m.group(1), encoding="utf-8")
                 r = subprocess.run([sys.argv[1], "-C", folder, "show"], capture_output=True, text=True, encoding="utf-8")
                 if r.returncode != 0:
                     problems.append(f"{page.relative_to(ROOT)}: a script does not run:\n{r.stderr}")

@@ -1,23 +1,23 @@
-// Kestrel's own cache (Doc 7): store, formats, eviction, dependency parsing.
+// Windhover's own cache (Doc 7): store, formats, eviction, dependency parsing.
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/cache/cache.hpp>
-#include <kestrel/cache/remote.hpp>
-#include <kestrel/platform/http.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/cache/cache.hpp>
+#include <windhover/cache/remote.hpp>
+#include <windhover/platform/http.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <filesystem>
 #include <fstream>
 #include <format>
 #include <thread>
 
-using namespace kestrel;
+using namespace windhover;
 namespace fs = std::filesystem;
 
 namespace {
 
 fs::path freshDir(const char* name) {
-    const fs::path p = fs::path(KESTREL_TEST_TMP) / name;
+    const fs::path p = fs::path(WINDHOVER_TEST_TMP) / name;
     fs::remove_all(p);
     fs::create_directories(p);
     return p;
@@ -72,13 +72,13 @@ TEST_CASE("cache: action results and manifests round-trip") {
     r.outputs.push_back({"small.o", fp::hashBytes(std::string("in\0line", 7)), 7, false, std::string("in\0line", 7)});
     const std::string text = cache::encode(r);
     CHECK(cache::decodeActionResult(text) == r);
-    CHECK_FALSE(cache::decodeActionResult("kestrel-ac 1\nout zz 1 0 1:a\n").has_value());
+    CHECK_FALSE(cache::decodeActionResult("windhover-ac 1\nout zz 1 0 1:a\n").has_value());
     CHECK_FALSE(cache::decodeActionResult("garbage").has_value());
     CHECK_FALSE(cache::decodeActionResult(text.substr(0, text.size() - 5)).has_value());
 
     std::vector<cache::DepSet> m{{{"inc/a.h", 0, "a.h"}, {"/usr/include/stdio.h", -1, ""}}, {}};
     CHECK(cache::decodeManifest(cache::encode(m)) == m);
-    CHECK_FALSE(cache::decodeManifest("kestrel-mf 1\nset 2\ndep 0 1:a 1:a\n").has_value());
+    CHECK_FALSE(cache::decodeManifest("windhover-mf 1\nset 2\ndep 0 1:a 1:a\n").has_value());
 }
 
 TEST_CASE("cache: small outputs live in the action result") {

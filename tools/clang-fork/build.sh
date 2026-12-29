@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds Kestrel Clang: upstream Clang plus the patches in patches/ (each does
+# Builds Windhover Clang: upstream Clang plus the patches in patches/ (each does
 # nothing unless its option is given), built with instrumented PGO and
 # context-sensitive PGO (both trained on real C++ builds), ThinLTO, at a fixed
 # address, with the mimalloc allocator linked in, then reordered by BOLT and
 # packaged as kestrel-clang-<version>-<build>-linux-x64.tar.xz for
-# `kestrel toolchain install`. See README.md for the numbers.
+# `wind toolchain install`. See README.md for the numbers.
 #
 #   tools/clang-fork/build.sh <work-dir>      # ~3 h on 4 cores, ~50 GB disk
 #
@@ -12,7 +12,7 @@
 #   s1    the official LLVM release of the same version: the compiler, linker,
 #         profile tools and BOLT that build everything else
 #   s2    clang with IR instrumentation
-#   train s2 compiles Kestrel and protobuf (train.sh) -> clang.profdata
+#   train s2 compiles Windhover and protobuf (train.sh) -> clang.profdata
 #   s2cs  PGO + ThinLTO clang with context-sensitive (post-inlining) instrumentation
 #   trcs  s2cs compiles them again -> clang-cs.profdata (both profiles merged)
 #   mi    mimalloc (static, overrides malloc: clang allocates a lot)
@@ -22,11 +22,12 @@
 #   lld   LLVM's linker with mimalloc, plain Release, built by s3: LTO needs the
 #         lld of the same LLVM version, and few systems have it
 #   tpde  the TPDE plugin (a fast code generator for debug builds)
+#   edit  the plugin that compiles single functions (function_edits)
 #   pkg   the release archive and its .sha256
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=4   # our build number of this LLVM version; bump when the recipe changes (Windows is at 3)
+BUILD=5   # our build number of this LLVM version; bump when the recipe changes (Windows is at 3)
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 S1_SHA256=18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
 MIMALLOC_TAG=v2.2.4
@@ -86,7 +87,7 @@ fi
 # ---- train
 PROF="$W/clang.profdata"
 if [ ! -f "$PROF" ]; then
-  step "train: instrumented clang builds Kestrel and protobuf"
+  step "train: instrumented clang builds Windhover and protobuf"
   rm -rf "$W/profraw"
   # %4m: all processes add up in four files; one file each would take over 30 GB.
   LLVM_PROFILE_FILE="$W/profraw/%4m.profraw" "$HERE/train.sh" "$S2/bin" "$W/train-pgo" "$REPO"
@@ -141,7 +142,7 @@ fi
 # ---- bolt
 B="$W/bolt"
 if [ ! -x "$B/clang" ]; then
-  step "bolt: s3 instrumented by BOLT builds Kestrel and protobuf"
+  step "bolt: s3 instrumented by BOLT builds Windhover and protobuf"
   rm -rf "$B" && mkdir -p "$B/i/bin" "$B/i/lib" "$B/fdata"
   ln -s "$S3/lib/clang" "$B/i/lib/clang"
   ln -s clang "$B/i/bin/clang++"
@@ -183,6 +184,13 @@ if [ ! -f "$TPDE/tpde-plugin.so" ]; then
     -DLLVM_DIR="$S1/lib/cmake/llvm" -DCMAKE_C_COMPILER="$S1/bin/clang" -DCMAKE_CXX_COMPILER="$S1/bin/clang++"
   ninja -C "$TPDE/build" -j"$JOBS" tpde-plugin
   cp "$(find "$TPDE/build" -name tpde-plugin.so)" "$TPDE/"
+fi
+
+# ---- edit
+if [ ! -f "$W/edit-plugin.so" ] || [ "$HERE/edit/edit-plugin.cpp" -nt "$W/edit-plugin.so" ]; then
+  step "edit: the plugin for function_edits"
+  "$S1/bin/clang++" -std=c++20 -O2 -fPIC -shared -fno-rtti -fvisibility=hidden -isystem "$S1/include" \
+    "$HERE/edit/edit-plugin.cpp" -o "$W/edit-plugin.so"
 fi
 
 # ---- pkg

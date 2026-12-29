@@ -1,4 +1,4 @@
-// Kestrel patch: writes the thin static library of `ar qcsDT` without running
+// Windhover patch: writes the thin static library of `ar qcsDT` without running
 // ar, whose start costs more than the work. See PATCHES.md.
 
 #include "thin_archive.h"

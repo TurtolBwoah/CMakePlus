@@ -1,7 +1,7 @@
-#include <kestrel/exec/shared_functions.hpp>
+#include <windhover/exec/shared_functions.hpp>
 
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace {
 
@@ -364,4 +364,4 @@ bool repairSharedFunctions(const graph::Graph& g, model::SharedFunctions& shared
     return changed;
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

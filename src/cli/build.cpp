@@ -1,22 +1,22 @@
 // The build pipeline: resolve -> plan -> execute (Doc 3 §3.4).
 #include "cli.hpp"
 
-#include <kestrel/cache/cache.hpp>
+#include <windhover/cache/cache.hpp>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/ahead.hpp>
-#include <kestrel/exec/component.hpp>
-#include <kestrel/exec/helpers.hpp>
-#include <kestrel/exec/ninja.hpp>
-#include <kestrel/exec/prepass.hpp>
-#include <kestrel/exec/shared_functions.hpp>
-#include <kestrel/export/export.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/model/project_pch.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
-#include <kestrel/profile/profile.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/ahead.hpp>
+#include <windhover/exec/component.hpp>
+#include <windhover/exec/helpers.hpp>
+#include <windhover/exec/ninja.hpp>
+#include <windhover/exec/prepass.hpp>
+#include <windhover/exec/shared_functions.hpp>
+#include <windhover/export/export.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/model/project_pch.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
+#include <windhover/profile/profile.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -25,7 +25,7 @@
 #include <format>
 #include <set>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
@@ -60,7 +60,9 @@ bool findRoot(Session& s) {
             diag::Error e = diag::makeError(
                 "E0006", std::format("no {} or {} found in '{}'{}", manifest::kManifestName, manifest::kScriptName, platform::toUtf8(start),
                                      s.global.directory.empty() ? " or any parent directory" : ""));
-            e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
+            if (platform::statFile(start / "CMakeLists.txt").exists)
+                e.help.push_back("this is a CMake project: `wind import` writes a windhover.toml for it");
+            else e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
                              "    [target.hello]\n    type = \"executable\"\n    sources = [\"src/*.cpp\"]");
             s.report(e);
             return false;
@@ -79,14 +81,15 @@ bool findRoot(Session& s) {
         s.root = *ws;
         diag::verbose("workspace root: {} (member '{}')", platform::toUtf8(s.root), s.memberDir);
     }
-    // The state of a project last built when Kestrel was called CMake+, which holds its -D options.
-    if (!fs::exists(s.root / ".kestrel", ec)) fs::rename(s.root / ".cmakeplus", s.root / ".kestrel", ec);
+    // The state of a project last built under a former name (Kestrel, CMake+), which holds its -D options.
+    for (const char* old : {".kestrel", ".cmakeplus"})
+        if (!fs::exists(s.root / ".windhover", ec)) fs::rename(s.root / old, s.root / ".windhover", ec);
     return true;
 }
 
 namespace {
 
-fs::path optionsFile(const Session& s) { return s.root / ".kestrel" / "options"; }
+fs::path optionsFile(const Session& s) { return s.root / ".windhover" / "options"; }
 
 // Reports -D options that no script declares, and saves the others.
 bool saveOptions(const Session& s, const manifest::ScriptInputs& inputs) {
@@ -99,7 +102,7 @@ bool saveOptions(const Session& s, const manifest::ScriptInputs& inputs) {
         auto e = diag::makeError("E0907", std::format("this project has no option '{}'", name));
         if (auto d = diag::didYouMean(name, names)) e.withHelp(std::format("did you mean '{}'?", *d));
         e.withHelp(names.empty() ? std::format("options are declared in a {} script: option(\"{}\", false, \"what it does\")", manifest::kScriptName, name)
-                                 : "`kestrel options` lists them");
+                                 : "`wind options` lists them");
         s.report(e);
         ok = false;
     }
@@ -178,9 +181,9 @@ std::vector<std::string> defaultTargets(const Session& s) {
 
 namespace {
 
-std::string versionString() { return KESTREL_VERSION; }
+std::string versionString() { return WINDHOVER_VERSION; }
 
-fs::path stateDir(const Session& s) { return s.root / ".kestrel"; }
+fs::path stateDir(const Session& s) { return s.root / ".windhover"; }
 
 struct DirStamp {
     std::string path;
@@ -211,9 +214,9 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
                       const std::string& compilerLauncher, const std::set<std::string>& unityIsolated,
                       bool timeTrace) {
     fp::Hasher h;
-    h.field("kestrel", versionString());
+    h.field("windhover", versionString());
     h.field("time-trace", static_cast<std::uint64_t>(timeTrace));
-    // The binary itself, so a rebuilt kestrel (same version string) re-plans.
+    // The binary itself, so a rebuilt windhover (same version string) re-plans.
     if (auto self = platform::executablePath()) {
         const auto st = platform::statFile(*self);
         h.field("self", platform::toUtf8(*self));
@@ -246,7 +249,7 @@ fp::Hash256 inputsKey(const Session& s, const std::string& config, const toolcha
 // so an edit recompiles one file instead of a chunk. "Being worked on" means
 // edited since its chunk was last compiled, or (where git is available)
 // different from HEAD. The set lives in out/<cfg>/unity-isolated.txt, so
-// `kestrel clean` resets it, and it is part of the no-op key.
+// `wind clean` resets it, and it is part of the no-op key.
 
 std::set<std::string> readIsolated(const fs::path& file) {
     std::set<std::string> out;
@@ -280,7 +283,7 @@ std::set<std::string> editedUnityMembers(const graph::Graph& g) {
 }
 
 // Sources that did not compile together with others, one path per line. They
-// compile on their own until `kestrel clean`.
+// compile on their own until `wind clean`.
 fs::path unityUnsafeFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "unity-unsafe.txt";
 }
@@ -290,7 +293,7 @@ fs::path pchUnsafeFile(const Session& s, const std::string& config) {
     return s.root / "out" / config / "pch-unsafe.txt";
 }
 
-// `kestrel pgo`: optimized targets record a profile, or use the one there is.
+// `wind pgo`: optimized targets record a profile, or use the one there is.
 bool applyProfile(const Session& s, const std::string& config, const toolchain::Toolchain& tc, model::ProjectModel& pm) {
     const fs::path file = profileFile(s, config);
     if (!s.recordProfile && !platform::statFile(file).exists) return true;
@@ -615,7 +618,7 @@ std::optional<Prepared> prepare(Session& s, const std::string& config, bool repl
     if (auto w = platform::atomicWrite(globFile, dirs); !w) s.report(w.error());
     const auto key = inputsKey(s, config, *p.toolchain, keyDirs, packages->key, pm->compilerLauncher, exceptions(), timeTrace);
     if (auto w = platform::atomicWrite(graphBin, g->serialize(key)); !w) s.report(w.error());
-    // Keep .kestrel and out out of version control without asking the user to.
+    // Keep .windhover and out out of version control without asking the user to.
     (void)platform::writeIfChanged(stateDir(s) / ".gitignore", "*\n");
     (void)platform::writeIfChanged(s.root / "out" / ".gitignore", "*\n");
 
@@ -717,7 +720,7 @@ void writeFlameGraph(const graph::Graph& g, const std::optional<std::string>& re
                platform::quoteArg(platform::toUtf8(file)));
 }
 
-// One line about Kestrel's own cache after a build.
+// One line about Windhover's own cache after a build.
 void reportCache(const exec::CacheLogCounts& c) {
     const std::size_t total = c.elsewhere + c.hits + c.stored + c.misses + c.failed + c.mismatches + c.remoteErrors + c.quarantined;
     if (total == 0) return;
@@ -731,7 +734,7 @@ void reportCache(const exec::CacheLogCounts& c) {
     if (c.misses) line += std::format(", {} not cacheable", c.misses);
     if (c.mismatches) line += std::format(", {} VERIFICATION MISMATCH{}", c.mismatches, c.mismatches == 1 ? "" : "ES");
     if (c.quarantined)
-        line += std::format(", {} not cached after a verification mismatch (see `kestrel cache`)", c.quarantined);
+        line += std::format(", {} not cached after a verification mismatch (see `wind cache`)", c.quarantined);
     diag::info("{}", line);
 }
 
@@ -784,7 +787,7 @@ std::vector<std::string> split(const std::string& text, char by) {
 }
 
 std::vector<std::string> helperHosts(const BuildOptions& o) {
-    return o.with.empty() ? split(platform::getEnv("KESTREL_WITH").value_or(""), ' ') : o.with;
+    return o.with.empty() ? split(platform::getEnv("WINDHOVER_WITH").value_or(""), ' ') : o.with;
 }
 
 int buildOutputs(Session& s, Prepared& p, const std::string& config, const BuildOptions& o,
@@ -806,7 +809,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
     ro.unityRetry = hasUnity(*p.graph) || hasProjectPch(*p.graph) || sharing || p.graph->meta().componentAuto;
     if (retry.round == 0 && !retry.replanned && retry.sharedRound == 0) diag::info("building {} ({}) with {}", s.manifest->project.name.value, config, p.toolchain->describe());
     // Inputs that changed behind Ninja's back (older copies, preserved mtimes).
-    // Phase timings for `--log=debug` (where Kestrel's own time goes around Ninja).
+    // Phase timings for `--log=debug` (where Windhover's own time goes around Ninja).
     auto phase = [t = std::chrono::steady_clock::now()](std::string_view what) mutable {
         const auto now = std::chrono::steady_clock::now();
         diag::debug("time: {} {} us", what, std::chrono::duration_cast<std::chrono::microseconds>(now - t).count());
@@ -933,7 +936,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
         const int result = buildOutputs(s, p, config, o, std::move(ro.outputs), std::move(retry));
         if (result == kOk)
             diag::info("link_mode = \"auto\": some programs do not work with shared libraries, so the libraries stay static\n"
-                       "      (until `kestrel clean`; the next build with -v shows why)");
+                       "      (until `wind clean`; the next build with -v shows why)");
         return result;
     };
     if (*rc == 0 && p.graph->meta().componentAuto) {
@@ -1079,7 +1082,7 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
     auto p = prepare(s, cfg);
     if (!p) return kUsage;
     if (!p->graph->meta().ownCache || p->graph->meta().cacheRemote.empty()) {
-        diag::info("nothing to fetch: no [cache] remote with backend = \"kestrel\"");
+        diag::info("nothing to fetch: no [cache] remote with backend = \"windhover\"");
         return kOk;
     }
     auto ninja = exec::findNinja();
@@ -1250,7 +1253,7 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     }
     if (o.shards) {
         if (!p->graph->meta().ownCache) {
-            s.report(diag::makeError("", "--shard needs a cache that the machines share: set [cache] backend = \"kestrel\""));
+            s.report(diag::makeError("", "--shard needs a cache that the machines share: set [cache] backend = \"windhover\""));
             return kUsage;
         }
         outputs = shardOf(*p->graph, outputs, o.shard, o.shards);
@@ -1262,4 +1265,4 @@ int cmdBuild(Session& s, const BuildOptions& o) {
     return rc;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

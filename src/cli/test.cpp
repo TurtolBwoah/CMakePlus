@@ -1,15 +1,15 @@
-// `kestrel test`: build the selected test targets, then run them.
+// `wind test`: build the selected test targets, then run them.
 #include "cli.hpp"
 
-#include <kestrel/cache/cache.hpp>
-#include <kestrel/cache/remote.hpp>
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/ninja.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/testrun/footprint.hpp>
-#include <kestrel/testrun/history.hpp>
-#include <kestrel/testrun/testrun.hpp>
+#include <windhover/cache/cache.hpp>
+#include <windhover/cache/remote.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/ninja.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/testrun/footprint.hpp>
+#include <windhover/testrun/history.hpp>
+#include <windhover/testrun/testrun.hpp>
 
 #include <algorithm>
 #include <array>
@@ -24,7 +24,7 @@
 #include <optional>
 #include <semaphore>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace {
 
@@ -83,7 +83,7 @@ std::string findDevice(const toolchain::Platform& platform, std::vector<std::str
     return {};
 }
 
-// Passes that this or another machine left in Kestrel's cache.
+// Passes that this or another machine left in Windhover's cache.
 class SharedPasses {
 public:
     explicit SharedPasses(const graph::Graph& g) {
@@ -92,7 +92,7 @@ public:
         if (!store_) return;
         root_ = g.meta().cachePortable ? g.meta().root : std::string();
         if (!g.meta().cacheRemote.empty() && !exec::detail::remoteRecentlyDown(store_->root()))
-            remote_.emplace(g.meta().cacheRemote, platform::getEnv("KESTREL_CACHE_TOKEN").value_or(""), g.meta().cacheRemoteWritable);
+            remote_.emplace(g.meta().cacheRemote, platform::getEnv("WINDHOVER_CACHE_TOKEN").value_or(""), g.meta().cacheRemoteWritable);
     }
     // What passKeys() makes the shared keys relative to; nullopt without a cache.
     [[nodiscard]] const std::optional<std::string>& root() const { return root_; }
@@ -129,7 +129,7 @@ public:
     }
 
 private:
-    static constexpr const char* kName = "kestrel-test-pass";
+    static constexpr const char* kName = "windhover-test-pass";
     void keep(const fp::Hash256& key, const std::string& ms) {
         if (auto o = store_->putOutput(kName, ms, false)) (void)store_->putAction(key, cache::ActionResult{{std::move(*o)}, {}, 0});
     }
@@ -171,7 +171,7 @@ int cmdTest(Session& s, const TestOptions& o) {
             const bool isTarget = std::ranges::any_of(ts, [&](const graph::TargetInfo& t) { return t.name == n; });
             diag::Error e = diag::makeError(
                 "E0201", isTarget ? std::format("'{}' is not a test target", n) : std::format("unknown test '{}'", n));
-            if (isTarget) e.help.push_back("set type = \"test\" on the target to run it with `kestrel test`");
+            if (isTarget) e.help.push_back("set type = \"test\" on the target to run it with `wind test`");
             else if (auto d = diag::didYouMean(n, tests)) e.help.push_back(std::format("did you mean '{}'?", *d));
             s.report(e);
         }
@@ -210,7 +210,7 @@ int cmdTest(Session& s, const TestOptions& o) {
     ro.places = &places;
 
     // A pass stands while nothing the test declares as its inputs changed, or
-    // when Kestrel's cache has one of the same program and inputs.
+    // when Windhover's cache has one of the same program and inputs.
     // Tests named on the command line always run.
     SharedPasses shared(g);
     const auto passKeys = [&](std::span<const testrun::TestCase> of) {
@@ -448,4 +448,4 @@ int cmdTest(Session& s, const TestOptions& o) {
     return bad.empty() ? kOk : kTestsFailed;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

@@ -2,5 +2,5 @@
 
 Single-header writer for `.flamegraph` files, from Flamegrapher
 (https://github.com/TurtolBwoah/Flamergrapher, `sdk/c/flamegrapher.h`, MIT).
-Used by `profile::flameGraphFile` (`kestrel build --flamegraph`).
+Used by `profile::flameGraphFile` (`wind build --flamegraph`).
 Update by copying the file from a Flamegrapher release.

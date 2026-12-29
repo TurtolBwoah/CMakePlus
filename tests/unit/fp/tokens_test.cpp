@@ -1,10 +1,10 @@
-#include <kestrel/fp/tokens.hpp>
+#include <windhover/fp/tokens.hpp>
 
 #include "catch_amalgamated.hpp"
 
 #include <string>
 
-using kestrel::fp::tokenPositionHash;
+using windhover::fp::tokenPositionHash;
 
 namespace {
 

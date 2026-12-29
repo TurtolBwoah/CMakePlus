@@ -1,8 +1,8 @@
-#include <kestrel/platform/http.hpp>
+#include <windhover/platform/http.hpp>
 
 #include <charconv>
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 std::optional<Url> parseUrl(std::string_view url) {
     Url u;
@@ -38,4 +38,4 @@ std::optional<Url> parseUrl(std::string_view url) {
     return u;
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

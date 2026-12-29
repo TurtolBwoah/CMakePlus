@@ -4,18 +4,18 @@
 // Layout: "CMPGRAPH" u32(version) key[32] body... checksum[32]
 // The checksum is BLAKE3 over everything before it; any truncation or bit
 // flip makes deserialize() fail, and the caller just re-plans.
-#include <kestrel/graph/graph.hpp>
+#include <windhover/graph/graph.hpp>
 
 #include <charconv>
 #include <cstring>
 #include <future>
 
-namespace kestrel::graph {
+namespace windhover::graph {
 
 namespace {
 
 constexpr std::string_view kMagic = "CMPGRAPH";
-constexpr std::uint32_t kVersion = 12;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable, 10: project PCHs, 11: test cases and inputs, 12: module scans
+constexpr std::uint32_t kVersion = 13;  // 2: TargetInfo.test, 3: Generate actions, 4: Deploy, 5: launcher, 6: PCH, files, 7: launcherEnv, 8: own cache, 9: portable, 10: project PCHs, 11: test cases and inputs, 12: module scans, 13: function edits
 
 class Writer {
 public:
@@ -124,6 +124,7 @@ std::string Graph::serialize(const fp::Hash256& inputsKey) const {
     w.str(meta_.compilerLauncher);
     w.u8(static_cast<std::uint8_t>((meta_.ownCache ? 1 : 0) | (meta_.cacheRemoteWritable ? 2 : 0) |
                                  (meta_.cachePortable ? 4 : 0) | (meta_.componentAuto ? 8 : 0)));
+    w.str(meta_.editPlugin);
     w.str(meta_.cacheRemote);
     w.u32(static_cast<std::uint32_t>(meta_.launcherEnv.size()));
     for (const auto& [k, v] : meta_.launcherEnv) {
@@ -226,6 +227,7 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     m.cacheRemoteWritable = (cacheFlags & 2) != 0;
     m.cachePortable = (cacheFlags & 4) != 0;
     m.componentAuto = (cacheFlags & 8) != 0;
+    m.editPlugin = r.str();
     m.cacheRemote = r.str();
     const auto nlenv = r.u32();
     for (std::uint32_t i = 0; i < nlenv && r.ok(); ++i) {
@@ -323,4 +325,4 @@ Result<Graph> Graph::deserialize(std::string_view bytes, fp::Hash256& inputsKey)
     return g;
 }
 
-}  // namespace kestrel::graph
+}  // namespace windhover::graph

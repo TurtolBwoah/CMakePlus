@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tools/package.py (Doc 12 M6): the zip has the release layout, the
-kestrel inside it builds a project with the ninja next to it, two runs give
+windhover inside it builds a project with the ninja next to it, two runs give
 the same bytes, and the scoop/winget manifests carry the zip's URL and hash.
 Exit code 77 (skipped) without cmake."""
 import argparse
@@ -54,68 +54,68 @@ def main():
         exe = ".exe" if os.name == "nt" else ""
         with zipfile.ZipFile(os.path.join(outs[0], zname)) as z:
             names = set(z.namelist())
-            for want in (f"bin/kestrel{exe}", f"bin/ninja{exe}", "LICENSE", "README.md",
-                         "schemas/kestrel-1.schema.json", "licenses/ninja.txt", "licenses/blake3.txt", "licenses/tomlplusplus.txt"):
+            for want in (f"bin/wind{exe}", f"bin/ninja{exe}", "LICENSE", "README.md",
+                         "schemas/windhover-1.schema.json", "licenses/ninja.txt", "licenses/blake3.txt", "licenses/tomlplusplus.txt"):
                 check(f"{root}/{want}" in names, f"zip lacks {want}: {sorted(names)}")
             z.extractall(os.path.join(a.work, "unzipped"))
         with open(os.path.join(outs[0], zname + ".sha256"), encoding="utf-8") as f:
             line = f.read().split()
         check(line[0] == package.sha256(os.path.join(outs[0], zname)) and line[1] == zname, f"bad .sha256: {line}")
 
-        # The unzipped kestrel finds the ninja next to it (no PATH, no KESTREL_NINJA).
+        # The unzipped windhover finds the ninja next to it (no PATH, no WINDHOVER_NINJA).
         bindir = os.path.join(a.work, "unzipped", root, "bin")
         if os.name != "nt":
             for f in os.listdir(bindir):
                 os.chmod(os.path.join(bindir, f), 0o755)  # extractall drops the mode bits
         proj = os.path.join(a.work, "proj")
         os.makedirs(os.path.join(proj, "src"))
-        with open(os.path.join(proj, "kestrel.toml"), "w", encoding="utf-8") as f:
+        with open(os.path.join(proj, "windhover.toml"), "w", encoding="utf-8") as f:
             f.write('format = 1\n[project]\nname = "p"\n[target.app]\ntype = "executable"\nsources = ["src/*.cpp"]\n')
         with open(os.path.join(proj, "src", "main.cpp"), "w", encoding="utf-8") as f:
             f.write("int main() { return 0; }\n")
-        env = {k: v for k, v in os.environ.items() if k != "KESTREL_NINJA"}
+        env = {k: v for k, v in os.environ.items() if k != "WINDHOVER_NINJA"}
 
-        def ninja_used(kestrel):
-            r = subprocess.run([kestrel, "-C", proj, "doctor"], capture_output=True, text=True, env=env)
+        def ninja_used(wind):
+            r = subprocess.run([wind, "-C", proj, "doctor"], capture_output=True, text=True, env=env)
             for line in r.stdout.splitlines():
                 if line.strip().startswith("path") and "ninja" in line:
                     return line.split(None, 1)[1].strip()
             return f"(none in doctor output)\n{r.stdout}{r.stderr}"
 
-        packaged = os.path.join(bindir, "kestrel" + exe)
+        packaged = os.path.join(bindir, "wind" + exe)
         check(os.path.samefile(ninja_used(packaged), os.path.join(bindir, "ninja" + exe)),
-              f"the packaged kestrel uses {ninja_used(packaged)}")
+              f"the packaged windhover uses {ninja_used(packaged)}")
         r = subprocess.run([packaged, "-C", proj, "build"], capture_output=True, text=True, env=env)
-        check(r.returncode == 0, f"the packaged kestrel failed to build:\n{r.stdout}{r.stderr}")
+        check(r.returncode == 0, f"the packaged windhover failed to build:\n{r.stdout}{r.stderr}")
 
-        # A symlink to kestrel (how winget installs portable apps) still finds ninja.
+        # A symlink to windhover (how winget installs portable apps) still finds ninja.
         if os.name != "nt":
             link_dir = os.path.join(a.work, "links")
             os.makedirs(link_dir)
-            link = os.path.join(link_dir, "kestrel")
+            link = os.path.join(link_dir, "wind")
             os.symlink(packaged, link)
             check(os.path.samefile(ninja_used(link), os.path.join(bindir, "ninja")),
-                  f"through a symlink kestrel uses {ninja_used(link)}")
+                  f"through a symlink windhover uses {ninja_used(link)}")
 
         # Windows manifests (generated here from a stand-in zip name and hash).
         mdir = os.path.join(a.work, "manifests")
         os.makedirs(mdir)
         digest = "ab" * 32
-        paths = package.write_manifests(mdir, "1.2.3", os.path.join(mdir, "kestrel-1.2.3-windows-x64.zip"),
+        paths = package.write_manifests(mdir, "1.2.3", os.path.join(mdir, "windhover-1.2.3-windows-x64.zip"),
                                         digest, "x64", "https://example.com/rel/v{version}")
         with open(paths[0], encoding="utf-8") as f:
             scoop = json.load(f)
         arch = scoop["architecture"]["64bit"]
         check(scoop["version"] == "1.2.3", scoop)
-        check(arch["url"] == "https://example.com/rel/v1.2.3/kestrel-1.2.3-windows-x64.zip", arch)
-        check(arch["hash"] == digest and arch["extract_dir"] == "kestrel-1.2.3-windows-x64", arch)
-        check(scoop["bin"] == "bin\\kestrel.exe", scoop["bin"])
+        check(arch["url"] == "https://example.com/rel/v1.2.3/windhover-1.2.3-windows-x64.zip", arch)
+        check(arch["hash"] == digest and arch["extract_dir"] == "windhover-1.2.3-windows-x64", arch)
+        check(scoop["bin"] == "bin\\wind.exe", scoop["bin"])
         wfiles = sorted(os.listdir(paths[1]))
         check(len(wfiles) == 3, wfiles)
-        with open(os.path.join(paths[1], "TurtolBwoah.Kestrel.installer.yaml"), encoding="utf-8") as f:
+        with open(os.path.join(paths[1], "TurtolBwoah.Windhover.installer.yaml"), encoding="utf-8") as f:
             inst = f.read()
         check("InstallerSha256: " + digest.upper() in inst, inst)
-        check("RelativeFilePath: kestrel-1.2.3-windows-x64\\bin\\kestrel.exe" in inst, inst)
+        check("RelativeFilePath: windhover-1.2.3-windows-x64\\bin\\wind.exe" in inst, inst)
         check("@" not in "".join(open(os.path.join(paths[1], w), encoding="utf-8").read() for w in wfiles),
               "an @PLACEHOLDER@ was left in a winget manifest")
     except Failure as e:

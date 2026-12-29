@@ -1,17 +1,18 @@
-// Private to exec: one step against Kestrel's own cache, shared by the
+// Private to exec: one step against Windhover's own cache, shared by the
 // `__cache` wrapper (cached.cpp) and the restore phase that runs inside
-// kestrel before Ninja starts (restore.cpp).
+// windhover before Ninja starts (restore.cpp).
 #pragma once
 
-#include <kestrel/cache/cache.hpp>
-#include <kestrel/cache/remote.hpp>
-#include <kestrel/exec/ninja.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/channel.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/cache/cache.hpp>
+#include <windhover/cache/remote.hpp>
+#include <windhover/exec/ninja.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/channel.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -19,7 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace kestrel::exec::detail {
+namespace windhover::exec::detail {
 
 // The files graph::plan writes that include others by absolute path.
 [[nodiscard]] bool isOwnWrapper(std::string_view path, std::string_view content);
@@ -29,7 +30,7 @@ namespace kestrel::exec::detail {
 // writePchKeys) hashes to that key: what it was built from, not its bytes,
 // which differ from build to build and from folder to folder. MSVC's hashes to
 // its bytes (see pchKeyedByContent).
-// In portable mode (`root` given) the project root in kestrel's own wrapper
+// In portable mode (`root` given) the project root in windhover's own wrapper
 // files (precompiled headers, unity chunks: lists of includes) counts as $SRC.
 class FileFacts {
 public:
@@ -60,6 +61,9 @@ struct RootMap {
     [[nodiscard]] std::string toLocal(std::string_view s) const {
         return root.empty() ? std::string(s) : fp::mapRoot(s, "$SRC", root);
     }
+    // cl's messages and lists of headers: `D:\one\src\a.h`, in any case.
+    [[nodiscard]] std::string outputToPortable(std::string_view s) const;
+    [[nodiscard]] std::string outputToLocal(std::string_view s) const;
 };
 // For the current folder, which is the project root for every step.
 [[nodiscard]] RootMap rootMapFor(bool portable);
@@ -96,14 +100,15 @@ struct Hit {
 [[nodiscard]] Result<void> restore(cache::Store& store, const Hit& hit, const CachedRun& run, const RootMap& map, bool withDepfile);
 
 // How a step's own command runs: the wrapper inherits everything from Ninja;
-// inside kestrel the environment must be given.
+// inside windhover the environment must be given.
 struct CommandContext {
     std::optional<platform::Environment> env;
     bool stableAddresses = false;
 };
 // Runs the command; files in run.preserve keep their mtime when unchanged.
+// `portable` gets the objects as the cache keeps them, where they differ from the files.
 [[nodiscard]] Result<platform::ProcessResult> runCommand(const CachedRun& run, const std::vector<std::string>& argv,
-                                                         const CommandContext& ctx);
+                                                         const CommandContext& ctx, std::map<std::string, std::string>* portable = nullptr);
 
 // The sampling verifier (Doc 7 §7.5): whether this hit is one to check, and
 // the check: runs the command, compares, and leaves the cached bytes in
@@ -157,8 +162,16 @@ struct IrCompile {
 // Objects made with an MSVC precompiled header refer to its object's debug
 // types by a signature that, without /Brepro, is new in every build of it.
 // With another build link.exe drops their debug info (LNK4206), so what uses
-// one is keyed by its bytes, not by what it was built from.
-[[nodiscard]] inline bool pchKeyedByContent(const CachedRun& run) { return run.pch && run.deps == CachedRun::Deps::Msvc; }
+// one is keyed by its bytes, not by what it was built from. With portable keys
+// the signature comes from that key instead (objects.hpp). MSVC's modules
+// always go by their bytes.
+[[nodiscard]] bool pchKeyedByContent(const CachedRun& run);
+// cl with portable keys: objects on the disk are not quite those in the cache.
+[[nodiscard]] inline bool localizesObjects(const CachedRun& run) { return run.portable && run.deps == CachedRun::Deps::Msvc; }
+// An MSVC precompiled header only works in its folder, but its object and what
+// is compiled with it work in all: other folders share those.
+[[nodiscard]] inline bool sharesPchObject(const CachedRun& run) { return run.pch && localizesObjects(run) && !pchKeyedByContent(run); }
+[[nodiscard]] bool isPch(std::string_view path);
 
 // `<pch>.key` next to a precompiled header: what it hashes to (the key of the
 // step that made it, or its digest), with the size and mtime of the file it
@@ -185,10 +198,10 @@ void writePchKeys(const CachedRun& run, const fp::Hash256& key, const cache::Act
 
 void markRemoteDown(const std::filesystem::path& root, const std::string& error);
 
-// An object that `kestrel ahead` compiled from exactly what this step would read now, put in place of its outputs.
+// An object that `wind ahead` compiled from exactly what this step would read now, put in place of its outputs.
 struct Ahead {
     std::string depfile, output;
 };
 [[nodiscard]] std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, const Tools& tools);
 
-}  // namespace kestrel::exec::detail
+}  // namespace windhover::exec::detail

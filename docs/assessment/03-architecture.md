@@ -108,7 +108,7 @@ Layers, from lowest to highest:
 
 ```mermaid
 flowchart TD
-  start([wind build -c debug]) --> h0{manifest-set hash +<br/>toolchain fp + pkg lock<br/>== graph.bin header?}
+  start([kestrel build -c debug]) --> h0{manifest-set hash +<br/>toolchain fp + pkg lock<br/>== graph.bin header?}
   h0 -- yes --> ex
   h0 -- no --> r1[Parse + validate manifests]
   r1 --> r2[Resolve toolchain<br/>vswhere / env capture<br/>cached by fp]
@@ -137,12 +137,12 @@ flowchart TD
 
 | Path | Owner | Content | Consistency |
 |---|---|---|---|
-| `windhover.toml` (and members) | User | Manifest | — |
-| `windhover.lock` | Tool, committed | Resolved toolchain constraints and vcpkg baseline; package ABI hashes for information | Rewritten atomically |
-| `vcpkg.json` | Generated from `windhover.toml`, or user-owned (Doc 9 §9.3) | vcpkg manifest | — |
-| `.windhover/graph.bin` | Tool | Serialized graph + header hashes | Write-temp-then-rename |
-| `.windhover/state/log` | Tool | Append-only build log (Doc 5 §5.11) | Append + periodic compaction |
-| `.windhover/toolchains/<fp>.bin` | Tool | Captured environment, versions, capabilities | Immutable once written |
-| `.windhover/pkgs/<abi>.json` | Tool | Resolved package usage per config | Immutable |
+| `kestrel.toml` (and members) | User | Manifest | — |
+| `kestrel.lock` | Tool, committed | Resolved toolchain constraints and vcpkg baseline; package ABI hashes for information | Rewritten atomically |
+| `vcpkg.json` | Generated from `kestrel.toml`, or user-owned (Doc 9 §9.3) | vcpkg manifest | — |
+| `.kestrel/graph.bin` | Tool | Serialized graph + header hashes | Write-temp-then-rename |
+| `.kestrel/state/log` | Tool | Append-only build log (Doc 5 §5.11) | Append + periodic compaction |
+| `.kestrel/toolchains/<fp>.bin` | Tool | Captured environment, versions, capabilities | Immutable once written |
+| `.kestrel/pkgs/<abi>.json` | Tool | Resolved package usage per config | Immutable |
 | `out/<cfg>/build.ninja` | Tool | Ninja file (v1 executor) | Rewritten only if bytes differ |
-| `%LOCALAPPDATA%\windhover\cache` | Tool, shared across projects | CAS + action cache (Doc 7) | Content-addressed |
+| `%LOCALAPPDATA%\kestrel\cache` | Tool, shared across projects | CAS + action cache (Doc 7) | Content-addressed |

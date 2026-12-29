@@ -2,7 +2,7 @@
 """Checks module dependency rules (Doc 11 §11.3) against tools/layers.toml.
 
 Rules:
-  1. A file in src/<m>/ may include <kestrel/<n>/...> only if layer(n) < layer(m),
+  1. A file in src/<m>/ may include <windhover/<n>/...> only if layer(n) < layer(m),
      n == m, or "m -> n" is listed under [allow].
   2. No file may include another module's private detail/ headers
      (a relative include that leaves its own module directory).
@@ -50,7 +50,7 @@ def main() -> int:
             if not m:
                 continue
             kind, target = m.groups()
-            if kind == "<" and target.startswith("kestrel/"):
+            if kind == "<" and target.startswith("windhover/"):
                 dep = target.split("/")[1]
                 if dep not in layers:
                     errors.append(f"{loc}: include of unknown module '{dep}'")

@@ -7,20 +7,23 @@
 #endif
 #include <windows.h>
 #include <winternl.h>
+#include <fcntl.h>
+#include <io.h>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include "../detail/sys.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cwctype>
 #include <format>
 #include <thread>
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace {
 
@@ -456,14 +459,15 @@ Result<fs::path> executablePath() {
 }
 
 std::optional<fs::path> userCacheDir() {
-    if (auto l = getEnv("LOCALAPPDATA"); l && !l->empty()) return fromUtf8(*l) / "kestrel";
+    if (auto l = getEnv("LOCALAPPDATA"); l && !l->empty()) return fromUtf8(*l) / "windhover";
     return std::nullopt;
 }
 
 std::optional<std::string> getEnv(std::string_view name) {
     const std::wstring wname = widen(name);
     const DWORD n = ::GetEnvironmentVariableW(wname.c_str(), nullptr, 0);
-    // Settings from when Kestrel was called CMake+ still count: CMAKEPLUS_X where KESTREL_X is not set.
+    // Settings from its former names still count: KESTREL_X where WINDHOVER_X is not set, then CMAKEPLUS_X.
+    if (n == 0 && name.starts_with("WINDHOVER_")) return getEnv("KESTREL_" + std::string(name.substr(10)));
     if (n == 0 && name.starts_with("KESTREL_")) return getEnv("CMAKEPLUS_" + std::string(name.substr(8)));
     if (n == 0) return std::nullopt;
     std::wstring v(n, L'\0');
@@ -672,6 +676,8 @@ void consoleSink(diag::Stream s, std::string_view text) {
 
 }  // namespace
 
+void binaryStdin() noexcept { _setmode(_fileno(stdin), _O_BINARY); }
+
 bool stdinIsTerminal() noexcept {
     DWORD mode = 0;
     return ::GetConsoleMode(::GetStdHandle(STD_INPUT_HANDLE), &mode) != FALSE;
@@ -697,4 +703,4 @@ bool onBattery() {
     return ::GetSystemPowerStatus(&power) && power.ACLineStatus == 0;
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

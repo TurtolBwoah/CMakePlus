@@ -1,7 +1,7 @@
-#include <kestrel/manifest/manifest.hpp>
+#include <windhover/manifest/manifest.hpp>
 
-#include <kestrel/manifest/cfg.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/manifest/cfg.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 
 #include "script.hpp"
 
-namespace kestrel::manifest {
+namespace windhover::manifest {
 
 const std::vector<std::string>& rootKeys() {
     static const std::vector<std::string> kRootKeys{"format", "project", "configs", "defaults",
@@ -172,7 +172,7 @@ private:
         if (future.contains(k.str())) {
             error("E0004",
                   std::format("'{}' in {} is part of the format but not implemented yet in this "
-                              "version of kestrel",
+                              "version of windhover",
                               k.str(), where),
                   keyLoc(k));
             return;
@@ -242,7 +242,7 @@ private:
         if (future && std::ranges::find(*future, s->value) != future->end()) {
             error("E0004",
                   std::format("{}.{} = \"{}\" is part of the format but not implemented yet in this "
-                              "version of kestrel",
+                              "version of windhover",
                               where, k.str(), s->value),
                   s->loc);
             return std::nullopt;
@@ -368,9 +368,9 @@ std::optional<Manifest> Parser::run(const toml::table& root) {
               nodeLoc(*fmt), "format = 1");
     } else if (i->get() < 1 || i->get() > kMaxFormat) {
         error("E0001",
-              std::format("unsupported format = {} (this kestrel supports 1..={})", i->get(),
+              std::format("unsupported format = {} (this windhover supports 1..={})", i->get(),
                           kMaxFormat),
-              nodeLoc(*fmt), "upgrade kestrel, or set format = 1");
+              nodeLoc(*fmt), "upgrade windhover, or set format = 1");
     } else {
         m.format = i->get();
     }
@@ -457,7 +457,7 @@ void Parser::parseTools(const toml::key& key, const toml::node& node, Manifest& 
             else if (k2->str() == "extra_inputs") getStringList(*k2, *n2, where, d.extraInputs);
             else if (k2->str() == "version")
                 error("E0004", std::format("'version' in {} is part of the format but not implemented yet in this "
-                                           "version of kestrel", where),
+                                           "version of windhover", where),
                       keyLoc(*k2));
             else unknownKey(*k2, where, kKeys, {});
         }
@@ -652,7 +652,7 @@ std::optional<ManualUsage> Parser::parseUsage(const toml::key& key, const toml::
 constexpr std::array kCacheBackends{EnumEntry<CacheBackend>{"none", CacheBackend::None},
                                     EnumEntry<CacheBackend>{"sccache", CacheBackend::Sccache},
                                     EnumEntry<CacheBackend>{"ccache", CacheBackend::Ccache},
-                                    EnumEntry<CacheBackend>{"kestrel", CacheBackend::Kestrel}};
+                                    EnumEntry<CacheBackend>{"windhover", CacheBackend::Windhover}};
 constexpr std::array kCacheModes{EnumEntry<CacheMode>{"auto", CacheMode::Auto},
                                  EnumEntry<CacheMode>{"read-only", CacheMode::ReadOnly},
                                  EnumEntry<CacheMode>{"read-write", CacheMode::ReadWrite}};
@@ -668,8 +668,8 @@ bool remoteSchemeOk(CacheBackend b, std::string_view url) {
     const auto has = [&](const auto& list) { return std::ranges::find(list, scheme) != list.end(); };
     if (b == CacheBackend::Sccache) return has(kSccache) && !rest.empty() && rest.front() != '/';
     if (b == CacheBackend::Ccache) return has(kCcache) && !rest.empty();
-    // Kestrel's own cache speaks the HTTP cache protocol (bazel-remote, REAPI front ends).
-    if (b == CacheBackend::Kestrel) return (scheme == "http" || scheme == "https") && !rest.empty() && rest.front() != '/';
+    // Windhover's own cache speaks the HTTP cache protocol (bazel-remote, REAPI front ends).
+    if (b == CacheBackend::Windhover) return (scheme == "http" || scheme == "https") && !rest.empty() && rest.front() != '/';
     return false;
 }
 
@@ -681,7 +681,8 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
     c.loc = keyLoc(key);
     for (auto [kp, np] : ordered(*t)) {
         if (kp->str() == "backend") {
-            if (np->value<std::string_view>() == "cmakeplus") c.backend = {CacheBackend::Kestrel, nodeLoc(*np)};  // its former name
+            if (const auto v = np->value<std::string_view>(); v == "kestrel" || v == "cmakeplus")
+                c.backend = {CacheBackend::Windhover, nodeLoc(*np)};  // its former names
             else c.backend = getEnum(*kp, *np, "[cache]", kCacheBackends);
         }
         else if (kp->str() == "program") c.program = getString(*kp, *np, "[cache]");
@@ -692,9 +693,9 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
     }
     if (c.program && !c.backend)
         error("E0108", "[cache] sets 'program' but not 'backend'", c.program->loc, "backend = \"sccache\"");
-    const bool own = c.backend && c.backend->value == CacheBackend::Kestrel;
+    const bool own = c.backend && c.backend->value == CacheBackend::Windhover;
     if (own && c.program)
-        error("E0110", "[cache] backend \"kestrel\" is built in and takes no 'program'", c.program->loc,
+        error("E0110", "[cache] backend \"windhover\" is built in and takes no 'program'", c.program->loc,
               "remove 'program'");
 
     if (const auto& r = c.remote) {
@@ -708,11 +709,11 @@ void Parser::parseCache(const toml::key& key, const toml::node& node, Manifest& 
                       ? "sccache takes s3://bucket/prefix, gs://bucket/prefix, azblob://container/prefix, redis://host, or https://host/path (WebDAV)"
                   : c.backend->value == CacheBackend::Ccache
                       ? "ccache takes http(s)://host/path, redis://host, or file:///path"
-                      : "kestrel takes http(s)://host[:port][/prefix] of an HTTP cache (bazel-remote, or a REAPI server's HTTP endpoint)");
+                      : "windhover takes http(s)://host[:port][/prefix] of an HTTP cache (bazel-remote, or a REAPI server's HTTP endpoint)");
         }
     }
-    if (c.portable && (!c.backend || c.backend->value != CacheBackend::Kestrel))
-        error("E0110", "[cache].portable needs backend = \"kestrel\"", c.portable->loc,
+    if (c.portable && (!c.backend || c.backend->value != CacheBackend::Windhover))
+        error("E0110", "[cache].portable needs backend = \"windhover\"", c.portable->loc,
               "sccache and ccache have their own settings for this (SCCACHE_BASEDIRS, CCACHE_BASEDIR)");
     if (c.mode && !c.remote)
         error("E0108", "[cache] sets 'mode' but not 'remote'", c.mode->loc, "remote = \"s3://bucket/prefix\"");
@@ -824,7 +825,7 @@ void Parser::parseGenerates(const toml::node& node, const std::string& where, Ta
                     error("E0601", std::format("runtime_dir '{}' must be relative to the program's folder and stay inside it", g.runtimeDir->value), g.runtimeDir->loc);
             } else if (k == "pool") {
                 error("E0004", std::format("'pool' in {} is part of the format but not implemented yet in this "
-                                           "version of kestrel", gwhere),
+                                           "version of windhover", gwhere),
                       keyLoc(*kp));
             } else {
                 unknownKey(*kp, gwhere, kKeys, {});
@@ -975,7 +976,7 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
     const toml::table* t = asTable(key, node, "the manifest root");
     if (!t) return;
     static const std::vector<std::string> kKeys{"inherits", "optimize", "debug_info", "runtime",
-                                                "determinism", "defines", "unity", "link_mode", "lto", "lto_tests", "codegen"};
+                                                "determinism", "defines", "unity", "link_mode", "lto", "lto_tests", "codegen", "function_edits"};
     for (auto [ckp, cnp] : ordered(*t)) {
         const std::string where = std::format("[configs.{}]", ckp->str());
         const toml::table* ct = asTable(*ckp, *cnp, "[configs]");
@@ -1014,6 +1015,8 @@ void Parser::parseConfigs(const toml::key& key, const toml::node& node, Manifest
                 c.ltoTests = getBool(k, n, where);
             else if (k.str() == "codegen")
                 c.codegen = getEnum(k, n, where, kCodegen);
+            else if (k.str() == "function_edits")
+                c.functionEdits = getBool(k, n, where);
             else
                 unknownKey(k, where, kKeys, kFutureConfigKeys);
         }
@@ -1073,12 +1076,12 @@ void Parser::parseToolchain(const toml::key& key, const toml::node& node, Manife
         } else if (kp->str() == "prefer") {
             if (getStringList(*kp, *np, "[toolchain]", m.toolchain.prefer)) {
                 for (auto& p : m.toolchain.prefer) {
-                    if (p.value == "cmakeplus-clang") p.value = "kestrel-clang";  // its former name
+                    if (p.value == "kestrel-clang" || p.value == "cmakeplus-clang") p.value = "windhover-clang";  // its former names
                     if (p.value != "msvc" && p.value != "clang-cl" && p.value != "clang" &&
-                        p.value != "gcc" && p.value != "intel" && p.value != "kestrel-clang")
+                        p.value != "gcc" && p.value != "intel" && p.value != "windhover-clang")
                         error("E0103",
                               std::format("[toolchain].prefer contains \"{}\"; expected one of: msvc, "
-                                          "clang-cl, clang, gcc, intel, kestrel-clang",
+                                          "clang-cl, clang, gcc, intel, windhover-clang",
                                           p.value),
                               p.loc);
                 }
@@ -1243,13 +1246,13 @@ bool Parser::parseTargetKeys(const toml::table& t, const std::string& where, Tar
         } else if ((s == "host_tool" || s == "pch" || s == "pch_reuse_from" || s == "project_pch" ||
                     s == "import_std" || s == "unity_exclude") && when) {
             error("E0004", std::format("'{}' in {} is part of the format but not implemented yet in this "
-                                       "version of kestrel", s, where),
+                                       "version of windhover", s, where),
                   keyLoc(k));
         } else if (s == "test" && !when) {
             parseTestTable(k, n, where, target);
         } else if (s == "test") {
             error("E0004", std::format("'test' in {} is part of the format but not implemented yet in this "
-                                       "version of kestrel", where),
+                                       "version of windhover", where),
                   keyLoc(k));
         } else if (!parseUsageKey(s, k, n, where, target.privateUsage)) {
             unknownKey(k, where, when ? kWhenKeys : targetKeys(), kFutureTargetKeys);
@@ -1705,4 +1708,4 @@ std::optional<Manifest> load(const std::filesystem::path& manifestFile, std::str
     return m;
 }
 
-}  // namespace kestrel::manifest
+}  // namespace windhover::manifest

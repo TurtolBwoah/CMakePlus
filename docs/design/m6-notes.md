@@ -9,11 +9,11 @@
 
 ### Release packaging (Doc 12 M6, Doc 17 Q12)
 
-- `cmake --install` gives the release layout: `bin/windhover`, `bin/ninja` (installed from the root CMakeLists, because `third_party/ninja` is `EXCLUDE_FROM_ALL` and that drops its own install rules), `LICENSE`, `README.md`, and `licenses/` with the notices of ninja, BLAKE3 and toml++.
-- `tools/package.py` strips, zips and hashes it. The zip is reproducible: sorted entries and a fixed timestamp. The version is read from the packaged `wind --version`. On Windows it also writes `windhover.json` (scoop, with `checkver`/`autoupdate` against GitHub releases) and `winget/manifests/t/TurtolBwoah/Kestrel/<version>/` (manifest schema 1.6, a zip with a nested portable `windhover.exe`). The templates are in `tools/packaging/`.
-- winget's portable installs start `windhover.exe` through a symlink, so `findNinja` now also looks next to the resolved path.
+- `cmake --install` gives the release layout: `bin/wind`, `bin/ninja` (installed from the root CMakeLists, because `third_party/ninja` is `EXCLUDE_FROM_ALL` and that drops its own install rules), `LICENSE`, `README.md`, and `licenses/` with the notices of ninja, BLAKE3 and toml++.
+- `tools/package.py` strips, zips and hashes it. The zip is reproducible: sorted entries and a fixed timestamp. The version is read from the packaged `wind --version`. On Windows it also writes `windhover.json` (scoop, with `checkver`/`autoupdate` against GitHub releases) and `winget/manifests/t/TurtolBwoah/Kestrel/<version>/` (manifest schema 1.6, a zip with a nested portable `wind.exe`). The templates are in `tools/packaging/`.
+- winget's portable installs start `wind.exe` through a symlink, so `findNinja` now also looks next to the resolved path.
 - `.github/workflows/release.yml`: on a `v*` tag, Windows and Linux packages go to a draft release (never published automatically). The manifests still have to be submitted to the scoop bucket and winget-pkgs by hand. Not run yet (Actions are blocked by billing).
-- Test: ctest `integration.package` (layout, reproducibility, `.sha256`, the unzipped wind uses its own ninja directly and through a symlink, manifest contents).
+- Test: ctest `integration.package` (layout, reproducibility, `.sha256`, the unzipped windhover uses its own ninja directly and through a symlink, manifest contents).
 - Still open in M6: the MSI/code signing question stays as Doc 17 Q12 decided (zip only); Linux packages beyond the zip (deb/rpm) are not planned.
 
 ### JSON Schema of format 1 (Doc 10 §10.1, Doc 11)
@@ -42,7 +42,7 @@
 
 ### `import_std = true` (Doc 18 L7)
 
-- A target with `import_std = true` may `import std;` in its C++ sources. wind builds the standard library module itself and passes it to every C++ compile of the target. Needs `cxx_std = "c++23"` or later (E0426).
+- A target with `import_std = true` may `import std;` in its C++ sources. windhover builds the standard library module itself and passes it to every C++ compile of the target. Needs `cxx_std = "c++23"` or later (E0426).
 - One module per distinct flag set: the key is the module's compile command (target flags without include folders and warnings). Targets with the same flags share `out/<cfg>/std/<key>/std.pcm|.ifc` and its object. On Linux it is always position-independent, so libraries and programs share it. The object holds the module initializer, so it is linked into, or archived with, every target that uses it.
 - GCC 15+ and Clang with libstdc++ 15+: `bits/std.cc`; Clang with `-stdlib=libc++` in `compile_options`: libc++'s `std.cppm`. Both are found through `-print-file-name=libstdc++.modules.json` (or `libc++.modules.json`), run with the target's `compile_options`, which can choose another library. One step writes object and BMI (`-fmodule-output=`); importers get `-fmodule-file=std=<bmi>`. GCC reads and writes BMIs where a map file says (`-fmodule-mapper=`).
 - MSVC: `%VCToolsInstallDir%\modules\std.ixx`, built with `/interface /ifcOutput`; importers get `/reference std=<ifc>`. clang-cl 20+ builds the same `std.ixx` with Clang's options.
@@ -64,7 +64,7 @@
 ### Portable cache keys: `[cache] portable` (Doc 7 §7.6, spike S6 Linux part)
 
 - Spike S6, Linux half: the same sources in `/tmp/s6/a/checkout-one` and `/tmp/s6/b/other/path`, built with `-g -ffile-prefix-map=<root>=.`, give bitwise-identical objects and executables with GCC 13 and Clang 18. `__FILE__` becomes `./src/m.cpp` (GCC) or `src/m.cpp` (Clang). The depfiles still name absolute paths. The MSVC half is below.
-- `portable = true|false` in `[cache]` (wind backend only, else E0110). The default is on when `remote` is set, because a CI-filled remote is useless to checkouts at other paths. With GCC/Clang:
+- `portable = true|false` in `[cache]` (windhover backend only, else E0110). The default is on when `remote` is set, because a CI-filled remote is useless to checkouts at other paths. With GCC/Clang:
   - every compile gets `-ffile-prefix-map=<root>=.`;
   - action identities replace the root with `$SRC` in argv, response files, environment and paths, and response files are named by their mapped content;
   - the wrapper (`__cache --portable`) records dependency paths with `$SRC` and stores depfiles with `$SRC`, then writes them back with the local root on restore, so Ninja's deps log names this checkout's headers.
@@ -103,7 +103,7 @@ MSVC (spike S6, cl 19.44 and 19.52 on GitHub's Windows machines; code in `exec/o
 
 ### Error index: `wind explain <code>` (Doc 12 M6 error message review)
 
-- Every diagnostic code has an entry in `src/diag/codes.cpp` (title and a few lines on what it means and how to fix it), shown by `wind explain E0101` (no project needed, case-insensitive). After a run that reported an indexed error, wind ends with "For more about this error, run `wind explain <code>`." (the first such code), like rustc.
+- Every diagnostic code has an entry in `src/diag/codes.cpp` (title and a few lines on what it means and how to fix it), shown by `wind explain E0101` (no project needed, case-insensitive). After a run that reported an indexed error, windhover ends with "For more about this error, run `wind explain <code>`." (the first such code), like rustc.
 - `tools/check_codes.py` (ctest `diag.codes`) fails when a code used in src/ (`"E0101"` or `[E0101]` in a string) has no entry, or an entry is unused. Writing the index found E0606 (generator produced no output), which was only in a message string.
 - Generated headers: a compile's dependency under the build folder no longer blocks storing it in the own cache because of a fresh mtime (the 100 ms "changed during the compile" guard is for user edits; Ninja orders generated files before their readers and E2101 catches the rest). A first build now stores compiles that include generated headers.
 - The features tests set `WINDHOVER_CACHE_VERIFY=0` (the verifier's default 1% made tests that count runs flaky).

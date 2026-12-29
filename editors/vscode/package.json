@@ -1,24 +1,24 @@
 {
-  "name": "kestrel-ahead",
-  "displayName": "Kestrel: build while you type",
+  "name": "windhover-ahead",
+  "displayName": "Windhover: build while you type",
   "description": "Compiles unsaved C and C++ text in the background, so the build after a save finds it done",
   "version": "0.0.1",
-  "publisher": "kestrel",
+  "publisher": "windhover",
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Other"],
   "main": "./extension.js",
-  "activationEvents": ["workspaceContains:**/kestrel.toml"],
+  "activationEvents": ["workspaceContains:**/windhover.toml"],
   "contributes": {
     "configuration": {
-      "title": "Kestrel",
+      "title": "Windhover",
       "properties": {
-        "kestrel.path": {
+        "windhover.path": {
           "type": "string",
-          "default": "kestrel",
+          "default": "wind",
           "scope": "machine",
-          "description": "The kestrel program"
+          "description": "The windhover program"
         },
-        "kestrel.ahead": {
+        "windhover.ahead": {
           "type": "boolean",
           "default": true,
           "description": "Compile unsaved text after a pause in typing"

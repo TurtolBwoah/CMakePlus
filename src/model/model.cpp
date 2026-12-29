@@ -1,13 +1,13 @@
-#include <kestrel/model/model.hpp>
-#include <kestrel/model/project_pch.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/model/project_pch.hpp>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/fp/glob.hpp>
-#include <kestrel/model/std_headers.hpp>
-#include <kestrel/pkg/compat.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/fp/glob.hpp>
+#include <windhover/model/std_headers.hpp>
+#include <windhover/pkg/compat.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
@@ -16,7 +16,7 @@
 #include <set>
 #include <unordered_map>
 
-namespace kestrel::model {
+namespace windhover::model {
 
 namespace tc = toolchain;
 namespace mf = manifest;
@@ -403,7 +403,7 @@ std::optional<diag::Error> Builder::applyReleaseInDebug(ResolvedConfig& cfg) con
                                      "a release runtime",
                                      cfg.name, mf::toString(it->runtime->value)));
             e.loc = it->runtime->loc;
-            e.help.push_back(std::format("remove the runtime setting (kestrel then uses \"{}\"), or remove "
+            e.help.push_back(std::format("remove the runtime setting (windhover then uses \"{}\"), or remove "
                                          "release_in_debug",
                                          cfg.runtime == mf::Runtime::StaticDebug ? "static" : "dynamic"));
             return e;
@@ -423,7 +423,7 @@ std::optional<diag::Error> Builder::checkLibraryCompat(const ResolvedConfig& cfg
     const std::string_view wantRt = pkg::runtimeLibraryName(staticCrt, debugRuntime_);
     const std::string wantIdl = debugRuntime_ ? "2" : "0";
     const std::uint16_t wantMachine = pkg::machineFor(tc_.packageBuildInfo().arch);
-    const auto cacheFile = m_.dir / ".kestrel" / "libinfo.txt";
+    const auto cacheFile = m_.dir / ".windhover" / "libinfo.txt";
     std::set<std::string> checked;
     for (const auto& t : m_.targets)
         for (const auto* list : {&t.packages, &t.publicPackages})
@@ -549,7 +549,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
             continue;
         }
         const std::string first = norm.substr(0, norm.find('/'));
-        if (first == "out" || first == ".kestrel") {
+        if (first == "out" || first == ".windhover") {
             diag::Error e = diag::makeError(
                 "E0310", std::format("glob '{}' matches build outputs; declare generated files in "
                                      "[[generate]] instead",
@@ -581,7 +581,7 @@ void Builder::expandSources(const mf::Target& t, Target& out, std::set<std::stri
         if (!cls || (gccOnly && (tc_.family() == tc::Family::Msvc || tc_.family() == tc::Family::ClangCl))) {
             diag::Error e = diag::makeError(
                 "E0312", cls ? std::format("[target.{}]: {} cannot compile '{}'", t.name.value, tc_.describe(), f)
-                             : std::format("[target.{}]: '{}' has a file type kestrel cannot compile yet",
+                             : std::format("[target.{}]: '{}' has a file type windhover cannot compile yet",
                                      t.name.value, f));
             e.help.push_back("supported: .c, .cpp, .cc, .cxx, .cppm, .ixx, and with GCC and Clang .m, .mm, .S, .s (headers are allowed and ignored); "
                              "add it to `exclude` or narrow the glob");
@@ -660,7 +660,7 @@ void Builder::planGenerates(const mf::Target& mt, Target& t, bool& ok) {
             ga.tool = "__configure";
             ga.inputs.push_back(absDir(mt, c.templ.value));
             // The fingerprint reruns the checks when the compiler changes.
-            // shortcut: new system headers or libraries do not; `kestrel clean` does.
+            // shortcut: new system headers or libraries do not; `wind clean` does.
             ga.args = {ga.inputs.back(), fp::joinPath(t.genDir + "/.new", g.outputs.front().value),
                        tc_.packageBuildInfo().cc, tc_.fingerprint().hash.hexPrefix(16)};
             for (const auto& f : tc_.platformFlags()) ga.args.push_back("-X" + f);
@@ -845,7 +845,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     tc::Lto lto = conv(cfg->lto);
     if (lto != tc::Lto::Off && !tc_.supportsLto()) {
         diag::warn("lto is off: no linker here reads the LTO objects of {}; install {} and run "
-                   "`kestrel --refresh-toolchain build`, or choose another compiler with [toolchain] prefer", tc_.describe(),
+                   "`wind --refresh-toolchain build`, or choose another compiler with [toolchain] prefer", tc_.describe(),
                    tc_.family() == tc::Family::Gcc ? "GNU ld" : "the lld of the same LLVM version");
         lto = tc::Lto::Off;
     }
@@ -854,13 +854,22 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         pm.config.fastCodegen = false;
     }
     if (pm.config.fastCodegen && !tc_.supportsFastCodegen()) {
-        diag::verbose("codegen = \"fast\" is not used: only Kestrel Clang on Linux has it, not {}", tc_.describe());
+        diag::verbose("codegen = \"fast\" is not used: only Windhover Clang on Linux has it, not {}", tc_.describe());
         pm.config.fastCodegen = false;
+    }
+    if (pm.config.functionEdits && (cfg->optimize != mf::Optimize::None || pm.config.fastCodegen)) {
+        diag::warn("function_edits is off in '{}': it needs optimize = \"none\" and the standard code generator", cfg->name);
+        pm.config.functionEdits = false;
+    }
+    if (pm.config.functionEdits && tc_.editPlugin().empty()) {
+        diag::verbose("function_edits is not used: only Windhover Clang on Linux has it, not {}", tc_.describe());
+        pm.config.functionEdits = false;
     }
     const tc::Platform platform = tc_.platform();
     if (pm.config.componentAuto) {
         // Only on Linux and the like. On Windows each DLL would have its own copy of a header's static
-        // variables, and on a Mac nothing tells that an interface stayed the same. A build checks that the
+        // variables and inline functions, so code that compares their addresses would go wrong unnoticed
+        // (abseil's type ids do), and on a Mac nothing tells that an interface stayed the same. A build checks that the
         // programs find every symbol (exec::programsFindSymbols), which needs the loader of this machine.
         const bool works = platform.format == tc::ObjectFormat::Elf && platform.name.empty() && lto == tc::Lto::Off;
         pm.config.component = pm.config.componentAuto = works && !keepStatic_ && manyUseOneLibrary();
@@ -1099,16 +1108,16 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     }
     pm.globDirs.assign(dirs.begin(), dirs.end());
     if (pkgs_) pm.packagesKey = pkgs_->key;
-    if (m_.cache && m_.cache->backend && m_.cache->backend->value == mf::CacheBackend::Kestrel) {
+    if (m_.cache && m_.cache->backend && m_.cache->backend->value == mf::CacheBackend::Windhover) {
         pm.ownCache = true;
         if (m_.cache->remote) {
             pm.cacheRemote = m_.cache->remote->value;
             pm.cacheRemoteWritable = cacheRemoteWritable(m_.cache->mode ? m_.cache->mode->value : mf::CacheMode::Auto);
         }
         // Portable keys need the compiler to write root-relative paths. GCC and
-        // Clang have -ffile-prefix-map; MSVC's /pathmap awaits spike S6.
+        // Clang have -ffile-prefix-map, MSVC /d1trimfile (and exec/objects).
         const bool want = m_.cache->portable ? m_.cache->portable->value : m_.cache->remote.has_value();
-        const bool canMap = tc_.family() == tc::Family::Gcc || tc_.family() == tc::Family::Clang;
+        const bool canMap = tc_.family() == tc::Family::Gcc || tc_.family() == tc::Family::Clang || tc_.family() == tc::Family::Msvc;
         if (want && canMap) {
             pm.cachePortable = true;
             const std::string rootText = fp::normalizePath(platform::toUtf8(pm.root));
@@ -1117,7 +1126,6 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             diag::Error e = diag::makeError(
                 "E3006", std::format("[cache] portable = true, but {} has no reliable path mapping yet", tc::toString(tc_.family())));
             e.loc = m_.cache->portable->loc;
-            e.notes.push_back("MSVC's /pathmap is undocumented and waits on spike S6 (Doc 7 §7.6)");
             e.help.push_back("remove portable, or build every checkout at the same path (e.g. a subst drive)");
             diags_.add(std::move(e));
             ok = false;
@@ -1130,7 +1138,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             diags_.add(std::move(w));
         }
     } else if (m_.cache && m_.cache->backend && m_.cache->backend->value != mf::CacheBackend::None) {
-        // Doc 12 M3: a compiler cache as launcher until kestrel has its own.
+        // Doc 12 M3: a compiler cache as launcher until windhover has its own.
         const auto& c = *m_.cache;
         const std::string name(mf::toString(c.backend->value));
         std::optional<std::filesystem::path> prog;
@@ -1162,7 +1170,7 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
 }  // namespace
 
 bool cacheRemoteWritable(mf::CacheMode mode) {
-    if (auto o = platform::getEnv("KESTREL_CACHE_MODE")) {
+    if (auto o = platform::getEnv("WINDHOVER_CACHE_MODE")) {
         if (*o == "read-write") return true;
         if (*o == "read-only") return false;
     }
@@ -1272,6 +1280,7 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view ful
         }
         if (c->ltoTests) rc.ltoTests = c->ltoTests->value;
         if (c->codegen) rc.fastCodegen = c->codegen->value == mf::Codegen::Fast;
+        if (c->functionEdits) rc.functionEdits = c->functionEdits->value;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
             if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);
@@ -1378,4 +1387,4 @@ Result<ProjectModel> buildModel(const mf::Manifest& m, const tc::Toolchain& tc, 
     return pm;
 }
 
-}  // namespace kestrel::model
+}  // namespace windhover::model
