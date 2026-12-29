@@ -2,7 +2,7 @@ name: s6-temporary
 on:
   push:
     branches: [claude/project-thread-b8qst1]
-    paths: [".github/workflows/s6.yml", "spikes/s6/**", "src/**", "tests/**"]
+    paths: ["src/**", "tests/**"]
 permissions: { contents: read }
 jobs:
   build:

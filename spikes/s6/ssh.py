@@ -28,7 +28,7 @@ for name, args in (("one core", ["-j1"]), ("one core and desk", ["-j1", "--with"
     shutil.rmtree(root / "out", ignore_errors=True)
     env = dict(os.environ, KESTREL_CACHE_DIR=str(W / name.replace(" ", "-")), KESTREL_CACHE_VERIFY="0", KESTREL_TOOLCHAIN="msvc")
     t = time.time(); log = W / "log"
-    with open(log, "w") as f: p = subprocess.Popen([kestrel, "build", "--log=debug", *args], cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f)
+    with open(log, "w") as f: p = subprocess.Popen([kestrel, "--log=debug", "build", *args], cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f)
     try: p.wait(12)
     except subprocess.TimeoutExpired:
         if "desk" in args or "nobody" in args: sh(PS, ok=False)
