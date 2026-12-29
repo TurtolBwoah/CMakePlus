@@ -162,7 +162,7 @@ backend = "kestrel"
 portable = true
 ```
 
-and so GCC or Clang. Nothing runs by itself; add it to `crontab -e`, for example:
+and so GCC, Clang or MSVC. Nothing runs by itself; add it to `crontab -e`, for example:
 
 ```text
 0 5 * * 1-5  cd ~/project && ~/.local/bin/kestrel warm

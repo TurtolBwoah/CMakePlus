@@ -26,6 +26,12 @@ using namespace detail;
 
 namespace {
 
+#ifdef _WIN32
+constexpr bool kWindows = true;
+#else
+constexpr bool kWindows = false;
+#endif
+
 // ---- messages: fields, each a length and its bytes. Both ends are the same binary.
 
 struct Writer {
@@ -72,20 +78,33 @@ struct Reader {
 std::string compilerFingerprint(const std::string& exe) {
     const auto binary = platform::readFile(platform::fromUtf8(exe));
     if (!binary) return "none";
-    std::string said;
-    for (const auto& [tool, arg] : {std::pair<std::string, const char*>{exe, "-v"}, {"as", "--version"}}) {
-        platform::ProcessSpec spec;
-        spec.exe = platform::fromUtf8(tool);
-        spec.args = {arg};
-        spec.captureOutput = true;
-        if (const auto r = platform::runProcess(spec)) said += r->output;
+    if constexpr (kWindows) {  // cl.exe only starts the DLLs next to it
+        std::vector<fs::path> parts;
+        std::error_code ec;
+        for (fs::directory_iterator it(platform::fromUtf8(exe).parent_path(), ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().extension() == ".dll") parts.push_back(it->path());
+        std::ranges::sort(parts);
+        fp::Hasher h;
+        h.field("exe", fp::hashBytes(*binary));
+        for (const auto& p : parts) h.field(platform::toUtf8(p.filename()), fp::hashBytes(platform::readFile(p).value_or("")));
+        return h.finish().hex();
+    } else {
+        std::string said;
+        for (const auto& [tool, arg] : {std::pair<std::string, const char*>{exe, "-v"}, {"as", "--version"}}) {
+            platform::ProcessSpec spec;
+            spec.exe = platform::fromUtf8(tool);
+            spec.args = {arg};
+            spec.captureOutput = true;
+            if (const auto r = platform::runProcess(spec)) said += r->output;
+        }
+        return fp::hashBytes(*binary).hex() + fp::hashBytes(said).hex();
     }
-    return fp::hashBytes(*binary).hex() + fp::hashBytes(said).hex();
 }
 
-// Variables that change what GCC and Clang do.
+// Variables that change what the compilers do.
 constexpr std::string_view kVariables[] = {"CPATH",  "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "GCC_EXEC_PREFIX",
-                                           "COMPILER_PATH", "SOURCE_DATE_EPOCH", "CCC_OVERRIDE_OPTIONS", "LANG", "LC_ALL", "LC_MESSAGES", "LC_CTYPE"};
+                                           "COMPILER_PATH", "SOURCE_DATE_EPOCH", "CCC_OVERRIDE_OPTIONS", "LANG", "LC_ALL", "LC_MESSAGES", "LC_CTYPE",
+                                           "INCLUDE", "EXTERNAL_INCLUDE", "CL", "_CL_", "VSLANG"};
 
 struct StoredStep {
     fp::Hash256 k1, key;
@@ -127,6 +146,60 @@ bool store(cache::Store& to, Reader& r, const fp::Hash256& expected) {
 
 // A place for each running compile and each result on its way.
 std::string sizeText(std::uint64_t bytes) { return std::format("{:.1f} MB", static_cast<double>(bytes) / 1e6); }
+
+// PowerShell's -EncodedCommand: base64 of UTF-16. (The script is ASCII.)
+[[maybe_unused]] std::string encodedCommand(std::string_view script) {
+    constexpr std::string_view kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string bytes, out;
+    for (const char c : script) bytes += {c, '\0'};
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        std::uint32_t v = 0;
+        for (std::size_t k = 0; k < 3; ++k) v = (v << 8) | (i + k < bytes.size() ? static_cast<unsigned char>(bytes[i + k]) : 0u);
+        for (std::size_t k = 0; k < 4; ++k) out += i + k <= bytes.size() ? kDigits[(v >> (18 - 6 * k)) & 63] : '=';
+    }
+    return out;
+}
+
+// What starts this binary on the other computer, whose copy is made once: both
+// ends are always the same version. (The frames are Channel's: a length of 8
+// bytes, then the text.) `system`: gets the kind that both must be.
+// PowerShell gets stuck when it reads megabytes from Windows' SSH server, so
+// there the copy comes with scp, to `copy` below the home folder.
+Result<std::string> bootstrap(const std::string& self, std::string& system, std::string& copy) {
+    const std::string id = fp::hashBytes(self).hexPrefix(24);
+    if constexpr (kWindows) {
+        system = "Windows " + platform::getEnv("PROCESSOR_ARCHITECTURE").value_or("AMD64");
+        copy = std::format("AppData/Local/kestrel/helper/bin-{}/new.{:08x}", id, std::random_device()());
+        // The new process gets this one's stdin and stdout; PowerShell's own way to run one would read and change them.
+        const std::string script = std::format(
+            "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$o=[Console]::OpenStandardOutput();"
+            "function say($s){{$b=[BitConverter]::GetBytes([uint64]$s.Length)+[Text.Encoding]::ASCII.GetBytes($s);$o.Write($b,0,$b.Length);$o.Flush()}}"
+            "if(\"Windows $env:PROCESSOR_ARCHITECTURE\" -ne '{0}'){{say 'other';exit 1}}"
+            "$n=\"$env:USERPROFILE\\{1}\";$d=Split-Path $n;"
+            "if(!(Test-Path \"$d\\kestrel.exe\")){{[void](New-Item -ItemType Directory -Force $d);say 'send';"
+            "for($t=0;!(Test-Path \"$d\\kestrel.exe\");$t++){{if($t -gt 6000){{exit 1}};Start-Sleep -Milliseconds 50;"
+            "if((Get-Item $n -ErrorAction SilentlyContinue).Length -eq {2}){{try{{Move-Item -Force $n \"$d\\kestrel.exe\"}}catch{{}}}}}}}};"
+            "$s=New-Object Diagnostics.ProcessStartInfo \"$d\\kestrel.exe\",'__helper';$s.UseShellExecute=$false;"
+            "$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode",
+            system, copy, self.size());
+        return "powershell -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -EncodedCommand " + encodedCommand(script);
+    } else {
+        platform::ProcessSpec uname;
+        uname.exe = "uname";
+        uname.args = {"-sm"};
+        uname.captureOutput = true;
+        const auto said = platform::runProcess(uname);
+        if (!said) return std::unexpected(said.error());
+        system = said->output.substr(0, said->output.find('\n'));
+        return "exec sh -c " + platform::quoteArgPosix(std::format(
+            "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
+            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
+            "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
+            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
+            "exec nice -n 5 \"$d/kestrel\" __helper",
+            system, id, self.size()));
+    }
+}
 
 // ------------------------------------------------------------------ this computer
 
@@ -177,7 +250,7 @@ public:
         for (const auto& p : peers_) {
             if (!s.empty()) s += "\n";
             if (!p->problem.empty()) s += std::format("{}: not used: {}", p->host, p->problem);
-            else if (p->compiled + p->cached == 0) s += std::format("{}: not needed", p->host);
+            else if (p->compiled + p->cached + p->failed == 0) s += std::format("{}: not needed", p->host);
             else s += std::format("{}: {} compiled there, {} from its cache", p->host, p->compiled, p->cached);
             if (p->failed) s += std::format(", {} done here after all", p->failed);
             diag::debug("{}: {} sent, {} received", p->host, sizeText(p->sentBytes), sizeText(p->receivedBytes));
@@ -204,7 +277,7 @@ private:
         std::map<std::uint64_t, std::optional<std::string>*> waiting;
     };
 
-    std::string rel(graph::ArtifactId a) const { return fp::relativeTo(g_.artifact(a).path, g_.meta().root, false); }
+    std::string rel(graph::ArtifactId a) const { return fp::relativeTo(g_.artifact(a).path, g_.meta().root, kWindows); }
 
     bool send(Peer& p, const std::string& message) {
         std::lock_guard lock(p.sending);
@@ -244,26 +317,15 @@ private:
 
     // Returns what went wrong.
     std::string connect(Peer& p) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto passed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
         const auto self = platform::readFile(platform::fromUtf8(tools_.self));
         if (!self) return "cannot read " + tools_.self;
-        platform::ProcessSpec uname;
-        uname.exe = "uname";
-        uname.args = {"-sm"};
-        uname.captureOutput = true;
-        const auto system = platform::runProcess(uname);
-        if (!system) return system.error().message;
-        const std::string name = system->output.substr(0, system->output.find('\n'));
-        // This binary goes there once: both ends are always the same version.
-        // (The frames are Channel's: a length of 8 bytes, then the text.)
-        const std::string script = std::format(
-            "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
-            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
-            "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
-            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
-            "exec nice -n 5 \"$d/kestrel\" __helper",
-            name, fp::hashBytes(*self).hexPrefix(24), self->size());
+        std::string name, copy;
+        const auto command = bootstrap(*self, name, copy);
+        if (!command) return command.error().message;
         auto c = platform::Channel::spawn({"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5",
-                                           "-o", "ServerAliveCountMax=3", "--", p.host, "exec sh -c " + platform::quoteArgPosix(script)});
+                                           "-o", "ServerAliveCountMax=3", "--", p.host, *command});
         if (!c) return c.error().message;
         {
             std::lock_guard lock(mutex_);
@@ -274,40 +336,70 @@ private:
         if (hello && *hello == "other") return std::format("it is not a {} system", name);
         if (hello && *hello == "send") {
             diag::verbose("{}: copying kestrel there", p.host);
-            if (!p.channel->sendRaw(*self)) return "the connection ended";
+            if (copy.empty()) {
+                if (!p.channel->sendRaw(*self)) return "the connection ended";
+            } else {
+                platform::ProcessSpec scp;
+                scp.exe = "scp";
+                const fs::path file = platform::fromUtf8(tools_.self);
+                scp.cwd = file.parent_path();  // some versions take C: for a host
+                scp.args = {"-q", "-B", "-o", "ConnectTimeout=5", "--", platform::toUtf8(file.filename()), p.host + ":" + copy};
+                scp.captureOutput = true;
+                scp.cancel = &stopping_;
+                const auto r = platform::runProcess(scp);
+                if (!r || r->exitCode != 0) return std::format("`scp` could not copy kestrel there{}", r ? ": " + r->output.substr(0, r->output.find_first_of("\r\n")) : "");
+            }
             hello = p.channel->receive();
         }
         if (!hello) return std::format("`ssh {}` did not start kestrel there", p.host);
         Reader greeting{*hello};
         const auto cores = static_cast<unsigned>(greeting.number());
         if (!greeting.ok || cores == 0) return "it gave an answer that kestrel does not understand";
+        const double greeted = passed();
 
         const Project& project = theProject();
         Writer w;
         w.put(project.id).put(g_.meta().family == toolchain::Family::Gcc ? 1 : 0);
-        for (const auto v : kVariables) w.put(platform::getEnv(v).value_or(""));
+        const auto env = stepEnvironment(g_).env;
+        for (const auto v : kVariables) {
+            std::string value = platform::getEnv(v).value_or("");
+            if (env)
+                for (const auto& [variable, text] : *env)
+                    if (variable == v) value = text;
+            w.put(value);
+        }
         w.put(project.compilers.size());
         for (const auto& [exe, print] : project.compilers) w.put(exe).put(print);
         w.put(project.files.size());
         for (const auto& f : project.files) w.put(f.path).put(f.hash.hex());
+        const double listed = passed();
         if (!send(p, w.bytes)) return "the connection ended";
         const auto answer = p.channel->receive();
         if (!answer) return "the connection ended";
         Reader needs{*answer};
         if (const auto refused = needs.get(); !refused.empty()) return std::string(refused);
-        Writer files;
-        const auto n = needs.count();
-        files.put(n);
-        for (std::uint64_t i = 0; i < n; ++i) {
+        const double compared = passed();
+        std::vector<const File*> missing(static_cast<std::size_t>(needs.count()));
+        for (auto& f : missing) {
             const auto at = needs.number();
             if (!needs.ok || at >= project.files.size()) return "it gave an answer that kestrel does not understand";
-            const auto& f = project.files[static_cast<std::size_t>(at)];
-            auto content = platform::readFile(platform::fromUtf8(map_.root + "/" + f.path)).value_or("");
-            if (isOwnWrapper(f.path, content)) content = map_.toPortable(content);
-            files.put(f.path).put(cache::encodeBlob(content));
+            f = &project.files[static_cast<std::size_t>(at)];
         }
+        const std::size_t n = missing.size();
+        std::vector<std::string> packed(n);
+        platform::forEachRange(n, [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) {
+                auto content = platform::readFile(platform::fromUtf8(map_.root + "/" + missing[i]->path)).value_or("");
+                if (isOwnWrapper(missing[i]->path, content)) content = map_.toPortable(content);
+                packed[i] = cache::encodeBlob(content);
+            }
+        }, 32);
+        Writer files;
+        files.put(n);
+        for (std::size_t i = 0; i < n; ++i) files.put(missing[i]->path).put(packed[i]);
         if (!send(p, files.bytes)) return "the connection ended";
-        diag::debug("{}: {} cores, {} files sent, {}", p.host, cores, n, sizeText(files.bytes.size()));
+        diag::debug("{}: {} cores, {} files sent, {}; answered after {:.1f} s, files listed {:.1f}, compared {:.1f}, sent {:.1f}", p.host, cores, n,
+                    sizeText(files.bytes.size()), greeted, listed, compared, passed());
         std::lock_guard lock(mutex_);
         p.cores = cores;
         for (const auto& f : project.files) p.files.emplace(f.path, f.hash);
@@ -358,7 +450,7 @@ private:
                     for (auto in : *list)
                         if (!g_.producerOf(in).valid() && g_.artifact(in).path.starts_with(root + "/")) paths.insert(rel(in));
                 for (const std::string_view x : a.argv)
-                    if (x.starts_with("-fplugin=")) paths.insert(fp::relativeTo(std::string(x.substr(9)), root, false));
+                    if (x.starts_with("-fplugin=")) paths.insert(fp::relativeTo(std::string(x.substr(9)), root, kWindows));
             }
             for (const auto& p : paths) project_.files.push_back({p, {}});
             FileFacts facts(root);
@@ -409,10 +501,18 @@ private:
         return job;
     }
 
+    // The precompiled header's own file among the outputs of its step.
+    const std::string& headerPath(graph::ActionId step) const {
+        const auto& a = g_.action(step);
+        for (auto o : a.implicitOutputs)
+            if (isPch(g_.artifact(o).path)) return g_.artifact(o).path;
+        return g_.artifact(a.outputs.front()).path;
+    }
+
     // Its file as the cache packs it, or "" if it names this folder.
     std::string packedHeader(graph::ActionId step) {
-        const std::string path = rel(g_.action(step).outputs.front());
-        const auto key = FileFacts().hash(g_.artifact(g_.action(step).outputs.front()).path);
+        const std::string path = fp::relativeTo(headerPath(step), g_.meta().root, kWindows);
+        const auto key = FileFacts().hash(headerPath(step));
         cache::Store cache(cacheRoot_);
         if (const auto r = key ? cache.getAction(*key) : std::nullopt)
             for (const auto& o : r->outputs)
@@ -471,7 +571,7 @@ private:
                 const auto at = std::ranges::find(argv, std::string("__cache"));
                 // The key of a precompiled header: enough to look up what uses it.
                 const bool pch = g_.action(step).kind == graph::ActionKind::Pch;
-                const auto key = pch ? FileFacts().hash(g_.artifact(g_.action(step).outputs.front()).path) : std::nullopt;
+                const auto key = pch ? FileFacts().hash(headerPath(step)) : std::nullopt;
                 w.put(key ? key->hex() : "").put(headers[&step - job.steps.data()]);
                 w.put(static_cast<std::uint64_t>(argv.end() - at) - 1);
                 for (auto it = at + 1; it != argv.end(); ++it) w.put(map_.toPortable(*it));
@@ -566,7 +666,7 @@ private:
     Project project_;
     std::mutex mutex_;
     std::condition_variable changed_;
-    bool stopping_ = false;
+    std::atomic<bool> stopping_ = false;
     std::uint64_t lastId_ = 0;
     std::vector<std::unique_ptr<Peer>> peers_;
     std::deque<std::thread> serving_;
@@ -646,7 +746,7 @@ private:
     // Whether `path` stays inside the project's folder.
     static bool inside(const std::string& path) {
         const std::string p = fp::normalizePath(path);
-        return !p.empty() && p.front() != '/' && p != ".." && !p.starts_with("../");
+        return !p.empty() && !fp::isAbsolutePath(p) && !p.contains(':') && p != ".." && !p.starts_with("../");
     }
 
     std::string enter(Reader& r) {
@@ -710,21 +810,33 @@ private:
     }
 
     bool takeFiles(Reader& r) {
-        for (auto n = r.count(); n > 0; --n) {
-            const std::string path(r.get());
-            auto content = cache::decodeBlob(r.get());
-            if (!r.ok || !content || !inside(path)) return false;
-            if (isOwnWrapper(path, *content)) content = map_.toLocal(*content);
-            const fs::path p = platform::fromUtf8(path);
-            std::error_code ec;
-            fs::create_directories(p.parent_path(), ec);
-            if (!platform::atomicWriteUnflushed(p, *content)) return false;
-            // The cache does not store compiles of files that are just being edited.
-            fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::seconds(10), ec);
-            facts_->setContent(path, *content);
-            facts_->setContent(map_.root + "/" + path, *content);
+        std::vector<std::pair<std::string, std::string_view>> files(static_cast<std::size_t>(r.count()));
+        for (auto& [path, packed] : files) {
+            path = r.get();
+            packed = r.get();
+            if (!r.ok || !inside(path)) return false;
         }
-        return r.ok;
+        // Several at once: Windows takes milliseconds for each.
+        std::atomic<bool> ok = true;
+        platform::forEachRange(files.size(), [&](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) {
+                const std::string& path = files[i].first;
+                auto content = cache::decodeBlob(files[i].second);
+                if (content && isOwnWrapper(path, *content)) content = map_.toLocal(*content);
+                const fs::path p = platform::fromUtf8(path);
+                std::error_code ec;
+                fs::create_directories(p.parent_path(), ec);
+                if (!content || !platform::atomicWriteUnflushed(p, *content)) {
+                    ok = false;
+                    return;
+                }
+                // The cache does not store compiles of files that are just being edited.
+                fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::seconds(10), ec);
+                facts_->setContent(path, *content);
+                facts_->setContent(map_.root + "/" + path, *content);
+            }
+        }, 16);
+        return r.ok && ok;
     }
 
     void work() {
@@ -774,9 +886,20 @@ private:
     std::optional<StoredStep> find(cache::Store& store, const CachedRun& run, const std::vector<std::string>& cmd, const fp::Hash256& k1) {
         const auto dirs = searchDirsFor(run, cmd);
         auto hit = lookupLocal(store, k1, run, dirs, map_, *facts_);
-        if (!hit || !loadContents(store, *hit)) return std::nullopt;
-        StoredStep s{k1, hit->key, {}, std::move(hit->result), {}, std::move(hit->stdoutText)};
-        for (auto& c : hit->contents) s.contents.push_back(std::move(*c));
+        // As the cache keeps it, not as it would be in this folder.
+        auto result = hit ? store.getAction(hit->key) : std::nullopt;
+        if (!result) return std::nullopt;
+        StoredStep s{k1, hit->key, {}, std::move(*result), {}, {}};
+        for (const auto& o : s.result.outputs) {
+            auto c = store.contentOf(o);
+            if (!c) return std::nullopt;
+            s.contents.push_back(std::move(*c));
+        }
+        if (s.result.stdoutDigest) {
+            auto c = store.getBlob(*s.result.stdoutDigest);
+            if (!c) return std::nullopt;
+            s.output = std::move(*c);
+        }
         for (auto& set : store.getManifest(k1))
             if (secondKey(k1, set, dirs, map_, *facts_) == s.key) {
                 s.deps = std::move(set);
@@ -924,7 +1047,7 @@ std::string detail::askForPlace(platform::Channel& helpers, const std::string& o
 Result<std::unique_ptr<Helpers>> Helpers::start(const graph::Graph& g, const Tools& tools, const std::vector<std::string>& hosts, unsigned jobs) {
     if (!g.meta().ownCache || !g.meta().cachePortable) {
         auto e = diag::makeError("", "--with needs Kestrel's own cache with keys that fit other computers");
-        e.help.push_back("put `backend = \"kestrel\"` and `portable = true` under [cache] in kestrel.toml (GCC and Clang)");
+        e.help.push_back("put `backend = \"kestrel\"` and `portable = true` under [cache] in kestrel.toml (not with clang-cl)");
         return std::unexpected(std::move(e));
     }
     const auto root = cache::defaultRoot();
@@ -937,6 +1060,7 @@ Result<std::unique_ptr<Helpers>> Helpers::start(const graph::Graph& g, const Too
 }
 
 int runHelper() {
+    if (kWindows) platform::lowerPriority();  // elsewhere `nice` does it
     const auto root = cache::defaultRoot();
     auto channel = platform::Channel::stdio();
     if (!root || !channel) return 1;

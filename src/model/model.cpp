@@ -1115,9 +1115,9 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             pm.cacheRemoteWritable = cacheRemoteWritable(m_.cache->mode ? m_.cache->mode->value : mf::CacheMode::Auto);
         }
         // Portable keys need the compiler to write root-relative paths. GCC and
-        // Clang have -ffile-prefix-map; MSVC's /pathmap awaits spike S6.
+        // Clang have -ffile-prefix-map, MSVC /d1trimfile (and exec/objects).
         const bool want = m_.cache->portable ? m_.cache->portable->value : m_.cache->remote.has_value();
-        const bool canMap = tc_.family() == tc::Family::Gcc || tc_.family() == tc::Family::Clang;
+        const bool canMap = tc_.family() == tc::Family::Gcc || tc_.family() == tc::Family::Clang || tc_.family() == tc::Family::Msvc;
         if (want && canMap) {
             pm.cachePortable = true;
             const std::string rootText = fp::normalizePath(platform::toUtf8(pm.root));
@@ -1126,7 +1126,6 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
             diag::Error e = diag::makeError(
                 "E3006", std::format("[cache] portable = true, but {} has no reliable path mapping yet", tc::toString(tc_.family())));
             e.loc = m_.cache->portable->loc;
-            e.notes.push_back("MSVC's /pathmap is undocumented and waits on spike S6 (Doc 7 §7.6)");
             e.help.push_back("remove portable, or build every checkout at the same path (e.g. a subst drive)");
             diags_.add(std::move(e));
             ok = false;

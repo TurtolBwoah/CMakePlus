@@ -102,6 +102,20 @@ The first build after pulling a change to a header that every file reads, protob
 | GCC 13 | 29.2 | 0.43 | 26.6 |
 | Clang 18 | 17.3 | 0.18 | 15.8 |
 
+The same with MSVC, whose results fit other folders since 29 December 2026. GitHub's windows-2022 (4 cores, MSVC 19.44), debug,
+seconds, one run each:
+
+| Case | rocksdb 8.9.1 | protobuf 3.21.12 |
+|---|---|---|
+| everything compiled | 70.4 | 19.6 |
+| a second checkout at another path (`portable`) | 8.4 | 2.9 |
+| the first edited source there, which also makes that folder's precompiled header | 11.7 | 3.0 |
+| after pulling a header edit | 70.9 | 18.0 |
+| the same after `kestrel warm` | 8.1 | 2.4 |
+| the work in the night | 72.6 | 19.4 |
+
+What is left is the linking, which every folder does for itself (rocksdb: two programs).
+
 A second computer over SSH (`--with`): two network namespaces of one machine, 2 cores each, protobuf in debug,
 nothing cached here, one run each. The link between them is faster than a real network; 14 MB went over it with Clang, 111 MB
 with GCC (69 MB of it precompiled headers, once).
@@ -110,6 +124,15 @@ with GCC (69 MB of it precompiled headers, once).
 |---|---|---|---|
 | GCC 13 | 47.8 | 30.3 | not measured |
 | Clang 18 | 27.9 | 15.9 | 3.1 (through a pipe instead of SSH) |
+
+With MSVC, through Windows' own SSH server on GitHub's windows-2022, 2 of its 4 cores each (29 December 2026, one run each):
+
+| Compiler | 2 cores alone | second computer, first time ever | second time | third time |
+|---|---|---|---|---|
+| MSVC 19.44 | 35.6 | 37.6 | 21.0 | 14.1 |
+
+The first time gains nothing here: Kestrel and 2,297 files are copied first, which took 17 s. In the third build 95 files came from the
+other computer's cache.
 
 Tried and left out: a build folder and cache in memory (2 to 9% faster, Linux only) and placing long compiles on
 fast cores (at most 0.6%, simulated from recorded builds).

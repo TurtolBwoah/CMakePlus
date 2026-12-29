@@ -63,16 +63,25 @@
 
 ### Portable cache keys: `[cache] portable` (Doc 7 §7.6, spike S6 Linux part)
 
-- Spike S6, Linux half: the same sources in `/tmp/s6/a/checkout-one` and `/tmp/s6/b/other/path`, built with `-g -ffile-prefix-map=<root>=.`, give bitwise-identical objects and executables with GCC 13 and Clang 18. `__FILE__` becomes `./src/m.cpp` (GCC) or `src/m.cpp` (Clang). The depfiles still name absolute paths. The MSVC half (`/pathmap`, `/d1trimfile`) still needs Windows.
+- Spike S6, Linux half: the same sources in `/tmp/s6/a/checkout-one` and `/tmp/s6/b/other/path`, built with `-g -ffile-prefix-map=<root>=.`, give bitwise-identical objects and executables with GCC 13 and Clang 18. `__FILE__` becomes `./src/m.cpp` (GCC) or `src/m.cpp` (Clang). The depfiles still name absolute paths. The MSVC half is below.
 - `portable = true|false` in `[cache]` (kestrel backend only, else E0110). The default is on when `remote` is set, because a CI-filled remote is useless to checkouts at other paths. With GCC/Clang:
   - every compile gets `-ffile-prefix-map=<root>=.`;
   - action identities replace the root with `$SRC` in argv, response files, environment and paths, and response files are named by their mapped content;
   - the wrapper (`__cache --portable`) records dependency paths with `$SRC` and stores depfiles with `$SRC`, then writes them back with the local root on restore, so Ninja's deps log names this checkout's headers.
-- MSVC and clang-cl: an explicit `portable = true` is E3006 (Doc 7: refuse, never fall back silently). A remote without `portable` gives warning W0302 and keeps absolute keys.
+- clang-cl: an explicit `portable = true` is E3006 (Doc 7: refuse, never fall back silently). A remote without `portable` gives warning W0302 and keeps absolute keys.
 - Paths outside the root (system headers, vcpkg's installed tree, the compiler) stay absolute. Two machines share entries only when those match too, which is the usual case for CI images and developer machines set up the same way. Named roots for `$VCPKG` etc. are not done yet.
 - Debugging: the debug info names sources relative to the build's working folder (the project root), so gdb/lldb find them when started from the root (or with `directory`/`settings set target.source-map`).
 - `kestrel explain --cache` counts the steps per cache policy (cached by sources and headers, cached by declared inputs, or not cached and why: PCH/module, `/Zi`, incremental link, step kind), says whether keys are portable, and lists the absolute paths outside the project root that the keys contain (compiler, system and package folders), with how many steps name each. `kestrel explain <file>` adds the same per step (`cache:`, `key:`, `machine:`).
-- Tests: `fp_test` (mapRoot), `features_test.py test_own_cache_portable` (also `explain --cache`) (two checkouts at different paths: 5 of 5 hits, identical program, a header edit in the second checkout still rebuilds; with `portable = false` nothing is shared), conformance `valid/23` and `invalid/31`.
+- Tests: `fp_test` (mapRoot), `objects_test`, `features_test.py test_own_cache_portable` (also `explain --cache`) (two checkouts at different paths: 5 of 5 hits, identical program, a header edit in the second checkout still rebuilds; with `portable = false` nothing is shared), `test_pch_elsewhere`, `test_warm`, conformance `valid/23` and `invalid/31`.
+
+MSVC (spike S6, cl 19.44 and 19.52 on GitHub's Windows machines; code in `exec/objects.hpp`):
+
+- `/pathmap` does nothing without `/experimental:deterministic`. `/d1trimfile:<root>/` alone makes `__FILE__` and the source names in the debug info relative. What still differs between two folders: the object's own path (`S_OBJNAME`), build info strings (command line, working folder) and `.chks64`, none of which matters to a debugger.
+- link.exe has no way to say where the sources are (lld-link's `/pdbsourcepath`), so objects on the disk have absolute names again: a longer string table is put at the end of the section, and the section at the end of the file. The cache keeps the relative form. A link therefore sees other bytes in every folder, and is not shared (debug links are incremental and never were).
+- A `.pch` of the project's own headers cannot be used in another folder: `#pragma once` goes by path, so headers are read twice (C2011). Each folder makes its own when it first compiles something. The header's object and what is compiled with it do fit other folders, after four changes: the symbol that makes the linker take the header's object out of a library is named after the object's path (LNK2011 in another folder; without it, `/Yl-`, the object stays in the library and the debug info is lost) and gets another name; the type signature, which is new in every build, becomes a part of the header's key (LNK4206 and no debug info otherwise); the first type record, which names the header's object by absolute path, gets this folder's; and so does the object's own name (`S_OBJNAME`), by which the linker finds the header's object in a library (LNK4206 again).
+- With portable keys, what uses an MSVC precompiled header is therefore keyed by what the header was built from, as with GCC and Clang. The result of its step is stored twice: complete for this folder, and without the `.pch` for all.
+- cl's messages and `/showIncludes` lists are stored with `$SRC` for the root.
+- The sampling verifier compares code, data, relocations and symbols, and leaves out debug info: an object made elsewhere names that folder there.
 
 ### Own cache: precompiled headers
 
@@ -81,7 +90,7 @@
   - A restored `.pch` works after a delete, with every header rewritten, and on another machine with the same image; the objects made with it are byte-identical (with `/Brepro`).
   - Two builds of one PCH had different bytes in every run. Without `/Brepro` (Debug's default) they also have different type signatures: objects made with one build and linked with the other's `.obj` lose their debug info (LNK4206). Keying by source would allow exactly that after the PCH's entry was evicted.
   - With `/Brepro` the objects and the PCH's `.obj` are equal between builds; only a few stray bytes of the `.pch` differ. clang-cl's PCH is byte-reproducible with `-fno-pch-timestamp`.
-  - Not done: sharing MSVC PCHs through the remote. If another machine's cl refused the file (C1853), its build would fail instead of missing.
+  - Without portable keys only. With them see above; the `.pch` never goes to a remote.
 - A PCH's bytes differ from build to build, so the steps that use one are keyed by what it was built from: the key of its own step, kept in `<pch>.key` with the file's size and mtime. They therefore hit in other checkouts and after a rebuild of the PCH, although the PCH itself does not.
 - The remote and the local store also keep that key without the file. The restore phase builds a PCH itself when it finds its key there, because everything that uses the PCH is then probably cached.
 - PCH wrappers and unity chunks include files by absolute path. For portable keys their content is hashed with the root as `$SRC`; the shared `std_pch` folder name is made the same way.

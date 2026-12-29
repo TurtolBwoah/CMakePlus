@@ -78,14 +78,17 @@ remote = "https://cache.example.com/game"
 - A bearer token goes in `KESTREL_CACHE_TOKEN`. Credentials in the URL are refused.
 - If the server cannot be reached, the build goes on without it and says so in the summary.
 
-With GCC and Clang, keys do not depend on where the project is checked out (`portable`, on
+With GCC, Clang and MSVC, keys do not depend on where the project is checked out (`portable`, on
 by default with a `remote`), so results built by CI fit every developer's checkout. That
-includes GCC's precompiled headers. Clang's name their folder: a checkout makes its own when it
+includes GCC's precompiled headers. Those of Clang and MSVC name their folder: a checkout makes its own when it
 first compiles a file that needs one, and what is compiled with them still comes from the cache. Paths
 outside the project (the compiler, system headers, vcpkg packages) must still match, which
-they do when CI and developers use the same setup. With MSVC, keys contain the project
-folder, so results are shared only between checkouts at the same path; `portable = true` is
-refused there (E3006).
+they do when CI and developers use the same setup.
+
+With MSVC the debug information in the cache names files relative to the project, and Kestrel puts
+the checkout's folder in front when it takes an object from there, so that Visual Studio finds the
+sources. Every checkout links its own programs. `__FILE__` is relative to the project (`src\app.cpp`), as with
+the other compilers. clang-cl has no portable keys yet: there `portable = true` is refused (E3006).
 
 ### Let another computer help
 
@@ -112,7 +115,10 @@ portable = true
 - Its results count only if this computer finds the same content in every source and header that went
   into them. Whatever does not match, fails or gets lost is compiled here.
 - It is asked only when more files need compiling than this computer has cores.
-- Linking, code generation and precompiled headers stay on this computer. Not on Windows yet.
+- Linking, code generation and precompiled headers stay on this computer.
+- The first build with a new computer copies the project's files there and may not get faster; later ones send only what changed.
+- On Windows both computers need MSVC and the files stay in `%LOCALAPPDATA%\kestrel`. The other one also needs
+  Windows' own SSH server: Settings > System > Optional features > OpenSSH Server, then start the service "OpenSSH SSH Server".
 
 ### One build on several CI machines
 

@@ -189,6 +189,10 @@ public:
         }
         if (!isDebugRuntime(o.runtime)) a.push_back("/DNDEBUG");
         if (o.deterministic) a.push_back("/Brepro");
+        // As -ffile-prefix-map. Undocumented; /pathmap does nothing without
+        // /experimental:deterministic. exec/objects makes the names in the
+        // debug info absolute again.
+        if (!clang_ && !o.pathMapRoot.empty()) a.push_back("/d1trimfile:" + o.pathMapRoot + "/");
         if (o.lto != Lto::Off) a.push_back(!clang_ ? "/GL" : o.lto == Lto::Thin ? "-flto=thin" : "-flto");
 
         for (const auto& d : o.defines) a.push_back("/D" + d);

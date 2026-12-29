@@ -217,4 +217,4 @@ See [Build caching](caching.md).
 | `program` | string | found on `PATH` | Path of sccache or ccache |
 | `remote` | string | none | Shared cache URL |
 | `mode` | string | `"auto"` | Who writes to the remote: `"auto"` (CI only), `"read-only"` or `"read-write"` |
-| `portable` | bool | on with `remote` | `kestrel` backend: keys do not depend on the checkout folder (GCC and Clang) |
+| `portable` | bool | on with `remote` | `kestrel` backend: keys do not depend on the checkout folder (GCC, Clang and MSVC) |
