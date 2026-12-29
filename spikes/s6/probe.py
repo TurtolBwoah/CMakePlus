@@ -99,8 +99,28 @@ def resign(path, value=None):
             if value is None:
                 value = zlib.crc32(b"key")
             struct.pack_into("<I", d, sig, value)
-    # S_OBJNAME holds the signature, too
+    for h in heads(d):
+        name, p, n = sec(d, h)
+        if name != ".debug$S": continue
+        for k, at, ln in subs(bytes(d[p:p + n])):
+            if k == 0xF1 and ln > 8 and struct.unpack_from("<H", d, p + at + 2)[0] == 0x1101:
+                did.append(("OBJNAME", hex(struct.unpack_from("<I", d, p + at + 4)[0])))
+                if struct.unpack_from("<I", d, p + at + 4)[0]: struct.pack_into("<I", d, p + at + 4, value)
     open(path, "wb").write(d); return value, did
+
+def rename(path, new):
+    """The object name in LF_PRECOMP."""
+    d = bytearray(rd(path))
+    for h in heads(d):
+        name, p, n = sec(d, h)
+        if name != ".debug$T": continue
+        ln, leaf = struct.unpack_from("<HH", d, p + 4)
+        assert leaf == 0x1509, hex(leaf)
+        rec = struct.pack("<H", leaf) + bytes(d[p + 8:p + 20]) + new.encode() + b"\0"
+        while (len(rec) + 2) % 4: rec += bytes([0xF0 | (4 - (len(rec) + 2) % 4)])
+        nb = bytes(d[p:p + 4]) + struct.pack("<H", len(rec)) + rec + bytes(d[p + 6 + ln:p + n])
+        d += b"\0" * (-len(d) % 4); struct.pack_into("<II", d, h + 16, len(nb), len(d)); d += nb
+    open(path, "wb").write(d)
 
 def expand(path, root):
     """Relative file names in the debug information become absolute ones."""
@@ -135,7 +155,7 @@ class SI(ctypes.Structure): _fields_=[("SizeOfStruct",w.ULONG),("TypeIndex",w.UL
 class L(ctypes.Structure): _fields_=[("SizeOfStruct",w.DWORD),("Key",ctypes.c_void_p),("LineNumber",w.DWORD),("FileName",ctypes.c_char_p),("Address",ctypes.c_ulonglong)]
 d.SymSetOptions(0x10); d.SymInitialize(H, None, False)
 d.SymLoadModuleEx.restype=ctypes.c_ulonglong; d.SymLoadModuleEx.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_char_p,ctypes.c_char_p,ctypes.c_ulonglong,w.DWORD,ctypes.c_void_p,w.DWORD]
-d.SymLoadModuleEx(H,None,sys.argv[1].encode(),None,0x140000000,0,None,0)
+print("      loaded", hex(d.SymLoadModuleEx(H,None,sys.argv[1].encode(),None,0x140000000,0,None,0)))
 for n in ("here","main","Lib::get","libFile"):
     s=SI(); s.SizeOfStruct=88; s.MaxNameLen=500
     ok=d.SymFromName(H,n.encode(),ctypes.byref(s)); l=L(); l.SizeOfStruct=ctypes.sizeof(L); x=w.DWORD()
@@ -150,23 +170,32 @@ def pch(root, h, flags, *extra): return cc(root, flags, root + "/out/stub.cpp", 
 def use(root, h, flags, src, obj, *extra): return cc(root, flags, root + "/" + src, obj, f"/Yu{h}.h", f"/Fpout/{h}.pch", f"/FI{h}.h", "/I" + root + "/out", *extra)
 for r in (A, B): open(r + "/out/stub.cpp", "w").close()
 T = lambda r: ["/d1trimfile:" + r.replace("/", "\\") + "\\"]
-for fl, F in (("debug", DBG), ("debug Brepro", DBG + ["/Brepro"]), ("release", REL)):
+
+def link(objs, *extra):
+    l = run(B, "link.exe", "/DEBUG:FULL", *extra, "/OUT:out/x.exe", *objs)
+    print("     rc", l.returncode, "|", subprocess.run([B + "/out/x.exe"], capture_output=True, text=True).stdout.strip() if l.returncode == 0 else "")
+    if l.returncode == 0:
+        pdb = rd(B + "/out/x.pdb")
+        print("     pdb size", len(pdb), "names", sorted(set(re.findall(rb"[\x20-\x7e]*(?:a\.cpp|lib\.h)", pdb)))[:6])
+        q = subprocess.run([sys.executable, "lines.py", (B + "/out/x.exe").replace("/", "\\")], capture_output=True, text=True); print((q.stdout + q.stderr[-300:]).rstrip())
+def cp(o, n): shutil.copyfile(f"{A}/out/{o}.obj", f"{B}/out/{n}.obj")
+for fl, F in (("debug", DBG), ("release", REL)):
     h = "pch"; print("==", fl)
     for r in (A, B):
         pch(r, h, F, *T(r))
         for s in ("a", "main"): use(r, h, F, f"src/{s}.cpp", f"out/{s}.obj", *T(r))
-
-    sig = {}
+    print("  control: B's own"); link(["out/a.obj", "out/main.obj", "out/pch.obj"])
     for r in (A, B):
-        sig[r], what = resign(r + "/out/pch.obj"); w2 = [resign(f"{r}/out/{s}.obj", sig[r])[1] for s in ("a", "main")]
-        print("  signatures", hex(sig[r]), what, w2)
-    for o in ("pch", "a", "main"):
-        x, y = rd(f"{A}/out/{o}.obj"), rd(f"{B}/out/{o}.obj")
-        print(f"  {o}.obj: {compare(x, y)} root: {where(x, A)}", [m[:90] for m in re.findall(rb"[\x20-\x7e]*p6.one[\x20-\x7e]*", x)][:3])
-    for o in ("a", "main"): shutil.copyfile(f"{A}/out/{o}.obj", f"{B}/out/{o}A.obj")
-    for inc in ([], ["/INCREMENTAL"]):
-        for ex in (False, True):
-            if ex and not inc: print("  names made absolute:", [expand(f"{B}/out/{o}.obj", B) for o in ("aA", "mainA", "pch")])
-            l = run(B, "link.exe", "/DEBUG:FULL", *inc, "/OUT:out/x.exe", "out/aA.obj", "out/mainA.obj", "out/pch.obj")
-            print("  A's objects, B's pch.obj, link", inc, "rc", l.returncode, "|", subprocess.run([B + "/out/x.exe"], capture_output=True, text=True).stdout.strip() if l.returncode == 0 else "")
-            if l.returncode == 0: print(subprocess.run([sys.executable, "lines.py", B + "/out/x.exe"], capture_output=True, text=True).stdout.rstrip())
+        v, what = resign(r + "/out/pch.obj"); w2 = [resign(f"{r}/out/{s}.obj", v)[1] for s in ("a", "main")]
+        print("  signatures", hex(v), what, w2)
+    print("  B's own, signed"); link(["out/a.obj", "out/main.obj", "out/pch.obj"])
+    cp("a", "aA"); cp("main", "mainA"); cp("pch", "pchA")
+    print("  A's all three"); link(["out/aA.obj", "out/mainA.obj", "out/pchA.obj"])
+    print("  A's objects, B's pch.obj"); link(["out/aA.obj", "out/mainA.obj", "out/pch.obj"])
+    for o in ("aA", "mainA"): rename(f"{B}/out/{o}.obj", (B + "/out/pch.obj").replace("/", "\\"))
+    print("  and its name"); link(["out/aA.obj", "out/mainA.obj", "out/pch.obj"])
+    print("  and absolute names:", [expand(f"{B}/out/{o}.obj", B) for o in ("aA", "mainA", "pch")]); link(["out/aA.obj", "out/mainA.obj", "out/pch.obj"])
+    print("  incremental, twice, the second after a changed object")
+    link(["out/aA.obj", "out/mainA.obj", "out/pch.obj"], "/INCREMENTAL")
+    t = open(B + "/src/a.cpp").read(); open(B + "/src/a.cpp", "w").write(t.replace("x + 1", "x + 5")); use(B, h, F, "src/a.cpp", "out/aA.obj", *T(B)); open(B + "/src/a.cpp", "w").write(t)
+    resign(B + "/out/aA.obj", v); expand(B + "/out/aA.obj", B); link(["out/aA.obj", "out/mainA.obj", "out/pch.obj"], "/INCREMENTAL")
