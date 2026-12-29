@@ -37,6 +37,11 @@ jobs:
         run: |
           winget --version
           winget validate --manifest $env:MANIFEST --disable-interactivity
+      - name: Remove the Visual C++ runtime, so the package has to bring it
+        run: |
+          winget uninstall --id Microsoft.VCRedist.2015+.x64 --all-versions --silent --force --accept-source-agreements --disable-interactivity
+          # Windows Server keeps the DLLs, so go by winget's list to see that the runtime comes back.
+          exit 0
       - name: winget install
         run: |
           winget settings --enable LocalManifestFiles
@@ -47,6 +52,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           (Get-Command wind).Source
+          winget list --id Microsoft.VCRedist.2015+.x64 --accept-source-agreements --disable-interactivity
           wind --version
           wind new hello
           cd hello
