@@ -129,30 +129,30 @@ std::optional<FunctionEdit> findFunctionEdit(std::string_view before, std::strin
         const auto counter = std::ranges::lower_bound(known.counters, f.body);
         if (counter != known.counters.end() && *counter < f.end) return unfit(open, "uses __COUNTER__");
         // Its end in the new text: where the braces are even, if that gives the known end in the old one.
-        const auto even = [](const std::vector<fp::Token>& t, std::size_t at, std::string& directives) {
-            for (std::size_t depth = 0; at < t.size(); ++at) {
-                if (t[at].first && t[at].text == "#") {
-                    do (directives += t[at].text) += ' ';
-                    while (++at < t.size() && !t[at].first);
-                    --at;
-                } else if (t[at].text == "{") {
+        const auto even = [](const std::vector<fp::Token>& t, std::size_t k, std::string& directives) {
+            for (std::size_t depth = 0; k < t.size(); ++k) {
+                if (t[k].first && t[k].text == "#") {
+                    do (directives += t[k].text) += ' ';
+                    while (++k < t.size() && !t[k].first);
+                    --k;
+                } else if (t[k].text == "{") {
                     ++depth;
-                } else if (t[at].text == "}" && --depth == 0) {
+                } else if (t[k].text == "}" && --depth == 0) {
                     break;
                 }
             }
-            return at;
+            return k;
         };
         std::string directives, directivesNow;
         if (even(*a, open, directives) != close || directives.contains("# line")) return unfit(open, "has unusual braces");
         const std::size_t last = even(*b, j, directivesNow);
         if (last == b->size() || directives != directivesNow) return unfit(open, "has other preprocessor lines");
-        std::set<std::string_view> before, now;
-        for (std::size_t k = open; k <= close; ++k) before.insert((*a)[k].text);
+        std::set<std::string_view> words, now;
+        for (std::size_t k = open; k <= close; ++k) words.insert((*a)[k].text);
         for (std::size_t k = j; k <= last; ++k) now.insert((*b)[k].text);
         for (const auto& w : known.watched) {
-            if (before.contains(w) && !now.contains(w)) return unfit(open, "may have the last use of something");
-            if (now.contains(w) && !before.contains(w)) e.used.push_back(w);
+            if (words.contains(w) && !now.contains(w)) return unfit(open, "may have the last use of something");
+            if (now.contains(w) && !words.contains(w)) e.used.push_back(w);
         }
         const auto start = (*b)[j].line;
         const std::size_t from = offset(after, (*b)[nameNow]), to = offset(after, (*b)[last]) + 1;
@@ -501,12 +501,12 @@ std::string merged(std::string object, std::string patchBytes, std::string_view 
         if (s.inSection() && !to.at(s.section)) throw Unknown{};
         if (s.inSection() && appended[s.section]) {  // relocations add `after` themselves
             if (s.type() != 3) throw Unknown{};
-            auto& own = sectionSymbol[to[s.section]];
-            if (!own) {
+            auto& index = sectionSymbol[to[s.section]];
+            if (!index) {
                 s.section = static_cast<std::uint16_t>(to[s.section]);
-                own = add(s, true);
+                index = add(s, true);
             }
-            fromPatch[i] = own;
+            fromPatch[i] = index;
             continue;
         }
         if (s.inSection()) s.section = static_cast<std::uint16_t>(to[s.section]);
