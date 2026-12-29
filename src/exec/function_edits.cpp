@@ -880,8 +880,8 @@ void keep(const Step& s, const std::string& source, const std::string& output, b
     fs::copy_file(platform::fromUtf8(s.object), platform::fromUtf8(s.object + ".base"), ec);
     if (!ec && !s.dwo.empty()) fs::copy_file(platform::fromUtf8(s.dwo), platform::fromUtf8(s.object + ".base.dwo"), ec);
     std::string text;
-    for (const std::string_view field : {kMagic, std::string_view(joined(s.argv))}) put(text, field);
-    for (const std::string_view field : {std::string_view(source), std::string_view(*record), std::string_view(*depfile), std::string_view(output),
+    const std::string command = joined(s.argv);
+    for (const std::string_view field : {kMagic, std::string_view(command), std::string_view(source), std::string_view(*record), std::string_view(*depfile), std::string_view(output),
                                          std::string_view(wasted ? "1" : "0"), std::string_view(files)})
         put(text, field);
     if (ec || !platform::atomicWriteUnflushed(platform::fromUtf8(keptPath(s)), text)) forget(s);
