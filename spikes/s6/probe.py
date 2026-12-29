@@ -97,7 +97,7 @@ def resign(path, value=None):
                 at += 2 + ln
             else: continue
             if value is None:
-                value = zlib.crc32(bytes(d[p:sig]) + bytes(d[sig + 4:p + n]))
+                value = zlib.crc32(b"key")
             struct.pack_into("<I", d, sig, value)
     # S_OBJNAME holds the signature, too
     open(path, "wb").write(d); return value, did
@@ -146,7 +146,7 @@ open("lines.py", "w").write(LINES)
 
 setup()
 print(subprocess.run([exe("cl.exe")], env=E, capture_output=True, text=True).stderr.splitlines()[0])
-def pch(root, h, flags, *extra): return cc(root, flags, root + "/out/stub.cpp", f"out/{h}.obj", f"/Yc{h}.h", f"/Fpout/{h}.pch", f"/FI{h}.h", "/Ylk1", "/I" + root + "/out", *extra)
+def pch(root, h, flags, *extra): return cc(root, flags, root + "/out/stub.cpp", f"out/{h}.obj", f"/Yc{h}.h", f"/Fpout/{h}.pch", f"/FI{h}.h", "/Yl-", "/I" + root + "/out", *extra)
 def use(root, h, flags, src, obj, *extra): return cc(root, flags, root + "/" + src, obj, f"/Yu{h}.h", f"/Fpout/{h}.pch", f"/FI{h}.h", "/I" + root + "/out", *extra)
 for r in (A, B): open(r + "/out/stub.cpp", "w").close()
 T = lambda r: ["/d1trimfile:" + r.replace("/", "\\") + "\\"]
@@ -155,7 +155,7 @@ for fl, F in (("debug", DBG), ("debug Brepro", DBG + ["/Brepro"]), ("release", R
     for r in (A, B):
         pch(r, h, F, *T(r))
         for s in ("a", "main"): use(r, h, F, f"src/{s}.cpp", f"out/{s}.obj", *T(r))
-    print("  subsections of a.obj", kinds(rd(A + "/out/a.obj")), "pch.obj", kinds(rd(A + "/out/pch.obj")))
+
     sig = {}
     for r in (A, B):
         sig[r], what = resign(r + "/out/pch.obj"); w2 = [resign(f"{r}/out/{s}.obj", sig[r])[1] for s in ("a", "main")]
