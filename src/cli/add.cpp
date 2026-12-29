@@ -122,7 +122,9 @@ int cmdAdd(Session& s, const std::vector<std::string>& libraries, const std::str
     const auto build = (*tc)->packageBuildInfo();
     auto exe = pkg::locateVcpkg(m, build, s.root);
     // Visual Studio's copy has no library list of its own, so it cannot install without a baseline.
-    const bool bare = exe && !(m.vcpkg && m.vcpkg->baseline) && !platform::statFile(exe->parent_path() / "ports").exists;
+    std::error_code ec;
+    const auto folder = [&] { return fs::weakly_canonical(*exe, ec).parent_path(); };  // PATH often has a link
+    const bool bare = exe && !(m.vcpkg && m.vcpkg->baseline) && !platform::statFile(folder() / "ports").exists;
     if (!exe || bare) {
         if (m.vcpkg && m.vcpkg->root && m.vcpkg->root->value != "auto") {
             if (!exe) {
@@ -139,7 +141,7 @@ int cmdAdd(Session& s, const std::vector<std::string>& libraries, const std::str
             }
         }
     }
-    const fs::path ports = exe->parent_path() / "ports";
+    const fs::path ports = folder() / "ports";
     if (platform::statFile(ports).exists && !platform::statFile(s.root / "vcpkg-configuration.json").exists)
         for (const auto& name : libraries)
             if (!platform::statFile(ports / name).exists)

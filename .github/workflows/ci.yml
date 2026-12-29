@@ -34,6 +34,20 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure --timeout 1500 -LE slow
+      # The download and a real library, which tests/integration/vcpkg_test.py does not reach.
+      - name: wind add, on a machine with no vcpkg
+        if: "!cancelled()"
+        shell: bash
+        env:
+          VCPKG_ROOT: ""
+        run: |
+          wind="$PWD/build/bin/Release/wind.exe"
+          cd "$RUNNER_TEMP"
+          "$wind" new addfmt && cd addfmt
+          "$wind" add fmt
+          printf '#include <fmt/core.h>\nint main() { fmt::print("fmt works\\n"); }\n' > src/main.cpp
+          "$wind" run | tee run.txt
+          grep "fmt works" run.txt
       - name: Doctor
         run: build\bin\Release\wind.exe -C examples\skeleton doctor
       # M4: the runner image ships LLVM, so ctest above also ran the
@@ -84,6 +98,21 @@ jobs:
           grep -q "Clang 23" doctor.txt
       - name: Test
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow
+      # The download and a real library, which tests/integration/vcpkg_test.py does not reach.
+      - name: wind add, on a machine with no vcpkg
+        if: "!cancelled() && matrix.compiler == 'gcc'"
+        shell: bash
+        env:
+          VCPKG_ROOT: ""
+        run: |
+          wind="$PWD/build/bin/wind"
+          sudo rm -f /usr/local/bin/vcpkg
+          cd "$RUNNER_TEMP"
+          "$wind" new addfmt && cd addfmt
+          "$wind" add fmt
+          printf '#include <fmt/core.h>\nint main() { fmt::print("fmt works\\n"); }\n' > src/main.cpp
+          "$wind" run | tee run.txt
+          grep "fmt works" run.txt
       # The self-host job covers GCC.
       - name: Self-host
         if: matrix.compiler == 'windhover-clang'
