@@ -3,6 +3,17 @@
 Measure first, then pick the tool that fits. The quickest start is `kestrel tune`: it times the
 settings below on your project and says which ones win (add `--apply` to keep them).
 
+## Where to start
+
+| Your situation | Try |
+|---|---|
+| Full builds are slow | [`std_pch` and `project_pch`](#precompiled-headers): two lines, usually the largest gain |
+| Release builds are slow | [Unity builds](#unity-builds) and [less debug information](#debug-information-in-release-builds) |
+| Linking is slow | [A faster linker](#linking), or [component builds](#component-builds) with DLLs |
+| CI or teammates compile the same code again | [A shared cache](caching.md#a-shared-team-cache) |
+| One header edit rebuilds everything | [Header edits](#header-edits-compile-only-what-uses-the-change) |
+| You don't know what is slow | The next section |
+
 ## Finding where the time goes
 
 Every build that runs steps records them. Afterwards:
