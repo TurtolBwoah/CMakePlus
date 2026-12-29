@@ -73,12 +73,19 @@ open(A + "/out/stub.cpp", "w").close()
 back = "/d1trimfile:" + A.replace("/", "\\") + "\\"; fwd = "/d1trimfile:" + A + "/"
 def pch(sl, *x): return cc(A, DBG, "out/stub.cpp", "out/pch.obj", f"/Yc{A}/out/pch.h", "/Fpout/p.pch", f"/FI{A}/out/pch.h", "/Yl-", *x)
 def use(src, *x): return cc(A, DBG, src, "out/" + src[4:-4] + ".obj", f"/Yu{A}/out/pch.h", "/Fpout/p.pch", f"/FI{A}/out/pch.h", *x)
-for fc in ([], ["/FC"]):
-    for n, t in (("none", []), ("back", [back]), ("fwd", [fwd]), ("back+fwd", [back, fwd]), ("lower", [back.lower()])):
-        for p in (0, 1):
-            if p: pch(0, *fc, *t); use("src/a.cpp", *fc, *t); use("src/main.cpp", *fc, *t)
-            else: cc(A, DBG, "src/a.cpp", "out/a.obj", *fc, *t); cc(A, DBG, "src/main.cpp", "out/main.obj", *fc, *t)
-            run(A, "link.exe", "/OUT:out/x.exe", "out/a.obj", "out/main.obj", *(["out/pch.obj"] if p else []))
-            o = rd(A + "/out/a.obj")
-            names = sorted(set(m.decode() for m in re.findall(rb"[\x20-\x7e]*(?:a\.cpp|lib\.h)", o)))
-            print(fc, n, "pch" if p else "   ", subprocess.run([A + "/out/x.exe"], capture_output=True, text=True).stdout.strip(), names)
+def pch2(root, *x): return cc(root, DBG, "out/stub.cpp", "out/pch.obj", f"/Yc{root}/out/pch.h", "/Fpout/p.pch", f"/FI{root}/out/pch.h", *x)
+def use2(root, *x): return cc(root, DBG, "src/a.cpp", "out/a.obj", f"/Yu{root}/out/pch.h", "/Fpout/p.pch", f"/FI{root}/out/pch.h", *x)
+open(B + "/out/stub.cpp", "w").close()
+for extra in ([], ["/Yl"], ["/Ylkestrel"], ["/Yl-"]):
+    for r in (A, B):
+        pch2(r, *extra); use2(r)
+        for o in ("pch", "a"):
+            d = rd(f"{r}/out/{o}.obj")
+            print(extra, r, o, len(d), [d[max(0, m.start() - 24):m.end() + 6] for m in re.finditer(rb"[\x20-\x7e]*PchSym[\x20-\x7e]*", d)][:4])
+            strtab = struct.unpack_from("<I", d, 8)[0] + 18 * struct.unpack_from("<I", d, 12)[0]
+            for m in re.finditer(rb"[\x21-\x7e]*PchSym[\x20-\x7e]*", d):
+                off = m.start() - strtab
+                if off > 0:
+                    for k in range(struct.unpack_from("<I", d, 12)[0]):
+                        e = struct.unpack_from("<I", d, 8)[0] + 18 * k
+                        if d[e:e + 8] == struct.pack("<II", 0, off): print("     symbol", k, struct.unpack_from("<IhHBB", d, e + 8))
