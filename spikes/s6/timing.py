@@ -6,7 +6,7 @@ import compare
 
 name, kestrel = sys.argv[1], str(Path(sys.argv[2]).resolve())
 W = Path("D:/t" if os.name == "nt" else "/tmp/w/timing"); shutil.rmtree(W, ignore_errors=True); W.mkdir(parents=True)
-env = dict(os.environ, KESTREL_CACHE_VERIFY="0", KESTREL_BACKGROUND="0", LOCALAPPDATA=str(W / "home"), XDG_CACHE_HOME=str(W / "home"))
+env = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="false", KESTREL_CACHE_VERIFY="0", KESTREL_BACKGROUND="0", LOCALAPPDATA=str(W / "home"), XDG_CACHE_HOME=str(W / "home"))
 if os.name == "nt": env["KESTREL_TOOLCHAIN"] = "msvc"
 
 def vcvars():
@@ -58,8 +58,10 @@ edit(copies["two"], source, "\nint kestrelEdit() { return 1; }\n")
 run("  an edited source there", copies["two"], kestrel, "build", **S)
 edit(copies["two"], source, "\nint kestrelEdit2() { return 1; }\n")
 run("  and another", copies["two"], kestrel, "build", **S)
-run("third folder, every result checked by compiling", copies["three"], kestrel, "build", **dict(S, KESTREL_CACHE_VERIFY="1"))
-g = ("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false")
+run("", copies["two"], kestrel, "clean", **S)
+run("the first one's results, all checked by compiling", copies["two"], kestrel, "build", **dict(S, KESTREL_CACHE_VERIFY="1"))
+run("third folder", copies["three"], kestrel, "build", **S)
+g = ("git", "-c", "user.name=t", "-c", "user.email=t@example.com")
 for d in ("two", "three", "old"): shutil.rmtree(W / d, ignore_errors=True)
 theirs = one
 shutil.rmtree(theirs / "out"); shutil.rmtree(theirs / ".kestrel", ignore_errors=True)

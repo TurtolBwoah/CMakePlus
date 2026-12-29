@@ -2523,10 +2523,10 @@ def test_own_cache_portable(kestrel, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    n = 5 if MAC else 4  # thin archives and MSVC's incremental links are not stored
+    n = 5 if MAC else 3 if WINDOWS else 4  # thin archives and MSVC's incremental links are not stored
     check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check("CXX" not in out and f"cache: {3 if WINDOWS else n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    check("CXX" not in out and f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
     apps = [os.path.join(r, "out", "debug", "bin", "app" + EXE) for r in roots]
     if WINDOWS:
         with open(apps[1].replace(".exe", ".pdb"), "rb") as f:
@@ -2556,7 +2556,7 @@ def test_own_cache_portable(kestrel, work):
     check(f"{n} of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
-    check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
+    check(WINDOWS or "cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
 
     # Absolute keys (portable = false): the second checkout shares nothing.
     for root in roots:

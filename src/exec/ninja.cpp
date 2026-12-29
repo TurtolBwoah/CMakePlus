@@ -172,6 +172,7 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
     // stay absolute.
     for (std::size_t i = toolIndex + 1; i < argv.size(); ++i) {
         auto& x = argv[i];
+        if (x.starts_with("/d1trimfile:")) continue;  // cl takes away just this, also the last slash
         if (fp::isAbsolutePath(x)) x = rel(g, x);
         // Include directories too: header deps then name generated headers by the
         // same relative path as the build edges that produce them.
