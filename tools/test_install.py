@@ -35,6 +35,8 @@ def main(dist):
         env = dict(os.environ, HOME=home, SHELL="/bin/bash", WINDHOVER_API=base + "releases.json",
                    WINDHOVER_HOME=os.path.join(home, "wh"), no_proxy="127.0.0.1")
         windows = os.name == "nt"
+        # Inherited from PowerShell 7, it stops Windows PowerShell finding its own commands.
+        env.pop("PSMODULEPATH", None)  # os.environ upper-cases names on Windows
         cmd = (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ROOT, "install.ps1")]
                if windows else ["sh", os.path.join(ROOT, "install.sh")])
         for _ in range(2):
