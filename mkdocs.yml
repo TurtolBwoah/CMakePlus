@@ -1,8 +1,8 @@
 site_name: Windhover docs
 site_description: How to install and use Windhover, a build tool for C and C++.
 # The docs workflow sets these, so that the site works under any repository name.
-site_url: !ENV [DOCS_URL, "https://turtolbwoah.github.io/Kestrel/docs/"]
-repo_url: !ENV [REPO_URL, "https://github.com/TurtolBwoah/Kestrel"]
+site_url: !ENV [DOCS_URL, "https://turtolbwoah.github.io/Windhover/docs/"]
+repo_url: !ENV [REPO_URL, "https://github.com/TurtolBwoah/Windhover"]
 repo_name: GitHub
 docs_dir: docs
 site_dir: site/docs

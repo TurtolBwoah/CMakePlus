@@ -18,7 +18,7 @@ Then open the folder in Visual Studio. Build runs `wind build`, and F5 debugs an
 Put this on the first line of the file:
 
 ```toml
-#:schema https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/schemas/windhover-1.schema.json
+#:schema https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/schemas/windhover-1.schema.json
 ```
 
 Editors with Taplo (the extension "Even Better TOML" in VS Code) then complete and check every key.

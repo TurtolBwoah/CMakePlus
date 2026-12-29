@@ -1,6 +1,6 @@
 // The numbers of the front page and the benchmarks page: the last run of .github/workflows/benchmarks.yml, which stores
 // them on the benchmark-results branch, or the copy from when the website was built if that can't be reached.
-const RESULTS = "https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/results.json";
+const RESULTS = "https://raw.githubusercontent.com/TurtolBwoah/Windhover/benchmark-results/results.json";
 
 export async function results() {
   for (const url of [RESULTS, new URL("results.json", import.meta.url)]) {

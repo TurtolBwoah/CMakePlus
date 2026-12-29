@@ -28,7 +28,7 @@ jobs:
       - run: python website/build.py
         env:
           # Follows the repository when it is renamed.
-          SITE_URL: ${{ steps.pages.outputs.base_url || 'https://turtolbwoah.github.io/Kestrel' }}
+          SITE_URL: ${{ steps.pages.outputs.base_url || 'https://turtolbwoah.github.io/Windhover' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
