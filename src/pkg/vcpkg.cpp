@@ -618,6 +618,8 @@ Result<InstallResult> ensureInstalled(const InstallRequest& req) {
         if (it != env.end()) it->second = std::move(value);
         else env.emplace_back(std::move(name), std::move(value));
     };
+    // Set but empty, vcpkg on Windows takes it for a folder and fails.
+    std::erase_if(env, [](const platform::EnvVar& v) { return v.first == "VCPKG_ROOT" && v.second.empty(); });
     if (req.jobs) setEnv("VCPKG_MAX_CONCURRENCY", std::to_string(req.jobs));
 #ifndef _WIN32
     // vcpkg's Linux and macOS toolchains use CC/CXX: build dependencies with
