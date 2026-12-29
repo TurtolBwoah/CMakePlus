@@ -31,7 +31,9 @@ Release packages: `python3 tools/package.py --build build [--config Release] --o
 the build into a zip (`windhover-<version>-<os>-<arch>.zip`: `bin/wind`, `bin/ninja`,
 licenses) with a `.sha256`, and for Windows also writes the scoop manifest and the winget
 manifests. Pushing a `v*` tag runs `.github/workflows/release.yml`, which attaches them to a
-draft GitHub release.
+draft GitHub release; running that workflow by hand with "publish" ticked releases them directly.
+`install.sh` and `install.ps1` download from those releases; `python3 tools/test_install.py dist`
+tries them on local zips.
 
 ## Repository layout
 
