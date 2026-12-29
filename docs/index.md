@@ -8,6 +8,8 @@ If you have a CMake project, run `wind import` in its folder and read [Move from
 
 | Command | What it does |
 |---|---|
+| `wind new hello` | Starts a project in a new folder |
+| `wind run` | Builds the program and starts it |
 | `wind build` | Builds the project. Plain `wind` does the same. |
 | `wind build -c release` | Builds the optimized version |
 | `wind test` | Builds and runs the tests |
@@ -15,7 +17,7 @@ If you have a CMake project, run `wind import` in its folder and read [Move from
 | `wind doctor` | Shows which compiler Windhover found |
 | `wind explain E0101` | Explains an error and how to fix it |
 
-They work in every folder of the project. [All commands](guide/commands.md)
+Except for `wind new`, they work in every folder of the project. [All commands](guide/commands.md)
 
 ## Common questions
 

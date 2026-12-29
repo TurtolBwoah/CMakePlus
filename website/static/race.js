@@ -7,6 +7,8 @@ const speedText = race.querySelector(".speed");
 const lanes = [...race.querySelectorAll(".fill")].map(fill => ({ tool: fill.dataset.tool, fill, time: race.querySelector(`.time[data-tool="${fill.dataset.tool}"]`) }));
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let runs, frame;
+// The first race waits until all bars are on the screen, a little above its lower edge.
+const view = new IntersectionObserver(entries => { if (entries.at(-1).intersectionRatio >= .99) start(true); }, { threshold: .99, rootMargin: "0px 0px -12% 0px" });
 
 // One cell per source file, compiled in a random order. After an edit only a part of them is.
 const wall = race.querySelector(".files");
@@ -27,6 +29,7 @@ function times() {
 }
 
 function start(animate) {
+  if (animate) view.disconnect();
   cancelAnimationFrame(frame);
   const t = times();
   if (!t) return;
@@ -44,7 +47,8 @@ function start(animate) {
   };
   // Nobody wants to wait for the real thing: at most 7 seconds.
   const speed = [1, 2, 5, 10, 20, 50, 100, 200].find(s => slowest / s <= 7) ?? 500;
-  if (!animate || still.matches) { speedText.textContent = ""; show(slowest); return; }
+  if (still.matches) { speedText.textContent = ""; show(slowest); return; }
+  if (!animate) { show(0); return; }
   const played = speed > 1 ? `Played ${speed} times faster than it was.` : "Played at real speed.";
   let begin;
   const tick = ms => {
@@ -62,4 +66,5 @@ runs = (await results()).runs;
 for (const s of [project, system, what]) { s.disabled = false; s.addEventListener("change", () => start(true)); }
 again.hidden = false;
 again.addEventListener("click", () => start(true));
-start(true);
+start(false);
+view.observe(race.querySelector(".lanes"));

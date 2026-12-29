@@ -5,12 +5,13 @@ wind [-C <dir>] [-v] <command> [options]
 ```
 
 wind looks for `windhover.toml` in the current folder and its parents, so commands work
-from any folder inside the project. `wind --help` prints them all.
+from any folder inside the project. `wind help` shows the most used commands, `wind help build` the options of one, and `wind help all` everything.
 
 ## All commands
 
 | Command | What it does |
 |---|---|
+| [`new`](#new), [`run`](#run) | Start a project, build a program and start it |
 | [`build`](#build), [`test`](#test), [`clean`](#clean) | Build the project, run its tests, remove the outputs |
 | [`options`](#options), [`show`](#show) | List the build script's options, print the project as Windhover sees it |
 | [`doctor`](#doctor), [`version`](#version) | Check the computer's setup, print the version |
@@ -35,6 +36,25 @@ Variables such as `WINDHOVER_TOOLCHAIN` are on the page about [environment varia
 | `-D <name>=<value>` | Set an [option](scripting.md#options) of the project's build script. It stays set until `-D <name>=` goes back to the default. |
 | `--refresh-toolchain` | Run toolchain discovery again instead of using the cached result |
 | `-h`, `--help` | Show the help |
+
+## `new`
+
+```text
+wind new [<folder>]
+```
+
+Starts a project in a new folder, or in the current one. It writes a `windhover.toml` and a `.gitignore`. If there are C or C++ files
+in `src` or next to it, the project uses those. If not, you also get a first program in `src/main.cpp`. Existing files
+are never changed.
+
+## `run`
+
+```text
+wind run [-c <config>] [<target>] [-- args...]
+```
+
+Builds a program and starts it in the current folder. You only have to name it if the project has more than one. What comes
+after `--` goes to the program, and `wind` ends with the program's exit code.
 
 ## `build`
 

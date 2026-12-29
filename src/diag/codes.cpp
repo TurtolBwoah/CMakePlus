@@ -26,8 +26,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "points at where the parser stopped. Fix the syntax there; see https://toml.io for the rules."},
     {"E0006", "No windhover.toml or windhover.build found",
      "windhover looks for one of them in the current folder and its parents (or in the folder given\n"
-     "with -C). Fix: run it inside a project, pass -C <folder>, or create one with a windhover.toml\n"
-     "(In a CMake project, `wind import` writes one.)"},
+     "with -C). Fix: run it inside a project, pass -C <folder>, or start a project with `wind new`.\n"
+     "(In a CMake project, `wind import` writes a windhover.toml.)"},
     {"E0010", "Not part of the build",
      "`wind explain` was given a file or target name that the build of this config does not know.\n"
      "Check the spelling and the config (-c); a source excluded by a [[when]] block or a glob is not part\n"
@@ -265,8 +265,8 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "Building for another system needs its compiler or SDK: the Android NDK (ANDROID_NDK_HOME), Xcode on a\n"
      "Mac, the Emscripten SDK (EMSDK), the WASI SDK (WASI_SDK_PATH), or a GCC or Clang for its target triple.\n"
      "[platform.<name>] can name a compiler and sysroot."},
-    {"E3012", "Tests cannot run here",
-     "The tests are built for another system, and no emulator or device to run them on was found. Install one\n"
+    {"E3012", "Programs of this platform cannot run here",
+     "The program is built for another system, and no emulator or device to run them on was found. Install one\n"
      "(qemu-user for Linux, wine for Windows, adb for Android, node for Emscripten, wasmtime for WASI), or set\n"
      "runner in [platform.<name>] to the command that starts a program."},
     {"E3100", "vcpkg not found",

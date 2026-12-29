@@ -2,7 +2,7 @@
 """Keeps the user guide (docs/guide/) in step with the code:
 
 - every key of schemas/windhover-1.schema.json appears as `key` in a manifest*.md page;
-- every command and option of `wind --help` appears in a commands*.md page, and
+- every command and option of `wind help all` appears in a commands*.md page, and
   every WINDHOVER_* variable of the help in environment.md;
 - every TOML block in the guide that starts with `format = 1` is valid TOML and passes
   the JSON Schema (skipped without the jsonschema module), and every other TOML
@@ -47,7 +47,7 @@ def main():
         if f"`{key}`" not in manifest_md and f"[{key}]" not in manifest_md and f"[{key}." not in manifest_md and f".{key}]" not in manifest_md:
             problems.append(f"no manifest*.md page mentions the manifest key '{key}'")
 
-    help_text = subprocess.run([sys.argv[1], "--help"], capture_output=True, text=True, check=True).stdout
+    help_text = subprocess.run([sys.argv[1], "help", "all"], capture_output=True, text=True, check=True).stdout
     commands_md = "\n".join(p.read_text(encoding="utf-8") for p in [*sorted(GUIDE.glob("commands*.md")), GUIDE / "environment.md"])
     section = None
     for line in help_text.splitlines():

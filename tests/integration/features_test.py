@@ -23,6 +23,7 @@
   helpers  `wind build --with <host>`, compiles on another computer
   shard    `wind build --shard i/n`, one build on several machines
   templates `wind templates <target> --apply` shares repeated instantiations
+  start    `wind new`, `wind run`, the short help and typing mistakes
   script   windhover.build scripts: examples/script, options, what makes them run anew
 """
 import argparse
@@ -2934,6 +2935,8 @@ def test_warm(wind, work):
     root = os.path.join(base, "mine", "game")
     time.sleep(0.2)
     run(wind, root, "build", env=env)
+    if WINDOWS:  # an object of the same second is compiled again: link.exe would take it for the old one
+        time.sleep(1)
     write(theirs, {"game/src/part.h": "#pragma once\n#define VALUE 2\n"})
     g(theirs, "commit", "-qam", "two")
     write(root, {"src/a.cpp": '#include "part.h"\nint a() { return VALUE; }  // mine\n'})
@@ -4139,6 +4142,41 @@ def test_pkg_config(wind, work):
     out = run(wind, root, "build", expect=2, env={**os.environ, "PKG_CONFIG_PATH": ""})
     check("E3115" in out, f"pkg_config: missing module gave\n{out}")
     print("ok: pkg_config dependencies")
+
+
+def test_start(wind, work):
+    root = os.path.join(work, "start")
+    os.makedirs(root)
+    check("wind new" in run(wind, root, "-C", ".", "build", expect=2), "an empty folder should lead to `wind new`")
+    run(wind, root, "new", "My App")
+    app = os.path.join(root, "My App")
+    check("Hello from my-app!" in run(wind, app, "run"), "the first program did not run")
+    check("already" in run(wind, app, "new", expect=2), "`wind new` replaced a project")
+    # Sources that are there stay as they are; the program's arguments and exit code pass through.
+    write(root, {"old/src/deep/main.cc": "int main(int argc, char**) { return argc; }"})
+    old = os.path.join(root, "old")
+    run(wind, old, "new")
+    check(not os.path.exists(os.path.join(old, "src", "main.cpp")), "`wind new` added a program to existing sources")
+    run(wind, old, "run", "--", "-c", "b", expect=3)
+    # Several programs: one has to be named, and a library is none.
+    write(root, {"many/windhover.build": """
+        lib = static_library("lib", "lib.cpp")
+        for n in ["one", "two"] { executable(n, "${n}.cpp", deps = lib) }
+        """, "many/lib.cpp": "int f() { return 5; }", "many/one.cpp": "int f(); int main() { return f(); }",
+        "many/two.cpp": "int f(); int main() { return f() + 1; }"})
+    many = os.path.join(root, "many")
+    check("one, two" in run(wind, many, "run", expect=2), "`wind run` should name the programs")
+    run(wind, many, "run", "two", expect=6)
+    check("library" in run(wind, many, "run", "lib", expect=2), "`wind run` took a library")
+    # Help is short, and about what was asked.
+    check("did you mean 'wind build'" in run(wind, root, "bild", expect=2), "no suggestion for a command")
+    out = run(wind, root, "build", "--jbos", "3", expect=2)
+    check("did you mean '--jobs'" in out and len(out.splitlines()) < 8, f"an unknown option:\n{out}")
+    check("--junit" in run(wind, root, "test", "--help") and "--junit" not in run(wind, root, "help", "build"), "the help of one command")
+    everything = run(wind, root, "help", "all")
+    for command in re.findall(r"^  ([a-z]+)\b.*", everything[everything.index("commands:"):everything.index("global options:")], re.M):
+        check(f"  {command}" in run(wind, root, "help", command), f"`wind help {command}`")
+    print("ok: wind new, wind run and the help")
 
 
 def test_script(wind, work):

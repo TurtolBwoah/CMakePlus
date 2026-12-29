@@ -62,8 +62,7 @@ bool findRoot(Session& s) {
                                      s.global.directory.empty() ? " or any parent directory" : ""));
             if (platform::statFile(start / "CMakeLists.txt").exists)
                 e.help.push_back("this is a CMake project: `wind import` writes a windhover.toml for it");
-            else e.help.push_back("create one:\n\n    format = 1\n\n    [project]\n    name = \"hello\"\n\n"
-                             "    [target.hello]\n    type = \"executable\"\n    sources = [\"src/*.cpp\"]");
+            else e.help.push_back("`wind new` starts a project here, and `wind new hello` one in a new folder");
             s.report(e);
             return false;
         }

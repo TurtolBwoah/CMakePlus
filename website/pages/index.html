@@ -8,7 +8,7 @@
 <div class="pitch">
 <h1>Stop waiting for your builds</h1>
 <p>Windhover is a build tool for C and C++. Write one short file, run one command, and it is usually done before CMake or Meson. It is free, and it runs on Windows, Linux and macOS.</p>
-{{ "$ wind build" | code("console") }}
+{{ "$ wind new hello\n$ cd hello\n$ wind run" | code("console") }}
 <p><a class="button" href="install/">Get Windhover</a> <a class="button plain" href="docs/guide/">Make a first project</a></p>
 </div>
 
@@ -68,7 +68,7 @@ sources = ["src/*.cpp"]
 packages = ["fmt"]
 ''' | code("toml") }}
 {{ '''
-$ wind build
+$ wind run
 $ wind test
 ''' | code("console") }}
 </div>

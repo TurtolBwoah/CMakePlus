@@ -143,7 +143,7 @@ windhover_module(profile
   DEPS windhover::graph windhover::pkg
   PRIVATE_DEPS windhover_third_party_flamegrapher)
 
-add_executable(wind src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/import_configure.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp)
+add_executable(wind src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/cli/import.cpp src/cli/import_configure.cpp src/cli/cache.cpp src/cli/test.cpp src/cli/deps.cpp src/cli/explain.cpp src/cli/check.cpp src/cli/pch.cpp src/cli/templates.cpp src/cli/pgo.cpp src/cli/tune.cpp src/cli/against.cpp src/cli/flamegrapher.cpp src/cli/clang.cpp src/cli/start.cpp)
 target_link_libraries(wind PRIVATE windhover::exec windhover::export windhover::testrun windhover::profile)
 target_compile_definitions(wind PRIVATE WINDHOVER_VERSION="${PROJECT_VERSION}")
 windhover_warnings(wind)
