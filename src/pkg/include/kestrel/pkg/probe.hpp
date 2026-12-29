@@ -31,7 +31,7 @@ struct ResolvedRef {
     std::string ref;                        // normalized: "port" or "port::Selector" (no "pkg:")
     std::string port;
     std::vector<std::string> cmakeTargets;  // the CMake targets consumed ("fmt::fmt")
-    std::string how;                        // "usage block 1", "targets override", "config packages", "manual"
+    std::string how;                        // "usage block 1", "targets override", "config packages", "manual", "prebuilt"
     PackageUsage debug, release;
     friend bool operator==(const ResolvedRef&, const ResolvedRef&) = default;
 };
@@ -89,6 +89,11 @@ struct ProbeRequest {
 // Errors: E3110 (named target missing), E3111 (nothing resolved), E3112
 // (probe configure failed), E3113 (cmake not found).
 [[nodiscard]] diag::Result<PackageSet> resolvePackages(const ProbeRequest& req);
+
+// Resolves the references among `refs` whose dependency is `prebuilt` and whose
+// `platform` matches; paths are relative to `root`. Nothing is run or installed.
+[[nodiscard]] std::vector<ResolvedRef> resolvePrebuilt(const manifest::Manifest& m, const std::vector<std::string>& refs,
+                                                       const manifest::CfgContext& ctx, const std::filesystem::path& root);
 
 // Text form of a PackageSet (the probe cache file) and back.
 [[nodiscard]] std::string serialize(const PackageSet& s);

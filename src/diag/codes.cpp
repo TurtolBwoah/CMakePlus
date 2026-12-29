@@ -63,8 +63,9 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "with type = \"test\". Set the type to \"test\", or remove the table."},
     {"E0110", "Invalid version or path",
      "A package version must be a vcpkg version such as \"1.14.1\" (a minimum) or \"*\"; ranges are not\n"
-     "supported. Paths in a manual package must be relative to its installed triplet folder. [cache]\n"
-     "backend = \"kestrel\" is built in and takes no 'program'."},
+     "supported. Paths in a manual package must be relative to its installed triplet folder,\n"
+     "those in a prebuilt one to the manifest.\n"
+     "[cache] backend = \"kestrel\" is built in and takes no 'program'."},
 
     // ---- E02xx: references between targets and packages
     {"E0201", "Unknown target",
@@ -187,9 +188,9 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
     {"E0704", "Configs need different vcpkg triplets",
      "Two configs use different runtime kinds (static and dynamic), so they need different vcpkg\n"
      "triplets. Build them separately (-c), or give them the same runtime kind."},
-    {"E0705", "pkg_config mixed with vcpkg keys",
+    {"E0705", "pkg_config or prebuilt mixed with vcpkg keys",
      "A dependency with 'pkg_config' is a library installed on the system. Only 'link' and 'platform' go\n"
-     "with it; version, features and the other keys belong to vcpkg packages."},
+     "with it, and only 'platform' with 'prebuilt'; the other keys belong to vcpkg packages."},
 
     // ---- E08xx: cache
     {"E0801", "[cache] program not found",

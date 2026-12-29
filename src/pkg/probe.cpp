@@ -32,7 +32,8 @@ const ResolvedRef* PackageSet::find(std::string_view ref) const {
 const PackageUsage* PackageSet::usage(std::string_view ref, bool debugRuntime) const {
     const ResolvedRef* r = find(ref);
     if (!r) return nullptr;
-    const bool release = !debugRuntime || releaseOnly || std::ranges::contains(releaseInDebug, r->port);
+    // [vcpkg] release_in_debug is about ports, not about prebuilt libraries.
+    const bool release = !debugRuntime || (releaseOnly && r->how != "prebuilt") || std::ranges::contains(releaseInDebug, r->port);
     return release ? &r->release : &r->debug;
 }
 
@@ -531,7 +532,37 @@ PackageUsage subtract(const TargetFlags& f, const TargetFlags& base, const std::
     return u;
 }
 
+// The usage of [dependencies.X.manual] or .prebuilt, whose paths are relative to `base`.
+ResolvedRef writtenUsage(const std::string& ref, const std::string& port, const char* how, const manifest::ManualUsage& mu,
+                         const fs::path& base) {
+    ResolvedRef r;
+    r.ref = ref;
+    r.port = port;
+    r.how = how;
+    auto abs = [&](const std::string& rel) { return platform::toUtf8(base / platform::fromUtf8(rel)); };
+    for (auto* u : {&r.debug, &r.release}) {
+        for (const auto& i : mu.includes) u->includes.push_back(abs(i.value));
+        for (const auto& d : mu.defines) u->defines.push_back(d.value);
+        for (const auto& l : (u == &r.debug ? mu.libsDebug : mu.libsRelease)) u->linkItems.push_back(abs(l.value));
+        for (const auto& l : mu.libs) u->linkItems.push_back(abs(l.value));
+    }
+    return r;
+}
+
 }  // namespace
+
+std::vector<ResolvedRef> resolvePrebuilt(const manifest::Manifest& m, const std::vector<std::string>& refs,
+                                         const manifest::CfgContext& ctx, const fs::path& root) {
+    std::vector<ResolvedRef> out;
+    for (const auto& ref : refs) {
+        const auto pr = manifest::parsePackageRef(ref);
+        const auto dep = std::ranges::find_if(m.dependencies, [&](const auto& d) { return d.name.value == pr.port; });
+        if (dep == m.dependencies.end() || !dep->prebuilt) continue;
+        if (dep->platform && !manifest::evalCfg(*dep->platform, ctx)) continue;
+        out.push_back(writtenUsage(ref, pr.port, "prebuilt", *dep->prebuilt, root));
+    }
+    return out;
+}
 
 diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
     const manifest::Manifest& m = *req.manifest;
@@ -554,21 +585,9 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
     for (const auto& ref : req.refs) {
         const auto pr = manifest::parsePackageRef(ref);
         const manifest::Dependency* dep = depOf(pr.port);
-        if (dep && !dep->pkgConfig.empty()) continue;  // resolvePkgConfig
+        if (dep && !dep->fromVcpkg()) continue;  // resolvePkgConfig, resolvePrebuilt
         if (dep && dep->manual) {
-            ResolvedRef r;
-            r.ref = ref;
-            r.port = pr.port;
-            r.how = "manual";
-            const auto& mu = *dep->manual;
-            auto abs = [&](const std::string& rel) { return platform::toUtf8(instDir / platform::fromUtf8(rel)); };
-            for (auto* u : {&r.debug, &r.release}) {
-                for (const auto& i : mu.includes) u->includes.push_back(abs(i.value));
-                for (const auto& d : mu.defines) u->defines.push_back(d.value);
-                for (const auto& l : (u == &r.debug ? mu.libsDebug : mu.libsRelease)) u->linkItems.push_back(abs(l.value));
-                for (const auto& l : mu.libs) u->linkItems.push_back(abs(l.value));
-            }
-            set.refs.push_back(std::move(r));
+            set.refs.push_back(writtenUsage(ref, pr.port, "manual", *dep->manual, instDir));
             continue;
         }
         // A package that ships CPS is read directly (Doc 9 §9.6 step 2).

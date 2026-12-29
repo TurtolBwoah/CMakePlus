@@ -14,6 +14,7 @@
   cache  [cache] runs compiles (and only compiles) through the launcher
   explain  `kestrel explain` for targets, sources, headers and outputs
   report   the Chrome trace written by each build and `kestrel report`
+  prebuilt  [dependencies.X] prebuilt, a library used without vcpkg
   pch      precompiled headers (pch, pch_reuse_from) and unity builds
   project_pch  precompiled headers picked from the project's own headers
   check    `kestrel check --unity` finds unity-unsafe code
@@ -3893,6 +3894,62 @@ def test_configure(kestrel, work):
     run(kestrel, root, "build", "-c", "release")
     check(program(root, "release", "app") == "cfg 10110 other", "configure: [[when]] steps apply per configuration")
     print("ok: [[configure]], for_each and runtime_dir")
+
+
+def test_prebuilt(kestrel, work):
+    root = os.path.join(work, "prebuilt")
+    sdk = os.path.join(root, "sdk")
+
+    def build_sdk(number):
+        write(sdk, {
+            "kestrel.toml": """
+                format = 1
+                [project]
+                name = "sdk"
+                [target.sdk]
+                type = "static"
+                sources = ["sdk.cpp"]
+            """,
+            "sdk.cpp": f"int sdkNumber() {{ return {number}; }}\n",
+        })
+        run(kestrel, sdk, "build")
+        run(kestrel, sdk, "build", "-c", "release")
+
+    build_sdk(1)
+    lib = "sdk.lib" if WINDOWS else "libsdk.a"
+    write(root, {
+        "kestrel.toml": f"""
+            format = 1
+            [project]
+            name = "prebuilt"
+            [dependencies.sdk]
+            prebuilt = {{ includes = ["include"], defines = ["SDK=7"], libs = {{ debug = ["sdk/out/debug/lib/{lib}"], release = ["sdk/out/release/lib/{lib}"] }} }}
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            packages = ["sdk"]
+        """,
+        "include/sdk.h": "int sdkNumber();\n",
+        "main.cpp": """
+            #include <cstdio>
+            #include <sdk.h>
+            int main() { std::printf("%d %d", sdkNumber(), SDK); }
+        """,
+        # The user's own, which Kestrel neither reads nor complains about.
+        "vcpkg.json": "{}\n",
+    })
+    # A vcpkg that would fail if anything looked for it.
+    env = {**os.environ, "VCPKG_ROOT": os.path.join(root, "no-vcpkg")}
+    run(kestrel, root, "build", env=env)
+    run(kestrel, root, "build", "-c", "release", env=env)
+    check(program(root, "debug", "app") == "1 7" and program(root, "release", "app") == "1 7", "prebuilt: wrong output")
+    out = run(kestrel, root, "deps", env=env)
+    check("via prebuilt" in out and "sdk/out/debug/lib/" + lib in out.replace("\\", "/"), f"prebuilt: deps shows\n{out}")
+    check("no work to do" in run(kestrel, root, "build", env=env), "prebuilt: second build is not a no-op")
+    build_sdk(2)
+    run(kestrel, root, "build", env=env)
+    check(program(root, "debug", "app") == "2 7", "prebuilt: a changed library did not relink the program")
+    print("ok: prebuilt dependencies")
 
 
 def test_pkg_config(kestrel, work):

@@ -197,7 +197,7 @@ Three parts, in order of payoff per effort:
 - **Others:** sccache/ccache are per-invocation by design. Bazel/Buck2 batch remote lookups, but
   need their own build language.
 - **Status:** done. Hits are restored in-process and written to Ninja's logs instead of into the
-  graph (see "Restoring before Ninja starts" in `docs/design/m1-notes.md`). All-hit build of
+  graph (see "Restoring before Ninja starts" in `docs/design/m5-notes.md`). All-hit build of
   1,001 empty files: 1.09 s before, 0.12 s after.
 - **Risk:** keys computed in-process must equal the wrapper's keys; guardrail: a debug mode that
   computes both and asserts equality, plus the existing verifier.
@@ -262,7 +262,7 @@ Three parts, in order of payoff per effort:
     `extern template` declarations into a generated header and one TU with the explicit
     instantiations (suggest-first, like `pch --apply`). Built with the declarations at the
     end of the owning headers instead of a generated header: see "Shared template
-    instantiations" in [m1-notes](../design/m1-notes.md).
+    instantiations" in [m6-notes](../design/m6-notes.md).
   - Header cost attribution per *include edge*: "`cli.hpp` costs 747 ms in 10 TUs, 80% of it
     through `<chrono>` via `profile.hpp`", so users can cut the one include that matters.
 - **Evidence:** template instantiation ≥ 65 s of 194 s compiler time in the self-build; backend

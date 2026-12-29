@@ -7,12 +7,12 @@ It runs on Windows, Linux and macOS with MSVC, GCC or Clang, and gets packages f
 
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-dark.svg">
-    <img alt="Bar chart: build times of abseil, protobuf and Apache Arrow on Windows with Kestrel, CMake and Meson" src="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-dark.png">
+    <img width="380" alt="Bar chart: build times of abseil, protobuf and Apache Arrow on Windows with Kestrel, CMake and Meson" src="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-light.png">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-dark.svg">
-    <img alt="Bar chart: build times of abseil, protobuf and Apache Arrow on Linux with Kestrel, CMake and Meson" src="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-dark.png">
+    <img width="380" alt="Bar chart: build times of abseil, protobuf and Apache Arrow on Linux with Kestrel, CMake and Meson" src="https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-light.png">
   </picture>
 </p>
 
