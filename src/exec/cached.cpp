@@ -4,6 +4,7 @@
 #include <windhover/diag/log.hpp>
 #include <windhover/fp/path.hpp>
 #include <windhover/exec/helpers.hpp>
+#include <windhover/exec/objects.hpp>
 #include <windhover/platform/channel.hpp>
 #include <windhover/platform/fs.hpp>
 #include <windhover/platform/process.hpp>
@@ -114,9 +115,11 @@ std::optional<fp::Hash256> detail::secondKey(const fp::Hash256& k1, const cache:
 namespace {
 
 // A result may only write this action's own outputs (a remote, or a damaged
-// local entry, must not name other paths).
-bool outputsMatch(const cache::ActionResult& r, const CachedRun& run) {
-    if (r.outputs.size() != run.outputs.size()) return false;
+// local entry, must not name other paths). `withPch`: see Hit::withPch.
+bool outputsMatch(const cache::ActionResult& r, const CachedRun& run, bool withPch) {
+    const bool objectOnly = !withPch && sharesPchObject(run) && std::ranges::none_of(r.outputs, [](const auto& o) { return isPch(o.path); });
+    const auto wanted = std::ranges::count_if(run.outputs, [&](const std::string& o) { return !objectOnly || !isPch(o); });
+    if (r.outputs.empty() || r.outputs.size() != static_cast<std::size_t>(wanted)) return false;
     for (const auto& o : r.outputs)
         if (!std::ranges::contains(run.outputs, o.path)) return false;
     return true;
@@ -140,8 +143,34 @@ bool travels(const std::vector<std::string>& contents, const RootMap& map) {
 // Precompiled headers go to a remote packed as in the local store: they are large.
 constexpr std::string_view kPacked = ".packed";
 
-bool isPch(std::string_view path) { return path.ends_with(".gch") || path.ends_with(".pch") || path.ends_with(".pcm") || path.ends_with(".gcm"); }
+bool isObject(std::string_view path) { return path.ends_with(".obj"); }
 
+// The folder of the precompiled header that a step uses or makes, or empty.
+std::string pchDirOf(const CachedRun& run) {
+    for (const auto* files : {&run.inputs, &run.outputs})
+        for (const auto& f : *files)
+            if (f.ends_with(".pch")) return fp::joinPath(platform::toUtf8(fs::current_path()), f.substr(0, f.find_last_of('/')));
+    return {};
+}
+
+// What the disk gets instead of an object from the cache or from cl.
+std::string localized(std::string content, const std::string& path, const CachedRun& run) {
+    auto local = localObject(content, platform::toUtf8(fs::current_path()), path, pchDirOf(run));
+    return local ? std::move(*local) : std::move(content);
+}
+
+std::uint32_t signatureOf(const fp::Hash256& key) { return static_cast<std::uint32_t>(std::stoul(key.hex().substr(0, 8), nullptr, 16)) | 1; }
+
+// A hit as it is in this folder. (The digests then speak for the files, too.)
+void localize(Hit& h, const CachedRun& run, const RootMap& map) {
+    if (!localizesObjects(run)) return;
+    h.stdoutText = map.outputToLocal(h.stdoutText);
+    for (std::size_t i = 0; i < h.contents.size(); ++i)
+        if (isObject(h.result.outputs[i].path) && h.contents[i]) {
+            h.contents[i] = localized(std::move(*h.contents[i]), h.result.outputs[i].path, run);
+            h.result.outputs[i].digest = fp::hashBytes(*h.contents[i]);
+        }
+}
 
 // Precompiled headers that a placeholder can stand for. (Not modules: what
 // imports one may read it without naming it as an input.)
@@ -177,7 +206,7 @@ bool usesBuildTime(std::string_view text) {
 std::optional<Hit> tryLocalKey(cache::Store& store, const fp::Hash256& k, const CachedRun& run, const RootMap& map, bool withPch) {
     auto r = store.getAction(storeKey(k, run, map));
     if (!r && run.pch) r = store.getAction(k);
-    if (!r || r->exitCode != 0 || !outputsMatch(*r, run)) return std::nullopt;
+    if (!r || r->exitCode != 0 || !outputsMatch(*r, run, withPch)) return std::nullopt;
     Hit h{k, std::move(*r), {}, {}};
     h.withPch = withPch;
     for (const auto& o : h.result.outputs) {
@@ -185,7 +214,7 @@ std::optional<Hit> tryLocalKey(cache::Store& store, const fp::Hash256& k, const 
         // another size is a different one, and only linkerWouldMiss looks at it.
         const auto old = std::ranges::contains(run.preserve, o.path) ? platform::statFile(platform::fromUtf8(o.path)) : platform::FileStat{};
         const bool compared = old.exists && (old.size == o.size || run.deps == CachedRun::Deps::Msvc);
-        if (!o.content && o.path != run.depfile && !compared) {
+        if (!o.content && o.path != run.depfile && !compared && !(localizesObjects(run) && isObject(o.path))) {
             if (!store.hasBlob(o.digest)) return std::nullopt;
             h.contents.emplace_back();
             continue;
@@ -199,17 +228,19 @@ std::optional<Hit> tryLocalKey(cache::Store& store, const fp::Hash256& k, const 
         if (!c) return std::nullopt;
         h.stdoutText = std::move(*c);
     }
+    localize(h, run, map);
     return h;
 }
 
 // Downloads a remote result into the local store.
-std::optional<Hit> pullRemote(cache::Remote& remote, cache::Store& store, const fp::Hash256& key, const CachedRun& run) {
+std::optional<Hit> pullRemote(cache::Remote& remote, cache::Store& store, const fp::Hash256& key, const CachedRun& run, const RootMap& map) {
     auto rr = remote.getAction(key);
     if (!rr || rr->exitCode != 0) return std::nullopt;
     Hit h{key, {}, {}, {}};
     h.remote = true;
+    h.withPch = !run.pch;
     for (const auto& o : rr->outputs) h.result.outputs.push_back({o.path, {}, 0, false, std::nullopt});
-    if (!outputsMatch(h.result, run)) return std::nullopt;
+    if (!outputsMatch(h.result, run, h.withPch)) return std::nullopt;
     h.result.outputs.clear();
     for (const auto& o : rr->outputs) {
         auto c = remote.contentOf(o);
@@ -230,6 +261,7 @@ std::optional<Hit> pullRemote(cache::Remote& remote, cache::Store& store, const 
         h.stdoutText = std::move(*c);
     }
     (void)store.putAction(key, h.result);
+    localize(h, run, map);
     return h;
 }
 
@@ -243,6 +275,36 @@ bool knownRemoteMiss(const CachedRun& run, const fp::Hash256& k1) {
 }  // namespace
 
 namespace detail {
+
+bool isPch(std::string_view path) { return path.ends_with(".gch") || path.ends_with(".pch") || path.ends_with(".pcm") || path.ends_with(".gcm"); }
+
+bool pchKeyedByContent(const CachedRun& run) {
+    return run.pch && run.deps == CachedRun::Deps::Msvc && !(run.portable && std::ranges::any_of(run.outputs, isPch));
+}
+
+std::string RootMap::outputToPortable(std::string_view s) const {
+    if (root.empty()) return std::string(s);
+    const auto comparable = [](std::string_view x) {
+        std::string c = fp::asciiLower(x);
+        std::ranges::replace(c, '\\', '/');
+        return c;
+    };
+    const std::string text = comparable(s), from = comparable(root) + "/";
+    std::string out;
+    std::size_t pos = 0;
+    for (std::size_t at; (at = text.find(from, pos)) != std::string::npos; pos = at + from.size() - 1) {
+        out += s.substr(pos, at - pos);
+        out += "$SRC";
+    }
+    out += s.substr(pos);
+    return out;
+}
+
+std::string RootMap::outputToLocal(std::string_view s) const {
+    std::string native = root;
+    std::ranges::replace(native, '/', '\\');
+    return root.empty() ? std::string(s) : fp::mapRoot(s, "$SRC", native);
+}
 
 bool isOwnWrapper(std::string_view path, std::string_view content) {
     const auto name = path.substr(path.find_last_of('/') + 1);
@@ -300,7 +362,11 @@ RootMap rootMapFor(bool portable) {
 // "g++ -> .o". A verification mismatch turns caching off for the class.
 std::string ruleClass(const CachedRun& run, const std::vector<std::string>& argv) {
     std::string tool = platform::toUtf8(platform::fromUtf8(argv.front()).filename());
-    std::string ext = run.outputs.empty() ? std::string() : platform::toUtf8(platform::fromUtf8(run.outputs.front()).extension());
+    // MSVC's precompiled headers come with an object, but are never verified:
+    // what is wrong with a compile must not take them out of the cache.
+    const auto pch = std::ranges::find_if(run.outputs, isPch);
+    const auto out = pch != run.outputs.end() ? pch : run.outputs.begin();
+    std::string ext = out == run.outputs.end() ? std::string() : platform::toUtf8(platform::fromUtf8(*out).extension());
     return std::format("{} -> {}", tool, ext.empty() ? std::string("(no extension)") : ext);
 }
 
@@ -359,12 +425,12 @@ static std::optional<std::vector<cache::DepSet>> remoteManifest(cache::Remote& r
 
 std::optional<Hit> lookupRemote(cache::Remote& remote, cache::Store& store, const fp::Hash256& k1, const CachedRun& run,
                                 const std::vector<std::string>& searchDirs, const RootMap& map, FileFacts& files) {
-    if (!run.direct) return pullRemote(remote, store, k1, run);
+    if (!run.direct) return pullRemote(remote, store, k1, run, map);
     auto sets = remoteManifest(remote, k1);
     if (!sets) return std::nullopt;
     for (const auto& set : *sets)
         if (auto k2 = secondKey(k1, set, searchDirs, map, files))
-            if (auto h = pullRemote(remote, store, *k2, run)) {
+            if (auto h = pullRemote(remote, store, *k2, run, map)) {
                 (void)store.addToManifest(k1, set);
                 return h;
             }
@@ -417,7 +483,7 @@ Result<void> restore(cache::Store& store, const Hit& hit, const CachedRun& run, 
 }
 
 Result<platform::ProcessResult> runCommand(const CachedRun& run, const std::vector<std::string>& argv,
-                                           const CommandContext& ctx) {
+                                           const CommandContext& ctx, std::map<std::string, std::string>* portable) {
     const auto before = snapshot(run.preserve);
     platform::ProcessSpec spec;
     spec.exe = platform::fromUtf8(argv.front());
@@ -436,6 +502,22 @@ Result<platform::ProcessResult> runCommand(const CachedRun& run, const std::vect
             if (ec) fs::copy_file(object, dwo, ec);  // no hard links there
             if (ec) return diag::fail("", std::format("cannot write {}: {}", out, ec.message()));
         }
+    if (r && r->exitCode == 0 && localizesObjects(run)) {
+        std::optional<fp::Hash256> pch;
+        for (const auto& in : run.inputs)
+            if (in.ends_with(".pch")) pch = readPchKey(in);
+        for (const auto& out : run.outputs) {
+            if (!isObject(out)) continue;
+            auto object = platform::readFile(platform::fromUtf8(out));
+            if (!object) return diag::fail("", std::format("cannot read {}", out));
+            const std::string made = *object;
+            if (pch) signObject(*object, signatureOf(*pch));
+            const std::string local = localized(*object, out, run);
+            if (local != made)
+                if (auto w = platform::atomicWriteUnflushed(platform::fromUtf8(out), local); !w) return std::unexpected(w.error());
+            if (portable) (*portable)[out] = std::move(*object);
+        }
+    }
     if (r && r->exitCode == 0) restoreMtimes(before);
     if (r && run.portable && !r->output.empty())
         // "out/debug/pch/app/../../../../src/a.h:3: warning": the wrapper names headers that way.
@@ -467,6 +549,8 @@ Result<Verified> verifyHit(cache::Store& store, const Hit& hit, const CachedRun&
         auto now = platform::readFile(platform::fromUtf8(outputs[i].path));
         if (now && outputs[i].path == run.depfile) now = map.toPortable(*now);
         if (now && outputsEquivalent(*now, *hit.contents[i])) continue;
+        // One made in another folder names that one in its debug info.
+        if (now && localizesObjects(run) && sameCode(*now, *hit.contents[i])) continue;
         const std::string rule = ruleClass(run, argv);
         if (auto q = store.quarantine(rule, outputs[i].path, *hit.contents[i], now.value_or("")); !q)
             diag::debug("{}", q.error().message);
@@ -640,7 +724,8 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
     const bool again = !run.outputs.empty() && platform::statFile(platform::fromUtf8(run.outputs.front())).exists;
     const auto halves = again || (remote && !remote->failed()) ? splitCompile(run, argv) : std::nullopt;
     bool skipped = false;
-    auto pr = halves ? runSplit(store, remote, run, *halves, ctx, skipped) : runCommand(run, argv, ctx);
+    std::map<std::string, std::string> portable;
+    auto pr = halves ? runSplit(store, remote, run, *halves, ctx, skipped) : runCommand(run, argv, ctx, &portable);
     if (!pr) return std::unexpected(pr.error());
     ran = std::move(*pr);
     if (ran.exitCode != 0) return 'F';  // failed actions are never stored (Doc 7 §7.5)
@@ -713,12 +798,26 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
         if (!k2) return noStore("dependencies changed");
         key = *k2;
     }
+    if (sharesPchObject(run)) {
+        // One object for all folders: link.exe has read the one that was here,
+        // and fails (LNK1236) when another one with the same times takes its place.
+        const auto shared = store.getAction(key);
+        for (auto& [path, object] : portable) {
+            signObject(object, signatureOf(key));
+            if (shared)
+                for (const auto& o : shared->outputs)
+                    if (o.path == path)
+                        if (auto c = store.contentOf(o)) object = std::move(*c);
+            if (auto w = platform::atomicWriteUnflushed(platform::fromUtf8(path), localized(object, path, run)); !w) return std::unexpected(w.error());
+        }
+    }
 
     cache::ActionResult result;
     std::vector<std::string> contents;
     for (const auto& out : run.outputs) {
         const fs::path p = platform::fromUtf8(out);
         auto content = platform::readFile(p);
+        if (const auto object = portable.find(out); content && object != portable.end()) content = std::move(object->second);
         if (!content) return noStore("an output is missing");
         if (out == run.depfile) content = map.toPortable(*content);
         auto o = store.putOutput(out, *content, isExecutable(p));
@@ -726,24 +825,34 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
         result.outputs.push_back(std::move(*o));
         contents.push_back(std::move(*content));
     }
-    if (!ran.output.empty()) {
-        auto d = store.putBlob(ran.output);
+    const std::string output = localizesObjects(run) ? map.outputToPortable(ran.output) : ran.output;
+    if (!output.empty()) {
+        auto d = store.putBlob(output);
         if (!d) return noStore(d.error().message);
         result.stdoutDigest = *d;
     }
     if (run.pch) writePchKeys(run, key, result);
-    const bool anywhere = !run.pch || travels(contents, map);
+    const bool anywhere = !run.pch || (run.deps != CachedRun::Deps::Msvc && travels(contents, map));
     if (auto w = store.putAction(anywhere ? key : storeKey(key, run, map), result); !w) return noStore(w.error().message);
     // Other folders cannot use a precompiled header that names this one, but
     // knowing its key they can look up the steps that use it (knownPchKey).
-    if (!anywhere && !map.root.empty()) (void)store.putAction(key, {});
+    if (sharesPchObject(run)) {
+        for (std::size_t i = result.outputs.size(); i-- > 0;)
+            if (isPch(result.outputs[i].path)) {
+                result.outputs.erase(result.outputs.begin() + static_cast<std::ptrdiff_t>(i));
+                contents.erase(contents.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        if (auto w = store.putAction(key, result); !w) return noStore(w.error().message);
+    } else if (!anywhere && !map.root.empty()) {
+        (void)store.putAction(key, {});
+    }
     if (run.direct)
         if (auto w = store.addToManifest(k1, set); !w) return noStore(w.error().message);
     // Upload (CI, or [cache] mode = "read-write"): blobs, then the result,
     // then the manifest that leads to it.
     if (!remote || !remote->writable() || remote->failed() || (run.pch && map.root.empty())) return skipped ? 'I' : 'S';
     bool ok = false;
-    if (run.pch) {
+    if (run.pch && !sharesPchObject(run)) {
         // (Without its depfile: the manifest names what it reads.)
         const auto at = anywhere ? std::ranges::find_if(run.outputs, mayWait) : run.outputs.end();
         auto f = at != run.outputs.end()
@@ -751,7 +860,7 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
                      : remote->putFile("windhover-pch-key", key.hex(), false);
         ok = f && remote->putAction(key, cache::RemoteResult{{std::move(*f)}, 0, {}});
     } else {
-        ok = upload(remote, key, result, contents, ran.output);
+        ok = upload(remote, key, result, contents, output);
     }
     if (ok && run.direct) {
         auto f = remote->putFile("windhover-manifest", cache::encode(store.getManifest(k1)), false);

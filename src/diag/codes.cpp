@@ -256,7 +256,7 @@ constexpr std::array kIndex = std::to_array<CodeInfo>({
      "(-stdlib=libc++ in compile_options and link_options); MSVC needs Visual Studio 2022 17.5; clang-cl 20."},
     {"E3006", "Portable cache keys not supported by this toolchain",
      "[cache] portable = true needs reliable path mapping in the compiler (-ffile-prefix-map on GCC and\n"
-     "Clang). It is refused for toolchains without it rather than silently falling back."},
+     "Clang, /d1trimfile on MSVC). It is refused for toolchains without it rather than silently falling back."},
     {"E3010", "Unknown platform",
      "--platform, [toolchain] platform or WINDHOVER_PLATFORM names a system that Windhover does not know. Use a\n"
      "system and an architecture (android-arm64, ios-simulator, linux-riscv64, emscripten), a target triple\n"

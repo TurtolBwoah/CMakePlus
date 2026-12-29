@@ -2498,9 +2498,8 @@ def test_ahead(wind, work):
 def test_own_cache_portable(wind, work):
     """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
     one cache; the second builds entirely from it and gets the same program;
-    its depfiles name its own files, so a header edit there still rebuilds."""
-    if os.name == "nt":
-        return  # MSVC: portable mode waits on spike S6 (E3006)
+    its depfiles name its own files, so a header edit there still rebuilds.
+    MSVC's debug info names the folder, so there each folder links its own."""
     base = os.path.join(work, "portable")
     cache_dir = os.path.join(base, "cache")
     env = dict(os.environ, WINDHOVER_CACHE_DIR=cache_dir)
@@ -2536,15 +2535,29 @@ def test_own_cache_portable(wind, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    n = 5 if WINDOWS or MAC else 4  # thin archives are not stored
-    check(f"{n} stored" in out, f"first checkout:\n{out}")
+    n = 5 if MAC else 4  # thin archives and MSVC's incremental links are not stored
+    check(WINDOWS or f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
-    apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
-    with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
-        check(f1.read() == f2.read(), "the two checkouts produced different programs")
+    check("CXX" not in out and f"cache: {3 if WINDOWS else n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    apps = [os.path.join(r, "out", "debug", "bin", "app" + EXE) for r in roots]
+    if WINDOWS:
+        with open(apps[1].replace(".exe", ".pdb"), "rb") as f:
+            names = f.read().lower()
+        for name in ("src/l1.cpp", "src/main.cpp", "inc/h.h"):
+            for i, root in enumerate(roots):
+                path = os.path.normpath(os.path.join(root, name))
+                check((path.lower().encode() in names) == (i == 1), f"the debug info of the second checkout and {path}")
+    else:
+        with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
+            check(f1.read() == f2.read(), "the two checkouts produced different programs")
     p = subprocess.run([apps[1]], capture_output=True, text=True)
-    check(p.stdout.strip() == "82 src/main.cpp" or p.stdout.strip() == "82 ./src/main.cpp", f"app printed {p.stdout!r}")
+    check(p.stdout.strip().replace("\\", "/") in ("82 src/main.cpp", "82 ./src/main.cpp"), f"app printed {p.stdout!r}")
+    # What was made in the other folder is what would be made here.
+    shutil.rmtree(os.path.join(roots[1], "out"))
+    env["WINDHOVER_CACHE_VERIFY"] = "1"
+    out = go(roots[1], "build")
+    check("mismatch" not in out, out)
+    env["WINDHOVER_CACHE_VERIFY"] = "0"
     time.sleep(0.05)
     write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 50; }\n"})
     out = go(roots[1], "build")
@@ -2555,7 +2568,7 @@ def test_own_cache_portable(wind, work):
     check(f"{n} of 5 steps are cacheable" in out and "keys: portable" in out, out)
     check(roots[1] not in out, f"explain --cache lists the project root as machine-specific:\n{out}")
     out = go(roots[1], "explain", "app")
-    check("cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
+    check(WINDOWS or "cache:   cached (all declared inputs)" in out and "key:     portable" in out, out)
 
     # Absolute keys (portable = false): the second checkout shares nothing.
     for root in roots:
@@ -2675,9 +2688,8 @@ def test_own_cache_pch(wind, work):
 def test_pch_elsewhere(wind, work):
     """Portable cache keys with precompiled headers: a checkout at another path,
     or on another machine, compiles nothing that the first one did. GCC's files
-    name no folder, so the first edit there does not precompile again either."""
-    if WINDOWS:
-        return  # E3006
+    name no folder, so the first edit there does not precompile again either.
+    With MSVC the objects from there must fit a header precompiled here."""
     server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "http_cache_server.py")],
                               stdout=subprocess.PIPE, text=True)
     base = os.path.join(work, "pch_elsewhere")
@@ -2694,13 +2706,19 @@ def test_pch_elsewhere(wind, work):
             [defaults]
             std_pch = true
             project_pch = true
+            [target.part]
+            type = "static"
+            sources = ["src/s*.cpp"]
             [target.app]
             type = "executable"
-            sources = ["src/*.cpp"]
+            sources = ["src/main.cpp"]
+            deps = ["part"]
         """,
         "src/big.h": big + "inline const char* here() { return __FILE__; }\n",
         **{f"src/s{i}.cpp": f'#include "big.h"\nint s{i}() {{ return big{i}(); }}\n' for i in range(12)},
-        "src/main.cpp": '#include "big.h"\n#include <cstdio>\nint s1();\nint main() { std::printf("%d %s", s1(), here()); }\n',
+        "src/s12.cpp": '#include "big.h"\nconst char* there() { return here(); }\n',
+        # Without big.h: only the library asks for its object.
+        "src/main.cpp": '#include <cstdio>\nint s1();\nconst char* there();\nint main() { std::printf("%d %s", s1(), there()); }\n',
     }
     clean_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "WINDHOVER_CACHE_MODE")}
 
@@ -2714,11 +2732,11 @@ def test_pch_elsewhere(wind, work):
         write(root, {"src/s2.cpp": files["src/s2.cpp"] + "int more() { return 1; }\n"})
         time.sleep(0.2)
         out = build(root, cache, **more)
-        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out, f"after an edit in {root}:\n{out}")
+        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out and "LNK4" not in out, f"after an edit in {root}:\n{out}")
         with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
-            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and ".gch" in l]
+            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and (".gch" in l or "windhover_pch" in l)]
         name = next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj"))
-                    for f in fs if f.endswith("_s2.o"))
+                    for f in fs if f.endswith(("_s2.o", "_s2.obj")))
         with open(name, "rb") as f:
             return f.read(), made
 
@@ -2734,10 +2752,11 @@ def test_pch_elsewhere(wind, work):
         expected, _ = edited_object(one, "cache2")
         for root, cache in ((two, "cache1"), (three, "cache3")):
             out = build(root, cache)
-            check(" 0 stored" in out and "CXX " not in out, f"{root} did not build from the cache:\n{out}")
-            check(program(root, "debug", "app").removeprefix("1 ").removeprefix("./") == "src/big.h", "__FILE__ in a precompiled header")
+            check((WINDOWS or " 0 stored" in out) and "CXX " not in out and "LNK4" not in out, f"{root} did not build from the cache:\n{out}")
+            check(program(root, "debug", "app").replace("\\", "/").removeprefix("1 ").removeprefix("./") == "src/big.h", f"__FILE__ in a precompiled header: {program(root, 'debug', 'app')}")
             again, made = edited_object(root, cache)
-            check(again == expected, f"another object in {root}")
+            check(WINDOWS or again == expected, f"another object in {root}")
+            check(not WINDOWS or made, f"not precompiled again in {root}")
             check(not (gcc and made), f"precompiled again in {root}: {made}")
     finally:
         server.kill()
@@ -2749,24 +2768,57 @@ def test_helpers(wind, work):
     """build --with <host>: another computer (here a stand-in for ssh with a home
     of its own) compiles, too. Its objects are the ones made here, its cache is
     used, and whatever goes wrong there is done here."""
-    if WINDOWS:
-        return  # not available there yet
     base = os.path.join(work, "helpers")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(os.path.join(base, "bin"))
-    fake = os.path.join(base, "bin", "ssh")
-    with open(fake, "w", encoding="utf-8") as f:
-        f.write(textwrap.dedent(f"""\
-            #!/bin/sh
-            while [ "$1" != -- ]; do shift; done
-            [ "$2" = desk ] || exit 255
-            export HOME={base}/desk WINDHOVER_CACHE_DIR={base}/desk/store
-            unset XDG_CACHE_HOME WINDHOVER_HELPERS
-            mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
-            """))
-    os.chmod(fake, 0o755)
+    fake = os.path.join(base, "bin", "ssh" + EXE)
+    if WINDOWS:
+        desk = os.path.join(base, "desk").replace("\\", "/")
+        os.makedirs(desk)
+        stand_in = os.path.join(base, "stand-in")
+        write(stand_in, {
+            "windhover.toml": """
+                format = 1
+                [project]
+                name = "ssh"
+                [target.ssh]
+                type = "executable"
+                sources = ["ssh.cpp"]
+            """,
+            "ssh.cpp": f"""
+                #include <cstdlib>
+                #include <cstring>
+                #include <filesystem>
+                #include <string>
+                int main(int, char** argv) {{
+                    const bool scp = std::string(*argv).find("scp") != std::string::npos;
+                    while (std::strcmp(*argv, "--")) ++argv;
+                    if (scp) return !std::filesystem::copy_file(argv[1], "{desk}/" + std::string(argv[2]).substr(5));
+                    if (std::strcmp(argv[1], "desk")) return 255;
+                    _putenv_s("USERPROFILE", "{desk}");
+                    _putenv_s("LOCALAPPDATA", "{desk}/AppData/Local");
+                    _putenv_s("WINDHOVER_CACHE_DIR", "{desk}/store");
+                    _putenv_s("WINDHOVER_HELPERS", "");
+                    return std::system(argv[2]);
+                }}
+            """,
+        })
+        run(wind, stand_in, "build")
+        for name in ("ssh.exe", "scp.exe"):
+            shutil.copy(os.path.join(stand_in, "out", "debug", "bin", "ssh.exe"), os.path.join(base, "bin", name))
+    else:
+        with open(fake, "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent(f"""\
+                #!/bin/sh
+                while [ "$1" != -- ]; do shift; done
+                [ "$2" = desk ] || exit 255
+                export HOME={base}/desk WINDHOVER_CACHE_DIR={base}/desk/store
+                unset XDG_CACHE_HOME WINDHOVER_HELPERS
+                mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$3"
+                """))
+        os.chmod(fake, 0o755)
     root = os.path.join(base, "here")
-    n = 40
+    n = 150 if WINDOWS else 40  # starting PowerShell there takes seconds
     write(root, {
         "windhover.toml": """
             format = 1
@@ -2776,7 +2828,7 @@ def test_helpers(wind, work):
             backend = "windhover"
             portable = true
             [tools.python]
-            find = ["python3"]
+            find = ["python3", "python"]
             [target.app]
             type = "executable"
             sources = ["src/*.cpp"]
@@ -2805,7 +2857,7 @@ def test_helpers(wind, work):
         found = {}
         for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj")):
             for name in fs:
-                if name.endswith(".o"):
+                if name.endswith((".o", ".obj")):
                     with open(os.path.join(d, name), "rb") as f:
                         found[name] = f.read()
         return found
@@ -2816,7 +2868,9 @@ def test_helpers(wind, work):
     out = build("store2", "--with", "desk")
     there = re.search(r"desk: (\d+) compiled there, 0 from its cache", out)
     check(there and int(there[1]) > 0 and "done here after all" not in out, f"desk did not help:\n{out}")
-    check(objects() == expected, "the other computer made other objects")
+    # (MSVC's name the folder they were made in.)
+    check(WINDOWS or objects() == expected, "the other computer made other objects")
+    check("LNK4" not in out, f"debug information is lost:\n{out}")
     check(program(root, "debug", "app") == str(2 * n), "wrong output")
     check("no work to do" in build("store2", "--with", "desk"), "the second build does something")
 
@@ -2831,7 +2885,7 @@ def test_helpers(wind, work):
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return nullptr + 1; }\n"})
     time.sleep(0.2)
     out = build("store3", "--with", "desk", expect=1)
-    check("src/part.h:2" in out and "helper/projects" not in out, f"the error does not name this project's file:\n{out}")
+    check((os.path.join(os.path.normpath(root), "src", "part.h") + "(2," if WINDOWS else "src/part.h:2") in out and "helper" + os.sep + "projects" not in out, f"the error does not name this project's file:\n{out}")
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return \"new\"; }\n",
                  "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 3\\n')\n"})
     time.sleep(0.2)
@@ -2844,12 +2898,12 @@ def test_helpers(wind, work):
 def test_warm(wind, work):
     """warm builds origin's main branch in a checkout of its own; the build after a pull finds it all."""
     git = shutil.which("git")
-    if WINDOWS or not git:
-        return  # MSVC's results name their folder
+    if not git:
+        return
     base = os.path.join(work, "warm")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(base)
-    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), WINDHOVER_CACHE_DIR=os.path.join(base, "store"), WINDHOVER_CACHE_VERIFY="0")
+    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), LOCALAPPDATA=os.path.join(base, "home"), WINDHOVER_CACHE_DIR=os.path.join(base, "store"), WINDHOVER_CACHE_VERIFY="0")
 
     def g(where, *args):
         return subprocess.run([git, "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],

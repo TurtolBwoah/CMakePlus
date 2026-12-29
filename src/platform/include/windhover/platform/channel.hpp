@@ -1,11 +1,11 @@
 // Two-way byte channels: to a child process, to this process's own stdin and
-// stdout, and between processes of one user on this computer. POSIX only so
-// far; on Windows every function that opens one fails.
+// stdout, and between processes of one user on this computer.
 #pragma once
 
 #include <windhover/diag/error.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,11 +23,12 @@ public:
     // A LocalServer of this user, by its address.
     [[nodiscard]] static std::optional<Channel> connect(const std::string& address);
 
-    Channel(Channel&& o) noexcept : in_(std::exchange(o.in_, -1)), out_(std::exchange(o.out_, -1)), child_(std::exchange(o.child_, -1)) {}
+    Channel(Channel&& o) noexcept : in_(std::exchange(o.in_, -1)), out_(std::exchange(o.out_, -1)), child_(std::exchange(o.child_, -1)), job_(std::exchange(o.job_, -1)) {}
     Channel& operator=(Channel&& o) noexcept {
         std::swap(in_, o.in_);
         std::swap(out_, o.out_);
         std::swap(child_, o.child_);
+        std::swap(job_, o.job_);
         return *this;
     }
     // Closes it and waits for the child, if there is one, to leave.
@@ -39,13 +40,19 @@ public:
     [[nodiscard]] std::optional<std::string> receive();
     // Just the bytes, for a shell at the other end.
     [[nodiscard]] bool sendRaw(std::string_view bytes);
-    // Ends the receive() of another thread.
+    // Ends the receive() of another thread. (On Windows only with a child.)
     void shutdown() noexcept;
 
 private:
     friend class LocalServer;
-    Channel(int in, int out, int child) : in_(in), out_(out), child_(child) {}
-    int in_ = -1, out_ = -1, child_ = -1;
+#ifdef _WIN32
+    using Handle = std::intptr_t;
+#else
+    using Handle = int;
+#endif
+    Channel(Handle in, Handle out, Handle child) : in_(in), out_(out), child_(child) {}
+    Handle in_ = -1, out_ = -1, child_ = -1;
+    Handle job_ = -1;  // Windows: the child and what it started
 };
 
 // Listens for other processes of this user.
@@ -63,9 +70,10 @@ public:
     void stop() noexcept;
 
 private:
-    LocalServer(int fd, int wake, int waker, std::string address) : fd_(fd), wake_(wake), waker_(waker), address_(std::move(address)) {}
-    int fd_ = -1;
-    int wake_ = -1, waker_ = -1;  // a pipe: a byte in it ends accept()
+    using Handle = Channel::Handle;
+    LocalServer(Handle fd, Handle wake, Handle waker, std::string address) : fd_(fd), wake_(wake), waker_(waker), address_(std::move(address)) {}
+    Handle fd_ = -1;
+    Handle wake_ = -1, waker_ = -1;  // a pipe: a byte in it ends accept(). Windows: an event
     std::string address_;
 };
 
