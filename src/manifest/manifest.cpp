@@ -559,7 +559,8 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
         return;
     }
     static const std::vector<std::string> kKeys{"version", "features", "default_features", "targets",
-                                                "release_in_debug", "platform", "manual", "prebuilt", "pkg_config", "link"};
+                                                "release_in_debug", "platform", "manual", "prebuilt", "pkg_config", "link",
+                                                "conan", "options", "nuget"};
     for (auto [kp, np] : ordered(*t)) {
         const std::string_view k = kp->str();
         if (k == "version") {
@@ -597,6 +598,25 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
                 error("E0104", std::format("{}.pkg_config names no module", where), nodeLoc(*np), "pkg_config = [\"freetype2\"]");
         } else if (k == "link") {
             d.link = getBool(*kp, *np, where);
+        } else if (k == "conan" || k == "nuget") {
+            auto v = getString(*kp, *np, where);
+            if (!v) continue;
+            const auto slash = v->value.find('/');
+            // Both end up in files or addresses that Windhover writes.
+            const bool ok = slash != 0 && slash != std::string::npos && slash + 1 < v->value.size() &&
+                            std::ranges::all_of(v->value, [&](char c) {
+                                return std::isalnum(static_cast<unsigned char>(c)) ||
+                                       std::string_view(k == "conan" ? "._+-/@[]<>=~^|*, " : "._+-/").contains(c);
+                            }) && (k == "conan" || v->value.find('/', slash + 1) == std::string::npos);
+            if (!ok)
+                error("E0110", std::format("{}.{} \"{}\" is not a package and its version", where, k, v->value), v->loc,
+                      k == "conan" ? "conan = \"zlib/1.3.1\"" : "nuget = \"Microsoft.Web.WebView2/1.0.4443.33\"");
+            else (k == "conan" ? d.conan : d.nuget) = std::move(*v);
+        } else if (k == "options") {
+            getStringList(*kp, *np, where, d.options);
+            for (const auto& o : d.options)
+                if (!o.value.contains('=') || std::ranges::any_of(o.value, [](char c) { return static_cast<unsigned char>(c) < ' '; }))
+                    error("E0110", std::format("{} option \"{}\" is not a name and a value", where, o.value), o.loc, "options = [\"shared=True\"]");
         } else {
             unknownKey(*kp, where, kKeys, {});
         }
@@ -611,6 +631,16 @@ void Parser::parseDependency(const toml::key& key, const toml::node& node, Depen
             if (const std::string_view k = kp->str(); k != "prebuilt" && k != "platform")
                 error("E0705", std::format("{} sets both 'prebuilt' and '{}'", where, k), keyLoc(*kp),
                       "a prebuilt dependency does not come from vcpkg; only 'platform' goes with it");
+    } else if (t->contains("conan") || t->contains("nuget")) {
+        const std::string_view source = t->contains("conan") ? "conan" : "nuget";
+        for (auto [kp, np] : ordered(*t))
+            if (const std::string_view k = kp->str(); k != source && k != "platform" && !(k == "options" && source == "conan"))
+                error("E0705", std::format("{} sets both '{}' and '{}'", where, source, k), keyLoc(*kp),
+                      source == "conan" ? "a Conan dependency does not come from vcpkg; only 'options' and 'platform' go with it"
+                                        : "a NuGet dependency does not come from vcpkg; only 'platform' goes with it");
+    } else if (!d.options.empty()) {
+        error("E0705", std::format("{} sets 'options' without 'conan'", where), d.options.front().loc,
+              "for a vcpkg package, use 'features'");
     } else if (d.link) {
         error("E0705", std::format("{} sets 'link' without 'pkg_config'", where), d.link->loc);
     }

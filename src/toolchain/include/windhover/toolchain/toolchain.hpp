@@ -331,6 +331,8 @@ inline constexpr std::string_view kTunedClangVersion = "23.1.7-5";
 [[nodiscard]] std::optional<std::filesystem::path> tunedClangDir();
 // The vcpkg that `wind add` downloads when the machine has none.
 [[nodiscard]] std::optional<std::filesystem::path> ownVcpkgDir();
+// The NuGet packages that projects use, by id and version.
+[[nodiscard]] std::optional<std::filesystem::path> ownNugetDir();
 // The toolchain families discover() tries, in order: [toolchain] prefer,
 // overridden by $WINDHOVER_TOOLCHAIN, else the platform default.
 [[nodiscard]] std::vector<std::string> discoveryOrder(const std::vector<std::string>& prefer);

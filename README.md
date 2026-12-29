@@ -3,7 +3,7 @@
 Windhover is a build system for C and C++. You describe the project in a `windhover.toml` and run `wind build`. There is
 no separate configure step.
 
-It runs on Windows, Linux and macOS with MSVC, GCC or Clang, and gets packages from vcpkg.
+It runs on Windows, Linux and macOS with MSVC, GCC or Clang, and gets packages from vcpkg, Conan or NuGet.
 
 <p>
   <picture>

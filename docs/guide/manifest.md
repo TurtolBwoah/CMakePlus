@@ -210,6 +210,9 @@ A dependency is a version string, or a table:
 | `platform` | string | A cfg condition: where the dependency applies |
 | `pkg_config` | list | Use a library installed on the system, described by these pkg-config modules, instead of a vcpkg port |
 | `link` | bool | With `pkg_config`: `false` uses only the headers (default `true`), for a library the program loads itself |
+| `conan` | string | Use this [Conan package](dependencies-conan-nuget.md) and version instead of a vcpkg port: `"zlib/1.3.1"` |
+| `options` | list | With `conan`: options of the package, such as `"shared=True"` |
+| `nuget` | string | Use this [NuGet package](dependencies-conan-nuget.md#nuget) and version instead of a vcpkg port, on Windows |
 | `prebuilt` | table | Use a library that is already there instead of a vcpkg port: `includes`, `defines` and `libs` (a list, or `{ debug = [...], release = [...] }`), with paths relative to the manifest |
 | `manual` | table | How to use a vcpkg port whose own description does not work: the same keys, with paths relative to the port's installed triplet folder |
 

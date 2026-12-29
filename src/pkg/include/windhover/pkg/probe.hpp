@@ -31,7 +31,7 @@ struct ResolvedRef {
     std::string ref;                        // normalized: "port" or "port::Selector" (no "pkg:")
     std::string port;
     std::vector<std::string> cmakeTargets;  // the CMake targets consumed ("fmt::fmt")
-    std::string how;                        // "usage block 1", "targets override", "config packages", "manual", "prebuilt"
+    std::string how;                        // "usage block 1", "targets override", "config packages", "manual", "prebuilt", "conan"
     PackageUsage debug, release;
     friend bool operator==(const ResolvedRef&, const ResolvedRef&) = default;
 };

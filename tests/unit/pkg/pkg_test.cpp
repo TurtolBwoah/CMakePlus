@@ -5,6 +5,7 @@
 #include <windhover/pkg/json.hpp>
 #include <windhover/pkg/pkgconfig.hpp>
 #include <windhover/pkg/probe.hpp>
+#include <windhover/pkg/sources.hpp>
 #include <windhover/pkg/vcpkg.hpp>
 
 #include <cstring>
@@ -548,4 +549,101 @@ TEST_CASE("pkg-config and prebuilt dependencies stay out of vcpkg.json") {
     CHECK(text.find("x11") == std::string::npos);
     CHECK(text.find("sdk") == std::string::npos);
     CHECK(pkg::checkUserVcpkgJson("{\"dependencies\": [\"fmt\"]}", m));
+}
+
+TEST_CASE("conan: components, order of static libraries and what the project sees") {
+    const fs::path dir = fs::path(WINDHOVER_TEST_TMP) / "conan";
+    fs::remove_all(dir);
+    writeFile(dir / "log" / "lib" / "liblog.a", "");
+    writeFile(dir / "log" / "include" / "log.h", "");
+    writeFile(dir / "fmt" / "lib" / "libfmtd.a", "");
+    writeFile(dir / "fmt" / "include" / "fmt.h", "");
+    const auto at = [&](const char* p) { return (dir / p).generic_string(); };
+    const std::string text = std::format(R"({{"graph": {{"nodes": {{
+        "0": {{"ref": "conanfile", "name": null, "context": "host", "dependencies": {{
+            "1": {{"direct": true, "headers": true, "libs": true}}, "2": {{"direct": false, "headers": false, "libs": true}}}}}},
+        "1": {{"id": "1", "name": "log", "context": "host", "package_type": "static-library",
+              "dependencies": {{"2": {{"direct": true, "headers": true, "libs": true, "build": false}}}},
+              "cpp_info": {{"root": {{"includedirs": ["{0}"], "libs": null}},
+                           "liblog": {{"includedirs": ["{0}", "{0}/none"], "libdirs": ["{1}"], "libs": ["log"], "system_libs": ["pthread"],
+                                      "defines": ["LOG=1"], "requires": ["fmt::fmt"], "properties": {{"cmake_target_name": "log::log"}}}},
+                           "extra": {{"defines": ["EXTRA"], "requires": ["liblog"]}}}}}},
+        "2": {{"id": "2", "name": "fmt", "context": "host", "package_type": "static-library", "dependencies": {{}},
+              "cpp_info": {{"root": {{"includedirs": ["{2}"], "libdirs": ["{3}"], "libs": ["fmtd"]}}}}}}}}}}}})",
+                                         at("log/include"), at("log/lib"), at("fmt/include"), at("fmt/lib"));
+    const auto doc = pkg::json::parse(text);
+    REQUIRE(doc);
+    auto all = pkg::conanUsage(*doc, "log", "", false);
+    REQUIRE(all);
+    CHECK(all->includes == std::vector<std::string>{at("log/include")});  // fmt's headers are private to log
+    CHECK(all->defines == std::vector<std::string>{"EXTRA", "LOG=1"});
+    CHECK(all->linkItems == std::vector<std::string>{at("log/lib/liblog.a"), "-lpthread", at("fmt/lib/libfmtd.a")});
+    auto one = pkg::conanUsage(*doc, "log", "log", false);  // by its CMake target
+    REQUIRE(one);
+    CHECK(one->defines == std::vector<std::string>{"LOG=1"});
+    auto whole = pkg::conanUsage(*doc, "fmt", "fmt", false);
+    REQUIRE(whole);
+    CHECK(whole->linkItems == std::vector<std::string>{at("fmt/lib/libfmtd.a")});
+    auto none = pkg::conanUsage(*doc, "log", "nope", false);
+    REQUIRE(!none);
+    CHECK(none.error().code == "E3110");
+    CHECK(none.error().message.contains("liblog, extra"));
+}
+
+TEST_CASE("nuget: versions, C++ dependencies and the settings from MSBuild") {
+    CHECK(pkg::nugetVersion("1.87") == "1.87.0");
+    CHECK(pkg::nugetVersion("1.02.3.0+abc") == "1.2.3");
+    CHECK(pkg::nugetVersion("1.0.4443.33") == "1.0.4443.33");
+    CHECK(pkg::nugetVersion("2.0.0-RC1") == "2.0.0-rc1");
+    CHECK(pkg::nugetVersionLess("1.9.0", "1.10.0"));
+    CHECK(pkg::nugetVersionLess("1.0.0-beta", "1.0.0"));
+    CHECK(!pkg::nugetVersionLess("1.0.0", "1.0.0"));
+    CHECK(pkg::dependencyKey("Microsoft.Web.WebView2") == "microsoft-web-webview2");
+    CHECK(pkg::dependencyKey("nlohmann_json") == "nlohmann-json");
+
+    const auto deps = pkg::nugetDependencies(R"x(<package><metadata><!-- <dependency id="no" version="1"/> --><dependencies>
+        <dependency id="Boost" version="[1.87.0]" />
+        <group targetFramework=".NETFramework4.5"><dependency id="Managed" version="1.0.0" /></group>
+        <group targetFramework="UAP10.0" />
+        <group targetFramework="native0.0"><dependency id="Zlib" version="[1.2, 2.0)" /></group>
+        </dependencies></metadata></package>)x");
+    CHECK(deps == std::map<std::string, std::string>{{"boost", "1.87.0"}, {"zlib", "1.2.0"}});
+
+    const fs::path dir = fs::path(WINDHOVER_TEST_TMP) / "nuget";
+    fs::remove_all(dir);
+    writeFile(dir / "x64" / "Loader.lib", "");
+    writeFile(dir / "include" / "loader.h", "");
+    const std::string at = dir.generic_string();
+    const auto u = pkg::nugetUsage(std::format(R"({{"Items": {{
+        "ClCompile": [{{"AdditionalIncludeDirectories": "{0}/build/../include/;;{0}/Generated Files/", "PreprocessorDefinitions": "A;B=1;", "AdditionalOptions": ""}}],
+        "Link": [{{"AdditionalDependencies": ";Loader.lib;version.lib;", "AdditionalLibraryDirectories": "{0}/x64;", "AdditionalOptions": ""}}],
+        "ReferenceCopyLocalPaths": [{{"Identity": "{0}/x64/a.pdb"}}], "Content": [{{"Identity": "{0}/x64/Loader.dll"}}], "None": []}}}})", at));
+    REQUIRE(u);
+    const auto same = [](const std::string& a, const std::string& b) { return fs::path(a) == fs::path(b).lexically_normal(); };
+    REQUIRE(u->includes.size() == 1);
+    CHECK(same(u->includes[0], at + "/include"));
+    CHECK(u->defines == std::vector<std::string>{"A", "B=1"});
+    REQUIRE(u->linkItems.size() == 3);
+    CHECK(u->linkItems[0].starts_with("/LIBPATH:"));
+    CHECK(same(u->linkItems[1], at + "/x64/Loader.lib"));
+    CHECK(u->linkItems[2] == "version.lib");
+    REQUIRE(u->runtimeDlls.size() == 1);
+    CHECK(!pkg::nugetUsage("MSBUILD : error"));
+}
+
+TEST_CASE("conan and nuget dependencies stay out of vcpkg.json") {
+    const auto m = parseOk(R"(format = 1
+[project]
+name = "x"
+[dependencies]
+zlib = { conan = "zlib/1.3.1", options = ["shared=True"], platform = "linux" }
+range = { conan = "range-v3/[>=0.12 <1]" }
+webview2 = { nuget = "Microsoft.Web.WebView2/1.0.4443.33" }
+)");
+    REQUIRE(m.dependencies.size() == 3);
+    for (const auto& d : m.dependencies) CHECK(!d.fromVcpkg());
+    CHECK(m.dependencies[0].options.front().value == "shared=True");
+    const auto json = pkg::generateVcpkgJson(m);
+    REQUIRE(json);
+    CHECK(!json->contains("zlib"));
 }

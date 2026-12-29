@@ -25,7 +25,8 @@ wind add <library>... [--to <target>]
 ```
 
 Adds [libraries from vcpkg](dependencies.md) to `windhover.toml` and installs them. `--to` names the target that uses
-them, when there are several. It downloads vcpkg if there is none.
+them, when there are several. It downloads vcpkg if there is none. `conan:<name>` and `nuget:<name>` take a library from
+[Conan or NuGet](dependencies-conan-nuget.md).
 
 ## `deps`
 
@@ -33,8 +34,8 @@ them, when there are several. It downloads vcpkg if there is none.
 wind deps [show|install]
 ```
 
-`show` (the default) lists what each vcpkg package contributes: include folders, defines and
-libraries. `install` runs `vcpkg install` even when nothing changed.
+`show` (the default) lists what each package contributes: include folders, defines and
+libraries. `install` installs them again even when nothing changed.
 
 ## `import`
 
