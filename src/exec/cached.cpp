@@ -362,7 +362,11 @@ RootMap rootMapFor(bool portable) {
 // "g++ -> .o". A verification mismatch turns caching off for the class.
 std::string ruleClass(const CachedRun& run, const std::vector<std::string>& argv) {
     std::string tool = platform::toUtf8(platform::fromUtf8(argv.front()).filename());
-    std::string ext = run.outputs.empty() ? std::string() : platform::toUtf8(platform::fromUtf8(run.outputs.front()).extension());
+    // MSVC's precompiled headers come with an object, but are never verified:
+    // what is wrong with a compile must not take them out of the cache.
+    const auto pch = std::ranges::find_if(run.outputs, isPch);
+    const auto out = pch != run.outputs.end() ? pch : run.outputs.begin();
+    std::string ext = out == run.outputs.end() ? std::string() : platform::toUtf8(platform::fromUtf8(*out).extension());
     return std::format("{} -> {}", tool, ext.empty() ? std::string("(no extension)") : ext);
 }
 

@@ -14,6 +14,35 @@ def vcvars():
     out = subprocess.run(f'call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul && set', shell=True, capture_output=True, text=True).stdout
     return dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
 
+def coff(d):
+    import struct
+    big = d[:4] == b"\0\0\xff\xff"
+    n = struct.unpack_from("<I", d, 44)[0] if big else struct.unpack_from("<H", d, 2)[0]
+    st, ns = struct.unpack_from("<II", d, 48 if big else 8); sz = 20 if big else 18; strs = st + ns * sz
+    name = lambda b: d[strs + struct.unpack_from("<I", b, 4)[0]:].split(b"\0", 1)[0] if b[:4] == b"\0\0\0\0" else b[:8].rstrip(b"\0")
+    S = []
+    for i in range(n):
+        h = d[(56 if big else 20) + 40 * i:][:40]; size, ptr, rp = struct.unpack_from("<III", h, 16); nr, = struct.unpack_from("<H", h, 32)
+        S.append((h[:8].rstrip(b"\0").decode(), d[ptr:ptr + size] if ptr else b"", d[rp:rp + 10 * nr], size))
+    Y = []; i = 0
+    while i < ns:
+        e = d[st + sz * i:][:sz]; Y.append((name(e)[:150], e[8:sz - 1])); i += 1 + e[-1]
+    return S, Y
+
+def differ(store):
+    for w in Path(store).glob("quarantine/*/what"):
+        a, b = ([x.read_bytes() for x in w.parent.glob(k + "-*")][0] for k in ("cached", "fresh"))
+        (A, X), (B, Y) = coff(a), coff(b)
+        print("   differ:", w.read_text().split(), len(a), len(b), "sections", len(A), len(B), "symbols", len(X), len(Y))
+        k = 0
+        for i, (x, y) in enumerate(zip(A, B)):
+            if x != y and not x[0].startswith(".debug") and x[0] != ".chks64" and k < 6:
+                k += 1; at = next((j for j, (p, q) in enumerate(zip(x[1], y[1])) if p != q), None)
+                print("     section", i, x[0], y[0], len(x[1]), len(y[1]), "data at", at, x[1][max(0, (at or 0) - 40):(at or 0) + 60], y[1][max(0, (at or 0) - 40):(at or 0) + 60], "relocs", x[2] == y[2])
+        k = 0
+        for i, (x, y) in enumerate(zip(X, Y)):
+            if x != y and k < 6: k += 1; print("     symbol", i, x, y)
+
 def run(what, cwd, *cmd, ok=True, **e):
     t = time.perf_counter()
     p = subprocess.run([str(c) for c in cmd], cwd=cwd, env=dict(env, **e), capture_output=True, text=True, errors="replace")
@@ -22,6 +51,7 @@ def run(what, cwd, *cmd, ok=True, **e):
         print(f"{what:58} {t:7.2f} s rc={p.returncode} CXX {out.count('CXX ')} PCH {out.count('PCH ')} LINK {out.count('LINK ')} | {' '.join(re.findall(r'cache: .*', out))[:150]}", flush=True)
     bad = [l for l in out.splitlines() if "LNK4" in l or "mismatch" in l]
     if bad: print("   ", len(bad), "x", bad[0][:300])
+    if "MISMATCH" in out: differ(e.get("KESTREL_CACHE_DIR"))
     if p.returncode and ok: print(out[-2500:]); sys.exit(1)
     return out
 
