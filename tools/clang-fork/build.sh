@@ -22,11 +22,12 @@
 #   lld   LLVM's linker with mimalloc, plain Release, built by s3: LTO needs the
 #         lld of the same LLVM version, and few systems have it
 #   tpde  the TPDE plugin (a fast code generator for debug builds)
+#   edit  the plugin that compiles single functions (function_edits)
 #   pkg   the release archive and its .sha256
 set -euo pipefail
 
 VERSION=23.1.7
-BUILD=4   # our build number of this LLVM version; bump when the recipe changes (Windows is at 3)
+BUILD=5   # our build number of this LLVM version; bump when the recipe changes (Windows is at 3)
 SRC_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 S1_SHA256=18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
 MIMALLOC_TAG=v2.2.4
@@ -183,6 +184,13 @@ if [ ! -f "$TPDE/tpde-plugin.so" ]; then
     -DLLVM_DIR="$S1/lib/cmake/llvm" -DCMAKE_C_COMPILER="$S1/bin/clang" -DCMAKE_CXX_COMPILER="$S1/bin/clang++"
   ninja -C "$TPDE/build" -j"$JOBS" tpde-plugin
   cp "$(find "$TPDE/build" -name tpde-plugin.so)" "$TPDE/"
+fi
+
+# ---- edit
+if [ ! -f "$W/edit-plugin.so" ] || [ "$HERE/edit/edit-plugin.cpp" -nt "$W/edit-plugin.so" ]; then
+  step "edit: the plugin for function_edits"
+  "$S1/bin/clang++" -std=c++20 -O2 -fPIC -shared -fno-rtti -fvisibility=hidden -isystem "$S1/include" \
+    "$HERE/edit/edit-plugin.cpp" -o "$W/edit-plugin.so"
 fi
 
 # ---- pkg

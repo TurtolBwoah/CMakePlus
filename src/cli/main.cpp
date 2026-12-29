@@ -5,6 +5,7 @@
 #include <kestrel/exec/component.hpp>
 #include <kestrel/exec/deploy.hpp>
 #include <kestrel/exec/configure.hpp>
+#include <kestrel/exec/function_edits.hpp>
 #include <kestrel/exec/helpers.hpp>
 #include <kestrel/exec/ninja.hpp>
 #include <kestrel/fp/tokens.hpp>
@@ -287,6 +288,14 @@ int run(std::vector<std::string> argv) {
             return kInternal;
         }
         return *r;
+    }
+
+    if (a.more() && a.peek() == "__edit") {
+        a.next();
+        std::vector<std::string> args;
+        while (a.more()) args.push_back(a.next());
+        if (platform::getEnv("KESTREL_DEBUG_EDITS")) diag::setLevel(diag::Level::Debug);
+        return exec::runEditStep(args);
     }
 
     if (a.more() && a.peek() == "__helper") return exec::runHelper();
