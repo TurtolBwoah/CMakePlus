@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: TurtolBwoah.Windhover
 PackageVersion: @VERSION@
 InstallerType: zip
@@ -6,9 +6,12 @@ NestedInstallerType: portable
 NestedInstallerFiles:
   - RelativeFilePath: @ROOT@\bin\wind.exe
     PortableCommandAlias: wind
+Dependencies:
+  PackageDependencies:
+    - PackageIdentifier: Microsoft.VCRedist.2015+.x64
 Installers:
   - Architecture: @ARCH@
     InstallerUrl: @URL@
     InstallerSha256: @SHA256_UPPER@
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
