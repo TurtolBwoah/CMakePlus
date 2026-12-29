@@ -73,6 +73,20 @@ bool dwoInObject(const graph::Graph& g, const graph::Action& a, const Tools& too
            });
 }
 
+// Whether an edit of this source may compile only the functions that it changed (`kestrel __edit`).
+bool editsFunctions(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
+    return !g.meta().editPlugin.empty() && a.kind == ActionKind::Compile && !a.unity && a.restat && nativePreserve(g, a, tools) && a.inputs.size() == 1 &&
+           a.outputs.size() == 1 && a.depfile == g.artifact(a.outputs.front()).path + ".d" && !graph::sharesFunctions(g) &&
+           std::ranges::all_of(a.implicitOutputs, [&](auto o) { return g.artifact(o).path.ends_with(".dwo"); }) &&
+           std::ranges::any_of(a.argv, [](std::string_view x) { return x.starts_with("-std=c++") || x.starts_with("-std=gnu++"); }) &&
+           // What puts more into an object than its functions, or not all of them.
+           std::ranges::none_of(a.argv, [](std::string_view x) {
+               return (x.starts_with("-O") && x != "-O0") || x.starts_with("-fsanitize") || x.starts_with("-fprofile") || x.starts_with("-fcoverage") ||
+                      x == "--coverage" || x.starts_with("-flto") || x.starts_with("-fmodule") || x.starts_with("-fplugin") || x.starts_with("-fpass-plugin") ||
+                      x.starts_with("-save-temps") || x.starts_with("--save-temps") || x.starts_with("-finstrument") || x.starts_with("-fxray");
+           });
+}
+
 }  // namespace
 
 bool isVendoredNinja(const Tools& tools) {
@@ -151,6 +165,10 @@ std::vector<std::string> commandArgv(const graph::Graph& g, const graph::Action&
         argv.push_back("__preserve-mtime");
         for (auto id : a.preserveIfEquivalent) argv.push_back(rel(g, g.artifact(id).path));
         argv.push_back("--");
+    } else if (editsFunctions(g, a, tools)) {
+        argv = {tools.self, "__edit", "--plugin", g.meta().editPlugin, "--out", rel(g, g.artifact(a.outputs.front()).path)};
+        if (!a.implicitOutputs.empty()) argv.insert(argv.end(), {"--dwo", rel(g, g.artifact(a.implicitOutputs.front()).path)});
+        argv.insert(argv.end(), {"--in", rel(g, g.artifact(a.inputs.front()).path), "--"});
     }
     const bool cached = a.cache != graph::ActionCache::None;
     if (wrapperArgs && !cached && a.kind != ActionKind::Generate) *wrapperArgs = argv.size();

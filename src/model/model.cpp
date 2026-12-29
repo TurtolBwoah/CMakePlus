@@ -857,6 +857,14 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
         diag::verbose("codegen = \"fast\" is not used: only Kestrel Clang on Linux has it, not {}", tc_.describe());
         pm.config.fastCodegen = false;
     }
+    if (pm.config.functionEdits && (cfg->optimize != mf::Optimize::None || pm.config.fastCodegen)) {
+        diag::warn("function_edits is off in '{}': it needs optimize = \"none\" and the standard code generator", cfg->name);
+        pm.config.functionEdits = false;
+    }
+    if (pm.config.functionEdits && tc_.editPlugin().empty()) {
+        diag::verbose("function_edits is not used: only Kestrel Clang on Linux has it, not {}", tc_.describe());
+        pm.config.functionEdits = false;
+    }
     const tc::Platform platform = tc_.platform();
     if (pm.config.componentAuto) {
         // Only on Linux and the like. On Windows each DLL would have its own copy of a header's static
@@ -1271,6 +1279,7 @@ Result<ResolvedConfig> resolveConfig(const mf::Manifest& m, std::string_view ful
         }
         if (c->ltoTests) rc.ltoTests = c->ltoTests->value;
         if (c->codegen) rc.fastCodegen = c->codegen->value == mf::Codegen::Fast;
+        if (c->functionEdits) rc.functionEdits = c->functionEdits->value;
         if (c->unity) {
             if (c->unity->enabled) rc.unity = c->unity->enabled->value;
             if (c->unity->batch) rc.unityBatch = static_cast<unsigned>(c->unity->batch->value);

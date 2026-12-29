@@ -60,6 +60,28 @@ A precompiled header with such an edit is made again right after the build, in t
 compile does not wait for it. The next build stops that step if it is still running. `KESTREL_BACKGROUND=0` turns it off;
 where `CI` is set it is off.
 
+## Function edits
+
+After an edit inside a function, Kestrel Clang on Linux can compile only that function and put it into the object
+that is already there. Large files gain the most:
+
+```toml
+[configs.debug]
+function_edits = true
+```
+
+| From the edit to the program, 4 cores | Off | On |
+|---|---|---|
+| Kestrel, five large files, one edit each | 12.4 s | 5.0 s |
+| protobuf, five large files, one edit each | 13.2 s | 5.5 s |
+
+- The first edit of a file compiles all of it; the ones after that are fast.
+- Edits outside functions, in templates and in `constexpr` functions compile the whole file, and so does anything else that Kestrel cannot be
+  sure about. Files that compile in less than 0.3 s are always compiled whole.
+- The program behaves as after a clean build, and debuggers work, but the object files are not identical to a clean build's.
+- It needs `optimize = "none"`. It does nothing together with the own cache, a compiler launcher or unity builds.
+- Other compilers ignore the setting; `kestrel doctor` shows whether yours has "function edits".
+
 ## No-op builds
 
 When nothing changed since the last successful build of the same targets, `kestrel build`

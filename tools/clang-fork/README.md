@@ -28,6 +28,8 @@ unless Kestrel passes its option, built so that it compiles faster:
 - **For Kestrel's other features** (since build 4, Linux): the profile runtime and `llvm-profdata`, and
   the [TPDE](https://github.com/tpde2/tpde) code generator as a plugin (`lib/kestrel/`,
   with the patches in `tpde/`).
+- **Function edits** (since build 5, Linux): the plugin in `edit/`, which compiles only the edited functions of a source.
+  Build 5 has the same `clang` and tools as build 4.
 
 Without those options the code it produces is the same as upstream Clang 23.1.7's (checked below),
 so switching compilers changes build time and nothing else.
@@ -118,17 +120,17 @@ For scale, GCC 13.3 (what Kestrel falls back to on Linux) builds the fmt tests i
 
 ```sh
 tools/clang-fork/build.sh /tmp/llvm      # ~3 h on 4 cores, ~50 GB disk, 15 GB RAM
-tools/clang-fork/bench.sh /tmp/bench 2 official=/tmp/llvm/s1/bin mine=/tmp/llvm/pkg/kestrel-clang-23.1.7-4-linux-x64/bin
+tools/clang-fork/bench.sh /tmp/bench 2 official=/tmp/llvm/s1/bin mine=/tmp/llvm/pkg/kestrel-clang-23.1.7-5-linux-x64/bin
 BENCH_SRC=/path/to/fmt tools/clang-fork/bench.sh /tmp/bench-fmt 2 ...
 ```
 
 `build.sh` runs resumable stages (`s1` the official LLVM release as the tools, `s2` instrumented,
 training, `s2cs` context-sensitive instrumented, second training, mimalloc, `s3` CS-PGO + ThinLTO +
-mimalloc, `bolt`, lld, TPDE, packaging) and writes `kestrel-clang-23.1.7-4-linux-x64.tar.xz`
-and its `.sha256`. The `-4` is our build number of LLVM 23.1.7 (`BUILD` in `build.sh`);
+mimalloc, `bolt`, lld, TPDE, `edit`, packaging) and writes `kestrel-clang-23.1.7-5-linux-x64.tar.xz`
+and its `.sha256`. The `-5` is our build number of LLVM 23.1.7 (`BUILD` in `build.sh`);
 bump it whenever the recipe changes, so installs of the old build are not reused. The archive holds `clang`
 (also as `clang++` and `clang-cpp`), `lld`/`ld.lld`, `llvm-ar`/`llvm-ranlib`, `llvm-profdata`, Clang's
-resource headers and profile runtime, the TPDE plugin, and the licenses. It uses the system's
+resource headers and profile runtime, the TPDE and function-edits plugins, and the licenses. It uses the system's
 libstdc++, like the official release.
 
 Publishing a new version: upload the archive to a GitHub release named
