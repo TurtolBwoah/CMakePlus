@@ -69,13 +69,13 @@ an optimized build of it is only a little faster than with CMake.
 On Linux and macOS:
 
 ```console
-curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```console
-irm https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.ps1 | iex
 ```
 
 Then open a new terminal and run `wind doctor` in a project to see which compiler it found. Run the same command again to
@@ -87,8 +87,8 @@ update. You still need a C++ compiler: Visual Studio 2022, GCC 14 or Clang 18, o
 You need CMake and one of the compilers above.
 
 ```console
-git clone https://github.com/TurtolBwoah/Kestrel
-cd Kestrel
+git clone https://github.com/TurtolBwoah/Windhover
+cd Windhover
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```

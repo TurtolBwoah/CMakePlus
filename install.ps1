@@ -1,5 +1,5 @@
 # Installs Windhover into %LOCALAPPDATA%\Programs\Windhover (or $env:WINDHOVER_HOME). Run it again to update.
-#   irm https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.ps1 | iex
 
 # A script block, so a half-downloaded script does nothing and no variables are left in your shell.
 & {
@@ -7,7 +7,7 @@
     $ProgressPreference = 'SilentlyContinue'  # Windows PowerShell downloads very slowly with the progress bar
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $api = if ($env:WINDHOVER_API) { $env:WINDHOVER_API } else { 'https://api.github.com/repos/TurtolBwoah/Kestrel/releases?per_page=100' }
+    $api = if ($env:WINDHOVER_API) { $env:WINDHOVER_API } else { 'https://api.github.com/repos/TurtolBwoah/Windhover/releases?per_page=100' }
     $dir = if ($env:WINDHOVER_HOME) { $env:WINDHOVER_HOME } else { Join-Path $env:LOCALAPPDATA 'Programs\Windhover' }
 
     # Newest first. The repository also has releases that are not Windhover itself.

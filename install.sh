@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs Windhover into ~/.windhover (or $WINDHOVER_HOME). Run it again to update.
-#   curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.sh | sh
 set -eu
 
 fail() { echo "windhover install: $*" >&2; exit 1; }
 
 # Everything is inside main, so a half-downloaded script does nothing.
 main() {
-    api=${WINDHOVER_API:-https://api.github.com/repos/TurtolBwoah/Kestrel/releases?per_page=100}
+    api=${WINDHOVER_API:-https://api.github.com/repos/TurtolBwoah/Windhover/releases?per_page=100}
     dir=${WINDHOVER_HOME:-$HOME/.windhover}
 
     case $(uname -s) in
