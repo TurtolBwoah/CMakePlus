@@ -2,14 +2,15 @@ name: s7-temporary
 on:
   push:
     branches: [claude/project-thread-b8qst1]
-    paths: [".github/workflows/s7.yml", "spikes/s6/with.py"]
+    paths: [".github/workflows/s7.yml", "spikes/s6/timing.py"]
 permissions: { contents: read, actions: read }
 jobs:
-  with:
+  compare:
+    strategy: { fail-fast: false, matrix: { project: [protobuf, rocksdb] } }
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: k, path: k, run-id: "52509675975", github-token: "${{ github.token }}" }
-      - run: python spikes/s6/with.py protobuf k/kestrel.exe
+      - run: python spikes/s6/timing.py ${{ matrix.project }} k/kestrel.exe compare

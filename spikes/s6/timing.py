@@ -19,7 +19,7 @@ def coff(d):
     big = d[:4] == b"\0\0\xff\xff"
     n = struct.unpack_from("<I", d, 44)[0] if big else struct.unpack_from("<H", d, 2)[0]
     st, ns = struct.unpack_from("<II", d, 48 if big else 8); sz = 20 if big else 18; strs = st + ns * sz
-    name = lambda b: d[strs + struct.unpack_from("<I", b, 4)[0]:].split(b"\0", 1)[0] if b[:4] == b"\0\0\0\0" else b[:8].rstrip(b"\0")
+    name = lambda b: d[(q := strs + struct.unpack_from("<I", b, 4)[0]):d.index(b"\0", q)] if b[:4] == b"\0\0\0\0" else b[:8].rstrip(b"\0")
     S = []
     for i in range(n):
         h = d[(56 if big else 20) + 40 * i:][:40]; size, ptr, rp = struct.unpack_from("<III", h, 16); nr, = struct.unpack_from("<H", h, 32)
@@ -86,6 +86,7 @@ def code(p):
     S, Y = coff(p.read_bytes()); return [x for x in S if not x[0].startswith(".debug") and x[0] != ".chks64"], Y
 objs = sorted(p.relative_to(copies["two"]) for p in (copies["two"] / "out/debug").rglob("*.obj"))
 print("   objects:", len(objs), "other code:", [str(o) for o in objs if code(copies["two"] / o) != code(copies["fresh"] / o)][:5], flush=True)
+if "compare" in sys.argv: sys.exit()
 run("  nothing to do", copies["two"], kestrel, "build", **S)
 def edit(root, file, text):
     with open(root / file, "a", encoding="utf-8") as f: f.write(text)
