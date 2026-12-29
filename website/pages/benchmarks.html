@@ -1,0 +1,23 @@
+{% extends "_base.html" %}
+{% block title %}Windhover benchmarks{% endblock %}
+{% block description %}How long abseil, protobuf and Apache Arrow take to build with Windhover, CMake and Meson.{% endblock %}
+{% block head %}<script type="module" src="{{ root }}static/benchmarks.js"></script>{% endblock %}
+{% block content %}
+<h1>Benchmarks</h1>
+<p>How long three real C++ projects take to build. Shorter bars are better.</p>
+<div id="results"><p>Loading the latest results…</p></div>
+<noscript><p>The charts need JavaScript. The same numbers are in <a href="{{ root }}static/results.json">results.json</a>.</p></noscript>
+
+{{ icon("time-stopwatch") }}
+<h2 id="method">How it is measured</h2>
+<ul>
+<li>The projects are abseil 20250814.1, protobuf 3.21.12 and Apache Arrow 21. They are built on GitHub's own machines.</li>
+<li>CMake and Meson use each project's own build files. Windhover uses the <code>windhover.toml</code> that <code>wind import</code> writes, which turns precompiled headers on.</li>
+<li>A full build starts from an empty folder and includes the configure step. Each time is the median of 2 or 3 builds.</li>
+<li>CMake, Meson and Windhover use the same compiler. "With its own Clang" is Windhover with <a href="{{ root }}docs/guide/platforms/#compilers">Windhover Clang</a>, a version of Clang that is tuned to run faster.</li>
+<li>GitHub's machines differ a little from run to run, so compare the tools with each other, not one run with the next.</li>
+</ul>
+
+<h2 id="repeat">Measure it yourself</h2>
+<p>Copy the repository on GitHub, open the <a href="{{ repo }}/actions/workflows/benchmarks.yml">benchmarks workflow</a> in your copy and press "Run workflow". It takes a bit over an hour.</p>
+{% endblock %}

@@ -1,22 +1,33 @@
-site_name: Windhover
-site_description: A fast build system for C and C++ on Windows, Linux and macOS, with packages from vcpkg.
-site_url: https://turtolbwoah.github.io/Kestrel/
-repo_url: https://github.com/TurtolBwoah/Kestrel
-repo_name: TurtolBwoah/Kestrel
+site_name: Windhover docs
+site_description: How to install and use Windhover, a build tool for C and C++.
+# The docs workflow sets these, so that the site works under any repository name.
+site_url: !ENV [DOCS_URL, "https://turtolbwoah.github.io/Kestrel/docs/"]
+repo_url: !ENV [REPO_URL, "https://github.com/TurtolBwoah/Kestrel"]
+repo_name: GitHub
 docs_dir: docs
-site_dir: site
+site_dir: site/docs
 strict: true
+# Notes for people who work on Windhover itself. They are read on GitHub.
+exclude_docs: |
+  /design/
+  /assessment/
+  /spikes/
+
+validation:
+  anchors: warn
 
 theme:
   name: material
+  custom_dir: website/docs-theme
+  font: false
   features:
-    - navigation.tabs
     - navigation.sections
     - navigation.top
     - navigation.footer
     - search.highlight
     - search.suggest
     - content.code.copy
+    - content.tabs.link
     - toc.follow
   palette:
     - media: "(prefers-color-scheme: light)"
@@ -34,8 +45,8 @@ theme:
         icon: material/weather-sunny
         name: Light mode
 
-extra_css:
-  - stylesheets/extra.css
+extra:
+  generator: false
 
 markdown_extensions:
   - tables
@@ -47,81 +58,43 @@ markdown_extensions:
   - pymdownx.details
   - pymdownx.highlight
   - pymdownx.inlinehilite
-  - pymdownx.tasklist:
-      custom_checkbox: true
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences
 
 nav:
-  - Home: index.md
-  - Guide:
-      - Getting started: guide/index.md
-      - Using Windhover:
-          - Dependencies: guide/dependencies.md
-          - Build scripts: guide/scripting.md
-          - Other systems and compilers: guide/platforms.md
-          - Migrating from CMake: guide/migrating-from-cmake.md
-      - Speed:
-          - Where to start: guide/faster-builds.md
-          - Finding slow code: guide/measuring.md
-          - Precompiled headers: guide/precompiled-headers.md
-          - Compiling less code: guide/less-code.md
-          - Modules: guide/modules.md
-          - Rebuilding after an edit: guide/small-edits.md
-          - Linking: guide/linking.md
-          - Release builds: guide/release-builds.md
-          - Build caching: guide/caching.md
-      - Reference:
-          - windhover.toml: guide/manifest.md
-          - Targets in windhover.toml: guide/manifest-targets.md
-          - Commands: guide/commands.md
-          - Commands for build speed: guide/commands-speed.md
-          - Commands for projects and tools: guide/commands-setup.md
-          - Environment variables: guide/environment.md
-  - Benchmarks: benchmarks/index.md
-  - Design:
-      - Assessment:
-          - Overview: assessment/00-index.md
-          - 1. Executive assessment: assessment/01-executive-assessment.md
-          - 2. Landscape and assumptions: assessment/02-landscape-and-assumptions.md
-          - 3. Architecture: assessment/03-architecture.md
-          - 4. Module specifications: assessment/04-module-specifications.md
-          - 5. Build graph and scheduler: assessment/05-build-graph-and-scheduler.md
-          - 6. Incremental compilation: assessment/06-incremental-compilation.md
-          - 7. Build caching: assessment/07-build-caching.md
-          - 8. Compiler and linker integration: assessment/08-compiler-linker-integration.md
-          - 9. vcpkg integration: assessment/09-vcpkg-integration.md
-          - 10. Configuration format: assessment/10-configuration-format.md
-          - 11. Repository structure: assessment/11-repository-structure.md
-          - 12. Roadmap: assessment/12-roadmap.md
-          - 13. Benchmarking: assessment/13-benchmarking.md
-          - 14. Risk register: assessment/14-risk-register.md
-          - 15. Hardest problems and spikes: assessment/15-hardest-problems.md
-          - 16. First-milestone checklist: assessment/16-first-milestone-checklist.md
-          - 17. Open questions: assessment/17-open-questions.md
-          - 18. Speed strategy: assessment/18-speed-strategy.md
-          - 19. Performance plan: assessment/19-performance-plan.md
-      - Decisions:
-          - "1. Ninja is the executor through v1.0": design/adr-001-ninja-executor.md
-          - "2. std::expected for expected failures, exceptions only for bugs": design/adr-002-expected-errors.md
-          - "3. /Z7 (debug info in objects) is the default": design/adr-003-z7-default.md
-          - "4. Ninja runs in the toolchain environment; toolchain changes clean the config": design/adr-004-ninja-environment-and-cutoff.md
-          - "5. Gate G1, the native executor, stays deferred (for now)": design/adr-005-gate-g1-native-executor.md
-          - "6. Windhover's own action cache, with a bazel-remote HTTP remote": design/adr-006-own-action-cache.md
-          - "7. CMake only resolves packages, through a cached File API probe": design/adr-007-cmake-probe.md
-          - "8. No daemon in v1": design/adr-008-no-daemon.md
-          - "9. Precompiled headers picked from the project's own headers": design/adr-009-project-pch.md
-          - "10. An optional build script, windhover.build": design/adr-010-build-scripts.md
-          - "11. After a header edit, compile only what uses the change": design/adr-011-header-edits.md
-          - "12. After an edit inside functions, compile only those functions": design/adr-012-function-edits.md
-      - Notes:
-          - First milestone: design/m1-notes.md
-          - Second milestone: design/m2-notes.md
-          - Third milestone: design/m3-notes.md
-          - Fourth milestone: design/m4-notes.md
-          - Fifth milestone: design/m5-notes.md
-          - Sixth milestone: design/m6-notes.md
-          - Package probe: spikes/s2-package-probe.md
+  - Overview: index.md
+  - Start here:
+      - Your first project: guide/index.md
+      - Your own library and tests: guide/library-and-tests.md
+      - Add a library: guide/dependencies.md
+      - Use it with your editor: guide/editors.md
+      - Where files go: guide/folders.md
+  - Coming from CMake:
+      - Move a project: guide/migrating-from-cmake.md
+      - Side by side: guide/cmake-reference.md
+  - Going further:
+      - Build scripts: guide/scripting.md
+      - Generated files: guide/manifest-steps.md
+      - Other systems and compilers: guide/platforms.md
+      - Libraries from elsewhere: guide/dependencies-other.md
+      - Modules: guide/modules.md
+  - Faster builds:
+      - Where to start: guide/faster-builds.md
+      - Finding slow code: guide/measuring.md
+      - Precompiled headers: guide/precompiled-headers.md
+      - Compiling less code: guide/less-code.md
+      - Rebuilding after an edit: guide/small-edits.md
+      - Linking: guide/linking.md
+      - Release builds: guide/release-builds.md
+      - Build caching: guide/caching.md
+      - Sharing with your team and CI: guide/shared-cache.md
+  - Reference:
+      - windhover.toml: guide/manifest.md
+      - Targets: guide/manifest-targets.md
+      - Script language: guide/scripting-reference.md
+      - Commands: guide/commands.md
+      - Commands for build speed: guide/commands-speed.md
+      - Commands for projects and tools: guide/commands-setup.md
+      - Environment variables: guide/environment.md
+      - Projects from Kestrel or CMake+: guide/older-names.md

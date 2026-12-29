@@ -1,7 +1,23 @@
 # Precompiled headers
 
-Most of a C++ build goes into reading the same headers again for every source file. Precompiled headers
-read them once.
+Most of a C++ build goes into reading the same headers again for every source file. A precompiled header is read once.
+Windhover can pick and make them for you:
+
+```toml
+[defaults]
+std_pch = true      # the standard library's headers
+project_pch = true  # headers of your own that many files include
+```
+
+This is usually the largest gain for a full build. `wind import` turns both on. In a new project they are off, because they
+can clash with some code. If a target stops compiling, turn them off for it:
+
+```toml
+[target.legacy]
+std_pch = false
+```
+
+The rest of this page explains what each one does and where it needs care.
 
 ## Only the standard library
 

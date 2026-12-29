@@ -43,8 +43,8 @@ Most expensive templates (1m31s instantiating, 42% of compiling):
 ```
 
 "via" names the include that brings in most of a header's cost: often one `#include` in one
-header is the one worth removing. An instantiation repeated in many compiles can be shared: see
-[below](less-code.md#shared-template-instantiations).
+header is the one worth removing. An instantiation repeated in many compiles can be shared:
+[shared templates](less-code.md#shared-template-instantiations).
 
 It stays on for the configuration until `--time-trace=off`, and traced compiles bypass the
 cache so the times are real.
