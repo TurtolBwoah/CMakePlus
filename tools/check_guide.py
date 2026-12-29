@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Keeps the user guide (docs/guide/) in step with the code:
 
-- every key of schemas/kestrel-1.schema.json appears as `key` in manifest.md;
-- every command and option of `kestrel --help` appears in commands.md, and every
-  KESTREL_* variable of the help in commands.md;
+- every key of schemas/kestrel-1.schema.json appears as `key` in a manifest*.md page;
+- every command and option of `kestrel --help` appears in a commands*.md page, and
+  every KESTREL_* variable of the help in environment.md;
 - every TOML block in the guide that starts with `format = 1` is valid TOML and passes
   the JSON Schema (skipped without the jsonschema module), and every other TOML
   block is valid TOML;
@@ -42,13 +42,13 @@ def main():
         return 2
     problems = []
     schema = json.loads((ROOT / "schemas" / "kestrel-1.schema.json").read_text(encoding="utf-8"))
-    manifest_md = (GUIDE / "manifest.md").read_text(encoding="utf-8")
+    manifest_md = "\n".join(p.read_text(encoding="utf-8") for p in sorted(GUIDE.glob("manifest*.md")))
     for key in sorted(schema_keys(schema, set())):
         if f"`{key}`" not in manifest_md and f"[{key}]" not in manifest_md and f"[{key}." not in manifest_md and f".{key}]" not in manifest_md:
-            problems.append(f"manifest.md does not mention the manifest key '{key}'")
+            problems.append(f"no manifest*.md page mentions the manifest key '{key}'")
 
     help_text = subprocess.run([sys.argv[1], "--help"], capture_output=True, text=True, check=True).stdout
-    commands_md = (GUIDE / "commands.md").read_text(encoding="utf-8")
+    commands_md = "\n".join(p.read_text(encoding="utf-8") for p in [*sorted(GUIDE.glob("commands*.md")), GUIDE / "environment.md"])
     section = None
     for line in help_text.splitlines():
         if line.endswith(":") and not line.startswith(" "):
@@ -59,15 +59,15 @@ def main():
             if m:
                 command = m.group(1).split()[0]
                 if f"## `{command}" not in commands_md:
-                    problems.append(f"commands.md has no section for '{command}'")
+                    problems.append(f"no commands*.md page has a section for '{command}'")
         if section in ("commands", "global options"):
             for opt in re.findall(r"(?<![\w-])(--[a-z][a-z-]*|-[a-zA-Z])\b", line):
                 if opt not in commands_md:
-                    problems.append(f"commands.md does not mention the option '{opt}' ({line.strip()})")
+                    problems.append(f"no commands*.md page mentions the option '{opt}' ({line.strip()})")
         if section == "environment":
             for var in re.findall(r"\b(KESTREL_[A-Z_]+)", line):
                 if f"`{var}`" not in commands_md:
-                    problems.append(f"commands.md does not mention {var}")
+                    problems.append(f"environment.md does not mention {var}")
 
     try:
         import jsonschema

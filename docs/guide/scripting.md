@@ -154,7 +154,7 @@ executable("app") {
 }
 ```
 
-Kestrel turns this into [`[[when]]` blocks](manifest.md#when-blocks). Only the settings that `[[when]]` allows can
+Kestrel turns this into [`[[when]]` blocks](manifest-targets.md#when-blocks). Only the settings that `[[when]]` allows can
 differ in this way. A variable, a new target or a `fail()` inside such an `if` is an error (E0904)
 rather than a guess. Settings of a configuration itself go into `configs.<name>`.
 
@@ -222,7 +222,7 @@ Kestrel compares what the script made, so a changed file, variable or program ou
 with the next build without being declared anywhere. The other side of that is that `run` starts its program with
 every command. It suits something quick, such as `run(["git", "rev-parse", "--short", "HEAD"], default = "unknown")`.
 A program that takes long, or that writes files, belongs in a
-[generate step](manifest.md#generated-sources-targetnamegenerate), which runs only when its inputs change.
+[generate step](manifest-targets.md#generated-sources-targetnamegenerate), which runs only when its inputs change.
 
 ## Coming from CMake
 

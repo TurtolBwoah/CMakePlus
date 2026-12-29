@@ -92,6 +92,7 @@ jobs:
         run: python3 bench/three-tools/summary.py results "$RUNNER_TEMP/results.json" --commit "$GITHUB_SHA" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - if: inputs.redraw
         run: git fetch origin benchmark-results && git show FETCH_HEAD:results.json > "$RUNNER_TEMP/results.json"
+      - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
       - run: mkdir "$RUNNER_TEMP/out" && mv "$RUNNER_TEMP/results.json" "$RUNNER_TEMP/out" && python3 bench/three-tools/chart.py "$RUNNER_TEMP/out/results.json" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4
         with: { name: summary, path: "${{ runner.temp }}/out" }
@@ -100,7 +101,7 @@ jobs:
         run: |
           git fetch origin benchmark-results:benchmark-results && git switch benchmark-results || git switch --orphan benchmark-results
           cp "$RUNNER_TEMP/out/"* .
-          git add results.json chart-*.svg
+          git add results.json chart-*.svg chart-*.png
           if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
