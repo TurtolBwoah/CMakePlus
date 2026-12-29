@@ -2486,9 +2486,8 @@ def test_ahead(kestrel, work):
 def test_own_cache_portable(kestrel, work):
     """[cache] portable (Doc 7 §7.6): two checkouts at different paths share
     one cache; the second builds entirely from it and gets the same program;
-    its depfiles name its own files, so a header edit there still rebuilds."""
-    if os.name == "nt":
-        return  # MSVC: portable mode waits on spike S6 (E3006)
+    its depfiles name its own files, so a header edit there still rebuilds.
+    MSVC's debug info names the folder, so there each folder links its own."""
     base = os.path.join(work, "portable")
     cache_dir = os.path.join(base, "cache")
     env = dict(os.environ, KESTREL_CACHE_DIR=cache_dir)
@@ -2524,15 +2523,28 @@ def test_own_cache_portable(kestrel, work):
         })
     time.sleep(0.2)  # headers written within 100 ms of a compile are not stored
     out = go(roots[0], "build")
-    n = 5 if WINDOWS or MAC else 4  # thin archives are not stored
+    n = 5 if MAC else 4  # thin archives and MSVC's incremental links are not stored
     check(f"{n} stored" in out, f"first checkout:\n{out}")
     out = go(roots[1], "build")
-    check(f"cache: {n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
-    apps = [os.path.join(r, "out", "debug", "bin", "app") for r in roots]
-    with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
-        check(f1.read() == f2.read(), "the two checkouts produced different programs")
+    check("CXX" not in out and f"cache: {3 if WINDOWS else n} hits" in out, f"the second checkout did not build from the cache:\n{out}")
+    apps = [os.path.join(r, "out", "debug", "bin", "app" + EXE) for r in roots]
+    if WINDOWS:
+        with open(apps[1].replace(".exe", ".pdb"), "rb") as f:
+            names = f.read().lower()
+        for name in ("src\\l1.cpp", "src\\main.cpp", "inc\\h.h"):
+            check((roots[1] + "\\" + name).lower().encode() in names, f"the debug info does not name {name} in {roots[1]}")
+            check((roots[0] + "\\" + name).lower().encode() not in names, f"the debug info names {name} in {roots[0]}")
+    else:
+        with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
+            check(f1.read() == f2.read(), "the two checkouts produced different programs")
     p = subprocess.run([apps[1]], capture_output=True, text=True)
-    check(p.stdout.strip() == "82 src/main.cpp" or p.stdout.strip() == "82 ./src/main.cpp", f"app printed {p.stdout!r}")
+    check(p.stdout.strip().replace("\\", "/") in ("82 src/main.cpp", "82 ./src/main.cpp"), f"app printed {p.stdout!r}")
+    # What was made in the other folder is what would be made here.
+    shutil.rmtree(os.path.join(roots[1], "out"))
+    env["KESTREL_CACHE_VERIFY"] = "1"
+    out = go(roots[1], "build")
+    check("mismatch" not in out, out)
+    env["KESTREL_CACHE_VERIFY"] = "0"
     time.sleep(0.05)
     write(roots[1], {"inc/h.h": "#pragma once\ninline int base() { return 50; }\n"})
     out = go(roots[1], "build")
@@ -2663,9 +2675,8 @@ def test_own_cache_pch(kestrel, work):
 def test_pch_elsewhere(kestrel, work):
     """Portable cache keys with precompiled headers: a checkout at another path,
     or on another machine, compiles nothing that the first one did. GCC's files
-    name no folder, so the first edit there does not precompile again either."""
-    if WINDOWS:
-        return  # E3006
+    name no folder, so the first edit there does not precompile again either.
+    With MSVC the objects from there must fit a header precompiled here."""
     server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "http_cache_server.py")],
                               stdout=subprocess.PIPE, text=True)
     base = os.path.join(work, "pch_elsewhere")
@@ -2702,11 +2713,11 @@ def test_pch_elsewhere(kestrel, work):
         write(root, {"src/s2.cpp": files["src/s2.cpp"] + "int more() { return 1; }\n"})
         time.sleep(0.2)
         out = build(root, cache, **more)
-        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out, f"after an edit in {root}:\n{out}")
+        check("CXX src/s2.cpp" in out and "src/s3.cpp" not in out and "ignored" not in out and "LNK4" not in out, f"after an edit in {root}:\n{out}")
         with open(os.path.join(root, "out", "debug", "cache-status.txt"), encoding="utf-8") as f:
-            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and ".gch" in l]
+            made = [l for l in f.read().splitlines() if l.startswith(("S", "U")) and (".gch" in l or "kestrel_pch" in l)]
         name = next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(root, "out", "debug", "obj"))
-                    for f in fs if f.endswith("_s2.o"))
+                    for f in fs if f.endswith(("_s2.o", "_s2.obj")))
         with open(name, "rb") as f:
             return f.read(), made
 
@@ -2722,10 +2733,11 @@ def test_pch_elsewhere(kestrel, work):
         expected, _ = edited_object(one, "cache2")
         for root, cache in ((two, "cache1"), (three, "cache3")):
             out = build(root, cache)
-            check(" 0 stored" in out and "CXX " not in out, f"{root} did not build from the cache:\n{out}")
-            check(program(root, "debug", "app").removeprefix("1 ").removeprefix("./") == "src/big.h", "__FILE__ in a precompiled header")
+            check(" 0 stored" in out and "CXX " not in out and "LNK4" not in out, f"{root} did not build from the cache:\n{out}")
+            check(program(root, "debug", "app").replace("\\", "/").removeprefix("1 ").removeprefix("./") == "src/big.h", "__FILE__ in a precompiled header")
             again, made = edited_object(root, cache)
-            check(again == expected, f"another object in {root}")
+            check(WINDOWS or again == expected, f"another object in {root}")
+            check(not WINDOWS or made, f"not precompiled again in {root}")
             check(not (gcc and made), f"precompiled again in {root}: {made}")
     finally:
         server.kill()
@@ -2832,12 +2844,12 @@ def test_helpers(kestrel, work):
 def test_warm(kestrel, work):
     """warm builds origin's main branch in a checkout of its own; the build after a pull finds it all."""
     git = shutil.which("git")
-    if WINDOWS or not git:
-        return  # MSVC's results name their folder
+    if not git:
+        return
     base = os.path.join(work, "warm")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(base)
-    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), KESTREL_CACHE_DIR=os.path.join(base, "store"), KESTREL_CACHE_VERIFY="0")
+    env = dict(os.environ, XDG_CACHE_HOME=os.path.join(base, "home"), LOCALAPPDATA=os.path.join(base, "home"), KESTREL_CACHE_DIR=os.path.join(base, "store"), KESTREL_CACHE_VERIFY="0")
 
     def g(where, *args):
         return subprocess.run([git, "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],

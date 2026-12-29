@@ -12,6 +12,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -60,6 +61,9 @@ struct RootMap {
     [[nodiscard]] std::string toLocal(std::string_view s) const {
         return root.empty() ? std::string(s) : fp::mapRoot(s, "$SRC", root);
     }
+    // cl's messages and lists of headers: `D:\one\src\a.h`, in any case.
+    [[nodiscard]] std::string outputToPortable(std::string_view s) const;
+    [[nodiscard]] std::string outputToLocal(std::string_view s) const;
 };
 // For the current folder, which is the project root for every step.
 [[nodiscard]] RootMap rootMapFor(bool portable);
@@ -102,8 +106,9 @@ struct CommandContext {
     bool stableAddresses = false;
 };
 // Runs the command; files in run.preserve keep their mtime when unchanged.
+// `portable` gets the objects as the cache keeps them, where they differ from the files.
 [[nodiscard]] Result<platform::ProcessResult> runCommand(const CachedRun& run, const std::vector<std::string>& argv,
-                                                         const CommandContext& ctx);
+                                                         const CommandContext& ctx, std::map<std::string, std::string>* portable = nullptr);
 
 // The sampling verifier (Doc 7 §7.5): whether this hit is one to check, and
 // the check: runs the command, compares, and leaves the cached bytes in
@@ -157,8 +162,16 @@ struct IrCompile {
 // Objects made with an MSVC precompiled header refer to its object's debug
 // types by a signature that, without /Brepro, is new in every build of it.
 // With another build link.exe drops their debug info (LNK4206), so what uses
-// one is keyed by its bytes, not by what it was built from.
-[[nodiscard]] inline bool pchKeyedByContent(const CachedRun& run) { return run.pch && run.deps == CachedRun::Deps::Msvc; }
+// one is keyed by its bytes, not by what it was built from. With portable keys
+// the signature comes from that key instead (objects.hpp). MSVC's modules
+// always go by their bytes.
+[[nodiscard]] bool pchKeyedByContent(const CachedRun& run);
+// cl with portable keys: objects on the disk are not quite those in the cache.
+[[nodiscard]] inline bool localizesObjects(const CachedRun& run) { return run.portable && run.deps == CachedRun::Deps::Msvc; }
+// An MSVC precompiled header only works in its folder, but its object and what
+// is compiled with it work in all: other folders share those.
+[[nodiscard]] inline bool sharesPchObject(const CachedRun& run) { return run.pch && localizesObjects(run) && !pchKeyedByContent(run); }
+[[nodiscard]] bool isPch(std::string_view path);
 
 // `<pch>.key` next to a precompiled header: what it hashes to (the key of the
 // step that made it, or its digest), with the size and mtime of the file it

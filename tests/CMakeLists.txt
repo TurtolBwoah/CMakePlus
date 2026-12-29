@@ -21,7 +21,7 @@ kestrel_test(pkg SOURCES pkg_test.cpp DEPS kestrel::pkg)
 kestrel_test(model SOURCES model_test.cpp std_headers_test.cpp project_pch_test.cpp modules_test.cpp DEPS kestrel::model)
 kestrel_test(graph SOURCES graph_test.cpp DEPS kestrel::graph)
 kestrel_test(cache SOURCES cache_test.cpp DEPS kestrel::cache)
-kestrel_test(exec SOURCES ninja_test.cpp prepass_test.cpp header_edits_test.cpp checksums_test.cpp component_test.cpp shared_functions_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS kestrel::exec kestrel::export)
+kestrel_test(exec SOURCES ninja_test.cpp prepass_test.cpp header_edits_test.cpp checksums_test.cpp objects_test.cpp component_test.cpp shared_functions_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS kestrel::exec kestrel::export)
 kestrel_test(testrun SOURCES testrun_test.cpp DEPS kestrel::testrun)
 kestrel_test(profile SOURCES profile_test.cpp DEPS kestrel::profile)
 

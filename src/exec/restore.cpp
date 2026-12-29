@@ -412,7 +412,7 @@ private:
         const auto dirs = searchDirsFor(run, *cmd);
         auto hit = lookupLocal(store, k1, run, dirs, map_, files_, /*withPch=*/false);
         const bool askRemote = remote && !remoteFailed_;
-        if (!hit && askRemote && !run.pch) {
+        if (!hit && askRemote && (!run.pch || sharesPchObject(run))) {
             hit = lookupRemote(*remote, store, k1, run, dirs, map_, files_);
             noteFailure(*remote);
             if (!hit && !remoteFailed_) {
@@ -421,7 +421,7 @@ private:
             }
         }
         if (!hit) {
-            if (!run.pch || pchKeyedByContent(run)) return State::Blocked;
+            if (!run.pch || run.deps == CachedRun::Deps::Msvc) return State::Blocked;
             // Its file is not here, but what is compiled with it can be looked
             // up. It is only built if one of those compiles is not cached.
             const auto key = knownPchKey(store, askRemote ? remote : nullptr, k1, run, dirs, map_, files_);
@@ -499,7 +499,10 @@ private:
     void setFacts(const Hit& hit, const CachedRun& run) {
         for (const auto& out : hit.result.outputs)
             if (o_.fetchOnly || !std::ranges::contains(run.preserve, out.path)) 
-                files_.set(out.path, run.pch && !pchKeyedByContent(run) ? hit.key : out.digest);
+                files_.set(out.path, run.pch && !pchKeyedByContent(run) && !sharesPchObject(run) ? hit.key : out.digest);
+        if (sharesPchObject(run))
+            for (const auto& out : run.outputs)
+                if (isPch(out)) files_.set(out, hit.key);
     }
 
     // Writes down what Ninja would after running the step. `depfile`: its
