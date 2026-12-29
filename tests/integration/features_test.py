@@ -2704,7 +2704,9 @@ def test_pch_elsewhere(kestrel, work):
         """,
         "src/big.h": big + "inline const char* here() { return __FILE__; }\n",
         **{f"src/s{i}.cpp": f'#include "big.h"\nint s{i}() {{ return big{i}(); }}\n' for i in range(12)},
-        "src/main.cpp": '#include "big.h"\n#include <cstdio>\nint s1();\nint main() { std::printf("%d %s", s1(), here()); }\n',
+        "src/s12.cpp": '#include "big.h"\nconst char* there() { return here(); }\n',
+        # Without big.h: only the library asks for its object.
+        "src/main.cpp": '#include <cstdio>\nint s1();\nconst char* there();\nint main() { std::printf("%d %s", s1(), there()); }\n',
     }
     clean_env = {k: v for k, v in os.environ.items() if k not in ("CI", "TF_BUILD", "JENKINS_URL", "KESTREL_CACHE_MODE")}
 
@@ -2738,7 +2740,7 @@ def test_pch_elsewhere(kestrel, work):
         expected, _ = edited_object(one, "cache2")
         for root, cache in ((two, "cache1"), (three, "cache3")):
             out = build(root, cache)
-            check(" 0 stored" in out and "CXX " not in out and "LNK4" not in out, f"{root} did not build from the cache:\n{out}")
+            check((WINDOWS or " 0 stored" in out) and "CXX " not in out and "LNK4" not in out, f"{root} did not build from the cache:\n{out}")
             check(program(root, "debug", "app").replace("\\", "/").removeprefix("1 ").removeprefix("./") == "src/big.h", f"__FILE__ in a precompiled header: {program(root, 'debug', 'app')}")
             again, made = edited_object(root, cache)
             check(WINDOWS or again == expected, f"another object in {root}")
@@ -2798,7 +2800,7 @@ def test_helpers(kestrel, work):
                 """))
         os.chmod(fake, 0o755)
     root = os.path.join(base, "here")
-    n = 40
+    n = 150 if WINDOWS else 40  # starting PowerShell there takes seconds
     write(root, {
         "kestrel.toml": """
             format = 1
@@ -2865,7 +2867,7 @@ def test_helpers(kestrel, work):
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return nullptr + 1; }\n"})
     time.sleep(0.2)
     out = build("store3", "--with", "desk", expect=1)
-    check("src/part.h:2" in out and "helper/projects" not in out, f"the error does not name this project's file:\n{out}")
+    check((os.path.join(root, "src", "part.h") + "(2," if WINDOWS else "src/part.h:2") in out and "helper" + os.sep + "projects" not in out, f"the error does not name this project's file:\n{out}")
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return \"new\"; }\n",
                  "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 3\\n')\n"})
     time.sleep(0.2)

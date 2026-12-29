@@ -77,6 +77,14 @@ std::vector<Part> parts(std::string_view s) {
     return out;
 }
 
+// Where the section's relocations are: 10 bytes each, the first 4 the place.
+std::pair<std::size_t, std::size_t> relocations(std::string_view d, const Section& s) {
+    const std::size_t at = rd(d, s.header + 24, 4);
+    std::size_t n = rd(d, s.header + 32, 2);
+    if (n == 0xFFFF) n = rd(d, at, 4);  // the first one holds the number
+    return at > d.size() || n > (d.size() - at) / 10 ? std::pair{d.size(), std::size_t{0}} : std::pair{at, n};
+}
+
 // New data for a section goes to the end of the file, so that nothing else moves.
 void replaceSection(std::string& d, const Section& s, std::string_view data) {
     pad(d);
@@ -116,6 +124,34 @@ std::optional<std::string> absoluteNames(std::string_view s, std::string_view ro
     out += table;
     pad(out);
     return out;
+}
+
+// The object's own name: the linker looks for a precompiled header's object in
+// a library by it. `moved` gets the end of the old name and by how much what
+// follows it moves.
+std::optional<std::string> withOwnName(std::string_view s, std::string_view name, std::pair<std::size_t, std::uint32_t>& moved) {
+    for (const auto& p : parts(s)) {
+        const std::size_t size = rd(s, p.at, 2), end = p.at + 2 + size;
+        if (p.kind != kSymbols || rd(s, p.at + 2, 2) != kSObjName) continue;
+        if (size < 7 || 2 + size > p.size || name.size() > 0xFF00) return std::nullopt;
+        std::string_view old = s.substr(p.at + 8, size - 6);
+        old = old.substr(0, old.find('\0'));
+        if (old == name) return std::nullopt;
+        std::string record(s.substr(p.at + 2, 6));
+        record += name;
+        record += '\0';
+        while ((record.size() + 2) % 4 != (size + 2) % 4) record += '\0';  // the rest keeps its alignment
+        std::string out(s.substr(0, p.at));
+        out += static_cast<char>(record.size() & 0xFF);
+        out += static_cast<char>(record.size() >> 8);
+        out += record;
+        const auto by = static_cast<std::uint32_t>(record.size() - size);  // may wrap around
+        wr(out, p.at - 4, static_cast<std::uint32_t>(p.size) + by);
+        out += s.substr(end);
+        moved = {end, by};
+        return out;
+    }
+    return std::nullopt;
 }
 
 // The types of an object made with a precompiled header begin with a record
@@ -168,9 +204,9 @@ std::vector<Symbol> symbols(std::string_view d, bool big) {
 
 }  // namespace
 
-std::optional<std::string> localObject(std::string_view object, std::string_view root, std::string_view pchDir) {
+std::optional<std::string> localObject(std::string_view object, std::string_view root, std::string_view path, std::string_view pchDir) {
     const Coff c = readCoff(object);
-    const std::string base = backslashes(root), pch = backslashes(pchDir);
+    const std::string base = backslashes(root), self = base + "\\" + backslashes(path), pch = backslashes(pchDir);
     std::optional<std::string> out;
     const auto replace = [&](const Section& s, const std::optional<std::string>& data) {
         if (!data) return;
@@ -179,8 +215,17 @@ std::optional<std::string> localObject(std::string_view object, std::string_view
     };
     for (const auto& s : c.sections) {
         const std::string_view data = object.substr(s.at, s.size);
-        if (s.name == ".debug$S") replace(s, absoluteNames(data, base));
-        else if (s.name == ".debug$T" && !pch.empty()) replace(s, withPchIn(data, pch));
+        if (s.name == ".debug$S") {
+            std::pair<std::size_t, std::uint32_t> moved;
+            const auto named = withOwnName(data, self, moved);
+            const auto files = absoluteNames(named ? *named : data, base);
+            replace(s, files ? files : named);
+            if (!named) continue;
+            const auto [at, n] = relocations(object, s);
+            for (std::size_t p = at; p < at + n * 10; p += 10)
+                if (const auto place = rd(object, p, 4); place >= moved.first && (p > at || rd(object, s.header + 32, 2) != 0xFFFF))
+                    wr(*out, p, place + moved.second);
+        } else if (s.name == ".debug$T" && !pch.empty()) replace(s, withPchIn(data, pch));
     }
     return out;
 }
@@ -209,7 +254,18 @@ void signObject(std::string& d, std::uint32_t signature) {
     for (std::size_t p = d.find(kSymbol); p != std::string::npos; p = d.find(kSymbol, p + name.size())) {
         const std::size_t end = d.find_first_of(std::string_view(" \"\0", 3), p);
         if (end == std::string::npos || end - p < name.size()) return;
-        d.replace(p, end - p, name + std::string(end - p - name.size(), d[end] == '\0' ? '\0' : ' '));
+        const std::size_t less = end - p - name.size();
+        const auto all = readCoff(d).sections;
+        const auto in = std::ranges::find_if(all, [&](const Section& s) { return s.name == ".drectve" && s.at <= p && p < s.at + s.size; });
+        if (in == all.end()) {
+            d.replace(p, end - p, name + std::string(less, d[end] == '\0' ? '\0' : ' '));
+        } else if (less > 0) {  // shorter, so that the old name's length does not show
+            const std::size_t after = in->at + in->size;
+            d.replace(p, after - p, name + d.substr(end, after - end) + std::string(less, ' '));
+            wr(d, in->header + 16, static_cast<std::uint32_t>(in->size - less));
+        } else {
+            d.replace(p, end - p, name);
+        }
     }
 }
 
@@ -220,14 +276,12 @@ bool sameCode(std::string_view a, std::string_view b) {
         const Section &x = ca.sections[i], &y = cb.sections[i];
         if (x.name != y.name) return false;
         if (x.name.starts_with(".debug$") || x.name == ".chks64") continue;
-        const auto relocations = [](std::string_view d, const Section& s) {
-            const std::size_t at = rd(d, s.header + 24, 4);
-            std::size_t n = rd(d, s.header + 32, 2);
-            if (n == 0xFFFF) n = rd(d, at, 4);  // the first one holds the number
-            return at > d.size() ? std::string_view() : d.substr(at, n * 10);
+        const auto relocated = [](std::string_view d, const Section& s) {
+            const auto [at, n] = relocations(d, s);
+            return d.substr(at, n * 10);
         };
         if (a.substr(x.at, x.size) != b.substr(y.at, y.size) || rd(a, x.header + 16, 4) != rd(b, y.header + 16, 4) ||
-            rd(a, x.header + 36, 4) != rd(b, y.header + 36, 4) || relocations(a, x) != relocations(b, y))
+            rd(a, x.header + 36, 4) != rd(b, y.header + 36, 4) || relocated(a, x) != relocated(b, y))
             return false;
     }
     return symbols(a, ca.big) == symbols(b, cb.big);

@@ -154,8 +154,8 @@ std::string pchDirOf(const CachedRun& run) {
 }
 
 // What the disk gets instead of an object from the cache or from cl.
-std::string localized(std::string content, const CachedRun& run) {
-    auto local = localObject(content, platform::toUtf8(fs::current_path()), pchDirOf(run));
+std::string localized(std::string content, const std::string& path, const CachedRun& run) {
+    auto local = localObject(content, platform::toUtf8(fs::current_path()), path, pchDirOf(run));
     return local ? std::move(*local) : std::move(content);
 }
 
@@ -167,7 +167,7 @@ void localize(Hit& h, const CachedRun& run, const RootMap& map) {
     h.stdoutText = map.outputToLocal(h.stdoutText);
     for (std::size_t i = 0; i < h.contents.size(); ++i)
         if (isObject(h.result.outputs[i].path) && h.contents[i]) {
-            h.contents[i] = localized(std::move(*h.contents[i]), run);
+            h.contents[i] = localized(std::move(*h.contents[i]), h.result.outputs[i].path, run);
             h.result.outputs[i].digest = fp::hashBytes(*h.contents[i]);
         }
 }
@@ -512,7 +512,7 @@ Result<platform::ProcessResult> runCommand(const CachedRun& run, const std::vect
             if (!object) return diag::fail("", std::format("cannot read {}", out));
             const std::string made = *object;
             if (pch) signObject(*object, signatureOf(*pch));
-            const std::string local = localized(*object, run);
+            const std::string local = localized(*object, out, run);
             if (local != made)
                 if (auto w = platform::atomicWriteUnflushed(platform::fromUtf8(out), local); !w) return std::unexpected(w.error());
             if (portable) (*portable)[out] = std::move(*object);
@@ -808,7 +808,7 @@ Result<char> runAndStore(cache::Store& store, cache::Remote* remote, const fp::H
                 for (const auto& o : shared->outputs)
                     if (o.path == path)
                         if (auto c = store.contentOf(o)) object = std::move(*c);
-            if (auto w = platform::atomicWriteUnflushed(platform::fromUtf8(path), localized(object, run)); !w) return std::unexpected(w.error());
+            if (auto w = platform::atomicWriteUnflushed(platform::fromUtf8(path), localized(object, path, run)); !w) return std::unexpected(w.error());
         }
     }
 

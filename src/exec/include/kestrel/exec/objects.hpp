@@ -12,9 +12,10 @@
 
 namespace kestrel::exec {
 
-// The object with file names below `root`; `pchDir`: the folder of the
+// The object with file names below `root`, itself at `path` there; `pchDir`: the folder of the
 // precompiled header it was made with, or empty. nullopt: nothing to change.
-[[nodiscard]] std::optional<std::string> localObject(std::string_view object, std::string_view root, std::string_view pchDir = {});
+[[nodiscard]] std::optional<std::string> localObject(std::string_view object, std::string_view root, std::string_view path,
+                                                     std::string_view pchDir = {});
 
 // cl gives every build of a precompiled header a new signature, and link.exe
 // drops the debug info of objects made with another (LNK4206). This one

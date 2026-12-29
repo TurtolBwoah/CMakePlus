@@ -74,21 +74,31 @@ std::string object(std::uint32_t signature, const std::string& pch, const std::s
 
 TEST_CASE("localObject makes file names absolute and finds this folder's precompiled header") {
     const std::string made = object(5, "D:\\one\\out\\pch\\kestrel_pch.obj");
-    const auto local = exec::localObject(made, "E:/two/b", "E:/two/b/out/pch");
+    const auto local = exec::localObject(made, "E:/two/b", "out/x/a.obj", "E:/two/b/out/pch");
     REQUIRE(local);
     std::vector<std::string> sums;
     CHECK((exec::sourceChecksums(*local, "E:/two/b/src/a.cpp", sums) && sums == std::vector{kHash}));
     sums.clear();
     CHECK((exec::sourceChecksums(*local, "C:/sdk/s.h", sums) && sums == std::vector{kHash}));
     CHECK(local->find("E:\\two\\b\\out\\pch\\kestrel_pch.obj") != std::string::npos);
+    CHECK(local->contains(std::string("E:\\two\\b\\out\\x\\a.obj\0", 22)));
     CHECK(exec::sameCode(made, *local));
+    // What follows the longer own name moves, and the relocation with it.
+    std::string moving = made;
+    const auto put = [&](std::size_t at, const std::string& bytes) { moving.replace(at, bytes.size(), bytes); };
+    put(20 + 40 + 24, le(static_cast<std::uint32_t>(moving.size())));
+    put(20 + 40 + 32, le(2, 2));
+    moving += le(8) + std::string(6, 'r') + le(40) + std::string(6, 'r');
+    const auto moved = exec::localObject(moving, "E:/two/b", "out/x/a.obj");
+    REQUIRE(moved);
+    CHECK(moved->contains(le(8) + "rrrrrr" + le(48) + "rrrrrr"));
     // Once is enough.
-    CHECK_FALSE(exec::localObject(*local, "E:/two/b", "E:/two/b/out/pch"));
-    CHECK_FALSE(exec::localObject("no object", "E:/two/b"));
+    CHECK_FALSE(exec::localObject(*local, "E:/two/b", "out/x/a.obj", "E:/two/b/out/pch"));
+    CHECK_FALSE(exec::localObject("no object", "E:/two/b", "a.obj"));
     // Cut short anywhere: no crash.
     for (std::size_t n = 0; n < made.size(); ++n) {
         std::string cut = made.substr(0, n);
-        (void)exec::localObject(cut, "E:/two/b", "E:/two/b/out/pch");
+        (void)exec::localObject(cut, "E:/two/b", "out/x/a.obj", "E:/two/b/out/pch");
         (void)exec::sameCode(cut, made);
         exec::signObject(cut, 9);
         CHECK(cut.size() == n);
@@ -119,6 +129,16 @@ TEST_CASE("signObject replaces the signature of a precompiled header") {
     CHECK(symbols.size() == size);
     CHECK(symbols.starts_with("-INCLUDE:__@@_PchSym_@kestrel@000000ab "));
     CHECK(symbols.contains(std::string("\0__@@_PchSym_@kestrel@000000ab\0", 31)));
+}
+
+TEST_CASE("the length of the header's path does not show in an object that was signed") {
+    const auto user = [](const std::string& path) {
+        std::string s = coff({{".drectve", "-A /INCLUDE:__@@_PchSym_@00@" + path + "@4B20 /DEFAULTLIB:x "}, {".text", "code"}});
+        exec::signObject(s, 7);
+        return s;
+    };
+    CHECK(exec::sameCode(user("UkGUlmvUlfgUkxsOlyq"), user("UkGUwvvkviUgdlUlfgUkxsOlyq")));
+    CHECK(user("UkGUlmvUlfgUkxsOlyq").contains("-A /INCLUDE:__@@_PchSym_@kestrel@00000007 /DEFAULTLIB:x "));
 }
 
 TEST_CASE("sameCode looks at code, not at debug info") {

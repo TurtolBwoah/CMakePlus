@@ -169,7 +169,7 @@ Result<std::string> bootstrap(const std::string& self, std::string& system) {
         system = "Windows " + platform::getEnv("PROCESSOR_ARCHITECTURE").value_or("AMD64");
         // The new process gets this one's stdin and stdout; PowerShell's own way to run one would read and change them.
         const std::string script = std::format(
-            "$ErrorActionPreference='Stop';$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();"
+            "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();"
             "function say($s){{$b=[BitConverter]::GetBytes([uint64]$s.Length)+[Text.Encoding]::ASCII.GetBytes($s);$o.Write($b,0,$b.Length);$o.Flush()}}"
             "if(\"Windows $env:PROCESSOR_ARCHITECTURE\" -ne '{0}'){{say 'other';exit 1}}"
             "$d=\"$env:LOCALAPPDATA\\kestrel\\helper\\bin-{1}\";"
@@ -180,7 +180,7 @@ Result<std::string> bootstrap(const std::string& self, std::string& system) {
             "$s=New-Object Diagnostics.ProcessStartInfo \"$d\\kestrel.exe\",'__helper';$s.UseShellExecute=$false;"
             "$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode",
             system, id, self.size());
-        return "powershell -NoProfile -NonInteractive -InputFormat None -EncodedCommand " + encodedCommand(script);
+        return "powershell -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -EncodedCommand " + encodedCommand(script);
     } else {
         platform::ProcessSpec uname;
         uname.exe = "uname";
