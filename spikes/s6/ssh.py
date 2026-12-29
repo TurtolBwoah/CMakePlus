@@ -23,28 +23,28 @@ def ps(opts, body): return f"powershell -NoProfile -NonInteractive {opts} -Encod
 def read(size, extra=""): return ("$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();function say($s){$b=[Text.Encoding]::ASCII.GetBytes($s);$o.Write($b,0,$b.Length);$o.Flush()};say 'go..';"
     f"$n={N};$t=0;$b=New-Object byte[] {size};while($n -gt 0){{$r=$i.Read($b,0,[Math]::Min($n,$b.Length));if($r -le 0){{say \"end$n\";exit 1}};$n-=$r;$t++}};say \"all$t\"" + extra)
 py = sys.executable
-tests = {
-  "python there": f'{py} -c "import sys;sys.stdout.write(\'go..\');sys.stdout.flush();print(\'all\',len(sys.stdin.buffer.read({N})))"',
-  "ps none 1M": ps("-InputFormat None -OutputFormat Text", read(1 << 20)),
-  "ps none 64K": ps("-InputFormat None -OutputFormat Text", read(1 << 16)),
-  "ps none 4K": ps("-InputFormat None -OutputFormat Text", read(4096)),
-  "ps no option 64K": ps("", read(1 << 16)),
-  "ps text 64K": ps("-InputFormat Text -OutputFormat Text", read(1 << 16)),
-  "ps cmd /c <nul-less": "cmd /c " + ps("-InputFormat None", read(1 << 16)),
-}
-for via in ("ssh", "direct"):
+
+exe = kestrel.replace("/", "\\")
+start = f"$s=New-Object Diagnostics.ProcessStartInfo '{exe}','__helper';$s.UseShellExecute=$false;$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode"
+tests = {"alone": f"{exe} __helper", "from ps": ps("-InputFormat None -OutputFormat Text", start), "from ps &": ps("-InputFormat None -OutputFormat Text", f"cmd /c '{exe} __helper'")}
+for what in ("a big frame", "end of input", "client killed"):
     for name, cmd in tests.items():
         t = time.time(); got = []
-        argv = ["ssh", "-o", "BatchMode=yes", "desk", cmd] if via == "ssh" else cmd
-        p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        p = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "desk", cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         def talk():
             try:
-                got.append(p.stdout.read(4)); at = time.time() - t
-                for k in range(0, N, 65536): p.stdin.write(blob[k:k + 65536]); got[1:] = [k]
-                got.append(p.stdout.read(20)); got.append(p.stderr.read(200))
+                n = int.from_bytes(p.stdout.read(8), "little"); got.append(p.stdout.read(n)); got.append(round(time.time() - t, 2))
+                if what == "a big frame":
+                    p.stdin.write(N.to_bytes(8, "little"))
+                    for k in range(0, N, 65536): p.stdin.write(blob[k:k + 65536]); got[2:] = [k]
+                if what == "client killed": p.kill()
+                else:
+                    if what == "end of input": p.stdin.close()
+                    got.append(p.stdout.read(20)); got.append(p.stderr.read(200)); got.append(p.wait())
             except Exception as e: got.append(repr(e))
-        th = threading.Thread(target=talk, daemon=True); th.start(); th.join(12)
-        print(f"{via:6} {name:20} {time.time() - t:5.1f} s", "HANGS" if th.is_alive() else "", got, flush=True)
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
-f = W / "blob"; f.write_bytes(blob)
-sh(f'Measure-Command {{ scp -q -o BatchMode=yes {f} desk:blob2 }} | % TotalSeconds; (Get-Item ~/blob2).Length; Measure-Command {{ ssh desk exit }} | % TotalSeconds; Measure-Command {{ ssh desk "powershell -NoProfile -Command exit" }} | % TotalSeconds', ok=False)
+        th = threading.Thread(target=talk, daemon=True); th.start(); th.join(10)
+        print(f"{what:14} {name:10} {time.time() - t:5.1f} s", "HANGS" if th.is_alive() else "", got, flush=True)
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True); time.sleep(1.5)
+        r = subprocess.run(["tasklist"], capture_output=True, text=True).stdout.splitlines()
+        print("    left:", [l.split()[0] + " " + l.split()[1] for l in r if l.startswith(("kestrel", "powershell", "ssh.exe"))], flush=True)
+        subprocess.run(["taskkill", "/F", "/IM", "kestrel.exe"], capture_output=True)
