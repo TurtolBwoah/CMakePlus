@@ -89,6 +89,7 @@ public:
             {"version", install_.version},
             {"target", install_.targetTriple},
             {"fast code generator", install_.codegenPlugin.empty() ? "none" : install_.codegenPlugin},
+            {"function edits", install_.editPlugin.empty() ? "none" : install_.editPlugin},
             {"pch plugin", install_.pchPlugin.empty() ? "none" : install_.pchPlugin},
             {"fingerprint", fp_.hash.hexPrefix(16)}};
         if (!install_.platform.name.empty()) {
@@ -310,6 +311,7 @@ public:
         return install_.family == Family::Gcc || (clangMajor() >= 18 && *install_.ltoLinker == "lld");
     }
 
+    std::string editPlugin() const override { return install_.editPlugin; }
     bool supportsFastCodegen() const override { return !install_.codegenPlugin.empty(); }
 
     bool supportsPgo() const override {

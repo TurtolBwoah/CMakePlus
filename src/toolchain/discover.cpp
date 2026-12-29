@@ -516,7 +516,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (auto rec = loadCache(cacheFile); rec && stampsValid(*rec) && rec->field("cxx") == *cxx &&
                                              rec->field("cc") == *cc && rec->field("ar") == *ar &&
                                              rec->field("linker-request") == wantLinker && rec->fields.contains("lto-linker") && rec->fields.contains("pch-plugin") &&
-                                             rec->fields.contains("include-dirs") && rec->fields.contains("own-lld") && rec->fields.contains("codegen-plugin")) {
+                                             rec->fields.contains("include-dirs") && rec->fields.contains("own-lld") && rec->fields.contains("codegen-plugin") && rec->fields.contains("edit-plugin")) {
             GccInstall gi;
             gi.family = family;
             gi.cc = *cc;
@@ -528,6 +528,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
             if (const auto lto = rec->field("lto-linker"); lto != "none") gi.ltoLinker = lto;
             gi.pchPlugin = pluginArg(rec->field("pch-plugin"));
             gi.codegenPlugin = rec->field("codegen-plugin");
+            gi.editPlugin = rec->field("edit-plugin");
             gi.includeDirs = splitLines(rec->field("include-dirs"));
             if (auto h = fp::Hash256::fromHex(rec->field("fingerprint"))) {
                 gi.fingerprint = *h;
@@ -545,10 +546,12 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     // links name it in their arguments (-fuse-ld). Its binary is stamped, so
     // removing or updating it re-probes.
     std::error_code ec;
-    std::string codegenPlugin;
-    if (const auto file = std::filesystem::canonical(platform::fromUtf8(*cxx), ec).parent_path().parent_path() / "lib/kestrel/tpde-plugin.so";
-        clang && platform::statFile(file).exists && runCapture(*cxx, {"-fpass-plugin=" + platform::toUtf8(file), "-fsyntax-only", "-x", "c++", "/dev/null"}))
-        codegenPlugin = platform::toUtf8(file);
+    const auto ownPlugin = [&](const char* name, const char* option) {
+        const auto file = std::filesystem::canonical(platform::fromUtf8(*cxx), ec).parent_path().parent_path() / "lib/kestrel" / name;
+        const bool works = clang && platform::statFile(file).exists && runCapture(*cxx, {option + platform::toUtf8(file), "-fsyntax-only", "-x", "c++", "/dev/null"});
+        return works ? platform::toUtf8(file) : std::string();
+    };
+    const std::string codegenPlugin = ownPlugin("tpde-plugin.so", "-fpass-plugin="), editPlugin = ownPlugin("edit-plugin.so", "-fplugin=");
     std::vector<std::string> files{*cxx, *cc, *ar};
     if (!codegenPlugin.empty()) files.push_back(codegenPlugin);
     auto fph = fingerprintFiles(files, {{"version", *version}, {"target", *target}});
@@ -569,6 +572,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
         if (auto p = binDir && !ld.empty() ? inBin(("ld." + ld).c_str()) : std::nullopt;
             !ld.empty() && (p || (p = resolveTool(nullptr, "ld." + ld))))
             files.push_back(*p);
+    if (!editPlugin.empty()) files.push_back(editPlugin);  // whole compiles do not use it: not in the fingerprint
     if (!pchPlugin.empty()) files.push_back(platform::toUtf8(cacheFile.parent_path() / pchPlugin));
     for (const auto& f : files)
         if (auto s = stamp(platform::fromUtf8(f))) rec.stamps.push_back(*s);
@@ -576,7 +580,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
                   {"target", *target}, {"fingerprint", fph->hex()},
                   {"linker", linker}, {"linker-request", wantLinker}, {"own-lld", ownLld ? "1" : ""},
                   {"lto-linker", ltoLinker.value_or("none")}, {"pch-plugin", pchPlugin},
-                  {"include-dirs", includeDirs}, {"codegen-plugin", codegenPlugin}};
+                  {"include-dirs", includeDirs}, {"codegen-plugin", codegenPlugin}, {"edit-plugin", editPlugin}};
     if (auto w = storeCache(cacheFile, rec); !w) diag::debug("toolchain cache not written: {}", w.error().message);
     // Without the plugin, GCC's record may only fit this project's folder.
     if (const auto file = clang || !pchPlugin.empty() ? sharedFile() : std::nullopt)
@@ -593,6 +597,7 @@ diag::Result<std::unique_ptr<Toolchain>> discoverGcc(Family family, const Discov
     gi.ltoLinker = ltoLinker;
     gi.pchPlugin = pluginArg(pchPlugin);
     gi.codegenPlugin = codegenPlugin;
+    gi.editPlugin = editPlugin;
     gi.includeDirs = splitLines(includeDirs);
     gi.fingerprint = *fph;
     return makeGcc(std::move(gi));

@@ -5,6 +5,7 @@
 #include <windhover/exec/component.hpp>
 #include <windhover/exec/deploy.hpp>
 #include <windhover/exec/configure.hpp>
+#include <windhover/exec/function_edits.hpp>
 #include <windhover/exec/helpers.hpp>
 #include <windhover/exec/ninja.hpp>
 #include <windhover/fp/tokens.hpp>
@@ -287,6 +288,14 @@ int run(std::vector<std::string> argv) {
             return kInternal;
         }
         return *r;
+    }
+
+    if (a.more() && a.peek() == "__edit") {
+        a.next();
+        std::vector<std::string> args;
+        while (a.more()) args.push_back(a.next());
+        if (platform::getEnv("WINDHOVER_DEBUG_EDITS")) diag::setLevel(diag::Level::Debug);
+        return exec::runEditStep(args);
     }
 
     if (a.more() && a.peek() == "__helper") return exec::runHelper();

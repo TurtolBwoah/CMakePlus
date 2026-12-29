@@ -81,6 +81,7 @@ Result<Graph> plan(const model::ProjectModel& pm, const toolchain::Toolchain& tc
     meta.compilerLauncher = pm.compilerLauncher;
     meta.launcherEnv = pm.launcherEnv;
     meta.ownCache = pm.ownCache;
+    if (pm.config.functionEdits && !pm.ownCache && pm.compilerLauncher.empty()) meta.editPlugin = tc.editPlugin();
     meta.componentAuto = pm.config.componentAuto;
     meta.cacheRemote = pm.cacheRemote;
     meta.cacheRemoteWritable = pm.cacheRemoteWritable;

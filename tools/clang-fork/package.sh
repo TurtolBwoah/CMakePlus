@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packs Windhover Clang from build.sh's <work-dir> as a reproducible tar.xz:
 #   bin/  clang (+ clang++, clang-cpp), lld (+ ld.lld), llvm-ar (+ llvm-ranlib), llvm-profdata
-#   lib/  Clang's resource headers and profile runtime, the TPDE plugin
+#   lib/  Clang's resource headers and profile runtime, the TPDE and function-edits plugins
 # and the licenses.
 #   package.sh <work-dir> <version>-<build>
 set -euo pipefail
@@ -12,8 +12,8 @@ MAJOR=${VERSION%%.*}
 RT=lib/clang/$MAJOR/lib/x86_64-unknown-linux-gnu
 rm -rf "$W/pkg" && mkdir -p "$ROOT/bin" "$ROOT/$RT" "$ROOT/lib/kestrel"
 install -m755 "$W/bolt/clang" "$W/lld/bin/lld" "$W/s3/bin/llvm-ar" "$W/s3/bin/llvm-profdata" "$ROOT/bin/"
-install -m755 "$W/tpde/tpde-plugin.so" "$ROOT/lib/kestrel/"
-strip --strip-unneeded "$ROOT"/bin/* "$ROOT/lib/kestrel/tpde-plugin.so"
+install -m755 "$W/tpde/tpde-plugin.so" "$W/edit-plugin.so" "$ROOT/lib/kestrel/"
+strip --strip-unneeded "$ROOT"/bin/* "$ROOT"/lib/kestrel/*.so
 ln -s lld "$ROOT/bin/ld.lld"
 ln -s clang "$ROOT/bin/clang++"
 ln -s clang "$ROOT/bin/clang-cpp"
@@ -28,7 +28,7 @@ Windhover Clang $VERSION: upstream LLVM/Clang ${VERSION%-*} with small patches t
 Windhover asks for them, built with profile-guided optimization (plain and context-sensitive),
 ThinLTO and BOLT, with the mimalloc allocator linked in, so it compiles faster.
 The lld linker of the same LLVM version is included, so link-time optimization works, and so are
-the profile runtime with llvm-profdata, and the TPDE code generator as a plugin.
+the profile runtime with llvm-profdata, the TPDE code generator and Windhover's function edits as plugins.
 Recipe and measurements: tools/clang-fork in https://github.com/TurtolBwoah/Kestrel
 TXT
 "$ROOT/bin/clang++" --version | head -1

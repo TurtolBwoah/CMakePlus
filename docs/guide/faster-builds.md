@@ -12,6 +12,7 @@ settings of these pages on your project and says which ones win (add `--apply` t
 | Linking is slow | [A faster linker](linking.md#a-faster-linker), or [component builds](linking.md#component-builds) with DLLs |
 | CI or teammates compile the same code again | [A shared cache](caching.md#a-shared-team-cache) |
 | One header edit rebuilds everything | [Header edits](small-edits.md#header-edits-compile-only-what-uses-the-change) |
+| One edit in a large file is slow | [Function edits](small-edits.md#function-edits) |
 | You don't know what is slow | [Finding slow code](measuring.md) |
 
 ## All pages about speed
@@ -22,7 +23,7 @@ settings of these pages on your project and says which ones win (add `--apply` t
 | [Precompiled headers](precompiled-headers.md) | The standard library's and your own headers, picked for you |
 | [Compiling less code](less-code.md) | Unity builds, shared templates, fast code generation |
 | [Modules](modules.md) | C++20 modules and `import std` |
-| [Rebuilding after an edit](small-edits.md) | Comment and header edits, building while you type, changing a running program |
+| [Rebuilding after an edit](small-edits.md) | Comment, header and function edits, building while you type, changing a running program |
 | [Linking](linking.md) | Faster linkers and component builds |
 | [Release builds](release-builds.md) | Link-time optimization, profiles, less debug information |
 | [Build caching](caching.md) | Reusing results between branches, folders, computers and CI |

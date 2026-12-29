@@ -21,7 +21,7 @@ windhover_test(pkg SOURCES pkg_test.cpp DEPS windhover::pkg)
 windhover_test(model SOURCES model_test.cpp std_headers_test.cpp project_pch_test.cpp modules_test.cpp DEPS windhover::model)
 windhover_test(graph SOURCES graph_test.cpp DEPS windhover::graph)
 windhover_test(cache SOURCES cache_test.cpp DEPS windhover::cache)
-windhover_test(exec SOURCES ninja_test.cpp prepass_test.cpp header_edits_test.cpp checksums_test.cpp component_test.cpp shared_functions_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS windhover::exec windhover::export)
+windhover_test(exec SOURCES ninja_test.cpp prepass_test.cpp header_edits_test.cpp function_edits_test.cpp checksums_test.cpp component_test.cpp shared_functions_test.cpp deploy_test.cpp explain_test.cpp cmake_import_test.cpp configure_test.cpp DEPS windhover::exec windhover::export)
 windhover_test(testrun SOURCES testrun_test.cpp DEPS windhover::testrun)
 windhover_test(profile SOURCES profile_test.cpp DEPS windhover::profile)
 
