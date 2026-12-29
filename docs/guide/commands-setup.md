@@ -1,22 +1,6 @@
 # Commands for projects and tools
 
-Fetching packages, importing projects, editors and compilers.
-
-## `fetch`
-
-```text
-wind fetch [-c <config>]
-```
-
-For `[cache] backend = "windhover"` with a `remote`. Looks up every cacheable step whose outputs
-are missing or older than its sources and downloads the remote's results into the local cache,
-many at a time, without building. The next build then finds them locally. `build` downloads
-what it needs by itself, so `fetch` is for running ahead of time, for example from a git hook:
-
-```sh
-# .git/hooks/post-merge and .git/hooks/post-checkout
-wind fetch >/dev/null 2>&1 &
-```
+Adding libraries, importing projects, editors and compilers.
 
 ## `add`
 
@@ -27,15 +11,6 @@ wind add <library>... [--to <target>]
 Adds [libraries from vcpkg](dependencies.md) to `windhover.toml` and installs them. `--to` names the target that uses
 them, when there are several. It downloads vcpkg if there is none. `conan:<name>` and `nuget:<name>` take a library from
 [Conan or NuGet](dependencies-conan-nuget.md).
-
-## `deps`
-
-```text
-wind deps [show|install]
-```
-
-`show` (the default) lists what each package contributes: include folders, defines and
-libraries. `install` installs them again even when nothing changed.
 
 ## `import`
 
@@ -55,20 +30,20 @@ CMake with settings it chooses, or reads a CMake build folder if you name one. S
 
 `wind import cmake` is the same command.
 
+## `deps`
+
+```text
+wind deps [show|install]
+```
+
+`show` (the default) lists what each package contributes: include folders, defines and
+libraries. `install` installs them again even when nothing changed.
+
 ## `ide vs`
 
 Writes Visual Studio "Open Folder" files (`.vs/tasks.vs.json`, `.vs/launch.vs.json`,
 `CppProperties.json`): Build runs `wind build`, F5 debugs any program or test, and IntelliSense
 gets the include folders and defines.
-
-## `graph`
-
-```text
-wind graph [-c <config>] [--dot]
-```
-
-Prints the planned steps, or with `--dot` the target graph in Graphviz format
-(`wind graph --dot | dot -Tsvg -o graph.svg`).
 
 ## `toolchain install`
 
@@ -87,3 +62,28 @@ install it, and asks once more ("are you sure?") before building without it. A "
 Scripts and CI fall back to the system compiler quietly; set `WINDHOVER_CLANG_AUTO_INSTALL=1` to
 install it there. To opt out for a project, set `[toolchain] prefer`; for one shell, set
 `WINDHOVER_TOOLCHAIN=gcc`.
+
+## `graph`
+
+```text
+wind graph [-c <config>] [--dot]
+```
+
+Prints the planned steps, or with `--dot` the target graph in Graphviz format
+(`wind graph --dot | dot -Tsvg -o graph.svg`).
+
+## `fetch`
+
+```text
+wind fetch [-c <config>]
+```
+
+For `[cache] backend = "windhover"` with a `remote`. Looks up every cacheable step whose outputs
+are missing or older than its sources and downloads the remote's results into the local cache,
+many at a time, without building. The next build then finds them locally. `build` downloads
+what it needs by itself, so `fetch` is for running ahead of time, for example from a git hook:
+
+```sh
+# .git/hooks/post-merge and .git/hooks/post-checkout
+wind fetch >/dev/null 2>&1 &
+```

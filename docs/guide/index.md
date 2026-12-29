@@ -55,5 +55,6 @@ It goes to `out/release/bin/`, next to the debug build, so you can switch betwee
 ## If something goes wrong
 
 Every error has a code, for example `E0101`. `wind explain E0101` says what it means and how to fix it.
+See also [common problems](problems.md).
 
 Next: [add your own library and tests](library-and-tests.md), or [use a library from vcpkg](dependencies.md).
