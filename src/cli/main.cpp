@@ -34,6 +34,11 @@ constexpr std::string_view kUsageText = R"(windhover - a simple, fast C++ build 
 usage: wind [-C <dir>] [-v] <command> [options]
 
 commands:
+  new [<folder>]       start a project in a new folder, or in this one: writes a
+                       windhover.toml, and a first program if there are no sources
+  run [<target>]       build a program and start it
+      -c, --config <name>    configuration
+      -- <args...>           pass the remaining arguments to the program
   build [targets...]   build the project (default command)
       -c, --config <name>    configuration (default: the first declared, else debug)
       -j, --jobs <n>         parallel jobs (default: ninja's choice)
@@ -157,7 +162,8 @@ global options:
   -v, --verbose        print commands and more detail
   --log=debug          debug logging
   --refresh-toolchain  re-run toolchain discovery instead of using the cache
-  -h, --help           show this help
+  -h, --help           show the most used commands; after a command, only that one
+                       (wind help all shows this list)
 
 environment:
   WINDHOVER_TOOLCHAIN       toolchain families to try, e.g. clang-cl (overrides [toolchain] prefer);
@@ -178,6 +184,56 @@ environment:
 exit codes: 0 success, 1 build failed, 2 usage or project error, 3 internal
 error, 4 tests failed
 )";
+
+constexpr std::string_view kShortHelp = R"(windhover - a simple, fast C++ build system
+
+usage: wind <command> [options]
+
+start:
+  new [<folder>]       start a project
+  import               start from a CMake project
+  doctor               show which compiler is used
+
+every day:
+  build                build the project (`wind` alone does the same)
+  run                  build the program and start it
+  test                 build and run the tests
+  watch                build whenever a file changes
+  clean                remove what was built
+
+often used:
+  -c release           with build, run and test: an optimized build
+  explain E0101        what an error code means
+
+`wind help build` shows the options of a command, `wind help all` every command.
+)";
+
+constexpr auto kCommands = std::to_array<std::string_view>({
+    "ahead", "build", "cache", "check", "clean", "deps", "doctor", "explain", "fetch", "graph", "help", "ide", "import", "new",
+    "options", "pch", "pgo", "report", "run", "show", "templates", "test", "toolchain", "tune", "version", "warm", "watch"});
+
+// The part of kUsageText about one command.
+std::string commandHelp(std::string_view command) {
+    std::string out;
+    bool inside = false;
+    std::string_view rest = kUsageText;
+    rest.remove_prefix(rest.find("commands:\n"));
+    rest = rest.substr(0, rest.find("\n\n") + 1);
+    while (!rest.empty()) {
+        const auto line = rest.substr(0, rest.find('\n') + 1);
+        rest.remove_prefix(line.size());
+        if (line.size() > 2 && line[2] != ' ') inside = line.substr(2).starts_with(command) && line.substr(2 + command.size()).find_first_of(" \n") == 0;
+        if (inside) out += line;
+    }
+    return out;
+}
+
+int showHelp(std::string_view command) {
+    if (command.empty()) diag::write(diag::Stream::Out, kShortHelp);
+    else if (command == "all") diag::write(diag::Stream::Out, kUsageText);
+    else diag::write(diag::Stream::Out, std::format("{}\n`wind help all` also lists the options that every command takes.\n", commandHelp(command)));
+    return kOk;
+}
 
 // The platform that this run names: --config <platform>/<config>, --platform or WINDHOVER_PLATFORM.
 std::string namedPlatform(const Session& s, const std::optional<std::string>& config) {
@@ -212,8 +268,30 @@ struct Args {
     std::string next() { return v[i++]; }
 };
 
-int usageError(std::string msg) {
-    diag::write(diag::Stream::Err, std::format("error: {}\n\n{}", msg, kUsageText));
+// `command`: the one that was used wrongly, if it is known.
+int usageError(std::string_view msg, std::string_view command = {}) {
+    diag::write(diag::Stream::Err, std::format("error: {}\n`wind help{}{}` shows how to use it.\n", msg, command.empty() ? "" : " ", command));
+    return kUsage;
+}
+
+int unknownCommand(const std::string& command) {
+    std::string help = std::format("to build a target of that name, write: wind build {}", command);
+    if (const auto d = diag::didYouMean(command, std::vector<std::string>(kCommands.begin(), kCommands.end()))) help = std::format("did you mean 'wind {}'?", *d);
+    if (command == "init" || command == "create") help = "did you mean 'wind new'?";
+    diag::write(diag::Stream::Err, std::format("error: there is no command '{}'\n  = help: {}\n\n`wind help` lists the commands.\n", command, help));
+    return kUsage;
+}
+
+int unknownOption(const std::string& option, const std::string& command) {
+    std::vector<std::string> known{"--config", "--platform", "--jobs", "--verbose", "--keep-going", "--help"};
+    const std::string text = commandHelp(command);
+    for (std::size_t at = 0; (at = text.find(" --", at)) != std::string::npos;) {
+        const auto end = text.find_first_not_of("abcdefghijklmnopqrstuvwxyz-", ++at);
+        if (end > at + 2) known.push_back(text.substr(at, end - at));
+    }
+    const auto d = diag::didYouMean(option, known);
+    diag::write(diag::Stream::Err, std::format("error: 'wind {}' has no option '{}'\n{}\n`wind help {}` lists its options.\n", command, option,
+                                               d ? std::format("  = help: did you mean '{}'?\n", *d) : "", command));
     return kUsage;
 }
 
@@ -469,8 +547,7 @@ int run(std::vector<std::string> argv) {
             else if (!a.more()) return usageError(option + " needs a platform, such as android-arm64");
             else s.global.platform = a.next();
         } else if (x == "-h" || x == "--help") {
-            diag::write(diag::Stream::Out, kUsageText);
-            return kOk;
+            return showHelp("");
         } else if (x == "--version") {
             diag::write(diag::Stream::Out, std::format("windhover {}\n", WINDHOVER_VERSION));
             return kOk;
@@ -486,8 +563,8 @@ int run(std::vector<std::string> argv) {
         return kOk;
     }
     if (command == "help") {
-        diag::write(diag::Stream::Out, kUsageText);
-        return kOk;
+        const std::string topic = a.more() ? a.next() : "";
+        return topic.empty() || topic == "all" || std::ranges::find(kCommands, topic) != kCommands.end() ? showHelp(topic == "help" ? "" : topic) : unknownCommand(topic);
     }
 
     if (command == "__tune") {  // one build of `tune`
@@ -500,8 +577,11 @@ int run(std::vector<std::string> argv) {
         return loadProject(s) ? buildForTuning(s, config, j, settings) : kUsage;
     }
 
+    if (std::ranges::find(kCommands, command) == kCommands.end()) return unknownCommand(command);
+
     BuildOptions bo;
     TestOptions to;
+    std::vector<std::string> programArgs;
     bool all = false, dot = false;
     std::size_t top = 10;
     bool reportPch = false;
@@ -522,15 +602,17 @@ int run(std::vector<std::string> argv) {
             (void)what;
             return a.next();
         };
-        if (x == "-c" || x == "--config") {
+        if (x == "-h" || x == "--help") {
+            return showHelp(command);
+        } else if (x == "-c" || x == "--config") {
             auto v = value("config");
-            if (!v) return usageError(x + " needs a config name");
+            if (!v) return usageError(x + " needs a config name", command);
             bo.config = *v;
         } else if (x.starts_with("--config=")) {
             bo.config = x.substr(9);
         } else if (x == "-p" || x == "--platform") {
             auto v = value("platform");
-            if (!v) return usageError(x + " needs a platform, such as android-arm64");
+            if (!v) return usageError(x + " needs a platform, such as android-arm64", command);
             s.global.platform = *v;
         } else if (x.starts_with("--platform=")) {
             s.global.platform = x.substr(11);
@@ -538,17 +620,17 @@ int run(std::vector<std::string> argv) {
             std::string n = x.size() > 2 && x[1] == 'j' ? x.substr(2) : value("jobs").value_or("");
             unsigned j = 0;
             auto [p, ec] = std::from_chars(n.data(), n.data() + n.size(), j);
-            if (ec != std::errc() || p != n.data() + n.size()) return usageError("-j needs a number");
+            if (ec != std::errc() || p != n.data() + n.size()) return usageError("-j needs a number", command);
             bo.jobs = j;
         } else if (command == "import" && x == "--custom") {
             importCustom.emplace();
             while (a.more()) importCustom->push_back(a.next());
             if (std::ranges::any_of(*importCustom, [](const std::string& v) { return v.starts_with("-B") || v.starts_with("-S"); }))
-                return usageError("--custom takes no -S or -B: name the project's folder before it");
+                return usageError("--custom takes no -S or -B: name the project's folder before it", command);
         } else if (command == "import" && x.starts_with("-D")) {
-            return usageError("CMake options go after --custom, as in `wind import --custom " + x + "`");
+            return usageError("CMake options go after --custom, as in `wind import --custom " + x + "`", command);
         } else if (x.starts_with("-D")) {
-            if (!define(x)) return usageError("-D needs <name>=<value>");
+            if (!define(x)) return usageError("-D needs <name>=<value>", command);
         } else if (x == "-k" || x == "--keep-going") {
             bo.keepGoing = true;
         } else if (x == "-v" || x == "--verbose") {
@@ -558,7 +640,7 @@ int run(std::vector<std::string> argv) {
             bo.explain = true;
         } else if (command == "build" && (x == "--with" || x.starts_with("--with="))) {
             const std::string host = x.size() > 7 ? x.substr(7) : value("with").value_or("");
-            if (host.empty()) return usageError("--with needs a host that `ssh` can reach");
+            if (host.empty()) return usageError("--with needs a host that `ssh` can reach", command);
             bo.with.push_back(host);
         } else if (command == "build" && (x == "--shard" || x.starts_with("--shard="))) {
             const std::string v = x.size() > 8 ? x.substr(8) : value("shard").value_or("");
@@ -566,10 +648,10 @@ int run(std::vector<std::string> argv) {
             const auto i = std::from_chars(v.data(), end, bo.shard);
             const auto n = i.ptr != end && *i.ptr == '/' ? std::from_chars(i.ptr + 1, end, bo.shards) : i;
             if (n.ec != std::errc() || n.ptr != end || bo.shard < 1 || bo.shard > bo.shards)
-                return usageError("--shard needs a part and a number of parts, such as 2/4");
+                return usageError("--shard needs a part and a number of parts, such as 2/4", command);
         } else if ((command == "build" || command == "report") && (x == "--flamegraph" || x.starts_with("--flamegraph="))) {
             bo.flamegraph = x.size() > 12 ? x.substr(13) : std::string();
-            if (x.size() > 12 && bo.flamegraph->empty()) return usageError("--flamegraph= needs a file name");
+            if (x.size() > 12 && bo.flamegraph->empty()) return usageError("--flamegraph= needs a file name", command);
         } else if ((command == "build" || command == "report") && x == "--install-flamegrapher") {
             bo.installFlamegrapher = true;
         } else if (command == "build" && (x == "--time-trace" || x == "--time-trace=on" || x == "--time-trace=off")) {
@@ -580,7 +662,7 @@ int run(std::vector<std::string> argv) {
             share = true;
         } else if (command == "import" && (x == "-o" || x == "--output")) {
             auto v = value("output");
-            if (!v) return usageError(x + " needs a file name (or - for stdout)");
+            if (!v) return usageError(x + " needs a file name (or - for stdout)", command);
             importOutput = *v;
         } else if (command == "import" && x == "--force") {
             importForce = true;
@@ -596,18 +678,18 @@ int run(std::vector<std::string> argv) {
             reportPch = true;
         } else if (command == "report" && x == "--against") {
             against = value("against");
-            if (!against) return usageError("--against needs a commit or branch");
+            if (!against) return usageError("--against needs a commit or branch", command);
         } else if (command == "report" && x == "--max-slower") {
             auto v = value("max-slower");
             char* end = nullptr;
             const double n = v ? std::strtod(v->c_str(), &end) : 0;
-            if (!v || v->empty() || *end != '\0' || !(n >= 0)) return usageError("--max-slower needs a number of seconds");
+            if (!v || v->empty() || *end != '\0' || !(n >= 0)) return usageError("--max-slower needs a number of seconds", command);
             maxSlower = n;
         } else if ((command == "report" || command == "templates") && x == "--top") {
             auto v = value("top");
             unsigned n = 0;
             if (!v || std::from_chars(v->data(), v->data() + v->size(), n).ec != std::errc() || n == 0)
-                return usageError("--top needs a positive number");
+                return usageError("--top needs a positive number", command);
             top = n;
         } else if (x == "--all") {
             all = true;
@@ -615,7 +697,7 @@ int run(std::vector<std::string> argv) {
             dot = true;
         } else if (command == "test" && (x == "-l" || x == "--label" || x == "--exclude-label" || x == "--junit")) {
             auto v = value("value");
-            if (!v) return usageError(x + " needs a value");
+            if (!v) return usageError(x + " needs a value", command);
             if (x == "--junit") to.junit = platform::fromUtf8(*v);
             else (x == "--exclude-label" ? to.excludeLabels : to.labels).push_back(*v);
         } else if (command == "test" && x == "--no-build") {
@@ -626,10 +708,12 @@ int run(std::vector<std::string> argv) {
             to.list = true;
         } else if (command == "pgo" && x == "--") {
             while (a.more()) pgoCommand.push_back(a.next());
+        } else if (command == "run" && x == "--") {
+            while (a.more()) programArgs.push_back(a.next());
         } else if (command == "test" && x == "--") {
             while (a.more()) to.extraArgs.push_back(a.next());
         } else if (x.starts_with("-")) {
-            return usageError(std::format("unknown option '{}' for '{}'", x, command));
+            return unknownOption(x, command);
         } else {
             bo.targets.push_back(x);
         }
@@ -639,23 +723,19 @@ int run(std::vector<std::string> argv) {
     if (command == "deps" && !bo.targets.empty()) {
         depsAction = bo.targets.front();
         if (bo.targets.size() > 1 || (depsAction != "show" && depsAction != "install"))
-            return usageError("usage: wind deps [show|install]");
+            return usageError("usage: wind deps [show|install]", command);
     }
-    if (command != "build" && command != "clean" && command != "doctor" && command != "graph" &&
-        command != "test" && command != "deps" && command != "explain" && command != "report" && command != "check" && command != "pch" && command != "templates" && command != "pgo" &&
-        command != "ide" && command != "import" && command != "cache" && command != "fetch" &&
-        command != "watch" && command != "warm" && command != "ahead" && command != "toolchain" && command != "show" && command != "options" && command != "tune")
-        return usageError(std::format("unknown command '{}'", command));
-    // Migration works without a windhover.toml (it writes one).
+    // These work without a windhover.toml (they write one).
+    if (command == "new") return bo.targets.size() > 1 ? usageError("usage: wind new [<folder>]", command) : cmdNew(s, bo.targets);
     if (command == "import") return cmdImport(s, bo.targets, importOutput, importForce, importCustom);
     if (command == "cache") return cmdCache(s, bo.targets);
     if (command == "ahead") {
-        if (bo.targets.size() != 1) return usageError("usage: wind ahead [-c <config>] <file>  (the text on stdin)");
+        if (bo.targets.size() != 1) return usageError("usage: wind ahead [-c <config>] <file>  (the text on stdin)", command);
         return cmdAhead(s, bo.config, bo.targets.front());
     }
     if (command == "toolchain") {
         if (bo.targets.size() != 1 || bo.targets.front() != "install")
-            return usageError("usage: wind toolchain install [--force]");
+            return usageError("usage: wind toolchain install [--force]", command);
         return installTunedClang(force);
     }
     if (command == "clean") {
@@ -692,9 +772,13 @@ int run(std::vector<std::string> argv) {
     if (!s.manifest->scriptOutput.empty())
         if (const auto in = scriptInputs(s); (in.os != assumed.os || in.arch != assumed.arch) && !loadProject(s)) return kUsage;
     if (command == "build") return cmdBuild(s, bo);
+    if (command == "run") {
+        if (bo.targets.size() > 1) return usageError(std::format("arguments for the program go after --, as in: wind run {} -- {}", bo.targets[0], bo.targets[1]), command);
+        return cmdRun(s, bo, programArgs);
+    }
     if (command == "watch") return cmdWatch(s, bo);
     if (command == "warm") {
-        if (bo.targets.size() > 1) return usageError("usage: wind warm [-c <config>] [-j N] [-k] [branch]");
+        if (bo.targets.size() > 1) return usageError("usage: wind warm [-c <config>] [-j N] [-k] [branch]", command);
         return cmdWarm(s, bo);
     }
     if (command == "test") {
@@ -703,46 +787,46 @@ int run(std::vector<std::string> argv) {
     }
     if (command == "doctor") return cmdDoctor(s);
     if (command == "show" || command == "options") {
-        if (!bo.targets.empty()) return usageError(command + " takes no arguments");
+        if (!bo.targets.empty()) return usageError(command + " takes no arguments", command);
         return command == "show" ? cmdShow(s) : cmdOptions(s);
     }
     if (command == "deps") return cmdDeps(s, depsAction);
     if (command == "fetch") {
-        if (!bo.targets.empty()) return usageError("usage: wind fetch [-c <config>]");
+        if (!bo.targets.empty()) return usageError("usage: wind fetch [-c <config>]", command);
         return cmdFetch(s, bo.config);
     }
     if (command == "tune") {
-        if (!bo.targets.empty()) return usageError("usage: wind tune [--apply] [-c <config>] [-j <n>]");
+        if (!bo.targets.empty()) return usageError("usage: wind tune [--apply] [-c <config>] [-j <n>]", command);
         return cmdTune(s, bo, apply);
     }
     if (command == "pch") return cmdPch(s, bo.config, bo.targets, apply);
     if (command == "pgo") {
-        if (!bo.targets.empty() || pgoCommand.empty()) return usageError("usage: wind pgo [-c <config>] -- <command> [<argument>...]");
+        if (!bo.targets.empty() || pgoCommand.empty()) return usageError("usage: wind pgo [-c <config>] -- <command> [<argument>...]", command);
         return cmdPgo(s, bo, pgoCommand);
     }
     if (command == "templates") {
         if (share) {
-            if (!bo.targets.empty() || apply) return usageError("usage: wind templates --share [-c <config>]");
+            if (!bo.targets.empty() || apply) return usageError("usage: wind templates --share [-c <config>]", command);
             return cmdShareFunctions(s, bo);
         }
         if (bo.targets.size() > 1 || (apply && bo.targets.empty()))
-            return usageError("usage: wind templates [<target> [--apply]] [--top <n>] [-c <config>]");
+            return usageError("usage: wind templates [<target> [--apply]] [--top <n>] [-c <config>]", command);
         return cmdTemplates(s, bo, top, apply);
     }
     if (command == "check") {
         if (checkUnity == checkStdPch || !bo.targets.empty())
-            return usageError("usage: wind check --unity|--std-pch [-c <config>]");
+            return usageError("usage: wind check --unity|--std-pch [-c <config>]", command);
         if (checkStdPch) return cmdCheckStdPch(s, bo.config);
         return cmdCheckUnity(s, bo.config, bo.jobs);
     }
     if (command == "report") {
-        if (!bo.targets.empty()) return usageError("report takes no arguments");
-        if (maxSlower && !against) return usageError("--max-slower needs --against <commit>");
+        if (!bo.targets.empty()) return usageError("report takes no arguments", command);
+        if (maxSlower && !against) return usageError("--max-slower needs --against <commit>", command);
         if (against) return cmdReportAgainst(s, bo, *against, maxSlower);
         return cmdReport(s, bo.config, top, reportPch, bo.flamegraph);
     }
     if (command == "explain" && explainCache) {
-        if (!bo.targets.empty()) return usageError("usage: wind explain --cache [-c <config>]");
+        if (!bo.targets.empty()) return usageError("usage: wind explain --cache [-c <config>]", command);
         return cmdExplainCache(s, bo.config);
     }
     if (command == "explain") return cmdExplain(s, bo.config, bo.targets);

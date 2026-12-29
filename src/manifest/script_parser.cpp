@@ -369,7 +369,7 @@ private:
         }
         if (e->kind != NodeKind::Call && e->kind != NodeKind::CallBlock) {
             if (e->kind == NodeKind::Name && peek().kind == Tok::Word && !peek().newline)
-                fail(e->pos, std::format("unexpected '{}'", e->text), std::format("to create a variable, write: let {} = ...", peek().text));
+                fail(e->pos, std::format("unexpected '{}'", e->text), std::format("to create a variable, write: {} = ...", peek().text));
             fail(e->pos, "this value is not used", "assign it with '=', or call a function");
         }
         return e;

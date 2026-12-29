@@ -434,6 +434,8 @@ inline constexpr std::string_view kScriptName = "windhover.build";
 inline constexpr std::string_view kOldManifestNames[] = {"kestrel.toml", "cmakeplus.toml"};
 inline constexpr std::string_view kOldScriptNames[] = {"kestrel.build", "cmakeplus.build"};
 // The name that the manifest, or the script, of `dir` has or would have.
+// The name for a project in `dir` that gives none: "My Game" -> "my-game".
+[[nodiscard]] std::string nameOfFolder(const std::filesystem::path& dir);
 [[nodiscard]] std::string_view manifestName(const std::filesystem::path& dir);
 [[nodiscard]] std::string_view scriptName(const std::filesystem::path& dir);
 inline constexpr std::int64_t kMaxFormat = 1;

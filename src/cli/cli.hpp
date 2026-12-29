@@ -163,6 +163,13 @@ int cmdWarm(Session& s, const BuildOptions& o);
 // Compiles the text on stdin as the content of `file`, for a later build to use.
 int cmdAhead(Session& s, const std::optional<std::string>& config, const std::string& file);
 int cmdTest(Session& s, const TestOptions& o);
+// `wind new [<folder>]`: a windhover.toml for the sources there, or with a first program.
+int cmdNew(Session& s, const std::vector<std::string>& args);
+// `wind run [<target>] [-- <args>]`: builds a program and starts it; returns its exit code.
+int cmdRun(Session& s, BuildOptions o, const std::vector<std::string>& args);
+// What starts programs of the toolchain's platform here: empty for this machine's own;
+// nullopt after reporting that nothing does.
+[[nodiscard]] std::optional<std::vector<std::string>> programRunner(const Session& s, const toolchain::Platform& platform);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
 // What the windhover.build scripts made, as TOML.

@@ -1,6 +1,7 @@
 #include <windhover/manifest/manifest.hpp>
 
 #include <windhover/manifest/cfg.hpp>
+#include <windhover/fp/path.hpp>
 #include <windhover/platform/fs.hpp>
 
 #include <algorithm>
@@ -30,6 +31,15 @@ const std::vector<std::string>& targetKeys() {
         "packages", "public_packages", "pch", "pch_reuse_from", "std_pch", "project_pch", "import_std",
         "unity_exclude"};
     return kKeys;
+}
+
+std::string nameOfFolder(const std::filesystem::path& dir) {
+    std::filesystem::path full = std::filesystem::absolute(dir).lexically_normal();
+    if (!full.has_filename()) full = full.parent_path();
+    std::string name = fp::asciiLower(platform::toUtf8(full.filename()));
+    for (char& c : name)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) c = '-';
+    return name.empty() ? "project" : name;
 }
 
 namespace {

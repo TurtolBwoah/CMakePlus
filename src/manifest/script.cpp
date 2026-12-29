@@ -75,6 +75,8 @@ struct Table {
     // Which part of the manifest it is: assignments under a symbolic
     // condition are possible in a target and in its public/private/interface.
     enum class Role : std::uint8_t { Plain, Root, Targets, Target, Usage };
+    bool inManifest = false;  // reachable from the root: one string is enough for its lists (kListKeys)
+    std::string name;         // Target
     struct Entry {
         std::string key;
         Pos pos;
@@ -116,6 +118,7 @@ struct Scope {
     std::map<std::string, Value, std::less<>> vars;
     std::shared_ptr<Scope> parent;
     TablePtr table;  // a `{ ... }` that configures something: plain names are its keys
+    bool function = false;  // of a call: variables that the function creates live here
     int conditionDepth = 0;
 };
 using ScopePtr = std::shared_ptr<Scope>;
@@ -138,6 +141,13 @@ std::string_view typeName(const Value& v) {
                                                             "the configuration"};
     return kNames[v.v.index()];
 }
+
+// The keys whose value is a list of strings (kept in step with the schema by schema_test.py).
+constexpr auto kListKeys = std::to_array<std::string_view>({
+    "args", "binary_sources", "check_functions", "check_headers", "check_libraries", "compile_options", "default_members",
+    "defines", "deps", "exclude", "extra_inputs", "features", "find", "flags", "for_each", "includes", "inputs", "labels",
+    "languages", "libs", "link_libraries", "link_options", "members", "outputs", "packages", "pkg_config", "prefer",
+    "public_deps", "public_packages", "runner", "sources", "targets", "unity_exclude"});
 
 bool isUsageName(std::string_view key) { return key == "public" || key == "private" || key == "interface"; }
 
@@ -255,6 +265,7 @@ public:
     ScriptResult run(const std::string& display, const toml::table* base) {
         root_ = std::make_shared<Table>();
         root_->role = Table::Role::Root;
+        root_->inManifest = true;
         if (base) {
             const auto file = addFile(std::string(manifestName(dir_)), {});
             files_[file].display = base->source().path ? *base->source().path : files_[file].display;
@@ -269,6 +280,7 @@ public:
         scope_ = global_;
         included_.insert(display);
         runFile(dir_ / scriptName(dir_), display, {});
+        if (const TablePtr p = childTable(root_, "project", {}); !p->find("name")) p->set("name", {}, make(nameOfFolder(dir_), {}));
         if (!root_->find("format")) root_->set("format", {}, make(std::int64_t{1}, {}));
         ScriptResult r;
         r.root = toTable(*root_);
@@ -382,16 +394,50 @@ private:
         return v;
     }
 
+    // "x" for a list of strings means ["x"], and a target among dependencies its name.
+    Value listed(const Table& t, const std::string& key, Value v) {
+        if (!t.inManifest || t.role == Table::Role::Root || &t == dependencies() || std::ranges::find(kListKeys, key) == kListKeys.end()) return v;
+        const auto named = [&](const Value& x) {
+            const auto* target = x.as<TablePtr>();
+            return target && (*target)->role == Table::Role::Target && (key == "deps" || key == "public_deps") ? make((*target)->name, x.pos) : x;
+        };
+        if (const auto* l = v.as<ListPtr>()) {
+            if (std::ranges::none_of((*l)->items, [](const Value& x) { return x.as<TablePtr>() != nullptr; })) return v;
+            std::vector<Value> items;
+            for (const auto& x : (*l)->items) items.push_back(named(x));
+            return list(std::move(items), v.pos);
+        }
+        v = named(v);
+        return v.as<std::string>() ? list({v}, v.pos) : v;
+    }
+    // A package can have the name of a list key: dependencies.args = "*".
+    const Table* dependencies() const {
+        const Value* v = root_->find("dependencies");
+        const auto* t = v ? v->as<TablePtr>() : nullptr;
+        return t ? t->get() : nullptr;
+    }
+
     // Gives a table the role that its place in the manifest has.
     void adopt(const Table& parent, const std::string& key, const Value& v) {
+        if (const auto* l = v.as<ListPtr>(); l && parent.inManifest)
+            for (const auto& x : (*l)->items) adopt(parent, key, x);
         const auto* t = v.as<TablePtr>();
         if (!t) return;
         Table& child = **t;
+        if (parent.inManifest && !child.inManifest && !key.starts_with("x-")) {
+            child.inManifest = true;
+            const bool packages = parent.role == Table::Role::Root && key == "dependencies";
+            for (auto& e : child.entries) {
+                adopt(child, e.key, e.value);
+                if (!packages) e.value = listed(child, e.key, std::move(e.value));
+            }
+        }
         if (parent.role == Table::Role::Root && key == "target") {
             child.role = Table::Role::Targets;
             for (const auto& e : child.entries) adopt(child, e.key, e.value);
         } else if (parent.role == Table::Role::Targets) {
             child.role = Table::Role::Target;
+            child.name = key;
             for (const auto& e : child.entries) {
                 if (isUsageName(e.key)) adoptUsage(*t, e.key, e.value);
                 if (e.key == "when") noteConditional(child, e.value);
@@ -557,7 +603,7 @@ private:
         std::string help;
         if (builtins().contains(name)) help = std::format("'{}' is a function: {}(...)", name, name);
         else if (auto s = diag::didYouMean(name, known)) help = std::format("did you mean '{}'?", *s);
-        else help = std::format("create it first: let {} = ...", name);
+        else help = std::format("create it first: {} = ...", name);
         fail(p, std::format("'{}' has no value", name), help);
     }
 
@@ -590,8 +636,8 @@ private:
     void checkKey(const Table& t, const std::string& key, Pos p) const {
         if (t.role == Table::Role::Root && !key.starts_with("x-") && std::ranges::find(rootKeys(), key) == rootKeys().end()) {
             const auto s = diag::didYouMean(key, rootKeys());
-            const std::string let = std::format("to create a variable, write: let {} = ...", key);
-            fail(p, std::format("'{}' is neither a variable nor a key of the manifest", key), s ? std::format("did you mean '{}'? {}", *s, let) : let);
+            const std::string create = std::format("to create a variable, write: let {} = ...", key);
+            fail(p, std::format("'{}' is neither a variable nor a key of the manifest", key), s ? std::format("did you mean '{}'? {}", *s, create) : create);
         }
         if (t.role == Table::Role::Target && findVariable(key) && std::ranges::find(targetKeys(), key) == targetKeys().end())
             fail(p, std::format("inside the block of a target, '{}' is a setting of the target, and there is none of that name", key),
@@ -635,6 +681,7 @@ private:
 
     void assignKey(const TablePtr& t, const std::string& key, Pos keyPos, Op op, Value value, Pos opPos) {
         checkKey(*t, key, keyPos);
+        value = listed(*t, key, std::move(value));
         const TablePtr target = targetOf(t);
         const bool usageTable = t->role == Table::Role::Target && isUsageName(key);
         if (target && usageTable && condition_ && value.as<TablePtr>()) {
@@ -795,6 +842,13 @@ private:
         return Flow::Normal;
     }
 
+    // `name = value` outside of every block: a key of the manifest, or a new variable of
+    // the function or the script. A table with almost the name of a key is a typing mistake.
+    static bool createsVariable(const Table& t, const std::string& name, const Value& v) {
+        return t.role == Table::Role::Root && !name.starts_with("x-") && std::ranges::find(rootKeys(), name) == rootKeys().end() &&
+               !(v.as<TablePtr>() && (*v.as<TablePtr>())->role == Table::Role::Plain && diag::didYouMean(name, rootKeys()));
+    }
+
     Flow assign(const Node& n) {
         const Node& to = *n.kids[0];
         if (to.kind == NodeKind::Name) {
@@ -822,7 +876,16 @@ private:
                 }
                 if (s->table) {
                     const TablePtr t = s->table;
-                    assignKey(t, to.text, to.pos, n.op, eval(*n.kids[1]), n.pos);
+                    Value v = eval(*n.kids[1]);
+                    if (n.op == Op::None && createsVariable(*t, to.text, v)) {
+                        Scope* home = scope_.get();
+                        while (home->parent && !home->function) home = home->parent.get();
+                        if (home->conditionDepth < conditionDepth_)
+                            failConditional(to.pos, std::format("the variable '{}' cannot depend on the configuration or the compiler", to.text));
+                        declare(*home, to.text, to.pos, std::move(v));
+                        return Flow::Normal;
+                    }
+                    assignKey(t, to.text, to.pos, n.op, std::move(v), n.pos);
                     return Flow::Normal;
                 }
             }
@@ -846,6 +909,7 @@ private:
             const TablePtr owner = to.kind == NodeKind::Name ? innermostTable() : tableAt(*to.kids[0]);
             if (owner->role == Table::Role::Target) {
                 const TablePtr step = newTable(to.pos);
+                step->inManifest = true;
                 const Flow f = inScope(*n.kids[1], step);
                 assignKey(owner, to.text, to.pos, Op::Add, list({Value{step, to.pos}}, to.pos), to.pos);
                 return f;
@@ -1239,6 +1303,7 @@ private:
         const ScopePtr outer = scope_;
         scope_ = std::make_shared<Scope>();
         scope_->parent = f->scope;
+        scope_->function = true;
         scope_->conditionDepth = conditionDepth_;
         for (auto& a : args.named) {
             const auto at = std::ranges::find(def.names, a.name);
@@ -1308,11 +1373,11 @@ private:
         using I = Interpreter;
         static const std::map<std::string_view, Builtin> table{
             {"project", {"project(name, key = value, ...)", 1, 1, true, true, &I::project}},
-            {"executable", {"executable(name, key = value, ...) { ... }", 1, 1, true, true, &I::target<'e'>}},
-            {"static_library", {"static_library(name, key = value, ...) { ... }", 1, 1, true, true, &I::target<'a'>}},
-            {"shared_library", {"shared_library(name, key = value, ...) { ... }", 1, 1, true, true, &I::target<'s'>}},
-            {"object_library", {"object_library(name, key = value, ...) { ... }", 1, 1, true, true, &I::target<'o'>}},
-            {"test", {"test(name, key = value, ...) { ... }", 1, 1, true, true, &I::target<'t'>}},
+            {"executable", {"executable(name, sources, key = value, ...) { ... }", 1, kMany, true, true, &I::target<'e'>}},
+            {"static_library", {"static_library(name, sources, key = value, ...) { ... }", 1, kMany, true, true, &I::target<'a'>}},
+            {"shared_library", {"shared_library(name, sources, key = value, ...) { ... }", 1, kMany, true, true, &I::target<'s'>}},
+            {"object_library", {"object_library(name, sources, key = value, ...) { ... }", 1, kMany, true, true, &I::target<'o'>}},
+            {"test", {"test(name, sources, key = value, ...) { ... }", 1, kMany, true, true, &I::target<'t'>}},
             {"target", {"target(name)", 1, 1, false, false, &I::existingTarget}},
             {"option", {"option(name, default, help, choices = [...])", 2, 3, true, true, &I::option}},
             {"include", {"include(file)", 1, 1, false, true, &I::include}},
@@ -1370,7 +1435,16 @@ private:
         const TablePtr t = *targets->find(name)->as<TablePtr>();
         constexpr std::string_view type = Type == 'e' ? "executable" : Type == 'a' ? "static" : Type == 's' ? "shared" : Type == 'o' ? "object" : "test";
         t->set("type", p, make(std::string(type), p));
-        for (auto& n : a.named) assignKey(t, n.name, n.pos, Op::None, std::move(n.value), n.pos);
+        for (std::size_t i = 1; i < a.positional.size(); ++i) {
+            Value& v = a.positional[i];
+            if (!v.as<ListPtr>()) (void)text(v, "a source file");
+            const Pos from = v.pos;
+            assignKey(t, "sources", from, Op::Add, std::move(v), from);
+        }
+        for (auto& n : a.named) {
+            if (n.name == "sources" && a.positional.size() > 1) fail(n.pos, "'sources' is given twice", "the arguments after the name are the sources");
+            assignKey(t, n.name, n.pos, Op::None, std::move(n.value), n.pos);
+        }
         return Value{t, p};
     }
 

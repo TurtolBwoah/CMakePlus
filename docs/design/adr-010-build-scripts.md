@@ -25,7 +25,11 @@ itself repeats one library and one test description 25 times.
   become `[[when]]` blocks, in script order. Where a condition cannot be kept (a variable,
   the list of targets, `fail()`), that is an error. CMake needs generator expressions for this,
   a second language inside strings.
-- **Strict values.** No conversions, no truthiness, unknown names are errors, dicts are copied when stored.
+- **Less to type (2026-12-29).** Outside of blocks, `x = 1` creates a variable without `let`; the scopes are
+  those of Python, so it is still there after the `if` or loop. In a block a plain name stays a key, and
+  there `let` is needed. Where the manifest wants a list of strings, a script may give one string, and `deps` take
+  the target itself. TOML stays strict: it has a schema, and editors read it.
+- **Strict values.** Otherwise no conversions, no truthiness, unknown names are errors, dicts are copied when stored.
 - **Limits.** Steps, call depth and nesting are bounded, so a script cannot hang or overflow the stack.
 - **An exception inside the interpreter.** ADR-002 keeps errors in return values. A tree-walking
   interpreter would have to check one after every step, so it throws a private type instead,
