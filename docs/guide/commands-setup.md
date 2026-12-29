@@ -48,7 +48,7 @@ CMake with settings it chooses, or reads a CMake build folder if you name one. S
 ## `ide vs`
 
 Writes Visual Studio "Open Folder" files (`.vs/tasks.vs.json`, `.vs/launch.vs.json`,
-`CppProperties.json`): Build runs windhover, F5 debugs any program or test, and IntelliSense
+`CppProperties.json`): Build runs `wind build`, F5 debugs any program or test, and IntelliSense
 gets the include folders and defines.
 
 ## `graph`

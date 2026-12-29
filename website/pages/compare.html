@@ -1,0 +1,34 @@
+{% extends "_base.html" %}
+{% block title %}Windhover compared with CMake, Meson, xmake and Bazel{% endblock %}
+{% block description %}How Windhover differs from CMake, Meson, xmake and Bazel, and when another tool is the better choice.{% endblock %}
+{% block content %}
+<h1>Compared with other tools</h1>
+<p>Windhover's strength is fast builds with little setup. The others are older, have more users, and do things that Windhover doesn't.</p>
+
+<div class="scroll"><table>
+<thead><tr><td></td><th scope="col">Windhover</th><th scope="col">CMake</th><th scope="col">Meson</th><th scope="col">xmake</th><th scope="col">Bazel</th></tr></thead>
+<tbody>
+<tr><th scope="row">You write</th><td>TOML, or a script</td><td>The CMake language</td><td>The Meson language</td><td>Lua</td><td>Starlark</td></tr>
+<tr><th scope="row">Separate configure step</th><td>No</td><td>Yes</td><td>Yes</td><td>Runs by itself</td><td>No</td></tr>
+<tr><th scope="row">Libraries</th><td>vcpkg, pkg-config</td><td>Finds installed ones; vcpkg or Conan add more</td><td>WrapDB, pkg-config</td><td>Its own repository, vcpkg, Conan and more</td><td>Bazel Central Registry</td></tr>
+<tr><th scope="row">Precompiled headers</th><td>Picked for you</td><td>You choose the headers</td><td>You write the header</td><td>You write the header</td><td>Not built in</td></tr>
+<tr><th scope="row">Shared build cache</th><td>Built in</td><td>With ccache or sccache</td><td>With ccache or sccache</td><td>Built in</td><td>Built in</td></tr>
+<tr><th scope="row">Languages</th><td>C, C++, Objective-C</td><td>Many</td><td>Many</td><td>Many</td><td>Many</td></tr>
+<tr><th scope="row">Install and package</th><td>No</td><td>Yes</td><td>Yes</td><td>Yes</td><td>With extra rules</td></tr>
+</tbody>
+</table></div>
+
+<h2>When another tool fits better</h2>
+<h3>CMake</h3>
+<p>Choose it for a library that other people will use. Most C++ projects, package managers and editors expect CMake, and it can install and export your library.</p>
+<h3>Meson</h3>
+<p>Choose it for software that Linux distributions will package. GNOME and systemd use it, and its language is small and stable.</p>
+<h3>xmake</h3>
+<p>Choose it if you like Lua, want packages from many places, or mix C++ with languages such as Rust or Swift.</p>
+<h3>Bazel</h3>
+<p>Choose it for a very large repository in many languages, with a team that can look after the build and servers to run it on.</p>
+
+<h2>When to try Windhover</h2>
+<p>Your project is C or C++, you build it many times a day, and you wait too long. If it uses CMake, <a href="{{ root }}from-cmake/">one command</a> gets you a build to compare. Windhover is at version 0.0.x, so keep the old build files until you are sure.</p>
+<p>Speed is measured against CMake and Meson only. The <a href="{{ root }}benchmarks/">benchmarks</a> show the numbers.</p>
+{% endblock %}
