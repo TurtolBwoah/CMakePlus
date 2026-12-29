@@ -29,7 +29,7 @@ jobs:
         run: |
           rc=0
           for t in own_cache_portable pch_elsewhere warm own_cache own_cache_pch same_code helpers; do
-            python tests/integration/features_test.py --kestrel k/kestrel.exe --work "$RUNNER_TEMP/w-$t" --only $t > $t.log 2>&1 && echo "PASS $t" || { rc=1; echo "FAIL $t"; tail -c 3000 $t.log; }
+            timeout 300 python tests/integration/features_test.py --kestrel k/kestrel.exe --work "$RUNNER_TEMP/w-$t" --only $t > $t.log 2>&1 && echo "PASS $t" || { rc=1; echo "FAIL $t"; tail -c 3000 $t.log; }
           done
           exit $rc
   timing:

@@ -23,11 +23,12 @@ public:
     // A LocalServer of this user, by its address.
     [[nodiscard]] static std::optional<Channel> connect(const std::string& address);
 
-    Channel(Channel&& o) noexcept : in_(std::exchange(o.in_, -1)), out_(std::exchange(o.out_, -1)), child_(std::exchange(o.child_, -1)) {}
+    Channel(Channel&& o) noexcept : in_(std::exchange(o.in_, -1)), out_(std::exchange(o.out_, -1)), child_(std::exchange(o.child_, -1)), job_(std::exchange(o.job_, -1)) {}
     Channel& operator=(Channel&& o) noexcept {
         std::swap(in_, o.in_);
         std::swap(out_, o.out_);
         std::swap(child_, o.child_);
+        std::swap(job_, o.job_);
         return *this;
     }
     // Closes it and waits for the child, if there is one, to leave.
@@ -51,6 +52,7 @@ private:
 #endif
     Channel(Handle in, Handle out, Handle child) : in_(in), out_(out), child_(child) {}
     Handle in_ = -1, out_ = -1, child_ = -1;
+    Handle job_ = -1;  // Windows: the child and what it started
 };
 
 // Listens for other processes of this user.

@@ -115,7 +115,7 @@ diag::Result<Channel> Channel::spawn(const std::vector<std::string>& argv) {
                     ::UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
                                                 (err ? 3 : 2) * sizeof(HANDLE), nullptr, nullptr) &&
                     ::CreateProcessW(exe->c_str(), command.data(), nullptr, nullptr, TRUE,
-                                     EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si.StartupInfo, &pi);
+                                     EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED, nullptr, nullptr, &si.StartupInfo, &pi);
     auto e = failed("cannot start " + argv.front());
     for (const HANDLE h : inherited)
         if (h) ::CloseHandle(h);
@@ -125,8 +125,14 @@ diag::Result<Channel> Channel::spawn(const std::vector<std::string>& argv) {
         return e;
     }
     ::DeleteProcThreadAttributeList(si.lpAttributeList);
+    Channel c(number(in), number(out), number(pi.hProcess));
+    if (const HANDLE job = ::CreateJobObjectW(nullptr, nullptr)) {
+        c.job_ = number(job);
+        (void)::AssignProcessToJobObject(job, pi.hProcess);
+    }
+    ::ResumeThread(pi.hThread);
     ::CloseHandle(pi.hThread);
-    return Channel(number(in), number(out), number(pi.hProcess));
+    return c;
 }
 
 diag::Result<Channel> Channel::stdio() {
@@ -159,9 +165,10 @@ Channel::~Channel() {
     if (out_ != -1 && out_ != in_) ::CloseHandle(handle(out_));
     if (child_ != -1) {
         // It sees the end of its input. One that hangs all the same is ended.
-        if (::WaitForSingleObject(handle(child_), 1000) != WAIT_OBJECT_0) ::TerminateProcess(handle(child_), 1);
+        if (::WaitForSingleObject(handle(child_), 1000) != WAIT_OBJECT_0) shutdown();
         ::CloseHandle(handle(child_));
     }
+    if (job_ != -1) ::CloseHandle(handle(job_));
     if (in_ != -1) ::CloseHandle(handle(in_));
 }
 
@@ -190,9 +197,10 @@ std::optional<std::string> Channel::receive() {
     return s;
 }
 
-// Only used with a child, whose end takes the pipe with it.
+// The end of all that hold the other side of the pipe ends the wait.
 void Channel::shutdown() noexcept {
-    if (child_ != -1) ::TerminateProcess(handle(child_), 1);
+    if (job_ != -1) ::TerminateJobObject(handle(job_), 1);
+    else if (child_ != -1) ::TerminateProcess(handle(child_), 1);
 }
 
 diag::Result<LocalServer> LocalServer::open() {

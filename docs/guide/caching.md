@@ -115,7 +115,9 @@ portable = true
 - Its results count only if this computer finds the same content in every source and header that went
   into them. Whatever does not match, fails or gets lost is compiled here.
 - It is asked only when more files need compiling than this computer has cores.
-- Linking, code generation and precompiled headers stay on this computer. Not on Windows yet.
+- Linking, code generation and precompiled headers stay on this computer.
+- On Windows both computers need MSVC and the files stay in `%LOCALAPPDATA%\kestrel`. The other one also needs
+  Windows' own SSH server: Settings > System > Optional features > OpenSSH Server, then start the service "OpenSSH SSH Server".
 
 ### One build on several CI machines
 
