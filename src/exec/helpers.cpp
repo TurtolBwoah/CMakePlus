@@ -148,7 +148,7 @@ bool store(cache::Store& to, Reader& r, const fp::Hash256& expected) {
 std::string sizeText(std::uint64_t bytes) { return std::format("{:.1f} MB", static_cast<double>(bytes) / 1e6); }
 
 // PowerShell's -EncodedCommand: base64 of UTF-16. (The script is ASCII.)
-std::string encodedCommand(std::string_view script) {
+[[maybe_unused]] std::string encodedCommand(std::string_view script) {
     constexpr std::string_view kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string bytes, out;
     for (const char c : script) bytes += {c, '\0'};
