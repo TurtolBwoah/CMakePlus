@@ -216,7 +216,7 @@ def test_express(kestrel, cmake, ninja, work):
     for e in ("E3132", "FANCY is off", "--custom -DBUILD_DEMOS=OFF", "git submodule update --init"):
         check(e in out, f"expected {e}:\n{out}")
     check(not os.path.exists(manifest), "wrote a manifest after CMake failed")
-    out = run([kestrel, "build"], cwd=root, expect=2)
+    out = run([kestrel, "-C", root, "build"], cwd=root, expect=2)  # -C: not the manifest of a folder above
     check("`kestrel import` writes" in out, out)
     out = run([kestrel, "import", "-DFANCY=ON"], cwd=root, expect=2)
     check("--custom -DFANCY=ON" in out, out)
