@@ -78,7 +78,7 @@ struct Reader {
 std::string compilerFingerprint(const std::string& exe) {
     const auto binary = platform::readFile(platform::fromUtf8(exe));
     if (!binary) return "none";
-    if (kWindows) {  // cl.exe only starts the DLLs next to it
+    if constexpr (kWindows) {  // cl.exe only starts the DLLs next to it
         std::vector<fs::path> parts;
         std::error_code ec;
         for (fs::directory_iterator it(platform::fromUtf8(exe).parent_path(), ec), end; !ec && it != end; it.increment(ec))
@@ -88,16 +88,17 @@ std::string compilerFingerprint(const std::string& exe) {
         h.field("exe", fp::hashBytes(*binary));
         for (const auto& p : parts) h.field(platform::toUtf8(p.filename()), fp::hashBytes(platform::readFile(p).value_or("")));
         return h.finish().hex();
+    } else {
+        std::string said;
+        for (const auto& [tool, arg] : {std::pair<std::string, const char*>{exe, "-v"}, {"as", "--version"}}) {
+            platform::ProcessSpec spec;
+            spec.exe = platform::fromUtf8(tool);
+            spec.args = {arg};
+            spec.captureOutput = true;
+            if (const auto r = platform::runProcess(spec)) said += r->output;
+        }
+        return fp::hashBytes(*binary).hex() + fp::hashBytes(said).hex();
     }
-    std::string said;
-    for (const auto& [tool, arg] : {std::pair<std::string, const char*>{exe, "-v"}, {"as", "--version"}}) {
-        platform::ProcessSpec spec;
-        spec.exe = platform::fromUtf8(tool);
-        spec.args = {arg};
-        spec.captureOutput = true;
-        if (const auto r = platform::runProcess(spec)) said += r->output;
-    }
-    return fp::hashBytes(*binary).hex() + fp::hashBytes(said).hex();
 }
 
 // Variables that change what the compilers do.
@@ -164,7 +165,7 @@ std::string encodedCommand(std::string_view script) {
 // bytes, then the text.) `system`: gets the kind that both must be.
 Result<std::string> bootstrap(const std::string& self, std::string& system) {
     const std::string id = fp::hashBytes(self).hexPrefix(24);
-    if (kWindows) {
+    if constexpr (kWindows) {
         system = "Windows " + platform::getEnv("PROCESSOR_ARCHITECTURE").value_or("AMD64");
         // The new process gets this one's stdin and stdout; PowerShell's own way to run one would read and change them.
         const std::string script = std::format(
@@ -180,21 +181,22 @@ Result<std::string> bootstrap(const std::string& self, std::string& system) {
             "$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode",
             system, id, self.size());
         return "powershell -NoProfile -NonInteractive -InputFormat None -EncodedCommand " + encodedCommand(script);
+    } else {
+        platform::ProcessSpec uname;
+        uname.exe = "uname";
+        uname.args = {"-sm"};
+        uname.captureOutput = true;
+        const auto said = platform::runProcess(uname);
+        if (!said) return std::unexpected(said.error());
+        system = said->output.substr(0, said->output.find('\n'));
+        return "exec sh -c " + platform::quoteArgPosix(std::format(
+            "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
+            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
+            "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
+            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
+            "exec nice -n 5 \"$d/kestrel\" __helper",
+            system, id, self.size()));
     }
-    platform::ProcessSpec uname;
-    uname.exe = "uname";
-    uname.args = {"-sm"};
-    uname.captureOutput = true;
-    const auto said = platform::runProcess(uname);
-    if (!said) return std::unexpected(said.error());
-    system = said->output.substr(0, said->output.find('\n'));
-    return "exec sh -c " + platform::quoteArgPosix(std::format(
-        "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
-        "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
-        "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
-        "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
-        "exec nice -n 5 \"$d/kestrel\" __helper",
-        system, id, self.size()));
 }
 
 // ------------------------------------------------------------------ this computer
@@ -345,8 +347,8 @@ private:
         for (const auto v : kVariables) {
             std::string value = platform::getEnv(v).value_or("");
             if (env)
-                for (const auto& [name, text] : *env)
-                    if (name == v) value = text;
+                for (const auto& [variable, text] : *env)
+                    if (variable == v) value = text;
             w.put(value);
         }
         w.put(project.compilers.size());
