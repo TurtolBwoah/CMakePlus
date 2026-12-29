@@ -5,7 +5,7 @@ on:
     paths: [".github/workflows/s6.yml", "spikes/s6/**", "src/**", "tests/**"]
 permissions: { contents: read }
 jobs:
-  probe:
+  build:
     strategy: { fail-fast: false, matrix: { os: [windows-2022] } }
     runs-on: "${{ matrix.os }}"
     timeout-minutes: 30
@@ -15,10 +15,30 @@ jobs:
       - run: cmake --build build --config Release --parallel --target kestrel ninja test_exec -- /v:m /clp:ErrorsOnly
       - run: build\bin\Release\test_exec.exe
         continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        with: { name: k, path: "build/bin/Release/*.exe" }
+  tests:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: k, path: k }
       - shell: bash
         run: |
           rc=0
           for t in own_cache_portable pch_elsewhere warm own_cache own_cache_pch same_code; do
-            python tests/integration/features_test.py --kestrel build/bin/Release/kestrel.exe --work "$RUNNER_TEMP/w-$t" --only $t > $t.log 2>&1 && echo "PASS $t" || { rc=1; echo "FAIL $t"; tail -c 3000 $t.log; }
+            python tests/integration/features_test.py --kestrel k/kestrel.exe --work "$RUNNER_TEMP/w-$t" --only $t > $t.log 2>&1 && echo "PASS $t" || { rc=1; echo "FAIL $t"; tail -c 3000 $t.log; }
           done
           exit $rc
+  timing:
+    needs: build
+    strategy: { fail-fast: false, matrix: { project: [protobuf, rocksdb] } }
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: k, path: k }
+      - run: python spikes/s6/timing.py ${{ matrix.project }} k/kestrel.exe
