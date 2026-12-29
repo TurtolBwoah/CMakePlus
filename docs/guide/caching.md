@@ -78,14 +78,17 @@ remote = "https://cache.example.com/game"
 - A bearer token goes in `KESTREL_CACHE_TOKEN`. Credentials in the URL are refused.
 - If the server cannot be reached, the build goes on without it and says so in the summary.
 
-With GCC and Clang, keys do not depend on where the project is checked out (`portable`, on
+With GCC, Clang and MSVC, keys do not depend on where the project is checked out (`portable`, on
 by default with a `remote`), so results built by CI fit every developer's checkout. That
-includes GCC's precompiled headers. Clang's name their folder: a checkout makes its own when it
+includes GCC's precompiled headers. Those of Clang and MSVC name their folder: a checkout makes its own when it
 first compiles a file that needs one, and what is compiled with them still comes from the cache. Paths
 outside the project (the compiler, system headers, vcpkg packages) must still match, which
-they do when CI and developers use the same setup. With MSVC, keys contain the project
-folder, so results are shared only between checkouts at the same path; `portable = true` is
-refused there (E3006).
+they do when CI and developers use the same setup.
+
+With MSVC the debug information in the cache names files relative to the project, and Kestrel puts
+the checkout's folder in front when it takes an object from there, so that Visual Studio finds the
+sources. Every checkout links its own programs. `__FILE__` is relative to the project (`src\app.cpp`), as with
+the other compilers. clang-cl has no portable keys yet: there `portable = true` is refused (E3006).
 
 ### Let another computer help
 

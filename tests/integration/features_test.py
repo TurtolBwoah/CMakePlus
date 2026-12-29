@@ -2531,9 +2531,10 @@ def test_own_cache_portable(kestrel, work):
     if WINDOWS:
         with open(apps[1].replace(".exe", ".pdb"), "rb") as f:
             names = f.read().lower()
-        for name in ("src\\l1.cpp", "src\\main.cpp", "inc\\h.h"):
-            check((roots[1] + "\\" + name).lower().encode() in names, f"the debug info does not name {name} in {roots[1]}")
-            check((roots[0] + "\\" + name).lower().encode() not in names, f"the debug info names {name} in {roots[0]}")
+        for name in ("src/l1.cpp", "src/main.cpp", "inc/h.h"):
+            for i, root in enumerate(roots):
+                path = os.path.normpath(os.path.join(root, name))
+                check((path.lower().encode() in names) == (i == 1), f"the debug info of the second checkout and {path}")
     else:
         with open(apps[0], "rb") as f1, open(apps[1], "rb") as f2:
             check(f1.read() == f2.read(), "the two checkouts produced different programs")
@@ -2734,7 +2735,7 @@ def test_pch_elsewhere(kestrel, work):
         for root, cache in ((two, "cache1"), (three, "cache3")):
             out = build(root, cache)
             check(" 0 stored" in out and "CXX " not in out and "LNK4" not in out, f"{root} did not build from the cache:\n{out}")
-            check(program(root, "debug", "app").replace("\\", "/").removeprefix("1 ").removeprefix("./") == "src/big.h", "__FILE__ in a precompiled header")
+            check(program(root, "debug", "app").replace("\\", "/").removeprefix("1 ").removeprefix("./") == "src/big.h", f"__FILE__ in a precompiled header: {program(root, 'debug', 'app')}")
             again, made = edited_object(root, cache)
             check(WINDOWS or again == expected, f"another object in {root}")
             check(not WINDOWS or made, f"not precompiled again in {root}")
