@@ -1,20 +1,41 @@
+---
+hide:
+  - navigation
+  - toc
+---
+
 # Kestrel
 
-**A simple, fast C++ build system for Windows, Linux and macOS, with vcpkg. Builds for Android, iOS, WebAssembly and more.**
+Kestrel is a build system for C and C++. You describe the project in a `kestrel.toml` and run `kestrel build`.
+There is no separate configure step. It runs on Windows, Linux and macOS, and gets packages from vcpkg.
+{ .lead }
 
-!!! note "Independent project"
-    Kestrel is an independent project. It is not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
+[Get started](guide/index.md){ .md-button .md-button--primary }
+[Coming from CMake](guide/migrating-from-cmake.md){ .md-button }
 
-Kestrel replaces the `CMakeLists.txt` + configure step with one declarative file, `kestrel.toml`:
+## How fast is it?
+
+<div class="charts" markdown>
+![Build times on Windows with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-light.svg#only-light)
+![Build times on Windows with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-dark.svg#only-dark)
+![Build times on Linux with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-light.svg#only-light)
+![Build times on Linux with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-dark.svg#only-dark)
+</div>
+
+Full debug builds, all three tools with the same compiler. The [benchmarks](benchmarks/index.md) also cover release
+builds, small edits and Kestrel's own Clang.
+
+## A project file
 
 ```toml
 format = 1
 
 [project]
 name = "hello"
+cxx_std = "c++20"
 
 [dependencies]
-fmt = "11"
+fmt = "*"                   # from vcpkg
 
 [target.hello]
 type = "executable"
@@ -22,22 +43,24 @@ sources = ["src/*.cpp"]
 packages = ["fmt"]
 ```
 
-## Goals
+```console
+> kestrel build
+> kestrel test
+```
 
-- **Simple.** A declarative TOML manifest, an optional [script](guide/scripting.md) for projects that need functions and loops, and usage requirements (public/private) like modern CMake.
-- **A lot faster than CMake where it counts.** Near-instant configure, fast-by-default build settings, skipping work whose output did not change, and a team cache ([speed strategy](assessment/18-speed-strategy.md)).
-- **Correct first.** A skipped rebuild or a cache hit that could be wrong is a bug, not an optimization. A rebuild oracle tests this continuously.
-- **vcpkg-first.** It drives vcpkg, derives triplets, and uses packages without you writing `find_package`.
+## Find your way
 
-## Status
-
-Early software (v0.0.x) that builds real projects on Windows, Linux and macOS. The [user guide](guide/index.md) shows how to use it, and the [benchmarks](benchmarks/index.md) compare it with CMake and Meson.
-
-## Where to start reading
-
-| If you want… | Read |
+| You want to | Read |
 |---|---|
-| The verdict and the key decisions | [Executive assessment](assessment/01-executive-assessment.md) |
-| How it gets faster than CMake | [Speed strategy](assessment/18-speed-strategy.md) |
-| The manifest format | [Configuration format](assessment/10-configuration-format.md) |
-| The plan | [Roadmap](assessment/12-roadmap.md) |
+| Install Kestrel and build a first project | [Getting started](guide/index.md) |
+| Try it on a project that uses CMake | [Migrating from CMake](guide/migrating-from-cmake.md) |
+| Use libraries from vcpkg | [Dependencies](guide/dependencies.md) |
+| Cut build times further | [Faster builds](guide/faster-builds.md) |
+| Share build results with your team or CI | [Build caching](guide/caching.md) |
+| Build for Android, iOS or WebAssembly | [Other systems](guide/platforms.md) |
+| Look up a setting or a command | [`kestrel.toml`](guide/manifest.md), [commands](guide/commands.md) |
+
+Kestrel is at version 0.0.x: it builds real projects, but settings may still change.
+
+Kestrel is an independent project, not affiliated with or endorsed by Kitware, Inc. "CMake" is a trademark of Kitware.
+{ .fine-print }

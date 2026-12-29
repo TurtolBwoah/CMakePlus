@@ -1,6 +1,18 @@
+---
+hide:
+  - navigation
+---
+
 # Benchmarks
 
 How long three real C++ projects take to build with CMake, Meson and Kestrel, in seconds. Lower is better.
+
+<div class="charts" markdown>
+![Build times on Windows with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-light.svg#only-light)
+![Build times on Windows with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-windows-dark.svg#only-dark)
+![Build times on Linux with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-light.svg#only-light)
+![Build times on Linux with Kestrel, CMake and Meson](https://raw.githubusercontent.com/TurtolBwoah/Kestrel/benchmark-results/chart-linux-dark.svg#only-dark)
+</div>
 
 <div id="benchmark-results"><p>Loading the latest results…</p></div>
 <noscript><p>This table needs JavaScript. The same numbers are in <a href="results.json">results.json</a>.</p></noscript>
