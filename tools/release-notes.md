@@ -2,7 +2,8 @@ The first release of Windhover, a build tool for C and C++. Describe a project i
 `wind build`; there is no separate configure step.
 
 - Builds with MSVC, GCC or Clang on Windows, Linux and macOS
-- `wind add fmt` adds a library from vcpkg
+- `wind add fmt` adds a library
+- Libraries come from vcpkg, Conan or NuGet
 - `wind import` writes a `windhover.toml` for a CMake project
 - `wind run` and `wind test` build first, then run your program or tests
 
