@@ -17,7 +17,7 @@ format = 1
 
 [project]
 name = "windhover"
-version = "0.0.1"
+version = "0.1.0"
 cxx_std = "c++23"
 c_std = "c11"
 
@@ -276,7 +276,7 @@ type = "executable"
 sources = ["src/cli/*.cpp"]
 std_pch = true
 deps = ["exec", "export", "testrun", "profile"]
-defines = ['WINDHOVER_VERSION="0.0.1"']
+defines = ['WINDHOVER_VERSION="0.1.0"']
 
 # ---- unit tests (`wind test`); they run in this directory, so the
 # fixture paths below are relative to it.
