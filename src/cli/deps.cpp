@@ -58,7 +58,7 @@ static std::optional<pkg::PackageSet> resolveVcpkg(Session& s, const toolchain::
     const auto& m = *s.manifest;
     const auto ctx = cfgContext(tc);
     if (std::ranges::none_of(m.dependencies, [&](const auto& d) {
-            return d.pkgConfig.empty() && (!d.platform || manifest::evalCfg(*d.platform, ctx));
+            return d.fromVcpkg() && (!d.platform || manifest::evalCfg(*d.platform, ctx));
         }))
         return pkg::PackageSet{};
     const auto crt = crtLinkage(s);
@@ -121,12 +121,13 @@ std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::
         s.report(system.error());
         return std::nullopt;
     }
-    if (system->empty()) return set;
     pkg::PackageSet own;
-    own.refs = std::move(*system);
+    own.refs = pkg::resolvePrebuilt(*s.manifest, pkg::referencedPackages(*s.manifest), cfgContext(tc), s.root);
+    own.refs.insert(own.refs.end(), system->begin(), system->end());
+    if (own.refs.empty()) return set;
     fp::Hasher h;
     h.field("vcpkg", set->key);
-    h.field("pkg-config", pkg::serialize(own));
+    h.field("own", pkg::serialize(own));
     set->key = h.finish();
     set->refs.insert(set->refs.end(), own.refs.begin(), own.refs.end());
     std::ranges::sort(set->refs, {}, &pkg::ResolvedRef::ref);
