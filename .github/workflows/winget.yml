@@ -1,0 +1,55 @@
+name: winget
+# Installs the newest release with winget from the manifests that tools/package.py writes, before they go to
+# microsoft/winget-pkgs.
+on:
+  pull_request:
+    paths: ["tools/packaging/winget.*", ".github/workflows/winget.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write the manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = gh release list --limit 100 --exclude-drafts --json tagName --jq '[.[].tagName | select(startswith("v"))][0]'
+          $zip = "windhover-$($tag.Substring(1))-windows-x64.zip"
+          gh release download $tag --pattern $zip
+          mkdir out | Out-Null
+          python -c "import sys; sys.path.insert(0, 'tools'); import package; package.write_manifests('out', sys.argv[1][1:], sys.argv[2], package.sha256(sys.argv[2]), 'x64', f'https://github.com/{sys.argv[3]}/releases/download/{sys.argv[1]}')" $tag $zip $env:GITHUB_REPOSITORY
+          $dir = (Get-ChildItem out/winget -Recurse -Filter *.installer.yaml).DirectoryName
+          "MANIFEST=$dir" >> $env:GITHUB_ENV
+          Get-ChildItem $dir | Get-FileHash | Format-List
+      - name: Update winget, since the runner's is too old for the manifest schema
+        run: |
+          Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+          Repair-WinGetPackageManager -Latest -Force
+      - name: winget validate
+        run: |
+          winget --version
+          winget validate --manifest $env:MANIFEST --disable-interactivity
+      - name: winget install
+        run: |
+          winget settings --enable LocalManifestFiles
+          winget install --manifest $env:MANIFEST --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:LOCALAPPDATA\Microsoft\WinGet\Links" >> $env:GITHUB_PATH
+      - name: Build a project with it
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          (Get-Command wind).Source
+          wind --version
+          wind new hello
+          cd hello
+          wind run
+      - name: winget uninstall
+        run: winget uninstall --manifest $env:MANIFEST --disable-interactivity
