@@ -116,6 +116,7 @@ portable = true
   into them. Whatever does not match, fails or gets lost is compiled here.
 - It is asked only when more files need compiling than this computer has cores.
 - Linking, code generation and precompiled headers stay on this computer.
+- The first build with a new computer copies the project's files there and may not get faster; later ones send only what changed.
 - On Windows both computers need MSVC and the files stay in `%LOCALAPPDATA%\kestrel`. The other one also needs
   Windows' own SSH server: Settings > System > Optional features > OpenSSH Server, then start the service "OpenSSH SSH Server".
 

@@ -125,6 +125,15 @@ with GCC (69 MB of it precompiled headers, once).
 | GCC 13 | 47.8 | 30.3 | not measured |
 | Clang 18 | 27.9 | 15.9 | 3.1 (through a pipe instead of SSH) |
 
+With MSVC, through Windows' own SSH server on GitHub's windows-2022, 2 of its 4 cores each (29 December 2026, one run each):
+
+| Compiler | 2 cores alone | second computer, first time ever | second time | third time |
+|---|---|---|---|---|
+| MSVC 19.44 | 35.6 | 37.6 | 21.0 | 14.1 |
+
+The first time gains nothing here: Kestrel and 2,297 files are copied first, which took 17 s. In the third build 95 files came from the
+other computer's cache.
+
 Tried and left out: a build folder and cache in memory (2 to 9% faster, Linux only) and placing long compiles on
 fast cores (at most 0.6%, simulated from recorded builds).
 
