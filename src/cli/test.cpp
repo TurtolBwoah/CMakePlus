@@ -152,6 +152,22 @@ std::string_view tag(testrun::Status st) {
 
 }  // namespace
 
+std::optional<std::vector<std::string>> programRunner(const Session& s, const toolchain::Platform& platform) {
+    auto runner = platform.runner;
+    if (platform.runnable && runner.empty()) return runner;
+    const std::string missing = platform.runnable ? findDevice(platform, runner)
+                                                  : std::format("install an emulator, or set runner in [platform.{}]", platform.name);
+    if (!missing.empty()) {
+        diag::Error e = diag::makeError("E3012", std::format("the build is done, but nothing here runs programs for {}", platform.name));
+        e.help.push_back(missing);
+        s.report(e);
+        return std::nullopt;
+    }
+    if (runner.front().starts_with("__"))  // an internal command of this program
+        if (auto self = platform::executablePath()) runner.insert(runner.begin(), platform::toUtf8(*self));
+    return runner;
+}
+
 int cmdTest(Session& s, const TestOptions& o) {
     const auto names = model::configNames(*s.manifest);
     const std::string config = o.build.config.value_or(names.front());
@@ -405,19 +421,9 @@ int cmdTest(Session& s, const TestOptions& o) {
             tests.clear();
         }
     }
-    if (auto runner = platform.runner; !platform.runnable || !runner.empty()) {
-        const std::string missing = platform.runnable ? findDevice(platform, runner)
-                                                      : std::format("install an emulator, or set runner in [platform.{}]", platform.name);
-        if (!missing.empty()) {
-            diag::Error e = diag::makeError("E3012", std::format("the tests are built, but nothing here runs programs for {}", platform.name));
-            e.help.push_back(missing);
-            s.report(e);
-            return kTestsFailed;
-        }
-        if (runner.front().starts_with("__"))  // an internal command of this program
-            if (auto self = platform::executablePath()) runner.insert(runner.begin(), platform::toUtf8(*self));
-        for (auto& t : tests) t.runner = runner;
-    }
+    const auto runner = programRunner(s, platform);
+    if (!runner) return kTestsFailed;
+    for (auto& t : tests) t.runner = *runner;
     if (!tests.empty()) runGroup(select(std::move(tests)));
     const auto elapsed = start ? std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - *start)
                                : std::chrono::milliseconds(0);

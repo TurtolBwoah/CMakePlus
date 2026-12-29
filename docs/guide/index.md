@@ -3,15 +3,15 @@
 You need Windhover and a C++ compiler. If `wind doctor` prints the name of a compiler, you are ready. If not, start with
 [installing](../../install/).
 
-## 1. Make two files
+## 1. Start a project
 
-```text
-hello/
-  windhover.toml
-  src/main.cpp
+```console
+> wind new hello
+> cd hello
 ```
 
-`windhover.toml` describes the project:
+That makes a folder with two files: `windhover.toml`, which describes the project, and a small program in `src/main.cpp`.
+(If you already have source files, run `wind new` in their folder. It only adds the `windhover.toml`.)
 
 ```toml
 format = 1
@@ -22,46 +22,24 @@ cxx_std = "c++20"
 
 [target.hello]
 type = "executable"
-sources = ["src/*.cpp"]
+sources = ["src/**/*.cpp"]
 ```
 
-A *target* is something to build. This one is a program called `hello`, made from every `.cpp` file in `src`.
+A *target* is something to build. This one is a program called `hello`, made from every `.cpp` file in `src` and the folders in it.
 
-```cpp
-// src/main.cpp
-#include <cstdio>
-
-int main() { std::puts("hello from Windhover"); }
-```
-
-## 2. Build it
-
-Run this in the `hello` folder:
+## 2. Run it
 
 ```console
-> wind build
+> wind run
 building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 10.0.26100.0)
 [1/2] CXX src/main.cpp
 [2/2] LINK out/debug/bin/hello.exe
+Hello from hello!
 ```
 
-## 3. Run it
+`wind run` builds what changed and starts the program. `wind build` only builds. The program is in `out/debug/bin`.
 
-=== "Windows"
-
-    ```console
-    > out\debug\bin\hello.exe
-    hello from Windhover
-    ```
-
-=== "Linux and macOS"
-
-    ```console
-    $ out/debug/bin/hello
-    hello from Windhover
-    ```
-
-Add more `.cpp` files to `src` whenever you like. The next `wind build` finds them by itself and compiles only what is new or
+Add more `.cpp` files to `src` whenever you like. The next build finds them by itself and compiles only what is new or
 changed.
 
 ## Debug and release

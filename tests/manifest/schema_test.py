@@ -49,6 +49,20 @@ def parser_keys():
     return keys
 
 
+def list_keys(node, out):
+    """The keys whose value can be a list of strings."""
+    if isinstance(node, dict):
+        for k, v in node.get("properties", {}).items():
+            if isinstance(v, dict) and any(x.get("type") == "array" and "$ref" not in x["items"] for x in [v, *v.get("oneOf", []), *v.get("anyOf", [])]):
+                out.add(k)
+        for v in node.values():
+            list_keys(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            list_keys(v, out)
+    return out
+
+
 def main():
     with open(os.path.join(ROOT, "schemas", "windhover-1.schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
@@ -88,6 +102,12 @@ def main():
         failures.append(f"keys the parser accepts but the schema lacks: {sorted(missing)}")
     if extra:
         failures.append(f"keys the schema names but the parser rejects: {sorted(extra)}")
+
+    with open(os.path.join(ROOT, "src", "manifest", "script.cpp"), encoding="utf-8") as f:
+        known = set(re.findall(r'"(\w+)"', re.search(r"kListKeys = .*?\(\{(.*?)\}\)", f.read(), re.S)[1]))
+    # libs.debug and libs.release are lists too, but configs.debug is a table.
+    if known != (lists := list_keys(schema, set()) - {"debug", "release"}):
+        failures.append(f"kListKeys of script.cpp differs from the lists of the schema: {sorted(known ^ lists)}")
 
     if failures:
         print("\n".join(failures))
