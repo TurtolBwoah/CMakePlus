@@ -1,5 +1,5 @@
 # Installs Windhover into %LOCALAPPDATA%\Programs\Windhover (or $env:WINDHOVER_HOME). Run it again to update.
-#   irm https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.ps1 | iex
+#   irm https://turtolbwoah.github.io/Windhover/install.ps1 | iex
 
 # A script block, so a half-downloaded script does nothing and no variables are left in your shell.
 & {

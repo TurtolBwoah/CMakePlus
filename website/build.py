@@ -62,7 +62,7 @@ def pages():
         folder = "" if name in ("index", "404") else name + "/"
         # GitHub shows 404.html at any depth, so its links must start at the top.
         root = urllib.parse.urlsplit(SITE_URL).path if name == "404" else "../" if folder else "./"
-        text = env.get_template(source.name).render(page=name, root=root, url=SITE_URL + folder, repo=REPO_URL, results=results(), version=version())
+        text = env.get_template(source.name).render(page=name, root=root, site=SITE_URL, url=SITE_URL + folder, repo=REPO_URL, results=results(), version=version())
         write(SITE / (name + ".html" if name == "404" else folder + "index.html"), text)
 
 
@@ -104,6 +104,8 @@ def main():
     subprocess.run([sys.executable, "-m", "mkdocs", "build", "--strict", "--quiet", "-f", ROOT / "mkdocs.yml"], check=True,
                    env={**os.environ, "DOCS_URL": SITE_URL + "docs/", "REPO_URL": REPO_URL})
     shutil.copytree(HERE / "static", SITE / "static")
+    for script in ("install.sh", "install.ps1"):
+        shutil.copy(ROOT / script, SITE)
     write(SITE / "static" / "results.json", json.dumps(results()))
     pages()
     redirects()

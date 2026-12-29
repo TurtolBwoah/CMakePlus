@@ -10,13 +10,13 @@ The first release of Windhover, a build tool for C and C++. Describe a project i
 Install on Linux or an Intel Mac (there is no download for Apple Silicon Macs yet):
 
 ```console
-curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.sh | sh
+curl -fsSL https://turtolbwoah.github.io/Windhover/install.sh | sh
 ```
 
 Install on Windows, in PowerShell:
 
 ```console
-irm https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.ps1 | iex
+irm https://turtolbwoah.github.io/Windhover/install.ps1 | iex
 ```
 
 You also need a C++ compiler. Windhover is young, and settings may still change between versions.
