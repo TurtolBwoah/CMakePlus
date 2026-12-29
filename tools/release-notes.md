@@ -7,7 +7,7 @@ The first release of Windhover, a build tool for C and C++. Describe a project i
 - `wind import` writes a `windhover.toml` for a CMake project
 - `wind run` and `wind test` build first, then run your program or tests
 
-Install on Linux or macOS:
+Install on Linux or an Intel Mac (there is no download for Apple Silicon Macs yet):
 
 ```console
 curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.sh | sh
