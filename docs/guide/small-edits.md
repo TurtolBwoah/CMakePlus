@@ -105,14 +105,15 @@ and settings, it takes the object instead of compiling. Building after an edit t
 | Arrow, `type.cc` | 3.5 s | 0.6 s |
 | abseil, `cord_test.cc` | 3.0 s | 0.2 s |
 | protobuf, `descriptor.cc` | 2.6 s | 0.2 s |
+| protobuf, `descriptor.cc`, on Windows | 2.4 s | 0.5 s |
 
 `editors/vscode` in the Kestrel repository is a small extension for Visual Studio Code that does this after
-each pause of 0.3 s in typing. To install it, copy the folder to `~/.vscode/extensions/kestrel-ahead` and restart
+each pause of 0.3 s in typing. To install it, copy the folder to `~/.vscode/extensions/kestrel-ahead` (`%USERPROFILE%\.vscode\extensions\kestrel-ahead` on Windows) and restart
 the editor. The setting `kestrel.ahead` turns it off, which saves battery power: most of what is
 compiled this way is thrown away at the next key press.
 
-It works with Clang and Kestrel Clang on Linux and macOS, for sources that are not in a unity chunk and not
-modules. Elsewhere it does nothing. Text of unsaved headers is not used. If you build before `ahead` is done,
+It works with Clang, clang-cl and Kestrel Clang, for sources that are not in a unity chunk and not
+modules. With GCC and MSVC it does nothing: they cannot take the text of a file from somewhere else. Text of unsaved headers is not used. If you build before `ahead` is done,
 the build compiles the file as usual.
 
 ## Changing a program while it runs

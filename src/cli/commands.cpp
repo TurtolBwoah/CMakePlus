@@ -405,6 +405,7 @@ int cmdWarm(Session& s, const BuildOptions& o) {
 }
 
 int cmdAhead(Session& s, const std::optional<std::string>& config, const std::string& file) {
+    platform::binaryStdin();  // the text as it will be saved, line ends included
     const std::string text(std::istreambuf_iterator<char>(std::cin), {});
     if (!findRoot(s)) return kUsage;
     platform::lowerPriority();
