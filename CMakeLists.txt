@@ -126,7 +126,7 @@ kestrel_module(cache
   PRIVATE_DEPS kestrel_third_party_zstd)
 
 kestrel_module(exec
-  SOURCES ahead.cpp ninja.cpp prepass.cpp header_edits.cpp object_lines.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp helpers.cpp shared_functions.cpp configure.cpp
+  SOURCES ahead.cpp ninja.cpp prepass.cpp header_edits.cpp object_lines.cpp checksums.cpp component.cpp deploy.cpp explain.cpp cached.cpp ir.cpp restore.cpp function_edits.cpp helpers.cpp shared_functions.cpp configure.cpp
           ../../third_party/ninja/src/thin_archive.cc
   DEPS kestrel::graph kestrel::cache)
 

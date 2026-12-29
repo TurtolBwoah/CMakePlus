@@ -289,6 +289,8 @@ public:
     [[nodiscard]] virtual bool supportsSharedFunctions() const { return false; }
     // shortcut: Clang's profiles only; GCC keeps one file per object, and clang-cl needs its runtime library on the link line.
     [[nodiscard]] virtual bool supportsFastCodegen() const { return false; }
+    // The plugin that compiles single functions of a source; empty: none.
+    [[nodiscard]] virtual std::string editPlugin() const { return {}; }
     [[nodiscard]] virtual bool supportsPgo() const { return false; }
     [[nodiscard]] virtual bool supportsModules() const { return true; }
     // File suffix of a module interface (BMI): ".pcm" (Clang), ".gcm" (GCC) or ".ifc" (MSVC).
@@ -320,7 +322,7 @@ struct DiscoveryRequest {
 #ifdef _WIN32
 inline constexpr std::string_view kTunedClangVersion = "23.1.7-3";
 #else
-inline constexpr std::string_view kTunedClangVersion = "23.1.7-4";
+inline constexpr std::string_view kTunedClangVersion = "23.1.7-5";
 #endif
 // True on hosts with a published Kestrel Clang (Linux x64).
 [[nodiscard]] bool tunedClangOffered() noexcept;
@@ -373,6 +375,7 @@ struct GccInstall {
     // GCC makes it (src/toolchain/gcc/pch_plugin.cpp); empty: it does not work here.
     std::string pchPlugin;
     std::string codegenPlugin;  // Kestrel Clang on Linux ships TPDE as a plugin; empty: none
+    std::string editPlugin;     // the same for tools/clang-fork/edit
     std::vector<std::string> includeDirs;  // the compiler's own, for C++
     fp::Hash256 fingerprint;
     // Another platform, or a Mac's own: options for every compile and link, and for links alone.

@@ -123,6 +123,7 @@ struct ResolvedConfig {
     manifest::Lto lto = manifest::Lto::Off;
     bool ltoTests = false;  // link test programs with LTO too
     bool fastCodegen = false;
+    bool functionEdits = false;  // compile only the functions that an edit changed
 };
 
 // A precompiled header of project headers (chooseProjectPchs), shared by the

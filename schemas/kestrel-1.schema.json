@@ -971,6 +971,10 @@
           "enum": ["standard", "fast"],
           "description": "fast: Kestrel Clang on Linux generates code with TPDE instead of LLVM, for shorter builds; needs optimize none and debug_info none"
         },
+        "function_edits": {
+          "type": "boolean",
+          "description": "After an edit inside functions, Kestrel Clang on Linux compiles only them; needs optimize none"
+        },
         "lto_tests": {
           "type": "boolean",
           "description": "Link test programs with link-time optimization too (default false: GCC and Clang on Linux link them from ordinary code)"

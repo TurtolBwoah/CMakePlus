@@ -60,6 +60,7 @@ any, it is `debug`.
 | `link_mode` | string | `"static"` (default), `"component"` or `"auto"` (`"component"` on Linux where 8 or more programs use one library): with `"component"`, static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](faster-builds.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](#link-time-optimization) |
 | `codegen` | string | `"standard"` (default) or `"fast"`: generate unoptimized code with less work, see [faster builds](faster-builds.md#fast-code-generation) |
+| `function_edits` | bool | After an edit inside functions, compile only those functions (Kestrel Clang on Linux; default `false`), see [faster builds](faster-builds.md#function-edits) |
 | `lto_tests` | bool | With `lto`: optimize test programs at link time too (default `false`), see [below](#link-time-optimization) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer: the average

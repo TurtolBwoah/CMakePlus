@@ -3310,6 +3310,91 @@ def test_fast_codegen(kestrel, work):
     print("fast codegen: ok" + ("" if used else " (without TPDE)"))
 
 
+def test_function_edits(kestrel, work):
+    """function_edits = true: an edit inside a function compiles only that one, and the
+    program is what a whole build makes; other compilers ignore the setting."""
+    root = os.path.join(work, "function-edits")
+    main = """
+        #include <cstdio>
+        #include <functional>
+        #include <stdexcept>
+        #include <string>
+        #include <vector>
+        static int counter = 10;
+        static const std::string prefix = "p:";
+        struct Shape {
+            virtual ~Shape() = default;
+            virtual int area() const { return 3; }
+        };
+        static int quiet(int x) { return x - 1; }
+        std::string text(int x) {
+            static int calls = 0;
+            ++calls;
+            return prefix + std::to_string(x + calls);
+        }
+        std::function<int(int)> adder(int k) {
+            struct Pair { int a, b; };
+            std::vector<Pair> pairs{{k, 1}, {k, 2}};
+            return [pairs](int v) { return v + pairs.back().a + pairs.back().b; };
+        }
+        int guarded(int x) {
+            try {
+                return quiet(x) + static_cast<int>(text(x).size());
+            } catch (const std::exception& e) {
+                std::printf("caught %s\\n", e.what());
+                return -1;
+            }
+        }
+        int main() {
+            Shape s;
+            const Shape& r = s;
+            std::printf("%s %s %d %d %d %d\\n", text(1).c_str(), text(2).c_str(), adder(3)(4), guarded(5), r.area(), counter);
+            return 0;
+        }
+    """
+    manifest = """
+            format = 1
+            [project]
+            name = "fe"
+            [target.app]
+            type = "executable"
+            sources = ["main.cpp"]
+            [configs.debug]
+            function_edits = {}
+        """
+    env = dict(os.environ, KESTREL_FUNCTION_EDITS="always")  # not only files that take long
+    whole = os.path.join(work, "function-edits-whole")
+    app = os.path.join(root, "out/debug/bin/app" + (".exe" if WINDOWS else ""))
+    write(root, {"kestrel.toml": manifest.format("true"), "main.cpp": main})
+    run(kestrel, root, "build", env=env)
+    used = "edit-plugin.so" in run(kestrel, root, "doctor", env=env)
+    with open(os.path.join(root, "out/debug/build.ninja"), encoding="utf-8") as f:
+        check(("__edit" in f.read()) == used, "the plugin is there but not used")
+    edits = [  # and whether the function alone can be compiled
+        ("++calls;", "calls += 2;\n\n", True),
+        ("struct Pair { int a, b; };", "struct Pair { int a, b; std::string more = \"longer than any small string is\"; };", True),
+        ("return 3;", "return counter++;", True),
+        ("return prefix +", "if (x == 5) throw std::runtime_error(\"five\"); return prefix +", True),
+        ("return x - 1;", "if (x == 5) throw std::runtime_error(\"quiet\"); return x - 1;", False),  # the caller has no handler for it
+        ("return 0;", "return counter > 1000;", True),
+        ("static int counter = 10;", "static int counter = 20;", False),
+        ("struct Shape {", "struct Shape { int more = 1;", False),
+    ]
+    # The first compile after an edit keeps what the next ones start from.
+    text = main + "\n"
+    for before, after, possible in [("static int counter", "int first;\n        static int counter", False), *edits]:
+        check(before in text, before)
+        text = text.replace(before, after)
+        for folder, setting in ((root, "true"), (whole, "false")):
+            write(folder, {"kestrel.toml": manifest.format(setting), "main.cpp": text})
+            run(kestrel, folder, "build", env=env)
+        out, want = (subprocess.run([app.replace(root, f)], capture_output=True, text=True, check=True).stdout for f in (root, whole))
+        check(out == want, f"after {after!r}: {out!r} instead of {want!r}")
+        alone = bool(glob.glob(os.path.join(root, "out/debug/obj/app/*.o.patch")))
+        check(alone == (used and possible), f"{after!r}: {'only the function' if alone else 'the whole file'} was compiled")
+    print("function edits: ok" + ("" if used else " (without the plugin)"))
+
+
 def test_cacheable_generate(kestrel, work):
     """[[generate]] cacheable = true with the own cache: a clean rebuild takes
     the generated file from the cache instead of running the generator."""

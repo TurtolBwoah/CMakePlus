@@ -108,6 +108,7 @@ struct Config {
     std::optional<Located<Lto>> lto;
     std::optional<Located<bool>> ltoTests;
     std::optional<Located<Codegen>> codegen;
+    std::optional<Located<bool>> functionEdits;
 };
 
 struct Defaults {
