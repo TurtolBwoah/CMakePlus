@@ -163,23 +163,25 @@ std::string encodedCommand(std::string_view script) {
 // What starts this binary on the other computer, whose copy is made once: both
 // ends are always the same version. (The frames are Channel's: a length of 8
 // bytes, then the text.) `system`: gets the kind that both must be.
-Result<std::string> bootstrap(const std::string& self, std::string& system) {
+// PowerShell gets stuck when it reads megabytes from Windows' SSH server, so
+// there the copy comes with scp, to `copy` below the home folder.
+Result<std::string> bootstrap(const std::string& self, std::string& system, std::string& copy) {
     const std::string id = fp::hashBytes(self).hexPrefix(24);
     if constexpr (kWindows) {
         system = "Windows " + platform::getEnv("PROCESSOR_ARCHITECTURE").value_or("AMD64");
+        copy = std::format("AppData/Local/kestrel/helper/bin-{}/new.{:08x}", id, std::random_device()());
         // The new process gets this one's stdin and stdout; PowerShell's own way to run one would read and change them.
         const std::string script = std::format(
-            "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();"
+            "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$o=[Console]::OpenStandardOutput();"
             "function say($s){{$b=[BitConverter]::GetBytes([uint64]$s.Length)+[Text.Encoding]::ASCII.GetBytes($s);$o.Write($b,0,$b.Length);$o.Flush()}}"
             "if(\"Windows $env:PROCESSOR_ARCHITECTURE\" -ne '{0}'){{say 'other';exit 1}}"
-            "$d=\"$env:LOCALAPPDATA\\kestrel\\helper\\bin-{1}\";"
+            "$n=\"$env:USERPROFILE\\{1}\";$d=Split-Path $n;"
             "if(!(Test-Path \"$d\\kestrel.exe\")){{[void](New-Item -ItemType Directory -Force $d);say 'send';"
-            "$n={2};$b=New-Object byte[] 1048576;$f=[IO.File]::Create(\"$d\\new.$PID\");"
-            "while($n -gt 0){{$r=$i.Read($b,0,[Math]::Min($n,$b.Length));if($r -le 0){{exit 1}};$f.Write($b,0,$r);$n-=$r}};"
-            "$f.Close();Move-Item -Force \"$d\\new.$PID\" \"$d\\kestrel.exe\"}};"
+            "for($t=0;!(Test-Path \"$d\\kestrel.exe\");$t++){{if($t -gt 6000){{exit 1}};Start-Sleep -Milliseconds 50;"
+            "if((Get-Item $n -ErrorAction SilentlyContinue).Length -eq {2}){{try{{Move-Item -Force $n \"$d\\kestrel.exe\"}}catch{{}}}}}}}};"
             "$s=New-Object Diagnostics.ProcessStartInfo \"$d\\kestrel.exe\",'__helper';$s.UseShellExecute=$false;"
             "$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode",
-            system, id, self.size());
+            system, copy, self.size());
         return "powershell -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -EncodedCommand " + encodedCommand(script);
     } else {
         platform::ProcessSpec uname;
@@ -248,7 +250,7 @@ public:
         for (const auto& p : peers_) {
             if (!s.empty()) s += "\n";
             if (!p->problem.empty()) s += std::format("{}: not used: {}", p->host, p->problem);
-            else if (p->compiled + p->cached == 0) s += std::format("{}: not needed", p->host);
+            else if (p->compiled + p->cached + p->failed == 0) s += std::format("{}: not needed", p->host);
             else s += std::format("{}: {} compiled there, {} from its cache", p->host, p->compiled, p->cached);
             if (p->failed) s += std::format(", {} done here after all", p->failed);
             diag::debug("{}: {} sent, {} received", p->host, sizeText(p->sentBytes), sizeText(p->receivedBytes));
@@ -317,8 +319,8 @@ private:
     std::string connect(Peer& p) {
         const auto self = platform::readFile(platform::fromUtf8(tools_.self));
         if (!self) return "cannot read " + tools_.self;
-        std::string name;
-        const auto command = bootstrap(*self, name);
+        std::string name, copy;
+        const auto command = bootstrap(*self, name, copy);
         if (!command) return command.error().message;
         auto c = platform::Channel::spawn({"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5",
                                            "-o", "ServerAliveCountMax=3", "--", p.host, *command});
@@ -332,7 +334,19 @@ private:
         if (hello && *hello == "other") return std::format("it is not a {} system", name);
         if (hello && *hello == "send") {
             diag::verbose("{}: copying kestrel there", p.host);
-            if (!p.channel->sendRaw(*self)) return "the connection ended";
+            if (copy.empty()) {
+                if (!p.channel->sendRaw(*self)) return "the connection ended";
+            } else {
+                platform::ProcessSpec scp;
+                scp.exe = "scp";
+                const fs::path file = platform::fromUtf8(tools_.self);
+                scp.cwd = file.parent_path();  // some versions take C: for a host
+                scp.args = {"-q", "-B", "-o", "ConnectTimeout=5", "--", platform::toUtf8(file.filename()), p.host + ":" + copy};
+                scp.captureOutput = true;
+                scp.cancel = &stopping_;
+                const auto r = platform::runProcess(scp);
+                if (!r || r->exitCode != 0) return std::format("`scp` could not copy kestrel there{}", r ? ": " + r->output.substr(0, r->output.find_first_of("\r\n")) : "");
+            }
             hello = p.channel->receive();
         }
         if (!hello) return std::format("`ssh {}` did not start kestrel there", p.host);

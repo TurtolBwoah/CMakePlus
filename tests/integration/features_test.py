@@ -2776,10 +2776,15 @@ def test_helpers(kestrel, work):
             "ssh.cpp": f"""
                 #include <cstdlib>
                 #include <cstring>
+                #include <filesystem>
+                #include <string>
                 int main(int, char** argv) {{
+                    const bool scp = std::string(*argv).find("scp") != std::string::npos;
                     while (std::strcmp(*argv, "--")) ++argv;
+                    if (scp) return !std::filesystem::copy_file(argv[1], "{desk}/" + std::string(argv[2]).substr(5));
                     if (std::strcmp(argv[1], "desk")) return 255;
-                    _putenv_s("LOCALAPPDATA", "{desk}");
+                    _putenv_s("USERPROFILE", "{desk}");
+                    _putenv_s("LOCALAPPDATA", "{desk}/AppData/Local");
                     _putenv_s("KESTREL_CACHE_DIR", "{desk}/store");
                     _putenv_s("KESTREL_HELPERS", "");
                     return std::system(argv[2]);
@@ -2787,7 +2792,8 @@ def test_helpers(kestrel, work):
             """,
         })
         run(kestrel, stand_in, "build")
-        shutil.copy(os.path.join(stand_in, "out", "debug", "bin", "ssh.exe"), fake)
+        for name in ("ssh.exe", "scp.exe"):
+            shutil.copy(os.path.join(stand_in, "out", "debug", "bin", "ssh.exe"), os.path.join(base, "bin", name))
     else:
         with open(fake, "w", encoding="utf-8") as f:
             f.write(textwrap.dedent(f"""\
@@ -2867,7 +2873,7 @@ def test_helpers(kestrel, work):
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return nullptr + 1; }\n"})
     time.sleep(0.2)
     out = build("store3", "--with", "desk", expect=1)
-    check((os.path.join(root, "src", "part.h") + "(2," if WINDOWS else "src/part.h:2") in out and "helper" + os.sep + "projects" not in out, f"the error does not name this project's file:\n{out}")
+    check((os.path.join(os.path.normpath(root), "src", "part.h") + "(2," if WINDOWS else "src/part.h:2") in out and "helper" + os.sep + "projects" not in out, f"the error does not name this project's file:\n{out}")
     write(root, {"src/part.h": "#pragma once\ninline const char* where() { return \"new\"; }\n",
                  "tools/gen.py": "import sys\nopen(sys.argv[1], 'w').write('#define VALUE 3\\n')\n"})
     time.sleep(0.2)

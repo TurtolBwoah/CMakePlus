@@ -73,7 +73,7 @@ assert "[cache]" not in text
 off = text + '\n[cache]\nbackend = "kestrel"\nportable = false\n'; on = off.replace("portable = false", "portable = true")
 m.write_text(on, encoding="utf-8")
 (one / ".gitignore").write_text("out/\n.kestrel/\n")
-copies = {n: W / n / "deeper" / "project" for n in ("two", "three", "old")}
+copies = {n: W / n / "deeper" / "project" for n in ("two", "three", "old", "fresh")}
 for c in copies.values(): shutil.copytree(one, c)
 (copies["old"] / "kestrel.toml").write_text(off, encoding="utf-8")
 time.sleep(0.5)
@@ -81,6 +81,11 @@ S = dict(KESTREL_CACHE_DIR=str(W / "store"))
 run("a folder of its own, not portable", copies["old"], kestrel, "build", KESTREL_CACHE_DIR=str(W / "store-old"))
 run("first folder, empty cache, portable", one, kestrel, "build", **S)
 run("second folder", copies["two"], kestrel, "build", **S)
+run("compiled in a folder with a cache of its own", copies["fresh"], kestrel, "build", KESTREL_CACHE_DIR=str(W / "store-fresh"))
+def code(p):
+    S, Y = coff(p.read_bytes()); return [x for x in S if not x[0].startswith(".debug") and x[0] != ".chks64"], Y
+objs = sorted(p.relative_to(copies["two"]) for p in (copies["two"] / "out/debug").rglob("*.obj"))
+print("   objects:", len(objs), "other code:", [str(o) for o in objs if code(copies["two"] / o) != code(copies["fresh"] / o)][:5], flush=True)
 run("  nothing to do", copies["two"], kestrel, "build", **S)
 def edit(root, file, text):
     with open(root / file, "a", encoding="utf-8") as f: f.write(text)
@@ -92,7 +97,7 @@ run("", copies["two"], kestrel, "clean", **S)
 run("the first one's results, all checked by compiling", copies["two"], kestrel, "build", **dict(S, KESTREL_CACHE_VERIFY="1"))
 run("third folder", copies["three"], kestrel, "build", **S)
 g = ("git", "-c", "user.name=t", "-c", "user.email=t@example.com")
-for d in ("two", "three", "old"): shutil.rmtree(W / d, ignore_errors=True)
+for d in ("two", "three", "old", "fresh"): shutil.rmtree(W / d, ignore_errors=True)
 theirs = one
 shutil.rmtree(theirs / "out"); shutil.rmtree(theirs / ".kestrel", ignore_errors=True)
 run("", theirs, *g, "init", "-q", "-b", "main"); run("", theirs, *g, "add", "-A", "-f", "--", "."); run("", theirs, *g, "commit", "-qm", "one")
