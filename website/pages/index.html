@@ -1,15 +1,28 @@
 {% extends "_base.html" %}
 {% block title %}Windhover: a fast build tool for C and C++{% endblock %}
-{% block description %}Describe your C or C++ project in one short file and run wind build. Works on Windows, Linux and macOS, and installs libraries from vcpkg.{% endblock %}
-{% block head %}<script type="module" src="{{ root }}static/race.js"></script>{% endblock %}
+{% block description %}Describe your C or C++ project in one short file and run wind build. Works on Windows, Linux and macOS, and installs libraries from vcpkg, Conan and NuGet.{% endblock %}
+{% block head %}<script type="module" src="{{ root }}static/install.js"></script><script type="module" src="{{ root }}static/race.js"></script>{% endblock %}
 {% set first = (results.runs | selectattr("project", "equalto", "protobuf") | selectattr("system", "equalto", "Linux") | selectattr("config", "equalto", "debug") | first).steps["A widely used header changed"] %}
 {% block main %}
 <section class="hero wrap">
 <div class="pitch">
 <h1>Stop waiting for your builds</h1>
 <p>Windhover is a build tool for C and C++. Write one short file, run one command, and it is usually done before CMake or Meson. It is free, and it runs on Windows, Linux and macOS.</p>
-{{ "$ wind new hello\n$ cd hello\n$ wind run" | code("console") }}
-<p><a class="button" href="install/">Get Windhover</a> <a class="button plain" href="docs/guide/">Make a first project</a></p>
+<div class="get">
+<div data-system="Windows">
+{{ ("irm " ~ site ~ "install.ps1 | iex") | code("powershell") }}
+<p class="small">Paste it into PowerShell. <a href="install/#windows">Or use Scoop</a></p>
+</div>
+<div data-system="Linux">
+{{ ("curl -fsSL " ~ site ~ "install.sh | sh") | code("bash") }}
+<p class="small">Paste it into a terminal. Needs glibc 2.36 or newer, such as Ubuntu 24.04.</p>
+</div>
+<div data-system="macOS">
+{{ ("curl -fsSL " ~ site ~ "install.sh | sh") | code("bash") }}
+<p class="small">For Intel Macs. On Apple Silicon, <a href="{{ repo }}#install">build it yourself</a> for now.</p>
+</div>
+</div>
+<p><a class="button" href="docs/guide/">Make a first project</a> <a class="button plain" href="install/">More about installing</a></p>
 </div>
 
 <div class="race">
@@ -68,8 +81,9 @@ sources = ["src/*.cpp"]
 packages = ["fmt"]
 ''' | code("toml") }}
 {{ '''
+$ wind new hello
+$ cd hello
 $ wind run
-$ wind test
 ''' | code("console") }}
 </div>
 </div>

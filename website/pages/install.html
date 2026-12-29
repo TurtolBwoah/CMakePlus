@@ -6,13 +6,13 @@
 <p>One command downloads Windhover and puts <code>wind</code> on your <code>PATH</code>. Open a new terminal afterwards.</p>
 
 <h2 id="linux">Linux and macOS</h2>
-{{ ("curl -fsSL " ~ repo.replace("github.com", "raw.githubusercontent.com") ~ "/main/install.sh | sh") | code("bash") }}
+{{ ("curl -fsSL " ~ site ~ "install.sh | sh") | code("bash") }}
 <p>It installs into <code>~/.windhover</code>. Linux needs glibc 2.36 or newer, such as Ubuntu 24.04 or Debian 12.</p>
 <p>There is no download for Apple Silicon Macs yet. <a href="{{ repo }}#install">Build it yourself</a> there for now.</p>
 
 <h2 id="windows">Windows</h2>
 <p>In PowerShell:</p>
-{{ ("irm " ~ repo.replace("github.com", "raw.githubusercontent.com") ~ "/main/install.ps1 | iex") | code("powershell") }}
+{{ ("irm " ~ site ~ "install.ps1 | iex") | code("powershell") }}
 <p>It installs into <code>%LOCALAPPDATA%\Programs\Windhover</code>.</p>
 <p>Or with <a href="https://scoop.sh">Scoop</a>:</p>
 {{ ("scoop install " ~ repo.replace("github.com", "raw.githubusercontent.com") ~ "/main/bucket/windhover.json") | code("powershell") }}
@@ -24,7 +24,7 @@
 {{ '''
 $ wind doctor
 ''' | code("console") }}
-<p>It prints the compiler that Windhover found. If the terminal doesn't know <code>wind</code>, the folder is not on your <code>PATH</code> yet.</p>
+<p>It prints the compiler that Windhover found. If something is wrong, see <a href="{{ root }}docs/guide/problems/">common problems</a>.</p>
 <p>To add a library, run <code>wind add fmt</code>. It <a href="{{ root }}docs/guide/dependencies/">downloads vcpkg</a> if you don't have it.</p>
 <p><a class="button" href="{{ root }}docs/guide/">Make your first project</a></p>
 

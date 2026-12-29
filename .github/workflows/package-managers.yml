@@ -1,12 +1,72 @@
 name: package managers
-# Installs the newest release with Scoop and with winget, whose manifests go to microsoft/winget-pkgs by hand.
+# Installs the newest release in every way the docs show. The winget manifests go to microsoft/winget-pkgs by hand.
 on:
   pull_request:
-    paths: ["tools/packaging/*", "bucket/*", ".github/workflows/package-managers.yml"]
+    paths: ["tools/packaging/*", "bucket/*", "install.*", "docs/guide/ci.md", ".github/workflows/package-managers.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  # The website serves .ps1 files as plain bytes, and so does this server
+  install-ps1:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with Windows PowerShell
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &install |
+          $ErrorActionPreference = 'Stop'
+          [IO.File]::WriteAllText("$PWD\releases.json", (gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | Out-String))
+          $server = Start-Process python '-m', 'http.server', '8000' -PassThru
+          Start-Sleep 3
+          $env:WINDHOVER_API = 'http://localhost:8000/releases.json'
+          irm http://localhost:8000/install.ps1 | iex
+          Stop-Process $server
+          wind --version
+          if ($LASTEXITCODE) { throw 'wind does not run' }
+          Remove-Item $env:LOCALAPPDATA\Programs\Windhover -Recurse
+      - name: Install with PowerShell 7
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: *install
+
+  # The workflow from docs/guide/ci.md, in a new project
+  ci-guide:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      WINDHOVER_CACHE_DIR: ${{ github.workspace }}/.windhover-cache
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Windhover
+        shell: bash
+        env:
+          VERSION: 0.1.0
+        run: |
+          name=windhover-$VERSION-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-x64
+          curl -fsSLO "https://github.com/TurtolBwoah/Windhover/releases/download/v$VERSION/$name.zip"
+          unzip -q "$name.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+      - run: wind new hello
+      - name: Turn on the build cache
+        shell: bash
+        run: printf '\n[cache]\nbackend = "windhover"\n' >> hello/windhover.toml
+      - run: wind build -c release
+        working-directory: hello
+      - run: wind test -c release
+        working-directory: hello
+      - name: The cache folder is used
+        shell: bash
+        run: test -n "$(ls -A .windhover-cache)"
+
   scoop:
     runs-on: windows-2025
     timeout-minutes: 20

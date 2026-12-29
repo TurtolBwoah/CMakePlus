@@ -60,7 +60,27 @@ code, pre { font-family: "Martian Mono", ui-monospace, monospace; font-size: .82
 .pitch { padding-block: clamp(2rem, 6vw, 5rem); align-self: center; }
 .hero h1 { font: 700 min(14vw, 12rem)/.84 "Galgo", "Uncut Sans", sans-serif; letter-spacing: 0; margin-bottom: 1.6rem; }
 .pitch p { font-size: 1.25rem; }
-.pitch .code { font-size: 1.15rem; max-width: 24rem; }
+/* The install command: a tab per system leans on top of the box with the command */
+.get { max-width: 34rem; margin-bottom: 1.4rem; }
+.get [data-system]::before { content: attr(data-system); font-weight: 700; }
+.get.picks [data-system]::before { content: none; }
+.systems { display: flex; gap: .35rem; padding-left: .5rem; }
+.systems button { position: relative; isolation: isolate; font: inherit; font-weight: 700; color: var(--ink); background: none; border: 0; padding: .5rem 1.1rem; min-height: 2.75rem; cursor: pointer; }
+.systems button::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(var(--lean)); }
+.systems button:hover::before { background: rgb(255 255 255 / .55); }
+.systems button[aria-pressed="true"] { color: #fff; }
+.systems button[aria-pressed="true"]::before { background: var(--ink); }
+.get .code { display: flex; align-items: center; margin: 0 0 .5rem; }
+.get .code pre { flex: 1; min-width: 0; padding: 1.1rem 0 1.1rem 1.2rem; font-size: .86rem; font-stretch: 75%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.get .copy { flex: none; align-self: stretch; min-width: 5.4rem; font: inherit; font-size: .95rem; font-weight: 700; color: var(--yellow); background: none; border: 0; cursor: pointer; }
+.get .copy:hover { color: #fff; }
+@media (min-width: 75rem) {
+  .get .code { position: relative; }
+  .get .code pre { padding-right: 1.2rem; font-size: .76rem; }
+  .get .copy { position: absolute; right: 0; bottom: 100%; height: 2.75rem; color: var(--ink); }
+  .get .copy:hover { color: var(--ink); text-decoration: underline; }
+}
+.get .small { color: inherit; font-size: 1rem; }
 .hero a:not(.button) { color: inherit; }
 .icon { display: block; width: 4rem; height: 4rem; margin: 0 0 .8rem; }
 .page > .icon { margin-top: 3rem; }

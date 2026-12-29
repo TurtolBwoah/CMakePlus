@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Windhover into ~/.windhover (or $WINDHOVER_HOME). Run it again to update.
-#   curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.sh | sh
+#   curl -fsSL https://turtolbwoah.github.io/Windhover/install.sh | sh
 set -eu
 
 fail() { echo "windhover install: $*" >&2; exit 1; }

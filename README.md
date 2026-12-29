@@ -71,13 +71,13 @@ an optimized build of it is only a little faster than with CMake.
 On Linux and Intel Macs (Apple Silicon has no download yet, so build it yourself there):
 
 ```console
-curl -fsSL https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.sh | sh
+curl -fsSL https://turtolbwoah.github.io/Windhover/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```console
-irm https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/install.ps1 | iex
+irm https://turtolbwoah.github.io/Windhover/install.ps1 | iex
 ```
 
 Or with [Scoop](https://scoop.sh):
