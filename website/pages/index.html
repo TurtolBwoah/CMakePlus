@@ -2,7 +2,7 @@
 {% block title %}Windhover: a fast build tool for C and C++{% endblock %}
 {% block description %}Describe your C or C++ project in one short file and run wind build. Works on Windows, Linux and macOS, and installs libraries from vcpkg.{% endblock %}
 {% block head %}<script type="module" src="{{ root }}static/race.js"></script>{% endblock %}
-{% set first = (results.runs | selectattr("project", "equalto", "protobuf") | selectattr("system", "equalto", "Windows") | selectattr("config", "equalto", "debug") | first).full %}
+{% set first = (results.runs | selectattr("project", "equalto", "protobuf") | selectattr("system", "equalto", "Linux") | selectattr("config", "equalto", "debug") | first).steps["A widely used header changed"] %}
 {% block main %}
 <section class="hero wrap">
 <div class="pitch">
@@ -20,13 +20,13 @@
 <select id="what" disabled>
 <option value="debug">a full debug build</option>
 <option value="release">a full release build</option>
-<option value="debug/A widely used header changed">a build after editing a popular header</option>
+<option value="debug/A widely used header changed" selected>a new function in a header</option>
 <option value="debug/One source file changed">a build after editing one file</option>
 </select>
 <label for="project">of</label>
 <select id="project" disabled><option>protobuf</option><option>abseil</option><option>Apache Arrow</option></select>
 <label for="system">on</label>
-<select id="system" disabled><option>Windows</option><option>Linux</option></select>
+<select id="system" disabled><option>Windows</option><option selected>Linux</option></select>
 <button type="button" hidden>Race again</button>
 </p>
 <div class="lanes">
@@ -34,7 +34,7 @@
 {% set own = " own" if tool == "Windhover" else "" %}
 <div class="name{{ own }}">{{ tool }}</div>
 <div class="track{{ own }}"><div class="fill" data-tool="{{ tool }}" style="--w: {{ "%.1f" | format(first[tool] / [first.CMake, first.Meson, first.Windhover] | max * 100) }}%"></div></div>
-<div class="time{{ own }}" data-tool="{{ tool }}">{{ "%.1f" | format(first[tool]) }} s</div>
+<div class="time{{ own }}" data-tool="{{ tool }}">{{ ("%.2f" if first[tool] < 10 else "%.1f") | format(first[tool]) }} s</div>
 {% endfor %}
 </div>
 <p class="small"><span class="speed"></span> Real times on GitHub's 4-core machines, with the same compiler for all three tools. <a href="benchmarks/">All results and how they were measured</a></p>
