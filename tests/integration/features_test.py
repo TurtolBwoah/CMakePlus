@@ -2444,9 +2444,13 @@ def test_ahead(kestrel, work):
         sources = ["src/*.cpp"]
         """, "src/v.h": "#pragma once\ninline int v() { return 1; }\n",
         "src/main.cpp": '#include "v.h"\nint main() { return v() - 1; }\n'})
-    run(kestrel, root, "build")
+    env = dict(os.environ)
+    if WINDOWS and shutil.which("clang-cl"):
+        env.setdefault("KESTREL_TOOLCHAIN", "clang-cl")  # MSVC cannot do this
+    build = lambda: run(kestrel, root, "build", env=env)
+    build()
     def ahead(text):
-        p = subprocess.run([kestrel, "-C", root, "ahead", os.path.join(root, "src", "main.cpp")], input=text.encode(), capture_output=True)
+        p = subprocess.run([kestrel, "-C", root, "ahead", os.path.join(root, "src", "main.cpp")], input=text.encode(), capture_output=True, env=env)
         out = (p.stdout + p.stderr).decode()
         check(p.returncode == 0, f"ahead failed:\n{out}")
         return "1 object compiled ahead" in out
@@ -2462,26 +2466,27 @@ def test_ahead(kestrel, work):
         return found
     texts = [f'#include "v.h"\nint main() {{ return {i} * (v() - 1); }}\n' for i in range(1, 6)]
     if not ahead(texts[0]):
+        check(env.get("KESTREL_TOOLCHAIN") != "clang-cl", "ahead: nothing compiled with clang-cl")
         print("ok: ahead (not with this compiler)")
         return
     write(root, {"src/main.cpp": texts[0]})
-    out = run(kestrel, root, "build")
+    out = build()
     check("(compiled while you typed)" in out and not any(s.startswith("CXX") for s in steps_of(out)), f"ahead: not used:\n{out}")
-    check("no work to do" in run(kestrel, root, "build"), "ahead: the next build did something")
+    check("no work to do" in build(), "ahead: the next build did something")
     got = objects()
     write(root, {"src/main.cpp": texts[1]})
-    run(kestrel, root, "build")
+    build()
     write(root, {"src/main.cpp": texts[0]})
-    run(kestrel, root, "build")
+    build()
     check(objects() == got, "ahead: another object than a build makes")
     # Not used: other text saved, a header changed since, text with errors.
     check(ahead(texts[2]), "ahead: not compiled")
     write(root, {"src/main.cpp": texts[3]})
-    check("CXX src/main.cpp" in steps_of(run(kestrel, root, "build")), "ahead: used for other text")
+    check("CXX src/main.cpp" in steps_of(build()), "ahead: used for other text")
     check(ahead(texts[4]), "ahead: not compiled")
     time.sleep(0.05)
     write(root, {"src/main.cpp": texts[4], "src/v.h": "#pragma once\ninline int v() { return 1 + 0 * 7; }\n"})
-    check("CXX src/main.cpp" in steps_of(run(kestrel, root, "build")), "ahead: used though a header changed")
+    check("CXX src/main.cpp" in steps_of(build()), "ahead: used though a header changed")
     check(not ahead("int main( {"), "ahead: text with an error compiled")
     print("ok: ahead")
 
