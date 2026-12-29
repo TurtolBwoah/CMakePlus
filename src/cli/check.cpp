@@ -1,21 +1,21 @@
-// `kestrel check --unity` (Doc 18 §18.6): is the code unity-safe? Builds
+// `wind check --unity` (Doc 18 §18.6): is the code unity-safe? Builds
 // every unity chunk, and every chunk member on its own, in throwaway build
 // folders (out/check-unity, out/check-single), and reports what fails.
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/explain.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/model/std_headers.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/explain.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/model/std_headers.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
 #include <map>
 #include <set>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace {
 
@@ -177,11 +177,11 @@ int cmdCheckUnity(Session& s, std::optional<std::string> config, unsigned jobs) 
     return failures ? kBuildFailed : kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
-// `kestrel check --std-pch` (Doc 18 L6): with std_pch the standard headers
+// `wind check --std-pch` (Doc 18 L6): with std_pch the standard headers
 // are force-included before the first line of every C++ source, so a
 // #define, #undef or #pragma pack that a source puts before one of its
 // standard includes would no longer take effect there.
@@ -231,4 +231,4 @@ int cmdCheckStdPch(Session& s, std::optional<std::string> config) {
     return 1;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

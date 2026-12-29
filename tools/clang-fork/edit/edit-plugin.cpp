@@ -18,7 +18,7 @@
 //   L <symbol>                one with a lambda outside functions, which clang numbers in the order of their use
 //   A <symbol> <symbol>    the same code under two names, of which the object may have only one
 //
-// The last line is "end". There is none after something that Kestrel should not rely on.
+// The last line is "end". There is none after something that Windhover should not rely on.
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -304,6 +304,6 @@ class EditAction : public PluginASTAction {
     Options o_;
 };
 
-const FrontendPluginRegistry::Add<EditAction> kEdit("kestrel_edit", "Kestrel's function edits");
+const FrontendPluginRegistry::Add<EditAction> kEdit("kestrel_edit", "Windhover's function edits");
 
 }  // namespace

@@ -1,4 +1,4 @@
-# ADR-006: Kestrel's own action cache, with a bazel-remote HTTP remote
+# ADR-006: Windhover's own action cache, with a bazel-remote HTTP remote
 
 - **Status:** accepted
 - **Date:** 2026-12-12
@@ -14,8 +14,8 @@ check for a new header that shadows a recorded one, which the rebuild oracle tes
 
 ## Decision
 
-- `[cache] backend = "kestrel"` turns on Kestrel's own cache (`src/cache`, layer 6).
-  Under the Ninja executor, every cacheable action runs through the `kestrel __cache`
+- `[cache] backend = "windhover"` turns on Windhover's own cache (`src/cache`, layer 6).
+  Under the Ninja executor, every cacheable action runs through the `wind __cache`
   wrapper. Doc 7 allows this as "wrapper (Ninja v1)".
 - Compiles use two-level keys. K1 covers the command and the declared inputs. K2 adds
   the discovered headers, each recorded with the search folder that resolved it, so a

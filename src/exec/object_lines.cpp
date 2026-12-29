@@ -1,9 +1,9 @@
-#include <kestrel/exec/object_lines.hpp>
+#include <windhover/exec/object_lines.hpp>
 
 #include "elf_object.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -11,7 +11,7 @@
 #include <string_view>
 #include <unordered_map>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 using namespace elf;
 
@@ -726,4 +726,4 @@ std::optional<std::vector<std::pair<std::string, std::string>>> moveLines(const 
     }
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

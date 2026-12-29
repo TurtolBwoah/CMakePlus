@@ -1,6 +1,6 @@
 // HTTP client, Windows: WinHTTP (http and https; system proxy settings and
 // certificate store).
-#include <kestrel/platform/http.hpp>
+#include <windhover/platform/http.hpp>
 
 #include <format>
 
@@ -14,7 +14,7 @@
 #pragma comment(lib, "winhttp.lib")
 #endif
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace {
 
@@ -59,7 +59,7 @@ diag::Result<HttpResponse> HttpClient::request(const HttpRequest& req) {
     const auto u = parseUrl(req.url);
     if (!u) return diag::fail("", std::format("not an http(s) URL: {}", req.url));
     if (!impl_->session) {
-        auto session = std::make_unique<Handle>(::WinHttpOpen(L"kestrel", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        auto session = std::make_unique<Handle>(::WinHttpOpen(L"windhover", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
         if (!session->h) return lastError("WinHttpOpen");
         impl_->session = std::move(session);
@@ -112,4 +112,4 @@ diag::Result<HttpResponse> HttpClient::request(const HttpRequest& req) {
     return r;
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

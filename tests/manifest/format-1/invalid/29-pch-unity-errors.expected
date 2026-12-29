@@ -15,12 +15,12 @@ error[E0108]: [configs.big].unity is missing the required key 'enabled'
 7 | unity = { batch = 1, chunks = 3 }
   | ^^^^^
   = help: unity = { enabled = true }
-error[E0004]: 'pch' in [target.other].when is part of the format but not implemented yet in this version of kestrel
+error[E0004]: 'pch' in [target.other].when is part of the format but not implemented yet in this version of windhover
   --> 29-pch-unity-errors.toml:36:1
    |
 36 | pch = "win/pch.h"
    | ^^^
-error[E0004]: 'unity_exclude' in [target.other].when is part of the format but not implemented yet in this version of kestrel
+error[E0004]: 'unity_exclude' in [target.other].when is part of the format but not implemented yet in this version of windhover
   --> 29-pch-unity-errors.toml:37:1
    |
 37 | unity_exclude = ["x.cpp"]

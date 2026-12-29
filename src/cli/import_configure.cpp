@@ -1,21 +1,21 @@
-// The CMake run behind `kestrel import`: chooses the settings, configures the
+// The CMake run behind `wind import`: chooses the settings, configures the
 // project in a folder of its own and makes the files its build generates.
 #include "cli.hpp"
 #include "import.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/ninja.hpp>
-#include <kestrel/pkg/fileapi.hpp>
-#include <kestrel/pkg/vcpkg.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/ninja.hpp>
+#include <windhover/pkg/fileapi.hpp>
+#include <windhover/pkg/vcpkg.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <format>
 #include <sstream>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
@@ -157,7 +157,7 @@ std::optional<ConfiguredBuild> configureForImport(Session& s, const fs::path& so
         s.report(e);
         return std::nullopt;
     }
-    const fs::path build = root / ".kestrel-import";
+    const fs::path build = root / ".windhover-import";
 
     // Ways to configure, best first; the next one is for when CMake fails.
     struct Attempt {
@@ -169,10 +169,10 @@ std::optional<ConfiguredBuild> configureForImport(Session& s, const fs::path& so
     std::vector<std::string> generator{"-DCMAKE_CONFIGURATION_TYPES=Debug;Release"};
     if (auto ninja = exec::findNinja())
         generator.insert(generator.end(), {"-G", "Ninja Multi-Config", "-DCMAKE_MAKE_PROGRAM=" + platform::fromUtf8(*ninja).generic_string()});
-    // The compiler that `kestrel build` will use, since projects choose options by compiler.
+    // The compiler that `wind build` will use, since projects choose options by compiler.
     offerTunedClang({});
     toolchain::DiscoveryRequest req;
-    req.stateDir = root / ".kestrel";
+    req.stateDir = root / ".windhover";
     std::optional<platform::Environment> env;
     std::vector<std::string> compiler;
     if (auto tc = toolchain::discover(req)) {
@@ -264,7 +264,7 @@ std::optional<ConfiguredBuild> configureForImport(Session& s, const fs::path& so
             break;
         }
     }
-    e.withHelp("install what CMake says is missing, or give it the options that the project needs: kestrel import --custom -D<NAME>=<VALUE>");
+    e.withHelp("install what CMake says is missing, or give it the options that the project needs: wind import --custom -D<NAME>=<VALUE>");
     // Often only the tests or examples need what is missing.
     std::string off;
     for (const auto& [name, type, value] : readCache(build)) {
@@ -275,7 +275,7 @@ std::optional<ConfiguredBuild> configureForImport(Session& s, const fs::path& so
                 break;
             }
     }
-    if (!off.empty()) e.withHelp("or leave out parts of the project that you do not need: kestrel import --custom" + off);
+    if (!off.empty()) e.withHelp("or leave out parts of the project that you do not need: wind import --custom" + off);
     s.report(e);
     return std::nullopt;
 }
@@ -322,4 +322,4 @@ void generateForImport(const ConfiguredBuild& configured, bool wholeBuild) {
     diag::verbose("{}", r ? r->output : r.error().message);
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

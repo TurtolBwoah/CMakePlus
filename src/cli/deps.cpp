@@ -1,16 +1,16 @@
-// The resolve phase for packages (Doc 9 §9.4, §9.6) and `kestrel deps`.
+// The resolve phase for packages (Doc 9 §9.4, §9.6) and `wind deps`.
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/ninja.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/pkg/pkgconfig.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/ninja.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/pkg/pkgconfig.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
@@ -169,4 +169,4 @@ int cmdDeps(Session& s, const std::string& action) {
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

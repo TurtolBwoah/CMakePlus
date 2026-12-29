@@ -3,7 +3,7 @@
 
 [project]
 # The synthetic project (gen_synthetic.py). A real project can be used instead
-# with `bench.py --project <dir>`; it needs a kestrel.toml and a CMakeLists.txt.
+# with `bench.py --project <dir>`; it needs a windhover.toml and a CMakeLists.txt.
 libs = 10
 tus = 20
 headers = 10

@@ -1,10 +1,10 @@
-#include <kestrel/exec/helpers.hpp>
+#include <windhover/exec/helpers.hpp>
 
 #include "cache_step.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/platform/channel.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/platform/channel.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -19,7 +19,7 @@
 #include <thread>
 #include <unordered_map>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace fs = std::filesystem;
 using namespace detail;
@@ -169,17 +169,17 @@ Result<std::string> bootstrap(const std::string& self, std::string& system, std:
     const std::string id = fp::hashBytes(self).hexPrefix(24);
     if constexpr (kWindows) {
         system = "Windows " + platform::getEnv("PROCESSOR_ARCHITECTURE").value_or("AMD64");
-        copy = std::format("AppData/Local/kestrel/helper/bin-{}/new.{:08x}", id, std::random_device()());
+        copy = std::format("AppData/Local/windhover/helper/bin-{}/new.{:08x}", id, std::random_device()());
         // The new process gets this one's stdin and stdout; PowerShell's own way to run one would read and change them.
         const std::string script = std::format(
             "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$o=[Console]::OpenStandardOutput();"
             "function say($s){{$b=[BitConverter]::GetBytes([uint64]$s.Length)+[Text.Encoding]::ASCII.GetBytes($s);$o.Write($b,0,$b.Length);$o.Flush()}}"
             "if(\"Windows $env:PROCESSOR_ARCHITECTURE\" -ne '{0}'){{say 'other';exit 1}}"
             "$n=\"$env:USERPROFILE\\{1}\";$d=Split-Path $n;"
-            "if(!(Test-Path \"$d\\kestrel.exe\")){{[void](New-Item -ItemType Directory -Force $d);say 'send';"
-            "for($t=0;!(Test-Path \"$d\\kestrel.exe\");$t++){{if($t -gt 6000){{exit 1}};Start-Sleep -Milliseconds 50;"
-            "if((Get-Item $n -ErrorAction SilentlyContinue).Length -eq {2}){{try{{Move-Item -Force $n \"$d\\kestrel.exe\"}}catch{{}}}}}}}};"
-            "$s=New-Object Diagnostics.ProcessStartInfo \"$d\\kestrel.exe\",'__helper';$s.UseShellExecute=$false;"
+            "if(!(Test-Path \"$d\\wind.exe\")){{[void](New-Item -ItemType Directory -Force $d);say 'send';"
+            "for($t=0;!(Test-Path \"$d\\wind.exe\");$t++){{if($t -gt 6000){{exit 1}};Start-Sleep -Milliseconds 50;"
+            "if((Get-Item $n -ErrorAction SilentlyContinue).Length -eq {2}){{try{{Move-Item -Force $n \"$d\\wind.exe\"}}catch{{}}}}}}}};"
+            "$s=New-Object Diagnostics.ProcessStartInfo \"$d\\wind.exe\",'__helper';$s.UseShellExecute=$false;"
             "$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode",
             system, copy, self.size());
         return "powershell -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -EncodedCommand " + encodedCommand(script);
@@ -193,10 +193,10 @@ Result<std::string> bootstrap(const std::string& self, std::string& system, std:
         system = said->output.substr(0, said->output.find('\n'));
         return "exec sh -c " + platform::quoteArgPosix(std::format(
             "[ \"$(uname -sm)\" = '{0}' ] || {{ printf '\\005\\000\\000\\000\\000\\000\\000\\000other'; exit 1; }}; "
-            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/kestrel/helper/bin-{1}\"; "
-            "if [ ! -x \"$d/kestrel\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
-            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/kestrel\" || exit 1; fi; "
-            "exec nice -n 5 \"$d/kestrel\" __helper",
+            "d=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/windhover/helper/bin-{1}\"; "
+            "if [ ! -x \"$d/wind\" ]; then mkdir -p \"$d\" && printf '\\004\\000\\000\\000\\000\\000\\000\\000send' && "
+            "head -c {2} > \"$d/new.$$\" && chmod 700 \"$d/new.$$\" && mv \"$d/new.$$\" \"$d/wind\" || exit 1; fi; "
+            "exec nice -n 5 \"$d/wind\" __helper",
             system, id, self.size()));
     }
 }
@@ -335,7 +335,7 @@ private:
         auto hello = p.channel->receive();
         if (hello && *hello == "other") return std::format("it is not a {} system", name);
         if (hello && *hello == "send") {
-            diag::verbose("{}: copying kestrel there", p.host);
+            diag::verbose("{}: copying windhover there", p.host);
             if (copy.empty()) {
                 if (!p.channel->sendRaw(*self)) return "the connection ended";
             } else {
@@ -347,14 +347,14 @@ private:
                 scp.captureOutput = true;
                 scp.cancel = &stopping_;
                 const auto r = platform::runProcess(scp);
-                if (!r || r->exitCode != 0) return std::format("`scp` could not copy kestrel there{}", r ? ": " + r->output.substr(0, r->output.find_first_of("\r\n")) : "");
+                if (!r || r->exitCode != 0) return std::format("`scp` could not copy windhover there{}", r ? ": " + r->output.substr(0, r->output.find_first_of("\r\n")) : "");
             }
             hello = p.channel->receive();
         }
-        if (!hello) return std::format("`ssh {}` did not start kestrel there", p.host);
+        if (!hello) return std::format("`ssh {}` did not start windhover there", p.host);
         Reader greeting{*hello};
         const auto cores = static_cast<unsigned>(greeting.number());
-        if (!greeting.ok || cores == 0) return "it gave an answer that kestrel does not understand";
+        if (!greeting.ok || cores == 0) return "it gave an answer that windhover does not understand";
         const double greeted = passed();
 
         const Project& project = theProject();
@@ -382,7 +382,7 @@ private:
         std::vector<const File*> missing(static_cast<std::size_t>(needs.count()));
         for (auto& f : missing) {
             const auto at = needs.number();
-            if (!needs.ok || at >= project.files.size()) return "it gave an answer that kestrel does not understand";
+            if (!needs.ok || at >= project.files.size()) return "it gave an answer that windhover does not understand";
             f = &project.files[static_cast<std::size_t>(at)];
         }
         const std::size_t n = missing.size();
@@ -421,7 +421,7 @@ private:
     const Project& theProject() {
         std::call_once(projectOnce_, [&] {
             const std::string& root = map_.root;
-            const fs::path idFile = platform::fromUtf8(root) / ".kestrel" / "helper-id";
+            const fs::path idFile = platform::fromUtf8(root) / ".windhover" / "helper-id";
             auto id = platform::readFile(idFile);
             if (!id) {
                 std::random_device random;
@@ -1046,8 +1046,8 @@ std::string detail::askForPlace(platform::Channel& helpers, const std::string& o
 
 Result<std::unique_ptr<Helpers>> Helpers::start(const graph::Graph& g, const Tools& tools, const std::vector<std::string>& hosts, unsigned jobs) {
     if (!g.meta().ownCache || !g.meta().cachePortable) {
-        auto e = diag::makeError("", "--with needs Kestrel's own cache with keys that fit other computers");
-        e.help.push_back("put `backend = \"kestrel\"` and `portable = true` under [cache] in kestrel.toml (not with clang-cl)");
+        auto e = diag::makeError("", "--with needs Windhover's own cache with keys that fit other computers");
+        e.help.push_back("put `backend = \"windhover\"` and `portable = true` under [cache] in windhover.toml (not with clang-cl)");
         return std::unexpected(std::move(e));
     }
     const auto root = cache::defaultRoot();
@@ -1067,4 +1067,4 @@ int runHelper() {
     return Helping(std::move(*channel), *root).run();
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

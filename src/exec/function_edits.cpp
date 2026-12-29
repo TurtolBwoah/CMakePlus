@@ -1,14 +1,14 @@
-#include <kestrel/exec/function_edits.hpp>
+#include <windhover/exec/function_edits.hpp>
 
 #include "elf_object.hpp"
 
-#include <kestrel/cache/cache.hpp>
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/object_lines.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/fp/tokens.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/cache/cache.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/object_lines.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/fp/tokens.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -18,7 +18,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace fs = std::filesystem;
 using namespace elf;
@@ -447,7 +447,7 @@ std::string merged(std::string object, std::string patchBytes, std::string_view 
             sections.back().header.type = 1;
             sections.back().header.flags = 0x80000000;  // SHF_EXCLUDE
             sections.back().data.clear();
-            sections.back().name = ".kestrel";
+            sections.back().name = ".windhover";
         }
     }
     std::vector<std::uint32_t> to(ps.size());  // the patch's sections in the new object
@@ -713,12 +713,12 @@ std::optional<std::string> patchObject(std::string object, std::string patch, st
 
 namespace {
 
-constexpr std::string_view kMagic = "kestrel-edit 1";
+constexpr std::string_view kMagic = "windhover-edit 1";
 // Shorter compiles are not worth a second look at their result.
 constexpr std::int64_t kWorthwhileMs = 300;
 
 // For tests: also for small files.
-bool always() { return platform::getEnv("KESTREL_FUNCTION_EDITS") == "always"; }
+bool always() { return platform::getEnv("WINDHOVER_FUNCTION_EDITS") == "always"; }
 
 struct Step {
     std::string plugin, object, dwo, source;
@@ -939,4 +939,4 @@ int runEditStep(const std::vector<std::string>& args) {
     return r->exitCode;
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

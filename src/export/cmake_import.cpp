@@ -1,9 +1,9 @@
-#include <kestrel/export/cmake_import.hpp>
+#include <windhover/export/cmake_import.hpp>
 
-#include <kestrel/fp/glob.hpp>
-#include <kestrel/model/modules.hpp>
-#include <kestrel/pkg/probe.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/glob.hpp>
+#include <windhover/model/modules.hpp>
+#include <windhover/pkg/probe.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -16,7 +16,7 @@
 #include <optional>
 #include <system_error>
 
-namespace kestrel::exporter {
+namespace windhover::exporter {
 
 namespace fs = std::filesystem;
 namespace fa = pkg::fileapi;
@@ -249,14 +249,14 @@ std::vector<FoundPackage> foundPackages(const fa::Codemodel& cm) {
 // ---------------------------------------------------------------- per-config analysis
 
 struct TargetData {
-    std::string cmakeName, name, type;  // name: Kestrel name; type: File API type
-    std::vector<std::string> deps;      // Kestrel names of every dependency the reply lists
+    std::string cmakeName, name, type;  // name: Windhover name; type: File API type
+    std::vector<std::string> deps;      // Windhover names of every dependency the reply lists
     std::vector<std::string> objectDeps;  // those of them whose object files go into this target
     // Lists, keyed by kind: "includes", "defines", "compile_options"
     std::map<std::string, std::vector<std::string>> own, inherited;
     std::vector<std::string> sources, generated, outside;
     std::vector<std::string> buildIncludes, emptyBuildIncludes;  // with headers now; without
-    std::set<std::string> linked;  // Kestrel names of the project's libraries on the link line
+    std::set<std::string> linked;  // Windhover names of the project's libraries on the link line
     std::vector<std::string> linkLibraries, linkOptions, ports, unknownLinks;
     bool packageIncludes = false;
     bool windowsSubsystem = false;
@@ -307,7 +307,7 @@ private:
 
 // CMake defines <target>_EXPORTS for every shared library. Most code for Linux
 // never reads it, and without it a static library of the same sources
-// compiles them with the same command, which Kestrel then runs only once.
+// compiles them with the same command, which Windhover then runs only once.
 bool Importer::isUnusedExportsDefine(const fa::Target& t, const std::string& define) const {
     std::string name = t.name;
     std::ranges::replace_if(name, [](char c) { return !std::isalnum(static_cast<unsigned char>(c)) && c != '_'; }, '_');
@@ -368,14 +368,14 @@ std::string outputNameOf(const fa::Target& t) {
     const bool whole = t.type == "EXECUTABLE" && file.extension() != ".exe";
     std::string stem = platform::toUtf8(whole ? file : file.stem());
     if (t.type != "EXECUTABLE" && stem != t.name && stem.starts_with("lib")) stem = stem.substr(3);
-    return stem == kestrelTargetName(t.name) ? std::string() : stem;
+    return stem == windhoverTargetName(t.name) ? std::string() : stem;
 }
 
 TargetData Importer::analyze(const fa::Target& t, const std::string& config, const std::map<std::string, std::string>& artifacts,
                              const std::map<std::string, std::string>& idToName) {
     TargetData d;
     d.cmakeName = t.name;
-    d.name = kestrelTargetName(t.name);
+    d.name = windhoverTargetName(t.name);
     d.type = t.type;
     d.pch = t.hasPrecompileHeaders;
     if (t.cxxPrecompileHeaders.size() == 1 && !t.cxxPrecompileHeaders.front().starts_with("<")) {
@@ -394,7 +394,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
             // CMake lists the object files that a target takes from OBJECT libraries.
             const fs::path file = (root_ / platform::fromUtf8(rel)).lexically_normal();
             if (auto it = artifacts.find(file.generic_string()); it != artifacts.end())
-                addUnique(d.objectDeps, kestrelTargetName(it->second));
+                addUnique(d.objectDeps, windhoverTargetName(it->second));
             continue;
         }
         if (s.generated || inBuild) {
@@ -416,7 +416,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
                     if (name == "std.compat") d.importStdCompat = true;
                 }
 
-    // Compile groups: Kestrel has one set of flags per target, so take the
+    // Compile groups: Windhover has one set of flags per target, so take the
     // union and note when groups of one language disagree.
     std::map<std::string, std::string> groupKey;  // language -> flags of its first group
     for (const auto& g : t.compileGroups) {
@@ -452,7 +452,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
             for (std::size_t i = 0; i < toks.size(); ++i) {
                 const auto& tok = toks[i];
                 noteFlag(config, tok);
-                // On a Mac CMake names the processor and the SDK; Kestrel has its own.
+                // On a Mac CMake names the processor and the SDK; Windhover has its own.
                 // Several -arch make a universal binary, which it does not build by itself.
                 if (f.origin.command.empty() && i + 1 < toks.size() &&
                     (tok == "-isysroot" || (tok == "-arch" && std::ranges::count(toks, "-arch") == 1))) {
@@ -470,7 +470,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
                 }
                 if (f.origin.command.empty()) {
                     const std::string x = dashed(tok);
-                    // Settings that Kestrel makes itself.
+                    // Settings that Windhover makes itself.
                     static const std::set<std::string> kOurs{"-g", "-Zi", "-ZI", "-Z7", "-MD", "-MDd", "-MT", "-MTd", "-GL",
                                                              "-DNDEBUG", "-fno-fat-lto-objects"};
                     if (defaults.contains(x) || kOurs.contains(x) || x.starts_with("-flto")) continue;
@@ -546,7 +546,7 @@ TargetData Importer::analyze(const fa::Target& t, const std::string& config, con
                 auto ours = artifacts.find(key);
                 if (ours == artifacts.end()) ours = artifacts.find(withoutSoVersion(key));
                 if (ours != artifacts.end()) {
-                    d.linked.insert(kestrelTargetName(ours->second));
+                    d.linked.insert(windhoverTargetName(ours->second));
                     continue;
                 }
                 if (const std::string port = owners_.portOf(p); !port.empty()) {
@@ -577,7 +577,7 @@ std::map<std::string, Lists> Importer::resolveConfig(const fa::Configuration& c)
     std::map<std::string, const fa::Target*> byName;
     for (const auto& t : c.targets) {
         if (t.type == "UTILITY" || t.type == "GLOBAL_TARGET" || isStdModuleTarget(t.name)) continue;
-        idToName[t.id] = kestrelTargetName(t.name);
+        idToName[t.id] = windhoverTargetName(t.name);
         for (const auto& a : t.artifacts) {
             fs::path p = platform::fromUtf8(a);
             if (p.is_relative()) p = cm_.buildDir / p;
@@ -586,7 +586,7 @@ std::map<std::string, Lists> Importer::resolveConfig(const fa::Configuration& c)
     }
     std::map<std::string, TargetData> data;
     for (const auto& t : c.targets)
-        if (idToName.contains(t.id)) data[kestrelTargetName(t.name)] = analyze(t, c.name, artifacts, idToName);
+        if (idToName.contains(t.id)) data[windhoverTargetName(t.name)] = analyze(t, c.name, artifacts, idToName);
 
     // Closure and the minimal (direct) dependency set.
     std::map<std::string, std::set<std::string>> closure;
@@ -821,7 +821,7 @@ CmakeImport Importer::run() {
     }
 
     if (std::ranges::any_of(opts_.tests, [](const ImportedTest& x) { return x.workingDir.empty(); }))
-        note("", "CTest ran the tests in their build folders, Kestrel runs them in this folder; set test.working_dir for "
+        note("", "CTest ran the tests in their build folders, Windhover runs them in this folder; set test.working_dir for "
                  "tests that do not find their files");
 
     // Project-wide language standards.
@@ -835,7 +835,7 @@ CmakeImport Importer::run() {
     if (!cxx.empty()) {
         const int y = standardYear(cxx);
         cxxStd = y <= 2011 ? "c++11" : y <= 2014 ? "c++14" : y <= 2017 ? "c++17" : y <= 2020 ? "c++20" : y <= 2023 ? "c++23" : "c++26";
-        if (y < 2011) todo("", std::format("the project used C++{}; Kestrel starts at C++11", cxx));
+        if (y < 2011) todo("", std::format("the project used C++{}; Windhover starts at C++11", cxx));
     }
     if (!c.empty()) {
         const int y = standardYear(c);
@@ -845,22 +845,22 @@ CmakeImport Importer::run() {
             cStd.clear();
             note("", std::format("c_std is left out, so the compiler's default is used: the project used C{} with GNU "
                                  "extensions, and c_std means standard C without them", c));
-        } else if (y < 2011) todo("", std::format("the project used C{}; Kestrel starts at C11", c));
+        } else if (y < 2011) todo("", std::format("the project used C{}; Windhover starts at C11", c));
     }
     for (const auto& [n, d] : first_) {
         if (!d.cxxStd.empty() && d.cxxStd != cxx && standardYear(cxx) > 2011)
-            note(n, std::format("CMake built this target as C++{}; Kestrel uses one standard per project", d.cxxStd));
+            note(n, std::format("CMake built this target as C++{}; Windhover uses one standard per project", d.cxxStd));
     }
 
     // Emit.
     std::string o;
-    o += "# Written by `kestrel import` from the CMake build folder\n";
+    o += "# Written by `wind import` from the CMake build folder\n";
     o += std::format("#   {}\n", cm_.buildDir.generic_string());
     std::string cfgList;
     for (const auto& c2 : cm_.configurations) cfgList += (cfgList.empty() ? "" : ", ") + (c2.name.empty() ? "(none)" : c2.name);
-    o += std::format("# (configurations: {}). `kestrel build` builds it. TODO marks what is missing.\n", cfgList);
+    o += std::format("# (configurations: {}). `wind build` builds it. TODO marks what is missing.\n", cfgList);
     o += "format = 1\n\n[project]\n";
-    std::string projectName = lower(kestrelTargetName(cm_.projectName.empty() ? platform::toUtf8(cm_.sourceDir.filename()) : cm_.projectName));
+    std::string projectName = lower(windhoverTargetName(cm_.projectName.empty() ? platform::toUtf8(cm_.sourceDir.filename()) : cm_.projectName));
     o += std::format("name = {}\n", tomlString(projectName));
     if (!cxxStd.empty()) o += std::format("cxx_std = {}\n", tomlString(cxxStd));
     if (!cStd.empty()) o += std::format("c_std = {}\n", tomlString(cStd));
@@ -893,17 +893,17 @@ CmakeImport Importer::run() {
 
     // Extra configurations (built-in: debug, release).
     const bool multiConfig = cm_.configurations.size() > 1;
-    // Declared configs come first in `kestrel build`'s default order, so
+    // Declared configs come first in `wind build`'s default order, so
     // list CMake's own order (its first configuration stays the default).
     bool extraConfigs = false;
     for (const auto& c2 : cm_.configurations) {
         const std::string n = configName(c2.name);
         if (!n.empty() && n != "debug" && n != "release") extraConfigs = true;
     }
-    // Optimized builds without debug information, as CMake's Release is: Kestrel's own
+    // Optimized builds without debug information, as CMake's Release is: Windhover's own
     // default adds line numbers, which cost compile time.
     using Settings = std::pair<std::string, std::string>;  // optimize, debug_info
-    const Settings kDefault{"speed", "lines"};  // of Kestrel's release
+    const Settings kDefault{"speed", "lines"};  // of Windhover's release
     const auto settingsOf = [&](const std::string& cmakeName) {
         Settings v = kDefault;
         if (configName(cmakeName) == "minsizerel") v.first = "size";
@@ -966,7 +966,7 @@ CmakeImport Importer::run() {
         std::string list;
         for (const auto& t : opts_.foreignTests) list += (list.empty() ? "" : ", ") + t;
         todo("", std::format("{} test{} run{} a program that is not a target of the project (a script?); "
-                             "Kestrel runs test targets only: {}",
+                             "Windhover runs test targets only: {}",
                              opts_.foreignTests.size(), opts_.foreignTests.size() == 1 ? "" : "s",
                              opts_.foreignTests.size() == 1 ? "s" : "", list));
     }
@@ -1007,13 +1007,13 @@ CmakeImport Importer::run() {
     std::map<std::string, std::string> releaseNames;
     for (const auto& c2 : cm_.configurations)
         if (configName(c2.name) == "release")
-            for (const auto& t : c2.targets) releaseNames[kestrelTargetName(t.name)] = outputNameOf(t);
+            for (const auto& t : c2.targets) releaseNames[windhoverTargetName(t.name)] = outputNameOf(t);
     std::set<std::pair<std::string, std::string>> outputs;  // type, file name
     const std::string srcAbs = root_.lexically_normal().generic_string();
     const std::string buildAbs = cm_.buildDir.lexically_normal().generic_string();
     for (const auto& t : cm_.configurations.front().targets) {
         if (isStdModuleTarget(t.name)) continue;
-        const std::string n = kestrelTargetName(t.name);
+        const std::string n = windhoverTargetName(t.name);
         if (!first_.contains(n)) continue;
         const TargetData& d = first_[n];
         std::vector<std::string> testLines;
@@ -1050,12 +1050,12 @@ CmakeImport Importer::run() {
             if (!test.otherProperties.empty()) {
                 std::string list;
                 for (const auto& p : test.otherProperties) list += (list.empty() ? "" : ", ") + p;
-                testTodos.push_back(std::format("test '{}' sets {}, which Kestrel does not support", test.name, list));
+                testTodos.push_back(std::format("test '{}' sets {}, which Windhover does not support", test.name, list));
             }
             if (it->second.size() > 1) {
                 std::string list;
                 for (std::size_t i = 1; i < it->second.size(); ++i) list += (i > 1 ? ", " : "") + it->second[i]->name;
-                testTodos.push_back(std::format("CMake ran this program in more tests ({}); Kestrel has one test per "
+                testTodos.push_back(std::format("CMake ran this program in more tests ({}); Windhover has one test per "
                                                 "target (test '{}' was kept)",
                                                 list, test.name));
             }
@@ -1070,8 +1070,8 @@ CmakeImport Importer::run() {
         auto& tt = todos_[n];
         auto& notes = notes_[n];
         if (n != t.name) notes.insert(notes.begin(), std::format("renamed from CMake target '{}'", t.name));
-        if (d.type == "MODULE_LIBRARY") notes.push_back("was a MODULE library (a plugin); Kestrel builds it as shared");
-        if (d.type == "INTERFACE_LIBRARY") notes.push_back("was an INTERFACE library; Kestrel builds it as a static library without sources");
+        if (d.type == "MODULE_LIBRARY") notes.push_back("was a MODULE library (a plugin); Windhover builds it as shared");
+        if (d.type == "INTERFACE_LIBRARY") notes.push_back("was an INTERFACE library; Windhover builds it as a static library without sources");
         std::vector<std::string> missing;
         for (const auto& g : d.generated)
             if (!std::ranges::contains(d.sources, g)) missing.push_back(g);
@@ -1089,7 +1089,7 @@ CmakeImport Importer::run() {
                        platform::fromUtf8(g).lexically_relative(common).generic_string().starts_with(".."))
                     common = common.parent_path();
             tt.push_back("left out sources outside the manifest's folder; " +
-                         (common.has_relative_path() ? "import with -o " + (common / "kestrel.toml").generic_string() + " to include them: "
+                         (common.has_relative_path() ? "import with -o " + (common / "windhover.toml").generic_string() + " to include them: "
                                                      : std::string("copy them into the project: ")) + list);
         }
         if (!d.unknownLinks.empty()) {
@@ -1098,18 +1098,18 @@ CmakeImport Importer::run() {
             notes.push_back("links libraries by path; replace them with packages where you can: " + list);
         }
         if (d.groupsDiffer) tt.push_back("some sources had their own flags (set_source_files_properties); "
-                                         "Kestrel applies one set per target");
-        if (d.importStdCompat) tt.push_back("imports std.compat, which Kestrel does not build; use `import std;` with import_std = true");
+                                         "Windhover applies one set per target");
+        if (d.importStdCompat) tt.push_back("imports std.compat, which Windhover does not build; use `import std;` with import_std = true");
         if (d.pch && d.pchHeader.empty()) tt.push_back("used target_precompile_headers; set pch = \"<header>\"");
         for (const auto& dep : d.deps)
             if (!first_.contains(dep)) tt.push_back("depended on '" + dep + "', which was not migrated");
             else if (first_[dep].type == "EXECUTABLE")
-                notes.push_back("was built after program '" + dep + "' (add_dependencies); Kestrel orders only "
+                notes.push_back("was built after program '" + dep + "' (add_dependencies); Windhover orders only "
                              "libraries it links and generator tools");
         if (auto it = byOutput.find(t.name); it != byOutput.end()) {
             std::string list;
             for (const auto* x : it->second) list += (list.empty() ? "" : ", ") + x->name;
-            tt.push_back("CMake judged these tests by their output or expected them to fail, which Kestrel does not "
+            tt.push_back("CMake judged these tests by their output or expected them to fail, which Windhover does not "
                          "support, so they were left out: " + list);
         }
         tt.insert(tt.end(), testTodos.begin(), testTodos.end());
@@ -1196,7 +1196,7 @@ CmakeImport Importer::run() {
 
 }  // namespace
 
-std::string kestrelTargetName(std::string_view cmakeName) {
+std::string windhoverTargetName(std::string_view cmakeName) {
     std::string out;
     for (char c : cmakeName) {
         const bool ok = std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
@@ -1269,4 +1269,4 @@ CmakeImport importCmake(const fa::Codemodel& cm, const CmakeImportOptions& opts)
     return imp.run();
 }
 
-}  // namespace kestrel::exporter
+}  // namespace windhover::exporter

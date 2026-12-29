@@ -1,12 +1,12 @@
-#include <kestrel/pkg/probe.hpp>
+#include <windhover/pkg/probe.hpp>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/pkg/cps.hpp>
-#include <kestrel/pkg/fileapi.hpp>
-#include <kestrel/pkg/json.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/pkg/cps.hpp>
+#include <windhover/pkg/fileapi.hpp>
+#include <windhover/pkg/json.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -16,7 +16,7 @@
 #include <sstream>
 #include <system_error>
 
-namespace kestrel::pkg {
+namespace windhover::pkg {
 
 namespace fs = std::filesystem;
 
@@ -202,7 +202,7 @@ std::vector<std::string> splitFragment(std::string_view f) {
 // ---------------------------------------------------------------- serialization
 
 std::string serialize(const PackageSet& s) {
-    std::string out = "kestrel-pkgs 1\n";
+    std::string out = "windhover-pkgs 1\n";
     for (const auto& r : s.refs) {
         out += std::format("R\t{}\t{}\t{}\n", r.ref, r.port, r.how);
         for (const auto& t : r.cmakeTargets) out += std::format("T\t{}\n", t);
@@ -227,7 +227,7 @@ std::optional<PackageSet> deserialize(std::string_view text) {
         const std::string_view line = text.substr(start, end - start);
         start = end + 1;
         if (!header) {
-            if (line != "kestrel-pkgs 1") return std::nullopt;
+            if (line != "windhover-pkgs 1") return std::nullopt;
             header = true;
             continue;
         }
@@ -525,7 +525,7 @@ PackageUsage subtract(const TargetFlags& f, const TargetFlags& base, const std::
     for (const auto& t : f.linkFlags)
         if (!in(base.linkFlags, t)) u.linkItems.push_back(t);
     // Libraries are never subtracted, except the default set the baseline
-    // links too (Kestrel links it by default, Doc 8 §8.4).
+    // links too (Windhover links it by default, Doc 8 §8.4).
     for (const auto& t : f.libraries)
         if (!in(base.libraries, t)) u.linkItems.push_back(t);
     u.runtimeDlls = dlls;
@@ -623,7 +623,7 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
 
     if (!plans.empty()) {
         // Generate the probe project; its text plus the installed ABI hashes key the cache.
-        std::string top = "cmake_minimum_required(VERSION 3.21)\nproject(kestrel_probe LANGUAGES C CXX)\n"
+        std::string top = "cmake_minimum_required(VERSION 3.21)\nproject(windhover_probe LANGUAGES C CXX)\n"
                           "add_executable(p_baseline probe.cpp)\n";
         std::vector<std::string> subs;
         for (std::size_t i = 0; i < plans.size(); ++i) {
@@ -645,7 +645,7 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
         h.field("cc", req.tool.cc);
         h.field("cxx", req.tool.cxx);
         const std::string setHash = h.finish().hexPrefix(16);
-        const fs::path probeDir = req.root / ".kestrel" / "probe" / setHash;
+        const fs::path probeDir = req.root / ".windhover" / "probe" / setHash;
         const fs::path cacheFile = probeDir / "result.txt";
 
         std::optional<PackageSet> cached;
@@ -776,4 +776,4 @@ diag::Result<PackageSet> resolvePackages(const ProbeRequest& req) {
     return set;
 }
 
-}  // namespace kestrel::pkg
+}  // namespace windhover::pkg

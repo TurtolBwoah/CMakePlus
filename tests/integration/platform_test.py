@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Builds a project for another system with `kestrel --platform`, checks what
+"""Builds a project for another system with `wind --platform`, checks what
 kind of files come out, and runs its test there where something can run it.
 
-Usage: platform_test.py --kestrel <exe> --work <dir> [--require-run] [platform...]
+Usage: platform_test.py --wind <exe> --work <dir> [--require-run] [platform...]
 Without platforms: every one whose compiler is installed. Exit code 77: none is.
 "native" is this machine."""
 import argparse
@@ -211,7 +211,7 @@ NAME:
 
 # A script sees the system built for, but the generator is built from what it says for this machine.
 SCRIPT = {
-    "kestrel.build": """project("script", cxx_std = "c++20")
+    "windhover.build": """project("script", cxx_std = "c++20")
 let system = "${os}-${arch}"
 executable("gen", host_tool = true, sources = ["gen.cpp"]) { defines = ["SYSTEM=\\"${system}\\""] }
 executable("app") {
@@ -244,12 +244,12 @@ def kind(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kestrel", required=True)
+    ap.add_argument("--wind", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--require-run", action="store_true", help="fail when nothing can run the test")
     ap.add_argument("platforms", nargs="*")
     a = ap.parse_args()
-    exe = os.path.abspath(a.kestrel)
+    exe = os.path.abspath(a.wind)
     work = pathlib.Path(a.work).resolve()
     failures, built, ran = [], [], []
 
@@ -260,7 +260,7 @@ def main():
     for platform in a.platforms or ALL:
         root = work / platform
         shutil.rmtree(root, ignore_errors=True)
-        for name, text in {"kestrel.toml": MANIFEST, **FILES}.items():
+        for name, text in {"windhover.toml": MANIFEST, **FILES}.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text, encoding="utf-8", newline="\n")
         def check(ok, what, out=""):

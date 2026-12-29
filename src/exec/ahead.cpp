@@ -1,14 +1,14 @@
-#include <kestrel/exec/ahead.hpp>
+#include <windhover/exec/ahead.hpp>
 
 #include "cache_step.hpp"
 
-#include <kestrel/platform/fs.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <format>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace fs = std::filesystem;
 
@@ -19,7 +19,7 @@ fs::path noteOf(const graph::Graph& g, const graph::Action& a) {
     return folderOf(g) / (platform::fromUtf8(g.artifact(a.outputs.front()).path).filename().string() + ".note");
 }
 
-// The compiler's own command line, without Kestrel's wrappers around it.
+// The compiler's own command line, without Windhover's wrappers around it.
 std::vector<std::string> compilerArgv(const graph::Graph& g, const graph::Action& a, const Tools& tools) {
     std::size_t wrapper = 0;
     auto argv = commandArgv(g, a, tools, &wrapper);
@@ -115,7 +115,7 @@ Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, cons
         else if (const auto deps = platform::readFile(depfile)) reads = cache::parseDepfile(*deps);
         else continue;
 
-        std::string o = std::format("kestrel-ahead 1\n{:x}\n{}\n{}\n", ninjaCommandHash(ninjaCommand(g, a, tools)),
+        std::string o = std::format("windhover-ahead 1\n{:x}\n{}\n{}\n", ninjaCommandHash(ninjaCommand(g, a, tools)),
                                     fp::hashBytes(text).hex(), id);
         for (auto input : a.implicitInputs) reads.push_back(g.artifact(input).path);
         bool changed = false;
@@ -153,7 +153,7 @@ std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, co
         rest.remove_prefix(std::min(nl + 1, rest.size()));
         return l;
     };
-    if (line() != "kestrel-ahead 1" || line() != std::format("{:x}", ninjaCommandHash(ninjaCommand(g, a, tools)))) return std::nullopt;
+    if (line() != "windhover-ahead 1" || line() != std::format("{:x}", ninjaCommandHash(ninjaCommand(g, a, tools)))) return std::nullopt;
     const auto saved = fp::hashFile(platform::fromUtf8(g.artifact(a.inputs.front()).path));
     if (!saved || line() != saved->hex()) return std::nullopt;
     const std::string stem = note.stem().string() + "." + std::string(line());
@@ -188,4 +188,4 @@ std::optional<Ahead> takeAhead(const graph::Graph& g, const graph::Action& a, co
 
 }  // namespace detail
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

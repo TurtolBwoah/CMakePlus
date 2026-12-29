@@ -1,8 +1,8 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/fp/decls.hpp>
+#include <windhover/fp/decls.hpp>
 
-using namespace kestrel;
+using namespace windhover;
 using fp::Words;
 
 namespace {

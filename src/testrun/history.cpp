@@ -1,9 +1,9 @@
-// What `kestrel test` remembers between runs, and when a pass still stands.
-#include <kestrel/testrun/history.hpp>
+// What `wind test` remembers between runs, and when a pass still stands.
+#include <windhover/testrun/history.hpp>
 
-#include <kestrel/exec/deploy.hpp>
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/fp/path.hpp>
+#include <windhover/exec/deploy.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/fp/path.hpp>
 
 #include <algorithm>
 #include <array>
@@ -12,13 +12,13 @@
 #include <format>
 #include <set>
 
-namespace kestrel::testrun {
+namespace windhover::testrun {
 
 namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view kHeader = "kestrel-tests 1\n";
+constexpr std::string_view kHeader = "windhover-tests 1\n";
 
 std::string signatureText(const std::string& path) {
     const auto s = platform::fileSignature(platform::fromUtf8(path));
@@ -272,7 +272,7 @@ bool addLibraries(KeyHasher& h, const TestCase& tc, const platform::Environment&
                 h.field("library", name);
                 continue;
             }
-            // Kestrel gives programs one rpath: their own folder.
+            // Windhover gives programs one rpath: their own folder.
             for (const std::string_view prefix : {"@rpath/", "@loader_path/", "@executable_path/"})
                 if (name.starts_with(prefix)) name = platform::toUtf8(platform::fromUtf8(tc.exe).parent_path() / platform::fromUtf8(std::string_view(name).substr(prefix.size())));
             if (!seen.insert(name).second) continue;
@@ -322,7 +322,7 @@ PassKeys passKeys(const TestCase& tc, const platform::Environment& env, const st
     if (!tc.inputs) return {};
     KeyHasher h{{}, {}, {}, root.value_or("")};
     h.field("version", "2");
-    h.shared.field("kestrel-test", "pass");  // no other key of the cache
+    h.shared.field("windhover-test", "pass");  // no other key of the cache
     h.path("exe", tc.exe);
     for (const auto& a : tc.runner) h.path("runner", a);
     for (const auto& a : tc.args) h.path("arg", a);
@@ -358,4 +358,4 @@ PassKeys passKeys(const TestCase& tc, const platform::Environment& env, const st
     return keys;
 }
 
-}  // namespace kestrel::testrun
+}  // namespace windhover::testrun

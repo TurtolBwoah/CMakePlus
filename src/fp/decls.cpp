@@ -1,4 +1,4 @@
-#include <kestrel/fp/decls.hpp>
+#include <windhover/fp/decls.hpp>
 
 #include <algorithm>
 #include <array>
@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace kestrel::fp {
+namespace windhover::fp {
 
 namespace {
 
@@ -1403,4 +1403,4 @@ bool spread(const Header& h, Words& names, bool& root) {
     return grew;
 }
 
-}  // namespace kestrel::fp
+}  // namespace windhover::fp

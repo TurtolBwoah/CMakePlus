@@ -1,10 +1,10 @@
 # Manifest reference
 
-A project is described by `kestrel.toml` at its root. This page and the one about [targets](manifest-targets.md)
+A project is described by `windhover.toml` at its root. This page and the one about [targets](manifest-targets.md)
 list every key of format 1.
 A [build script](scripting.md) sets the same keys, with functions, loops and conditions around them.
 The same information, in machine-readable form, is the JSON Schema
-`schemas/kestrel-1.schema.json`.
+`schemas/windhover-1.schema.json`.
 
 General rules:
 
@@ -46,7 +46,7 @@ General rules:
 ## `[configs.<name>]`
 
 `debug` and `release` always exist. You only declare a configuration to change it or to add
-a new one. The first declared configuration is the default of `kestrel build`; without
+a new one. The first declared configuration is the default of `wind build`; without
 any, it is `debug`.
 
 | Key | Type | Meaning |
@@ -61,7 +61,7 @@ any, it is `debug`.
 | `link_mode` | string | `"static"` (default), `"component"` or `"auto"` (`"component"` on Linux where 8 or more programs use one library): with `"component"`, static libraries are built as shared libraries (DLLs on Windows), and a change inside one relinks only that library; see [faster builds](linking.md#component-builds) |
 | `lto` | string | `"off"` (default), `"thin"` or `"full"`: link-time optimization, see [below](release-builds.md#link-time-optimization) |
 | `codegen` | string | `"standard"` (default) or `"fast"`: generate unoptimized code with less work, see [faster builds](less-code.md#fast-code-generation) |
-| `function_edits` | bool | After an edit inside functions, compile only those functions (Kestrel Clang on Linux; default `false`), see [function edits](small-edits.md#function-edits) |
+| `function_edits` | bool | After an edit inside functions, compile only those functions (Windhover Clang on Linux; default `false`), see [function edits](small-edits.md#function-edits) |
 | `lto_tests` | bool | With `lto`: optimize test programs at link time too (default `false`), see [below](release-builds.md#link-time-optimization) |
 
 `unity` has two keys: `enabled` (bool, default `false`) and `batch` (integer: the average
@@ -107,22 +107,22 @@ Applies to every target of this manifest.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"intel"`, `"kestrel-clang"`; see [compilers](platforms.md#compilers) |
+| `prefer` | list | Compiler families to try, in order: `"msvc"`, `"clang-cl"`, `"gcc"`, `"clang"`, `"intel"`, `"windhover-clang"`; see [compilers](platforms.md#compilers) |
 | `platform` | string | The [system to build for](platforms.md) without `--platform`, e.g. `"android-arm64"` |
 | `linker` | string | GCC/Clang on Linux: `"auto"` (default), `"mold"`, `"lld"`, `"gold"`, `"bfd"` or `"wild"` |
 
-Without `prefer`, Kestrel uses Kestrel Clang, then GCC, then Clang on Linux, and Kestrel Clang, then MSVC
-on Windows (then GCC and Clang), and Xcode's Clang on macOS. Kestrel Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
-compiles faster and produces the same code; see `kestrel toolchain install`. It counts as `clang` in
+Without `prefer`, Windhover uses Windhover Clang, then GCC, then Clang on Linux, and Windhover Clang, then MSVC
+on Windows (then GCC and Clang), and Xcode's Clang on macOS. Windhover Clang is a tuned build of upstream Clang (PGO, ThinLTO and a faster memory allocator) that
+compiles faster and produces the same code; see `wind toolchain install`. It counts as `clang` in
 `[[when]] toolchain = "clang"` on Linux and as `clang-cl` on Windows, where it uses the MSVC headers,
-libraries and linker. Setting `prefer` (without `"kestrel-clang"`) opts out of it. The environment
-variable `KESTREL_TOOLCHAIN` overrides it on one machine, e.g.
-`KESTREL_TOOLCHAIN=clang-cl`.
+libraries and linker. Setting `prefer` (without `"windhover-clang"`) opts out of it. The environment
+variable `WINDHOVER_TOOLCHAIN` overrides it on one machine, e.g.
+`WINDHOVER_TOOLCHAIN=clang-cl`.
 
 With `linker = "auto"`, GCC and Clang link with the fastest linker that links a probe program:
-the lld that comes with Kestrel Clang, then mold, lld, gold, then the compiler's default (GNU ld). mold
+the lld that comes with Windhover Clang, then mold, lld, gold, then the compiler's default (GNU ld). mold
 and lld link 5 to 7 times faster than GNU ld. [Wild](https://github.com/wild-linker/wild) (`"wild"`, with Clang and
-`ld.wild` on `PATH`) links debug builds another 12 to 35% faster, but is young, so it is never chosen by itself. `KESTREL_LINKER=bfd` overrides the choice on one machine. `kestrel doctor`
+`ld.wild` on `PATH`) links debug builds another 12 to 35% faster, but is young, so it is never chosen by itself. `WINDHOVER_LINKER=bfd` overrides the choice on one machine. `wind doctor`
 shows which linker is used. Static libraries are thin archives: they list their objects instead
 of copying them.
 
@@ -134,15 +134,15 @@ The programs, libraries, tests and generated files to build. They have a page of
 ## `[workspace]`
 
 A workspace is a root manifest that lists member folders, each with its own
-`kestrel.toml`.
+`windhover.toml`.
 
 | Key | Type | Meaning |
 |---|---|---|
 | `members` | list | Member folders; `*` and `?` work within one folder name |
-| `default_members` | list | Members built when `kestrel build` runs at the root without targets (default: all) |
+| `default_members` | list | Members built when `wind build` runs at the root without targets (default: all) |
 
 ```toml
-# kestrel.toml at the root
+# windhover.toml at the root
 format = 1
 
 [project]
@@ -157,7 +157,7 @@ members = ["libs/*", "apps/editor"]
 - `[configs]`, `[toolchain]`, `[tools]`, `[cache]` and `[vcpkg]` belong in the root manifest only (E0502).
 - A member's `[defaults]` override the root's key by key.
 - All outputs go to the root's `out/` folder.
-- Running kestrel inside a member folder builds and tests only that member's targets,
+- Running windhover inside a member folder builds and tests only that member's targets,
   with their dependencies.
 
 ## `[tools.<name>]`
@@ -200,7 +200,7 @@ A dependency is a version string, or a table:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `manifest` | string | `"generated"` | `"generated"`: Kestrel writes `vcpkg.json` from `[dependencies]`. `"user"`: you maintain `vcpkg.json` yourself. |
+| `manifest` | string | `"generated"` | `"generated"`: Windhover writes `vcpkg.json` from `[dependencies]`. `"user"`: you maintain `vcpkg.json` yourself. |
 | `baseline` | string | none | Registry baseline commit (`builtin-baseline` in the generated `vcpkg.json`) |
 | `root` | string | `VCPKG_ROOT` | vcpkg folder |
 | `binary_sources` | list | vcpkg's default | vcpkg binary cache sources, each passed as `--binarysource=...` |
@@ -213,8 +213,8 @@ See [Build caching](caching.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `backend` | string | `"none"` | `"none"`, `"sccache"`, `"ccache"` or `"kestrel"` |
+| `backend` | string | `"none"` | `"none"`, `"sccache"`, `"ccache"` or `"windhover"` |
 | `program` | string | found on `PATH` | Path of sccache or ccache |
 | `remote` | string | none | Shared cache URL |
 | `mode` | string | `"auto"` | Who writes to the remote: `"auto"` (CI only), `"read-only"` or `"read-write"` |
-| `portable` | bool | on with `remote` | `kestrel` backend: keys do not depend on the checkout folder (GCC, Clang and MSVC) |
+| `portable` | bool | on with `remote` | `wind` backend: keys do not depend on the checkout folder (GCC, Clang and MSVC) |

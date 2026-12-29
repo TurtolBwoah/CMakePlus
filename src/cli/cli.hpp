@@ -1,16 +1,16 @@
 // Private to the cli module.
 #pragma once
 
-#include <kestrel/diag/codes.hpp>
-#include <kestrel/diag/error.hpp>
-#include <kestrel/diag/render.hpp>
-#include <kestrel/exec/prepass.hpp>
-#include <kestrel/graph/graph.hpp>
-#include <kestrel/manifest/manifest.hpp>
-#include <kestrel/pkg/probe.hpp>
-#include <kestrel/platform/process.hpp>
-#include <kestrel/profile/profile.hpp>
-#include <kestrel/toolchain/toolchain.hpp>
+#include <windhover/diag/codes.hpp>
+#include <windhover/diag/error.hpp>
+#include <windhover/diag/render.hpp>
+#include <windhover/exec/prepass.hpp>
+#include <windhover/graph/graph.hpp>
+#include <windhover/manifest/manifest.hpp>
+#include <windhover/pkg/probe.hpp>
+#include <windhover/platform/process.hpp>
+#include <windhover/profile/profile.hpp>
+#include <windhover/toolchain/toolchain.hpp>
 
 #include <filesystem>
 #include <functional>
@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 enum ExitCode : int { kOk = 0, kBuildFailed = 1, kUsage = 2, kInternal = 3, kTestsFailed = 4 };
 
@@ -73,7 +73,7 @@ struct Session {
     std::optional<manifest::Manifest> manifest;
     diag::SourceMap sources;
     // build --time-trace / --time-trace=off: Clang -ftime-trace for every
-    // compile. Sticky per config (.kestrel/<config>/time-trace); unset keeps
+    // compile. Sticky per config (.windhover/<config>/time-trace); unset keeps
     // what the last build used.
     std::optional<bool> timeTrace;
     bool recordProfile = false;  // `pgo`: this run builds programs that record what runs
@@ -85,10 +85,10 @@ struct Session {
 };
 
 // The code of the first error reported in this run that has an entry in the
-// error index ("" if none); main() ends with a pointer to `kestrel explain`.
+// error index ("" if none); main() ends with a pointer to `wind explain`.
 std::string& firstIndexedCode();
 
-// Finds the project root (the nearest directory with kestrel.toml, starting
+// Finds the project root (the nearest directory with windhover.toml, starting
 // at -C or the current directory) and loads the manifest. Reports problems.
 [[nodiscard]] bool loadProject(Session& s);
 // Only locates the project root (for commands that work with a broken manifest).
@@ -119,7 +119,7 @@ int buildOutputs(Session& s, Prepared& p, const std::string& config, const Build
 [[nodiscard]] std::optional<pkg::PackageSet> resolveDependencies(Session& s, const toolchain::Toolchain& tc,
                                                                  bool force);
 
-// `kestrel tune`: tries speed settings on the project and keeps what wins.
+// `wind tune`: tries speed settings on the project and keeps what wins.
 int cmdTune(Session& s, const BuildOptions& o, bool apply);
 // One of its builds, with "std_pch=true" and the like in place of the manifest's settings.
 int buildForTuning(Session& s, const std::string& config, unsigned jobs, const std::vector<std::string>& settings);
@@ -149,9 +149,9 @@ std::optional<std::filesystem::path> findFlamegrapher();
 // it (installs without asking with `install`, or FLAMEGRAPHER_AUTO_INSTALL=1).
 // Returns kOk to go on, kUsage when it is declined or cannot be installed.
 int ensureFlamegrapher(bool install);
-// Kestrel Clang: `kestrel toolchain install` (reinstalls with `force`).
+// Windhover Clang: `wind toolchain install` (reinstalls with `force`).
 int installTunedClang(bool force);
-// Before toolchain discovery: when Kestrel Clang comes first but is missing,
+// Before toolchain discovery: when Windhover Clang comes first but is missing,
 // offers to install it (asking again before going without it). Never fails;
 // discovery then falls back to the next toolchain.
 void offerTunedClang(const std::vector<std::string>& prefer);
@@ -165,11 +165,11 @@ int cmdAhead(Session& s, const std::optional<std::string>& config, const std::st
 int cmdTest(Session& s, const TestOptions& o);
 int cmdClean(Session& s, std::optional<std::string> config, bool all);
 int cmdDoctor(Session& s);
-// What the kestrel.build scripts made, as TOML.
+// What the windhover.build scripts made, as TOML.
 int cmdShow(Session& s);
-// The options of the kestrel.build scripts.
+// The options of the windhover.build scripts.
 int cmdOptions(Session& s);
-// The -D options of this run on top of the ones that earlier runs saved in .kestrel/options.
+// The -D options of this run on top of the ones that earlier runs saved in .windhover/options.
 [[nodiscard]] manifest::ScriptInputs scriptInputs(const Session& s);  // for s.platform
 int cmdExplain(Session& s, std::optional<std::string> config, const std::vector<std::string>& args);
 // PCH candidates per target (report --pch, pch --apply).
@@ -203,4 +203,4 @@ int cmdCache(Session& s, const std::vector<std::string>& args);
 int cmdImport(Session& s, std::vector<std::string> args, const std::optional<std::string>& output, bool force,
               const std::optional<std::vector<std::string>>& custom);
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

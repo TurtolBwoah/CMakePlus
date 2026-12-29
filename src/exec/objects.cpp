@@ -1,12 +1,12 @@
-#include <kestrel/exec/objects.hpp>
+#include <windhover/exec/objects.hpp>
 
-#include <kestrel/fp/path.hpp>
+#include <windhover/fp/path.hpp>
 
 #include <algorithm>
 #include <format>
 #include <vector>
 
-namespace kestrel::exec {
+namespace windhover::exec {
 
 namespace {
 
@@ -287,4 +287,4 @@ bool sameCode(std::string_view a, std::string_view b) {
     return symbols(a, ca.big) == symbols(b, cb.big);
 }
 
-}  // namespace kestrel::exec
+}  // namespace windhover::exec

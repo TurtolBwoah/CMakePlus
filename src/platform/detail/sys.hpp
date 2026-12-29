@@ -1,13 +1,13 @@
 // Private: per-OS primitives used by the portable parts of `platform`.
 #pragma once
 
-#include <kestrel/diag/error.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/error.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <filesystem>
 #include <string_view>
 
-namespace kestrel::platform::detail {
+namespace windhover::platform::detail {
 
 unsigned long currentProcessId() noexcept;
 
@@ -24,4 +24,4 @@ diag::Result<void> writeAndRename(const std::filesystem::path& tmp, const std::f
 bool cloneAndRename(const std::filesystem::path& from, const std::filesystem::path& tmp, const std::filesystem::path& to,
                     bool executable);
 
-}  // namespace kestrel::platform::detail
+}  // namespace windhover::platform::detail

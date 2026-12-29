@@ -1,20 +1,20 @@
-// `kestrel import [<dir>]` (Doc 10 §10.12).
+// `wind import [<dir>]` (Doc 10 §10.12).
 #include "cli.hpp"
 #include "import.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/export/cmake_import.hpp>
-#include <kestrel/pkg/fileapi.hpp>
-#include <kestrel/pkg/json.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/export/cmake_import.hpp>
+#include <windhover/pkg/fileapi.hpp>
+#include <windhover/pkg/json.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <format>
 #include <set>
 #include <sstream>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 namespace fa = pkg::fileapi;
@@ -226,7 +226,7 @@ int cmdImport(Session& s, std::vector<std::string> args, const std::optional<std
               const std::optional<std::vector<std::string>>& custom) {
     if (!args.empty() && args.front() == "cmake") args.erase(args.begin());  // the only thing to import from
     if (args.size() > 1) {
-        diag::write(diag::Stream::Err, "usage: kestrel import [<folder>] [-o <file>|-] [--force] [--custom <CMake options>...]\n");
+        diag::write(diag::Stream::Err, "usage: wind import [<folder>] [-o <file>|-] [--force] [--custom <CMake options>...]\n");
         return kUsage;
     }
     std::error_code ec;
@@ -237,13 +237,13 @@ int cmdImport(Session& s, std::vector<std::string> args, const std::optional<std
     const auto project = findCmakeProject(dir);
     if (!project && (custom || !platform::statFile(dir / "CMakeCache.txt").exists)) {
         auto e = diag::makeError("E3130", std::format("'{}' has no CMakeLists.txt{}", given, custom ? "" : " and is not a CMake build folder"));
-        e.withHelp("run `kestrel import` in the folder with the project's CMakeLists.txt, or name that folder");
+        e.withHelp("run `wind import` in the folder with the project's CMakeLists.txt, or name that folder");
         s.report(e);
         return kUsage;
     }
     std::optional<fs::path> outFile;  // empty: standard output, or next to the sources of a build folder
     if (output ? *output != "-" : project.has_value())
-        outFile = output ? fs::absolute(platform::fromUtf8(*output), ec).lexically_normal() : dir / "kestrel.toml";
+        outFile = output ? fs::absolute(platform::fromUtf8(*output), ec).lexically_normal() : dir / "windhover.toml";
     const auto refuse = [&](const fs::path& path) {
         if (force || !platform::statFile(path).exists) return false;
         auto e = diag::makeError("E3131", std::format("{} already exists", platform::toUtf8(path)));
@@ -307,15 +307,15 @@ int cmdImport(Session& s, std::vector<std::string> args, const std::optional<std
     for (const char* id : {"CMAKE_CXX_COMPILER_ID", "CMAKE_CXX_SIMULATE_ID"})  // the second: clang-cl
         if (compilerVariable(build, id) == "MSVC") opts.msvc = true;
     if (!outFile && !output) {
-        outFile = cm->sourceDir / "kestrel.toml";
+        outFile = cm->sourceDir / "windhover.toml";
         if (refuse(*outFile)) return kUsage;
     }
     // In a folder above the CMake project: paths start there.
     if (const fs::path root = outFile ? outFile->parent_path() : dir;
         (outFile || project) && !cm->sourceDir.lexically_normal().lexically_relative(root).generic_string().starts_with(".."))
         opts.root = root;
-    if (project && (!outFile || outFile->parent_path() == dir) && build == dir / ".kestrel-import") {
-        opts.again = "kestrel import -o -";
+    if (project && (!outFile || outFile->parent_path() == dir) && build == dir / ".windhover-import") {
+        opts.again = "wind import -o -";
         if (custom) {
             opts.again += " --custom";
             for (const auto& x : *custom) opts.again += " " + platform::quoteArg(x);
@@ -332,9 +332,9 @@ int cmdImport(Session& s, std::vector<std::string> args, const std::optional<std
     }
     const std::size_t todos = result.todos.size();
     diag::info("wrote {}: {} target{}{}", platform::toUtf8(*outFile), result.targets, result.targets == 1 ? "" : "s",
-               todos == 0 ? "; now run `kestrel build`"
-                          : std::format(", {} TODO{} in it for what could not be carried over; now run `kestrel build`", todos, todos == 1 ? "" : "s"));
+               todos == 0 ? "; now run `wind build`"
+                          : std::format(", {} TODO{} in it for what could not be carried over; now run `wind build`", todos, todos == 1 ? "" : "s"));
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

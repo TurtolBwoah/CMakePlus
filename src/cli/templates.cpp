@@ -1,17 +1,17 @@
-// `kestrel templates [<target> [--apply]]` (Doc 19 P9): template
+// `wind templates [<target> [--apply]]` (Doc 19 P9): template
 // instantiations that many compiles repeat, and the edit that makes the
 // target instantiate them once. Like `pch --apply` it runs only when asked,
 // and it edits only when a measurement shows that files compile faster, and
 // puts everything back when the project then fails to build.
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/explain.hpp>
-#include <kestrel/exec/shared_functions.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/explain.hpp>
+#include <windhover/exec/shared_functions.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -22,7 +22,7 @@
 #include <set>
 #include <thread>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
@@ -74,7 +74,7 @@ constexpr bool kWindows = false;
 // Fewer repeats cannot pay for the extra source file.
 constexpr std::size_t kMinCompiles = 3;
 constexpr std::uint64_t kMinMicros = 10'000;
-constexpr std::string_view kProbe = "kestrel_probe.cpp";
+constexpr std::string_view kProbe = "windhover_probe.cpp";
 
 using Traces = std::map<std::uint32_t, profile::CompileTrace>;
 
@@ -153,7 +153,7 @@ std::optional<Build> analyze(Session& s, const graph::Graph& g, const Traces& tr
         if (a == byOutput.end()) continue;
         for (const auto& in : d.inputs) {
             const std::string path = fp::joinPath(root, in);
-            if (under(path, root) && !under(path, root + "/out") && !under(path, root + "/.kestrel"))
+            if (under(path, root) && !under(path, root + "/out") && !under(path, root + "/.windhover"))
                 b.includers[path].insert(a->second);
         }
     }
@@ -521,9 +521,9 @@ int apply(Session& s, const BuildOptions& o, const std::string& cfg, const manif
     const std::string dir = t.sources.empty() ? std::string() : literalDir(t.sources.front().value);
     const std::string rel = (dir.empty() ? "" : dir + "/") + name + "_templates.cpp";
     const fs::path source = manifestDir / platform::fromUtf8(rel);
-    const std::string marker = std::format("// Instantiated once, in {}_templates.cpp (`kestrel templates --apply`):", name);
+    const std::string marker = std::format("// Instantiated once, in {}_templates.cpp (`wind templates --apply`):", name);
     const std::string title = std::format("// Template instantiations shared by the users of target {}, written by\n"
-                                          "// `kestrel templates --apply`. Each one is declared `extern template` in a header.\n", name);
+                                          "// `wind templates --apply`. Each one is declared `extern template` in a header.\n", name);
     Edits edits;
     auto fail = [&](int rc) {
         edits.undo(s);
@@ -537,10 +537,12 @@ int apply(Session& s, const BuildOptions& o, const std::string& cfg, const manif
     std::string includes, body;
     if (platform::statFile(source).exists) {
         auto text = platform::readFile(source);
-        // Older ones say that CMake+, Kestrel's former name, wrote them.
-        if (const auto at = text ? text->find("`cmakeplus templates") : std::string::npos; at < title.size()) text->replace(at + 1, 9, "kestrel");
+        // Older ones name the program as it was called then.
+        for (const std::string_view old : {"kestrel", "cmakeplus"})
+            if (const auto at = text ? text->find(std::format("`{} templates", old)) : std::string::npos; at < title.size())
+                text->replace(at + 1, old.size(), "wind");
         if (!text || !text->starts_with(title)) {
-            diag::write(diag::Stream::Err, std::format("error: '{}' exists and was not written by kestrel; move it away first\n", rel));
+            diag::write(diag::Stream::Err, std::format("error: '{}' exists and was not written by windhover; move it away first\n", rel));
             return kUsage;
         }
         std::string_view rest = std::string_view(*text).substr(title.size());
@@ -638,8 +640,8 @@ int cmdShareFunctions(Session& s, const BuildOptions& o) {
     auto p = prepare(s, cfg);
     if (!p) return kUsage;
     if (!p->toolchain->supportsSharedFunctions()) {
-        diag::write(diag::Stream::Err, std::format("error: {} cannot leave out functions that another file compiles; this needs Kestrel Clang "
-                                                   "(`kestrel toolchain install`)\n", p->toolchain->describe()));
+        diag::write(diag::Stream::Err, std::format("error: {} cannot leave out functions that another file compiles; this needs Windhover Clang "
+                                                   "(`wind toolchain install`)\n", p->toolchain->describe()));
         return kUsage;
     }
     // The owners are chosen from objects that hold everything they use.
@@ -671,7 +673,7 @@ int cmdShareFunctions(Session& s, const BuildOptions& o) {
         return kOk;
     }
     const auto write = [&] {
-        return edits.write(s, file, std::format("# Written by `kestrel templates --share -c {}`: which object compiles the inline functions and\n"
+        return edits.write(s, file, std::format("# Written by `wind templates --share -c {}`: which object compiles the inline functions and\n"
                                           "# template instantiations that several files use. Run it again now and then; delete the file to stop.\n", cfg) +
                               graph::serializeFunctions(owned));
     };
@@ -720,7 +722,7 @@ int cmdTemplates(Session& s, const BuildOptions& o, std::size_t top, bool applyI
     if (!p) return kUsage;
     const auto traces = loadTimeTraces(*p->graph);
     if (traces.empty()) {
-        diag::write(diag::Stream::Err, std::format("error: no traced compiles in '{}'; run `kestrel build -c {} --time-trace` first "
+        diag::write(diag::Stream::Err, std::format("error: no traced compiles in '{}'; run `wind build -c {} --time-trace` first "
                                                    "(needs Clang or clang-cl)\n", cfg, cfg));
         return kUsage;
     }
@@ -735,7 +737,7 @@ int cmdTemplates(Session& s, const BuildOptions& o, std::size_t top, bool applyI
         if (picks.size() > top) picks.resize(top);
         diag::write(diag::Stream::Out, table(picks, t->name.value, cfg, p->graph->meta().root));
         if (applyIt) return apply(s, build, cfg, *t, picks, *b, traces);
-        diag::write(diag::Stream::Out, std::format("  run `kestrel templates {} --apply` to do it, build and measure\n\n", t->name.value));
+        diag::write(diag::Stream::Out, std::format("  run `wind templates {} --apply` to do it, build and measure\n\n", t->name.value));
     }
     if (!any)
         diag::write(diag::Stream::Out, std::format("no templates to share{}: none that {} or more compiles repeat, and that a header "
@@ -744,4 +746,4 @@ int cmdTemplates(Session& s, const BuildOptions& o, std::size_t top, bool applyI
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

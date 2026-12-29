@@ -7,8 +7,8 @@ import json, subprocess, sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-TOOLS = ["Kestrel", "CMake", "Meson"]
-# text, quiet text, Kestrel's bar, the other bars
+TOOLS = ["Windhover", "CMake", "Meson"]
+# text, quiet text, Windhover's bar, the other bars
 THEMES = {"light": ("#1f2328", "#59636e", "#b8501c", "#afb8c1"), "dark": ("#f0f6fc", "#9198a1", "#e0793f", "#515963")}
 BACKGROUND = {"light": "#ffffff", "dark": "#0d1117"}  # GitHub's
 WIDTH, LEFT, RIGHT, ROW, BAR = 380, 66, 62, 19, 13
@@ -27,7 +27,7 @@ def draw(title, runs, colors):
         for t in TOOLS:
             s = r["full"][t]
             w = (WIDTH - LEFT - RIGHT) * s / slowest
-            mine = t == "Kestrel"
+            mine = t == "Windhover"
             label = f'fill="{text}" font-weight="600"' if mine else f'fill="{quiet}"'
             out.append(f'<text x="0" y="{y + 11}" {label}>{t}</text>')
             out.append(f'<path d="M{LEFT} {y}h{w - 3:.1f}a3 3 0 0 1 3 3v{BAR - 6}a3 3 0 0 1 -3 3h{3 - w:.1f}z" fill="{ours if mine else others}"/>')

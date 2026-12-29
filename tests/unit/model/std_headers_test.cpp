@@ -1,9 +1,9 @@
-#include <kestrel/model/project_pch.hpp>
-#include <kestrel/model/std_headers.hpp>
+#include <windhover/model/project_pch.hpp>
+#include <windhover/model/std_headers.hpp>
 
 #include "catch_amalgamated.hpp"
 
-using namespace kestrel::model;
+using namespace windhover::model;
 
 TEST_CASE("standard headers are recognised", "[std_pch]") {
     CHECK(isStandardHeader("vector"));

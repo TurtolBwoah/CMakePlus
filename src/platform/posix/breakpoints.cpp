@@ -1,8 +1,8 @@
-// `kestrel __footprint`: runs a program and tells which functions it entered.
-#include <kestrel/platform/breakpoints.hpp>
+// `wind __footprint`: runs a program and tells which functions it entered.
+#include <windhover/platform/breakpoints.hpp>
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <fstream>
 #include <iterator>
@@ -24,7 +24,7 @@
 #include <unistd.h>
 #include <utility>
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace {
 
@@ -256,6 +256,6 @@ int runWithBreakpoints(const std::string& namesFile, const std::vector<std::stri
     endLike(ended);
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform
 
 #endif

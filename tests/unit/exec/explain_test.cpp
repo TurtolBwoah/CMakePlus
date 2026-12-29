@@ -1,8 +1,8 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/exec/explain.hpp>
+#include <windhover/exec/explain.hpp>
 
-using namespace kestrel;
+using namespace windhover;
 
 TEST_CASE("explain: ninja reasons are rewritten for people") {
     exec::ExplainReason r;

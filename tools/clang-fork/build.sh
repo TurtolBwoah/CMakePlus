@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds Kestrel Clang: upstream Clang plus the patches in patches/ (each does
+# Builds Windhover Clang: upstream Clang plus the patches in patches/ (each does
 # nothing unless its option is given), built with instrumented PGO and
 # context-sensitive PGO (both trained on real C++ builds), ThinLTO, at a fixed
 # address, with the mimalloc allocator linked in, then reordered by BOLT and
 # packaged as kestrel-clang-<version>-<build>-linux-x64.tar.xz for
-# `kestrel toolchain install`. See README.md for the numbers.
+# `wind toolchain install`. See README.md for the numbers.
 #
 #   tools/clang-fork/build.sh <work-dir>      # ~3 h on 4 cores, ~50 GB disk
 #
@@ -12,7 +12,7 @@
 #   s1    the official LLVM release of the same version: the compiler, linker,
 #         profile tools and BOLT that build everything else
 #   s2    clang with IR instrumentation
-#   train s2 compiles Kestrel and protobuf (train.sh) -> clang.profdata
+#   train s2 compiles Windhover and protobuf (train.sh) -> clang.profdata
 #   s2cs  PGO + ThinLTO clang with context-sensitive (post-inlining) instrumentation
 #   trcs  s2cs compiles them again -> clang-cs.profdata (both profiles merged)
 #   mi    mimalloc (static, overrides malloc: clang allocates a lot)
@@ -87,7 +87,7 @@ fi
 # ---- train
 PROF="$W/clang.profdata"
 if [ ! -f "$PROF" ]; then
-  step "train: instrumented clang builds Kestrel and protobuf"
+  step "train: instrumented clang builds Windhover and protobuf"
   rm -rf "$W/profraw"
   # %4m: all processes add up in four files; one file each would take over 30 GB.
   LLVM_PROFILE_FILE="$W/profraw/%4m.profraw" "$HERE/train.sh" "$S2/bin" "$W/train-pgo" "$REPO"
@@ -142,7 +142,7 @@ fi
 # ---- bolt
 B="$W/bolt"
 if [ ! -x "$B/clang" ]; then
-  step "bolt: s3 instrumented by BOLT builds Kestrel and protobuf"
+  step "bolt: s3 instrumented by BOLT builds Windhover and protobuf"
   rm -rf "$B" && mkdir -p "$B/i/bin" "$B/i/lib" "$B/fdata"
   ln -s "$S3/lib/clang" "$B/i/lib/clang"
   ln -s clang "$B/i/bin/clang++"

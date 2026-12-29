@@ -3,9 +3,9 @@
 // sure it is installed, installing it in this terminal when the user agrees.
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #include <chrono>
 #include <format>
@@ -13,7 +13,7 @@
 #include <string>
 #include <thread>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
@@ -122,4 +122,4 @@ int ensureFlamegrapher(bool install) {
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli

@@ -12,10 +12,10 @@ took a third to a seventh of the time on large sources.
 
 ## Decision
 
-- **A small Clang plugin** (`tools/clang-fork/edit`), shipped with Kestrel Clang, declares every function of the source
+- **A small Clang plugin** (`tools/clang-fork/edit`), shipped with Windhover Clang, declares every function of the source
   but the edited ones. It uses Clang's own way to skip function bodies. The rest of the source (types, variables,
   templates) is parsed as usual, so the edited functions compile as they do in the whole source.
-- **`kestrel __edit` stands before the compile command.** After the first edit of a source it compiles everything and
+- **`wind __edit` stands before the compile command.** After the first edit of a source it compiles everything and
   keeps a base next to the object: the object, the text, and what the plugin wrote down about the functions. Later
   edits are compared with that base, never with each other, so the object cannot grow without limit. A clean
   build does none of this.
@@ -54,7 +54,7 @@ These have cost most of the work, and each has a check:
 ## How it was checked
 
 56 kinds of edits in one source, linked with lld, mold and GNU ld, with split and embedded debug information; random
-edits in Kestrel (48 rounds, all unit tests) and protobuf (25 rounds, `protoc`'s output). The behaviour was compared with a whole
+edits in Windhover (48 rounds, all unit tests) and protobuf (25 rounds, `protoc`'s output). The behaviour was compared with a whole
 compile each time. gdb and lldb stop and step in edited functions and show their variables.
 
 ## Results
@@ -63,8 +63,8 @@ From the edit to the linked program, median of four edits, 4 cores, precompiled 
 
 | | Whole source | Edited function |
 |---|---|---|
-| Kestrel, `prepass.cpp` | 3.53 s | 1.12 s |
-| Kestrel, five sources together | 12.4 s | 5.0 s |
+| Windhover, `prepass.cpp` | 3.53 s | 1.12 s |
+| Windhover, five sources together | 12.4 s | 5.0 s |
 | protobuf, `descriptor.cc` | 4.16 s | 1.36 s |
 | protobuf, five sources together | 13.2 s | 5.5 s |
 
@@ -73,6 +73,6 @@ templates log with `__LINE__`.
 
 ## Alternatives considered
 
-- **On for every debug build.** Kestrel's promise is that an incremental build equals a clean one, file by file. This breaks it, so it has to be asked for.
+- **On for every debug build.** Windhover's promise is that an incremental build equals a clean one, file by file. This breaks it, so it has to be asked for.
 - **Patching the running program** (as Live++ does): another tool, with other limits.
 - **Several sources per function.** Slower clean builds, and static variables would need another meaning.

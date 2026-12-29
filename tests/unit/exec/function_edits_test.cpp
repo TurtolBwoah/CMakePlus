@@ -1,8 +1,8 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/exec/function_edits.hpp>
+#include <windhover/exec/function_edits.hpp>
 
-using namespace kestrel;
+using namespace windhover;
 
 namespace {
 

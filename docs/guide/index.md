@@ -1,14 +1,14 @@
 # Getting started
 
-This page takes you from installing Kestrel to a project with a library and a test. If your project already builds with
+This page takes you from installing Windhover to a project with a library and a test. If your project already builds with
 CMake, [Migrating from CMake](migrating-from-cmake.md) is the shorter way.
 
-When something goes wrong, the error has a code such as `E0101`. `kestrel explain E0101` says what it means and
+When something goes wrong, the error has a code such as `E0101`. `wind explain E0101` says what it means and
 how to fix it.
 
 ## Install
 
-There are no downloads yet, so you build Kestrel yourself. You need CMake and Visual Studio 2022, GCC 14 or Clang 18, or
+There are no downloads yet, so you build Windhover yourself. You need CMake and Visual Studio 2022, GCC 14 or Clang 18, or
 newer.
 
 ```console
@@ -18,14 +18,14 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ```
 
-Put the folder with `kestrel` and the `ninja` it runs on your `PATH`: `build\bin\Release` with Visual Studio, `build/bin`
+Put the folder with `wind` and the `ninja` it runs on your `PATH`: `build\bin\Release` with Visual Studio, `build/bin`
 elsewhere. Then check, in a project's folder, which compiler it finds:
 
 ```console
-> kestrel doctor
+> wind doctor
 ```
 
-On Windows, Kestrel finds Visual Studio 2022 (or its Build Tools) through `vswhere`, so you
+On Windows, Windhover finds Visual Studio 2022 (or its Build Tools) through `vswhere`, so you
 don't need a developer command prompt. On Linux it uses `g++` or `clang++` from `PATH`, and on macOS the compiler of Xcode or its
 command line tools.
 
@@ -35,7 +35,7 @@ Make a folder with two files:
 
 ```text
 hello/
-  kestrel.toml
+  windhover.toml
   src/main.cpp
 ```
 
@@ -55,22 +55,22 @@ sources = ["src/*.cpp"]
 // src/main.cpp
 #include <cstdio>
 
-int main() { std::puts("hello from Kestrel"); }
+int main() { std::puts("hello from Windhover"); }
 ```
 
 Build it from the `hello` folder:
 
 ```console
-> kestrel build
+> wind build
 building hello (debug) with MSVC 19.44.35207 (toolset 14.44.35207, Windows SDK 10.0.26100.0)
 [1/2] CXX src/main.cpp
 [2/2] LINK out/debug/bin/hello.exe
 > out\debug\bin\hello.exe
-hello from Kestrel
+hello from Windhover
 ```
 
-`kestrel` with no command is the same as `kestrel build`. A second build with nothing
-changed does no work. `kestrel build -c release` builds the release configuration into
+`wind` with no command is the same as `wind build`. A second build with nothing
+changed does no work. `wind build -c release` builds the release configuration into
 `out/release/`.
 
 ## Where things go
@@ -82,10 +82,10 @@ changed does no work. `kestrel build -c release` builds the release configuratio
 | `out/<config>/obj/<target>/` | Object files |
 | `out/<config>/gen/<target>/` | Generated sources and headers |
 | `out/vcpkg_installed/` | vcpkg packages |
-| `.kestrel/` | Kestrel's own state; safe to delete (it also holds the [options](scripting.md#options) you set with `-D`) |
+| `.windhover/` | Windhover's own state; safe to delete (it also holds the [options](scripting.md#options) you set with `-D`) |
 | `compile_commands.json` | Written at the project root for clangd and other tools |
 
-Add `out/` and `.kestrel/` to `.gitignore`.
+Add `out/` and `.windhover/` to `.gitignore`.
 
 ## A library and a test
 
@@ -116,11 +116,11 @@ sources = ["tests/*.cpp"]
 deps = ["calc"]
 ```
 
-`kestrel build` builds all three. `kestrel test` builds the test targets and runs them
+`wind build` builds all three. `wind test` builds the test targets and runs them
 in parallel; a test passes when its program exits with 0.
 
 ```console
-> kestrel test
+> wind test
 running 1 test
 [1/1] PASS    calc-tests (0.00s)
 
@@ -130,10 +130,10 @@ test result: ok. 1 passed, 0 failed (1 total) in 0.00s
 ## Editor support
 
 - **clangd and VS Code:** clangd reads the `compile_commands.json` that every build writes.
-- **Visual Studio:** `kestrel ide vs` writes "Open Folder" files. Open the folder in Visual
-  Studio; Build runs kestrel and F5 debugs any program or test.
-- **Completion in `kestrel.toml`:** put
-  `#:schema https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/schemas/kestrel-1.schema.json`
+- **Visual Studio:** `wind ide vs` writes "Open Folder" files. Open the folder in Visual
+  Studio; Build runs windhover and F5 debugs any program or test.
+- **Completion in `windhover.toml`:** put
+  `#:schema https://raw.githubusercontent.com/TurtolBwoah/Kestrel/main/schemas/windhover-1.schema.json`
   on the first line. Editors with Taplo (Even Better TOML in VS Code) then complete and check
   every key.
 
@@ -147,15 +147,15 @@ test result: ok. 1 passed, 0 failed (1 total) in 0.00s
 
 ## Coming from CMake+
 
-Kestrel was called CMake+ until December 2026. Projects from then build without changes:
+Windhover was called CMake+ until December 2026. Projects from then build without changes:
 
 - `cmakeplus.toml` and `cmakeplus.build` are read in every folder that has no file with the new
-  name (`kestrel.toml`, `kestrel.build`). The settings `backend = "cmakeplus"` and
-  `prefer = ["cmakeplus-clang"]` mean `"kestrel"` and `"kestrel-clang"`.
-- Environment variables that begin with `CMAKEPLUS_` count where the `KESTREL_` one is not set.
-- An installed CMake+ Clang is used as it is. The state folder `.cmakeplus` becomes `.kestrel`
+  name (`windhover.toml`, `windhover.build`). The settings `backend = "cmakeplus"` and
+  `prefer = ["cmakeplus-clang"]` mean `"windhover"` and `"windhover-clang"`.
+- Environment variables that begin with `CMAKEPLUS_` count where the `WINDHOVER_` one is not set.
+- An installed CMake+ Clang is used as it is. The state folder `.cmakeplus` becomes `.windhover`
   at the first build, which keeps the project's `-D` options.
-- The command is now `kestrel`, so scripts and CI jobs that call `cmakeplus` need the new name.
-  For Visual Studio, run `kestrel ide vs` again.
+- The command is now `wind`, so scripts and CI jobs that call `cmakeplus` need the new name.
+  For Visual Studio, run `wind ide vs` again.
 - The first build compiles everything again and fills a new cache. The old cache can go:
   `~/.cache/cmakeplus` on Linux and macOS, `%LOCALAPPDATA%\cmakeplus\cache` on Windows.

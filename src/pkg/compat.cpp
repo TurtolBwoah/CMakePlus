@@ -1,6 +1,6 @@
-#include <kestrel/pkg/compat.hpp>
+#include <windhover/pkg/compat.hpp>
 
-#include <kestrel/platform/fs.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <mutex>
 #include <sstream>
 
-namespace kestrel::pkg {
+namespace windhover::pkg {
 
 namespace {
 
@@ -230,4 +230,4 @@ std::uint16_t machineFor(std::string_view arch) noexcept {
     return 0;
 }
 
-}  // namespace kestrel::pkg
+}  // namespace windhover::pkg

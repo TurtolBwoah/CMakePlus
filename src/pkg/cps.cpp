@@ -1,8 +1,8 @@
-#include <kestrel/pkg/cps.hpp>
+#include <windhover/pkg/cps.hpp>
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/pkg/json.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/pkg/json.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
@@ -12,7 +12,7 @@
 #include <sstream>
 #include <system_error>
 
-namespace kestrel::pkg {
+namespace windhover::pkg {
 
 namespace fs = std::filesystem;
 
@@ -256,4 +256,4 @@ diag::Result<ResolvedRef> resolveCps(const fs::path& cpsFile, const std::vector<
     return ref;
 }
 
-}  // namespace kestrel::pkg
+}  // namespace windhover::pkg

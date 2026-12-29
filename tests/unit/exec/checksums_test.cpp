@@ -1,11 +1,11 @@
-#include <kestrel/exec/checksums.hpp>
-#include <kestrel/fp/hash.hpp>
+#include <windhover/exec/checksums.hpp>
+#include <windhover/fp/hash.hpp>
 
 #include <catch_amalgamated.hpp>
 
 #include <string>
 
-using namespace kestrel;
+using namespace windhover;
 
 namespace {
 

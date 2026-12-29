@@ -1,14 +1,14 @@
-// kestrel.build scripts (docs/guide/scripting.md).
+// windhover.build scripts (docs/guide/scripting.md).
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/diag/render.hpp>
-#include <kestrel/manifest/manifest.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/diag/render.hpp>
+#include <windhover/manifest/manifest.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <format>
 
-using namespace kestrel;
-using namespace kestrel::manifest;
+using namespace windhover;
+using namespace windhover::manifest;
 namespace fs = std::filesystem;
 
 namespace {
@@ -29,7 +29,7 @@ struct Loaded {
 
 fs::path project(const std::map<std::string, std::string>& files) {
     static int n = 0;
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / std::format("script{}", n++);
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / std::format("script{}", n++);
     fs::remove_all(root);
     for (const auto& [name, text] : files) REQUIRE(platform::atomicWrite(root / name, text));
     return root;
@@ -40,7 +40,7 @@ Loaded load(const fs::path& root, const ScriptInputs& in = {}) {
     l.m = loadWorkspace(root, l.d, l.files, in);
     return l;
 }
-Loaded script(const std::string& text, const ScriptInputs& in = {}) { return load(project({{"kestrel.build", "project(\"p\")\n" + text}}), in); }
+Loaded script(const std::string& text, const ScriptInputs& in = {}) { return load(project({{"windhover.build", "project(\"p\")\n" + text}}), in); }
 
 std::vector<std::string> values(const StringList& l) {
     std::vector<std::string> v;
@@ -110,9 +110,9 @@ dependencies["fmt"] = { features = ["x"] }
     CHECK(l.m->configs.at(0).name.value == "asan");
     CHECK(l.m->dependencies.size() == 2);
 
-    // What `kestrel show` prints is the same project in TOML.
+    // What `wind show` prints is the same project in TOML.
     diag::Diagnostics d;
-    auto again = parse(l.m->scriptOutput, "kestrel.toml", d);
+    auto again = parse(l.m->scriptOutput, "windhover.toml", d);
     REQUIRE(again);
     REQUIRE(again->targets.size() == 5);
     CHECK(values(again->targets[1].publicUsage.defines) == Strings{"SEEN"});
@@ -136,8 +136,8 @@ TEST_CASE("script: expressions") {
     CHECK(eval("compare_versions('1.10', '1.9.2')") == "1");
     CHECK(eval("compare_versions('1.0', 'v1') + int('41') + len('ab')") == "43");
     CHECK(eval("get({a = 'x'}, 'b', 'none') + join(keys({k = 1}), '')") == "nonek");
-    CHECK(eval("env('KESTREL_SURELY_NOT_SET', 'unset')") == "unset");
-    CHECK(eval("env('KESTREL_SURELY_NOT_SET') == null") == "true");
+    CHECK(eval("env('WINDHOVER_SURELY_NOT_SET', 'unset')") == "unset");
+    CHECK(eval("env('WINDHOVER_SURELY_NOT_SET') == null") == "true");
     CHECK(eval("false and 1 / 0 == 1") == "false");
     // Never a silent conversion or a wrong number.
     CHECK(eval("1 == '1'").starts_with("E0902 cannot compare"));
@@ -258,7 +258,7 @@ TEST_CASE("script: errors point at the script") {
         {"fail(\"stop\", )", "E0903"}, {"while true { }", "E0905"}, {"fn f() { f() }\nf()", "E0905"},
         {"let s = [\"aaaaaaaa\"]\nwhile true { s = s + s }", "E0905"}, {"let s = \"aaaaaaaa\"\nwhile true { s = s + s }", "E0905"},
         {"let s = []\nwhile true { s = [s] }", "E0905"},
-        {"read(\"missing\")", "E0906"}, {"include(\"missing\")", "E0906"}, {"run([\"kestrel-no-such-program\"])", "E0906"},
+        {"read(\"missing\")", "E0906"}, {"include(\"missing\")", "E0906"}, {"run([\"windhover-no-such-program\"])", "E0906"},
         // The manifest parser's own checks, at the script's position.
         {"executable(\"t\") { sorces = [\"a\"] }", "E0101"}, {"executable(\"t\") { sources = \"a\" }", "E0102"},
         {"executable(\"t\") { deps = [\"u\"] }", "E0201"}, {"defaults.warnings = \"loud\"", "E0103"},
@@ -271,17 +271,17 @@ TEST_CASE("script: errors point at the script") {
         CHECK_FALSE(l.m);
         CHECK(l.code() == code);
         REQUIRE(l.d.items().front().loc);
-        CHECK(l.d.items().front().loc->file == "kestrel.build");
+        CHECK(l.d.items().front().loc->file == "windhover.build");
         CHECK(l.d.items().front().loc->line >= 2);
     }
 
     auto l = script("fn lib(name) {\n    return static_library(nme)\n}\nlib(\"a\")");
     CHECK(l.text() == "error[E0902]: 'nme' has no value\n"
-                      " --> kestrel.build:3:27\n"
+                      " --> windhover.build:3:27\n"
                       "  |\n"
                       "3 |     return static_library(nme)\n"
                       "  |                           ^^^\n"
-                      "  = note: in lib(), called at kestrel.build:5\n"
+                      "  = note: in lib(), called at windhover.build:5\n"
                       "  = help: did you mean 'name'?\n");
 }
 
@@ -326,11 +326,11 @@ executable("t") { defines = ["${gui} ${jobs + 1} ${backend}"] }
     CHECK(define() == "E0907");
 }
 
-TEST_CASE("script: files, includes and a kestrel.toml next to it") {
+TEST_CASE("script: files, includes and a windhover.toml next to it") {
     const auto root = project({
-        {"kestrel.toml", "format = 1\n[project]\nname = \"p\"\n[target.base]\ntype = \"static\"\ndefines = [\"TOML\"]\n"
+        {"windhover.toml", "format = 1\n[project]\nname = \"p\"\n[target.base]\ntype = \"static\"\ndefines = [\"TOML\"]\n"
                            "[[target.base.when]]\ncfg = 'config = \"release\"'\ndefines = [\"REL\"]\n"},
-        {"kestrel.build", "include(\"tools/rules.build\")\ninclude(\"tools/rules.build\")\n"
+        {"windhover.build", "include(\"tools/rules.build\")\ninclude(\"tools/rules.build\")\n"
                             "target(\"base\").defines += [\"SCRIPT\"]\n"
                             "for f in glob(\"tests/*.cpp\") { unit(f) }\n"
                             "let info = read_toml(\"info.toml\")\n"
@@ -356,7 +356,7 @@ TEST_CASE("script: files, includes and a kestrel.toml next to it") {
     REQUIRE(platform::atomicWrite(root / "tests/c.cpp", ""));
     CHECK(load(root).m->scriptOutput != before);
 
-    auto bad = load(project({{"kestrel.build", "include(\"a.build\")"}, {"a.build", "\nlet x = y"}}));
+    auto bad = load(project({{"windhover.build", "include(\"a.build\")"}, {"a.build", "\nlet x = y"}}));
     REQUIRE(bad.d.items().front().loc);
     CHECK(bad.d.items().front().loc->file == "a.build");
     CHECK(bad.d.items().front().loc->line == 2);
@@ -364,9 +364,9 @@ TEST_CASE("script: files, includes and a kestrel.toml next to it") {
 
 TEST_CASE("script: workspaces") {
     const auto root = project({
-        {"kestrel.build", "project(\"ws\", cxx_std = \"c++20\")\nworkspace.members = [\"libs/*\", \"app\"]\n"},
-        {"libs/core/kestrel.build", "include(\"../../rules.build\")\nproject(\"core\")\nlib(\"core\")\n"},
-        {"app/kestrel.toml", "format = 1\n[project]\nname = \"app\"\n[target.app]\ntype = \"executable\"\ndeps = [\"core\"]\n"},
+        {"windhover.build", "project(\"ws\", cxx_std = \"c++20\")\nworkspace.members = [\"libs/*\", \"app\"]\n"},
+        {"libs/core/windhover.build", "include(\"../../rules.build\")\nproject(\"core\")\nlib(\"core\")\n"},
+        {"app/windhover.toml", "format = 1\n[project]\nname = \"app\"\n[target.app]\ntype = \"executable\"\ndeps = [\"core\"]\n"},
         {"rules.build", "fn lib(name) { return static_library(name, sources = [\"*.cpp\"]) }\n"},
     });
     auto l = load(root);

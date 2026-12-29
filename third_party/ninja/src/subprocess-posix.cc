@@ -50,9 +50,9 @@ Subprocess::~Subprocess() {
 
 namespace {
 
-/// Kestrel patch (Doc 19 P4c): splits `command` into words when /bin/sh
+/// Windhover patch (Doc 19 P4c): splits `command` into words when /bin/sh
 /// would do nothing but that: plain words, single quotes and backslash
-/// escapes (what kestrel writes). Anything else (operators, variables,
+/// escapes (what windhover writes). Anything else (operators, variables,
 /// globs, double quotes, a leading assignment) returns false: use the shell.
 bool SplitPlainCommand(const string& command, vector<string>* words) {
   static const char kSafe[] =

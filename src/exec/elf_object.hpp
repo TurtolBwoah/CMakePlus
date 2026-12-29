@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace kestrel::exec::elf {
+namespace windhover::exec::elf {
 
 // Thrown inside this library for everything that is not understood, and for lines that are gone.
 struct Unknown {
@@ -133,4 +133,4 @@ struct Elf {
     }
 };
 
-}  // namespace kestrel::exec::elf
+}  // namespace windhover::exec::elf

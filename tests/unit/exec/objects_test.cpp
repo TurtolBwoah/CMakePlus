@@ -1,5 +1,5 @@
-#include <kestrel/exec/checksums.hpp>
-#include <kestrel/exec/objects.hpp>
+#include <windhover/exec/checksums.hpp>
+#include <windhover/exec/objects.hpp>
 
 #include <catch_amalgamated.hpp>
 
@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-using namespace kestrel;
+using namespace windhover;
 
 namespace {
 
@@ -73,14 +73,14 @@ std::string object(std::uint32_t signature, const std::string& pch, const std::s
 }  // namespace
 
 TEST_CASE("localObject makes file names absolute and finds this folder's precompiled header") {
-    const std::string made = object(5, "D:\\one\\out\\pch\\kestrel_pch.obj");
+    const std::string made = object(5, "D:\\one\\out\\pch\\windhover_pch.obj");
     const auto local = exec::localObject(made, "E:/two/b", "out/x/a.obj", "E:/two/b/out/pch");
     REQUIRE(local);
     std::vector<std::string> sums;
     CHECK((exec::sourceChecksums(*local, "E:/two/b/src/a.cpp", sums) && sums == std::vector{kHash}));
     sums.clear();
     CHECK((exec::sourceChecksums(*local, "C:/sdk/s.h", sums) && sums == std::vector{kHash}));
-    CHECK(local->find("E:\\two\\b\\out\\pch\\kestrel_pch.obj") != std::string::npos);
+    CHECK(local->find("E:\\two\\b\\out\\pch\\windhover_pch.obj") != std::string::npos);
     CHECK(local->contains(std::string("E:\\two\\b\\out\\x\\a.obj\0", 22)));
     CHECK(exec::sameCode(made, *local));
     // What follows the longer own name moves, and the relocation with it.

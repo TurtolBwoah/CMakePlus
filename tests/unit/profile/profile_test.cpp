@@ -1,21 +1,21 @@
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/manifest/manifest.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/profile/profile.hpp>
+#include <windhover/manifest/manifest.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/profile/profile.hpp>
 
 #include <filesystem>
 #include <map>
 #include <fstream>
 
-using namespace kestrel;
+using namespace windhover;
 namespace fs = std::filesystem;
 
 namespace {
 
 // core (static, 2 sources) <- app (executable, 1 source).
 graph::Graph smallGraph() {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "profile";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "profile";
     fs::remove_all(root);
     for (const char* f : {"src/a.cpp", "src/b.cpp", "app/main.cpp"}) {
         fs::create_directories((root / f).parent_path());
@@ -32,7 +32,7 @@ sources = ["src/*.cpp"]
 type = "executable"
 sources = ["app/*.cpp"]
 deps = ["core"]
-)", "kestrel.toml", d);
+)", "windhover.toml", d);
     REQUIRE(m);
     m->dir = root;
     toolchain::GccInstall gi;

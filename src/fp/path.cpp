@@ -1,8 +1,8 @@
-#include <kestrel/fp/path.hpp>
+#include <windhover/fp/path.hpp>
 
 #include <cctype>
 
-namespace kestrel::fp {
+namespace windhover::fp {
 
 namespace {
 
@@ -143,4 +143,4 @@ std::string mapRoot(std::string_view text, std::string_view root, std::string_vi
     return out;
 }
 
-}  // namespace kestrel::fp
+}  // namespace windhover::fp

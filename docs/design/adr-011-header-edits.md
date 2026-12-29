@@ -37,7 +37,7 @@ Almost all of those compiles give the same object as before, apart from line num
   noted as old, and made in the background (Clang) or before the next compile that reads them.
 - **Precompiled headers that nothing needs now are made after the build.** They keep their old
   time stamp until then, as after a comment edit. If a source is compiled first, they are made first.
-  `KESTREL_BACKGROUND=0` turns the background step off. It is off when `CI` is set.
+  `WINDHOVER_BACKGROUND=0` turns the background step off. It is off when `CI` is set.
 
 ## What it does not cover
 

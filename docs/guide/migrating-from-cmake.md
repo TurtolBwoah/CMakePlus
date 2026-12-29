@@ -1,27 +1,27 @@
 # Migrating from CMake
 
-## Start with `kestrel import`
+## Start with `wind import`
 
 In the folder of the CMake project:
 
 ```console
-> kestrel import
+> wind import
 running CMake (this also gets what the project downloads)
 making the files that the CMake build generates
-wrote kestrel.toml: 12 targets; now run `kestrel build`
-> kestrel build
+wrote windhover.toml: 12 targets; now run `wind build`
+> wind build
 ```
 
-Your CMake files stay as they are, so both builds keep working. Kestrel needs CMake for this step only.
+Your CMake files stay as they are, so both builds keep working. Windhover needs CMake for this step only.
 
 ### What it chooses for you
 
-Kestrel runs CMake in a folder of its own, `.kestrel-import`, with the first of these that it finds:
+Windhover runs CMake in a folder of its own, `.windhover-import`, with the first of these that it finds:
 
 1. The settings of a build folder that the project already has, such as `build/` or
    `cmake-build-debug/`. The newest one counts.
 2. A preset from `CMakePresets.json`: the one named `default`, or else the first that works on this system.
-3. CMake's defaults, with the compiler that Kestrel uses (on Windows also outside a developer prompt), and vcpkg if the project has a `vcpkg.json`.
+3. CMake's defaults, with the compiler that Windhover uses (on Windows also outside a developer prompt), and vcpkg if the project has a `vcpkg.json`.
 
 It then makes the sources and headers that the CMake build generates, compiling only the programs that generate
 them. In a Visual Studio build folder that needs a build of the whole project, so it only happens there when
@@ -29,18 +29,18 @@ generated files are missing.
 
 ### Choosing the CMake options yourself
 
-Put them after `--custom`. Kestrel then uses no preset, and no settings from another build folder:
+Put them after `--custom`. Windhover then uses no preset, and no settings from another build folder:
 
 ```console
-> kestrel import --custom -DUSE_SSL=ON -DBUILD_TESTS=OFF
-> kestrel import --custom --preset linux-release
+> wind import --custom -DUSE_SSL=ON -DBUILD_TESTS=OFF
+> wind import --custom --preset linux-release
 ```
 
 You can also configure the project yourself and name the build folder:
 
 ```console
 > cmake -S . -B build -G "Ninja Multi-Config" -DUSE_SSL=ON
-> kestrel import build
+> wind import build
 ```
 
 A build folder with several configurations (Ninja Multi-Config, Visual Studio) is best, because it shows which
@@ -48,8 +48,8 @@ settings belong to debug or release.
 
 ### If CMake fails
 
-Kestrel shows CMake's error. If it can tell, it also says what to run: `git submodule update` when submodules are
-missing, or `kestrel import --custom` with the project's options for leaving out its tests and examples.
+Windhover shows CMake's error. If it can tell, it also says what to run: `git submodule update` when submodules are
+missing, or `wind import --custom` with the project's options for leaving out its tests and examples.
 
 ### What is in the file
 
@@ -65,33 +65,33 @@ missing, or `kestrel import --custom` with the project's options for leaving out
   `[dependencies]`. Packages that came from elsewhere, such as the system, are listed as
   commented-out `[dependencies]` lines with the vcpkg port they probably match.
 - The optimization level of each optimized configuration, and `debug_info = "none"` where CMake built
-  without `-g`. (Kestrel's own release default has line numbers for stack traces and profilers.)
+  without `-g`. (Windhover's own release default has line numbers for stack traces and profilers.)
 - `[[target.X.when]] cfg = 'config = "..."'` blocks for `$<CONFIG:...>` values.
 
 Two kinds of comments say what is different:
 
 - `# TODO:` something is missing until you add it, such as flags for single source files or tests that
-  CMake judges by their output. `kestrel import` says how many there are.
+  CMake judges by their output. `wind import` says how many there are.
 - `# Note:` it works as it is, but is good to know.
 
 ### Good to know
 
-- **Generated files** are used from `.kestrel-import`, which Git ignores. On another computer,
-  the command in the file's note about them makes the folder again without changing `kestrel.toml`. The folder is no longer needed once
+- **Generated files** are used from `.windhover-import`, which Git ignores. On another computer,
+  the command in the file's note about them makes the folder again without changing `windhover.toml`. The folder is no longer needed once
   [`generate`](manifest-targets.md#generated-sources-targetnamegenerate) and `configure` steps replace the files.
 - **Compiler options** that a project picks per compiler are the ones for the compiler CMake used. If you name a
-  build folder, use its compiler for Kestrel too (`KESTREL_TOOLCHAIN=gcc kestrel build`).
+  build folder, use its compiler for Windhover too (`WINDHOVER_TOOLCHAIN=gcc wind build`).
 - **Platform conditions** such as `if(WIN32)` are resolved for the system you import on.
 - **A `CMakeLists.txt` in `build/cmake` or `cmake`** is found from the project's top folder. If it is somewhere else,
-  give the folder above all sources with `-o`: `kestrel import other/cmake -o kestrel.toml`.
-- **Working folders of tests**: CTest runs a test in its build folder, Kestrel in the manifest's folder. If a test does not
+  give the folder above all sources with `-o`: `wind import other/cmake -o windhover.toml`.
+- **Working folders of tests**: CTest runs a test in its build folder, Windhover in the manifest's folder. If a test does not
   find its files, set `test.working_dir`.
 - **GoogleTest and Catch2 cases** that CTest finds with `gtest_discover_tests` or `catch_discover_tests` become
   one test with `test.parallel_cases = true`, so its cases still use all cores.
 
 ## How CMake concepts map
 
-| CMake | Kestrel |
+| CMake | Windhover |
 |---|---|
 | `project(app CXX)` + `set(CMAKE_CXX_STANDARD 20)` | `[project] name = "app"`, `cxx_std = "c++20"` |
 | `-DCMAKE_TOOLCHAIN_FILE=...`, `CMAKE_SYSTEM_NAME` | [`--platform <name>`](platforms.md) or `[platform.<name>]` |
@@ -110,7 +110,7 @@ Two kinds of comments say what is different:
 | `target_link_libraries(t PRIVATE user32)` | `link_libraries = ["user32.lib"]` |
 | `target_link_options` | `link_options` |
 | `find_package(fmt CONFIG REQUIRED)` + `fmt::fmt` | `[dependencies] fmt = "*"` and `packages = ["fmt"]` |
-| `CMAKE_BUILD_TYPE` / `--config Release` | `kestrel build -c release` |
+| `CMAKE_BUILD_TYPE` / `--config Release` | `wind build -c release` |
 | Custom build type | `[configs.profile] inherits = "release"` |
 | `if(WIN32)` around target settings | `[[target.X.when]] cfg = "windows"` |
 | `$<CONFIG:Debug>` | `[[target.X.when]] cfg = 'config = "debug"'` |
@@ -129,27 +129,27 @@ Two kinds of comments say what is different:
 | `set_target_properties(t PROPERTIES OUTPUT_NAME x)` | `output_name = "x"` |
 | `WIN32_EXECUTABLE` | `subsystem = "windows"` |
 | `CMAKE_MSVC_RUNTIME_LIBRARY` | `[configs.X] runtime = "static"` |
-| `ctest -L fast -j8` | `kestrel test -l fast -j 8` |
+| `ctest -L fast -j8` | `wind test -l fast -j 8` |
 
 ## What is different on purpose
 
-- **No configure step.** `kestrel build` reads the manifest every time it changes. There is
+- **No configure step.** `wind build` reads the manifest every time it changes. There is
   no `CMakeCache.txt` to get out of date and no build folder to delete when things go wrong.
-- **Settings first, a language when you need one.** `kestrel.toml` has no variables, functions or
+- **Settings first, a language when you need one.** `windhover.toml` has no variables, functions or
   loops; its conditions are `[[when]]` blocks on platform, architecture, configuration and
-  compiler. A [`kestrel.build` script](scripting.md) has all of them; its page lists
+  compiler. A [`windhover.build` script](scripting.md) has all of them; its page lists
   [what replaces what](scripting.md#coming-from-cmake). Logic that generates files belongs in a
   program run by a generate step.
 - **One build folder, every configuration.** Outputs go to `out/<config>/`; switching
   configurations does not rebuild the others.
 - **Paths are relative to the manifest** and globs are re-expanded on every build, so adding
   a file is enough.
-- **Strict C++ with MSVC.** Kestrel passes `/permissive-`, which CMake does not. It makes `cl` about 10% slower with
-  precompiled headers and 25% without, so `kestrel import` writes `conformance = "clang-cl"`: only clang-cl, which is
+- **Strict C++ with MSVC.** Windhover passes `/permissive-`, which CMake does not. It makes `cl` about 10% slower with
+  precompiled headers and 25% without, so `wind import` writes `conformance = "clang-cl"`: only clang-cl, which is
   faster with it, still gets it.
-- **Errors carry codes.** `kestrel explain <code>` explains each one.
+- **Errors carry codes.** `wind explain <code>` explains each one.
 
-## Things Kestrel does not do (yet)
+## Things Windhover does not do (yet)
 
 - Install rules and packaging (`install()`, CPack), and exporting targets for other CMake
   projects.
@@ -160,5 +160,5 @@ Two kinds of comments say what is different:
 
 If your build depends on one of these, keep CMake for that part for now.
 
-`examples/gargantuan` in the Kestrel repository is a complete migration: a game engine with
+`examples/gargantuan` in the Windhover repository is a complete migration: a game engine with
 SDL, Luau and other libraries built from source.

@@ -1,0 +1,32 @@
+# A project described by a script instead of windhover.toml
+# (docs/guide/scripting.md). `wind show` prints what it describes.
+project("shapes", version = "1.4.0", cxx_std = "c++20")
+defaults.warnings = "high"
+
+let color = option("color", true, "Colored output")
+let greeting = option("greeting", "hello", "What the program says first", choices = ["hello", "welcome"])
+
+# A library in src/<name> with its headers in include/<name>.
+fn module(name, uses = []) {
+    return static_library(name) {
+        sources = ["src/${name}/*.cpp"]
+        public.includes = ["include"]
+        public_deps = uses
+    }
+}
+
+module("geometry")
+module("text", uses = ["geometry"])
+
+executable("shapes") {
+    sources = ["app/main.cpp"]
+    deps = ["text"]
+    defines = ["VERSION=\"${project.version}\"", "GREETING=\"${greeting}\""]
+    if color { defines += ["COLOR"] }
+    if config == "release" { defines += ["SHIPPING"] }
+}
+
+# One test program for each file in tests/.
+for file in glob("tests/*.cpp") {
+    test(stem(file), sources = [file], deps = ["text"])
+}

@@ -1,6 +1,6 @@
 # Module layering: the single source of truth (Doc 3 §3.3, Doc 11 §11.3).
 #
-# A module may include the public headers (<kestrel/<module>/...>) of any
+# A module may include the public headers (<windhover/<module>/...>) of any
 # module in a strictly lower layer, and of itself. Same-layer and upward
 # includes are errors, as are includes of another module's detail/ headers.
 # tools/check_layering.py enforces this in CI.

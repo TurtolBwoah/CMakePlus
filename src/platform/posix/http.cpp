@@ -1,8 +1,8 @@
 // HTTP client, POSIX: plain sockets for http://, libcurl (or else the curl
 // program) for https://.
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/http.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/http.hpp>
+#include <windhover/platform/process.hpp>
 
 #include "../detail/sys.hpp"
 
@@ -28,7 +28,7 @@
 #define MSG_NOSIGNAL 0
 #endif
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace {
 
@@ -350,7 +350,7 @@ diag::Result<HttpResponse> viaCurl(const HttpRequest& req) {
     if (!curl) return diag::fail("", "https:// remote caches need the curl program on POSIX systems");
     static std::atomic<unsigned> counter{0};
     const auto tmp = std::filesystem::temp_directory_path() /
-                     std::format("kestrel-http-{}-{}", detail::currentProcessId(), counter.fetch_add(1));
+                     std::format("windhover-http-{}-{}", detail::currentProcessId(), counter.fetch_add(1));
     const auto bodyIn = tmp.string() + ".in", bodyOut = tmp.string() + ".out";
     ProcessSpec spec;
     spec.exe = *curl;
@@ -403,4 +403,4 @@ diag::Result<HttpResponse> HttpClient::request(const HttpRequest& request) {
     return impl_->curl->request(request);
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

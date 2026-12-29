@@ -1,9 +1,9 @@
-#include <kestrel/pkg/json.hpp>
+#include <windhover/pkg/json.hpp>
 
 #include <cstdlib>
 #include <format>
 
-namespace kestrel::pkg::json {
+namespace windhover::pkg::json {
 
 namespace {
 
@@ -144,7 +144,7 @@ private:
             }
         }
         v.kind = Value::Kind::Number;
-        // strtod: libc++ 18 has no floating-point from_chars. kestrel
+        // strtod: libc++ 18 has no floating-point from_chars. windhover
         // never calls setlocale, so the decimal point is '.'.
         const std::string text(t_.substr(start, p_ - start));
         v.number = std::strtod(text.c_str(), nullptr);
@@ -279,4 +279,4 @@ std::string escape(std::string_view s) {
     return out;
 }
 
-}  // namespace kestrel::pkg::json
+}  // namespace windhover::pkg::json

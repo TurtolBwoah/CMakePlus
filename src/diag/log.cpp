@@ -1,10 +1,10 @@
-#include <kestrel/diag/log.hpp>
+#include <windhover/diag/log.hpp>
 
 #include <atomic>
 #include <cstdio>
 #include <mutex>
 
-namespace kestrel::diag {
+namespace windhover::diag {
 
 namespace {
 
@@ -62,4 +62,4 @@ void logLine(Level l, std::string_view text) {
     write(l <= Level::Warning ? Stream::Err : Stream::Out, line);
 }
 
-}  // namespace kestrel::diag
+}  // namespace windhover::diag

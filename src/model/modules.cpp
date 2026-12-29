@@ -1,12 +1,12 @@
-#include <kestrel/model/modules.hpp>
+#include <windhover/model/modules.hpp>
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 
-namespace kestrel::model {
+namespace windhover::model {
 
 namespace {
 
@@ -176,4 +176,4 @@ void findModules(ProjectModel& pm) {
     pm.moduleScans.erase(dup.begin(), dup.end());
 }
 
-}  // namespace kestrel::model
+}  // namespace windhover::model

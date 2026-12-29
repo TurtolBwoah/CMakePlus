@@ -1,12 +1,12 @@
-// `kestrel import cmake` (Doc 10 §10.12) on File API models built in memory.
+// `wind import cmake` (Doc 10 §10.12) on File API models built in memory.
 #include "catch_amalgamated.hpp"
 
-#include <kestrel/export/cmake_import.hpp>
+#include <windhover/export/cmake_import.hpp>
 
 #include <filesystem>
 #include <fstream>
 
-using namespace kestrel;
+using namespace windhover;
 namespace fs = std::filesystem;
 namespace fa = pkg::fileapi;
 
@@ -41,13 +41,13 @@ fa::Target target(std::string name, std::string type, std::vector<std::string> s
 }  // namespace
 
 TEST_CASE("import cmake: target names") {
-    CHECK(exporter::kestrelTargetName("core") == "core");
-    CHECK(exporter::kestrelTargetName("my.lib") == "my_lib");
-    CHECK(exporter::kestrelTargetName("3d") == "t_3d");
+    CHECK(exporter::windhoverTargetName("core") == "core");
+    CHECK(exporter::windhoverTargetName("my.lib") == "my_lib");
+    CHECK(exporter::windhoverTargetName("3d") == "t_3d");
 }
 
 TEST_CASE("import cmake: sources collapse to globs only when exact") {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "import-globs";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "import-globs";
     fs::remove_all(root);
     for (const char* f : {"a/x.cpp", "a/y.cpp", "a/sub/z.cpp", "b/p.cpp", "b/q.cpp", "b/extra.cpp", "c/one.cpp"})
         touch(root / f);
@@ -64,7 +64,7 @@ TEST_CASE("import cmake: sources collapse to globs only when exact") {
 }
 
 TEST_CASE("import cmake: usage requirements become public or private") {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "import-model";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "import-model";
     fs::remove_all(root);
     for (const char* f : {"core/a.cpp", "core/b.cpp", "mid/m.cpp", "app/main.cpp", "t/t.cpp"}) touch(root / f);
 
@@ -136,7 +136,7 @@ TEST_CASE("import cmake: usage requirements become public or private") {
     CHECK(toml.find("[target.unit]\n# TODO: test 'unit' sets ENVIRONMENT") != std::string::npos);
     CHECK(toml.find("type = \"test\"") != std::string::npos);
     CHECK(toml.find("test.args = [\"t/data\"]\ntest.labels = [\"fast\"]\ntest.timeout = 30\ntest.working_dir = \"t\"") != std::string::npos);
-    // The custom target is a project-wide note; [configs] only says what differs from Kestrel's defaults.
+    // The custom target is a project-wide note; [configs] only says what differs from Windhover's defaults.
     CHECK(toml.find("# Note: add_custom_target() commands stay in CMake") != std::string::npos);
     CHECK(r.todos.size() == 1);  // only ENVIRONMENT needs a person
     CHECK(toml.find("[configs.debug]\n\n[configs.release]\ndebug_info = \"embedded\"\n") != std::string::npos);
@@ -144,7 +144,7 @@ TEST_CASE("import cmake: usage requirements become public or private") {
 }
 
 TEST_CASE("import cmake: private libraries of shared ones, file names and precompiled headers") {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "import-shared";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "import-shared";
     fs::remove_all(root);
     for (const char* f : {"core.cpp", "extra.cpp", "app.cpp", "pch.h"}) touch(root / f);
     fa::Codemodel cm;
@@ -182,7 +182,7 @@ TEST_CASE("import cmake: private libraries of shared ones, file names and precom
 
 TEST_CASE("import cmake: extra configurations keep CMake's first one the default") {
     fa::Codemodel cm;
-    cm.sourceDir = fs::path(KESTREL_TEST_TMP) / "import-configs";
+    cm.sourceDir = fs::path(WINDHOVER_TEST_TMP) / "import-configs";
     cm.buildDir = cm.sourceDir / "build";
     for (const char* n : {"Debug", "Release", "RelWithDebInfo", "MinSizeRel"}) cm.configurations.push_back({n, {}});
     const auto toml = exporter::importCmake(cm, {}).toml;
@@ -199,7 +199,7 @@ TEST_CASE("import cmake: extra configurations keep CMake's first one the default
 
 TEST_CASE("import cmake: many programs get component builds in debug") {
     fa::Codemodel cm;
-    cm.sourceDir = fs::path(KESTREL_TEST_TMP) / "import-many";
+    cm.sourceDir = fs::path(WINDHOVER_TEST_TMP) / "import-many";
     cm.buildDir = cm.sourceDir / "build";
     cm.configurations.push_back({"Debug", {}});
     const std::string expected = "[configs.debug]\nlink_mode = \"auto\"";
@@ -215,7 +215,7 @@ TEST_CASE("import cmake: many programs get component builds in debug") {
 }
 
 TEST_CASE("import cmake: optimized configurations keep their optimization level and lack of debug info") {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "import-release";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "import-release";
     touch(root / "a.cpp");
     const auto import = [&](std::vector<std::pair<std::string, std::string>> configs, const std::string& releaseFlags = {}) {
         fa::Codemodel cm;
@@ -247,7 +247,7 @@ TEST_CASE("import cmake: optimized configurations keep their optimization level 
 
 TEST_CASE("import cmake: no standard flag, unread _EXPORTS defines, libraries at the top of the build folder") {
     fa::Codemodel cm;
-    cm.sourceDir = fs::path(KESTREL_TEST_TMP) / "import-exports";
+    cm.sourceDir = fs::path(WINDHOVER_TEST_TMP) / "import-exports";
     cm.buildDir = cm.sourceDir / "build";
     fs::remove_all(cm.sourceDir);
     fs::create_directories(cm.sourceDir);
@@ -277,7 +277,7 @@ TEST_CASE("import cmake: no standard flag, unread _EXPORTS defines, libraries at
 
 TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tests judged by output") {
     fa::Codemodel cm;
-    cm.sourceDir = fs::path(KESTREL_TEST_TMP) / "import-c";
+    cm.sourceDir = fs::path(WINDHOVER_TEST_TMP) / "import-c";
     cm.buildDir = cm.sourceDir / "build";
     auto cbc = target("suite.cbc", "EXECUTABLE", {"cbc.c"});
     cbc.compileGroups[0].language = "C";
@@ -299,14 +299,14 @@ TEST_CASE("import cmake: C with GNU extensions, old standards, dotted names, tes
     CHECK(toml.find("c_std is left out") != std::string::npos);
     CHECK(toml.find("output_name = \"suite.cbc\"") != std::string::npos);
     CHECK(toml.find("output_name = \"old") == std::string::npos);
-    CHECK(toml.find("type = \"test\"") == std::string::npos);  // Kestrel judges by exit code only
+    CHECK(toml.find("type = \"test\"") == std::string::npos);  // Windhover judges by exit code only
     CHECK(toml.find("left out: old_fails") != std::string::npos);
     CHECK(toml.find("set test.working_dir") != std::string::npos);
 }
 
 TEST_CASE("import cmake: CMake's own target for the std module becomes import_std") {
     fa::Codemodel cm;
-    cm.sourceDir = fs::path(KESTREL_TEST_TMP) / "import-std";
+    cm.sourceDir = fs::path(WINDHOVER_TEST_TMP) / "import-std";
     cm.buildDir = cm.sourceDir / "build";
     fs::remove_all(cm.sourceDir);
     fs::create_directories(cm.sourceDir);
@@ -326,7 +326,7 @@ TEST_CASE("import cmake: CMake's own target for the std module becomes import_st
 }
 
 TEST_CASE("import cmake: OBJECT libraries stay dependencies of every target that takes their objects") {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "import-objects";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "import-objects";
     fs::remove_all(root);
     for (const char* f : {"one.cpp", "two.cpp", "main.cpp"}) touch(root / f);
 
@@ -358,7 +358,7 @@ TEST_CASE("import cmake: OBJECT libraries stay dependencies of every target that
 }
 
 TEST_CASE("import cmake: a tree built with MSVC keeps the compiler's own rules") {
-    const fs::path root = fs::path(KESTREL_TEST_TMP) / "import-msvc";
+    const fs::path root = fs::path(WINDHOVER_TEST_TMP) / "import-msvc";
     fs::remove_all(root);
     touch(root / "a.cpp");
     fa::Codemodel cm;

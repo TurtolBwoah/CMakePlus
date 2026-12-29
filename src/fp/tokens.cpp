@@ -1,9 +1,9 @@
-#include <kestrel/fp/tokens.hpp>
+#include <windhover/fp/tokens.hpp>
 
 #include <cstdint>
 #include <vector>
 
-namespace kestrel::fp {
+namespace windhover::fp {
 
 namespace {
 
@@ -212,4 +212,4 @@ std::optional<std::vector<Token>> tokenize(std::string_view text) {
     return tokens;
 }
 
-}  // namespace kestrel::fp
+}  // namespace windhover::fp

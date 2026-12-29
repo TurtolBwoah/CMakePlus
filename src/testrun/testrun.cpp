@@ -1,7 +1,7 @@
-#include <kestrel/testrun/testrun.hpp>
+#include <windhover/testrun/testrun.hpp>
 
-#include <kestrel/fp/path.hpp>
-#include <kestrel/platform/fs.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/platform/fs.hpp>
 
 #include <algorithm>
 #include <format>
@@ -9,7 +9,7 @@
 #include <mutex>
 #include <thread>
 
-namespace kestrel::testrun {
+namespace windhover::testrun {
 
 namespace {
 
@@ -362,4 +362,4 @@ std::string junitXml(std::string_view suite, std::span<const TestResult> results
     return x;
 }
 
-}  // namespace kestrel::testrun
+}  // namespace windhover::testrun

@@ -1,6 +1,6 @@
-#include <kestrel/platform/channel.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
+#include <windhover/platform/channel.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -22,7 +22,7 @@
 #include <random>
 #include <system_error>
 
-namespace kestrel::platform {
+namespace windhover::platform {
 
 namespace {
 
@@ -208,7 +208,7 @@ void Channel::shutdown() noexcept {
 
 diag::Result<LocalServer> LocalServer::open() {
     std::random_device random;
-    const std::string address = std::format("\\\\.\\pipe\\kestrel-{}-{:08x}{:08x}", ::GetCurrentProcessId(), random(), random());
+    const std::string address = std::format("\\\\.\\pipe\\windhover-{}-{:08x}{:08x}", ::GetCurrentProcessId(), random(), random());
     const HANDLE h = listenAt(address, true);
     if (h == INVALID_HANDLE_VALUE) return failed("cannot listen on " + address);
     const HANDLE stopped = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -245,4 +245,4 @@ LocalServer::~LocalServer() {
     if (wake_ != -1) ::CloseHandle(handle(wake_));
 }
 
-}  // namespace kestrel::platform
+}  // namespace windhover::platform

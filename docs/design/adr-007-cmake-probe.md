@@ -8,13 +8,13 @@
 
 vcpkg ports describe their usage as CMake package configs (`*Config.cmake`,
 `*Targets.cmake`). These are programs in a Turing-complete language and rely heavily on
-generator expressions. Kestrel needs only the result for each configuration: include
+generator expressions. Windhover needs only the result for each configuration: include
 folders, defines, compile options and libraries.
 
 ## Decision
 
-- CMake runs only to resolve packages. Kestrel writes a small probe project under
-  `.kestrel/probe/<hash>/`, with one subdirectory per package reference, and configures
+- CMake runs only to resolve packages. Windhover writes a small probe project under
+  `.windhover/probe/<hash>/`, with one subdirectory per package reference, and configures
   it once with the vcpkg toolchain and the project's compilers (Ninja Multi-Config, Debug
   and Release). It reads the result through the CMake File API (codemodel-v2) and
   subtracts a baseline target, so only what the package adds remains.
@@ -22,7 +22,7 @@ folders, defines, compile options and libraries.
   don't change dependencies never start CMake.
 - Two cheaper paths come before the probe: CPS files (read directly) and
   `manual = { ... }` (no probe at all).
-- `kestrel import cmake` reuses the same File API reader (`pkg/fileapi`).
+- `wind import cmake` reuses the same File API reader (`pkg/fileapi`).
 
 ## Alternatives considered
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build one project with CMake, Meson and Kestrel and record the time of every step.
+"""Build one project with CMake, Meson and Windhover and record the time of every step.
 
-compare.py --project abseil|protobuf|arrow --kestrel <exe> --work <dir> --out <dir>
+compare.py --project abseil|protobuf|arrow --wind <exe> --work <dir> --out <dir>
            --set <name>   which compiler set to run (see SETS)
            [--reps 3] [--trace]
 """
@@ -140,19 +140,19 @@ class Meson(Tool):
                 *(["-Dcpp_args=-ftime-trace", "-Dc_args=-ftime-trace"] if self.b.trace else [])]
 
 
-class Kestrel(Tool):
+class Windhover(Tool):
     def dir(self):
         return self.b.src / "out" / self.b.config
 
     def clean(self):
         remove(self.b.src / "out")
-        remove(self.b.src / ".kestrel")
+        remove(self.b.src / ".windhover")
 
     def configure(self):  # what `build` does before it starts the first compiler
-        return [self.b.kestrel, "-C", str(self.b.src), "graph", "-c", self.b.config]
+        return [self.b.wind, "-C", str(self.b.src), "graph", "-c", self.b.config]
 
     def build(self):
-        return [self.b.kestrel, "-C", str(self.b.src), "build", "-c", self.b.config,
+        return [self.b.wind, "-C", str(self.b.src), "build", "-c", self.b.config,
                 *(["--time-trace"] if self.b.trace else [])]
 
 
@@ -170,7 +170,7 @@ class Bench:
         self.p, self.config, self.trace = PROJECTS[a.project], a.config, a.trace
         self.work = Path(a.work).resolve()
         self.work.mkdir(parents=True, exist_ok=True)
-        self.kestrel = str(Path(a.kestrel).resolve())
+        self.wind = str(Path(a.wind).resolve())
         self.meson = [sys.executable, "-m", "mesonbuild.mesonmain"]
         self.name, self.src = a.project, fetch(a.project, self.work)
         self.out = Path(a.out).resolve()
@@ -194,18 +194,18 @@ class Bench:
 
 def main():
     ap = argparse.ArgumentParser()
-    for o in ("project", "kestrel", "work", "out"):
+    for o in ("project", "wind", "work", "out"):
         ap.add_argument("--" + o, required=True)
     ap.add_argument("--config", default="debug")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--edits", type=int, default=5)
     ap.add_argument("--trace", action="store_true", help="Clang -ftime-trace in every compile")
-    ap.add_argument("--family", required=True, help="compiler for all three: gcc, msvc or kestrel-clang")
-    ap.add_argument("--extra", default="", help="more Kestrel runs: nopch,default")
+    ap.add_argument("--family", required=True, help="compiler for all three: gcc, msvc or windhover-clang")
+    ap.add_argument("--extra", default="", help="more Windhover runs: nopch,default")
     a = ap.parse_args()
     b = Bench(a)
-    env = dict(os.environ, KESTREL_TOOLCHAIN=a.family)
-    cm, me, cp = CMake("cmake", b), Meson("meson", b), Kestrel("kestrel", b)
+    env = dict(os.environ, WINDHOVER_TOOLCHAIN=a.family)
+    cm, me, cp = CMake("cmake", b), Meson("meson", b), Windhover("windhover", b)
     tools = [cm, me, cp]
     result = dict(project=a.project, config=a.config, family=a.family, cpus=os.cpu_count(),
                   system=sys.platform, versions={}, import_s=0, clean={}, edits={}, steps={}, sources={})
@@ -223,19 +223,19 @@ def main():
     traced, b.trace = b.trace, False
     b.run(cm.configure(kept), "warmup-cmake.log", env)
     b.trace = traced
-    result["import_s"] = b.run([b.kestrel, "-C", str(b.src), "import", "cmake", str(kept), "--force"], "import.log", env)
-    manifest = b.src / "kestrel.toml"
+    result["import_s"] = b.run([b.wind, "-C", str(b.src), "import", "cmake", str(kept), "--force"], "import.log", env)
+    manifest = b.src / "windhover.toml"
     original = manifest.read_text(encoding="utf-8")
-    shutil.copy(manifest, b.out / "kestrel.toml")
+    shutil.copy(manifest, b.out / "windhover.toml")
     result["versions"]["toolchain"] = subprocess.run(
-        [b.kestrel, "-C", str(b.src), "doctor"], capture_output=True, text=True, env=env).stdout.split("selected", 1)[-1].splitlines()[0].strip()
+        [b.wind, "-C", str(b.src), "doctor"], capture_output=True, text=True, env=env).stdout.split("selected", 1)[-1].splitlines()[0].strip()
 
     variants = [(t.name, t, env, original) for t in tools]
     if "nopch" in a.extra:
-        variants.append(("kestrel-nopch", cp, env,
+        variants.append(("windhover-nopch", cp, env,
                          original.replace("std_pch = true", "std_pch = false").replace("project_pch = true", "project_pch = false")))
     if "default" in a.extra:
-        variants.append(("kestrel-default", cp, dict(env, KESTREL_TOOLCHAIN="kestrel-clang"), original))
+        variants.append(("windhover-default", cp, dict(env, WINDHOVER_TOOLCHAIN="windhover-clang"), original))
 
     def clean_build(name, tool, tenv, text, rep):
         manifest.write_text(text, encoding="utf-8")

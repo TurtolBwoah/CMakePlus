@@ -1,7 +1,7 @@
-// Private to the manifest module: the syntax tree of a kestrel.build script.
+// Private to the manifest module: the syntax tree of a windhover.build script.
 #pragma once
 
-#include <kestrel/diag/error.hpp>
+#include <windhover/diag/error.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace kestrel::manifest::script {
+namespace windhover::manifest::script {
 
 // A position in one of the files the interpreter has read.
 struct Pos {
@@ -67,4 +67,4 @@ using NodePtr = std::unique_ptr<Node>;
 // names the file in errors. Throws ScriptError.
 [[nodiscard]] NodePtr parseScript(std::string_view text, std::uint32_t file, const std::string& display);
 
-}  // namespace kestrel::manifest::script
+}  // namespace windhover::manifest::script

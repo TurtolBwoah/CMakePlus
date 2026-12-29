@@ -1,4 +1,4 @@
-# ADR-010: An optional build script, `kestrel.build`
+# ADR-010: An optional build script, `windhover.build`
 
 - **Status:** accepted
 - **Date:** 2026-12-27
@@ -7,12 +7,12 @@
 ## Context
 
 The manifest was declarative on purpose: no variables, functions or loops. The owner asked for a
-flexible language "just like cmake but better". Real manifests show the need: the one of Kestrel
+flexible language "just like cmake but better". Real manifests show the need: the one of Windhover
 itself repeats one library and one test description 25 times.
 
 ## Decision
 
-- **Optional.** `kestrel.toml` stays, and stays the first choice. A `kestrel.build` script
+- **Optional.** `windhover.toml` stays, and stays the first choice. A `windhover.build` script
   replaces it or extends it.
 - **A script only makes a manifest.** It builds the tree of tables that TOML would describe,
   and the manifest parser validates that tree, with the positions of the script. Keys, checks
@@ -44,4 +44,4 @@ itself repeats one library and one test description 25 times.
 
 - `run()` starts its program with every command. The guide says so; slow work belongs in a generate step.
 - `pch --apply` and `templates --apply` edit only TOML. For a target of a script they say what to add.
-- Editors have no completion for scripts; `kestrel show` prints the resulting TOML.
+- Editors have no completion for scripts; `wind show` prints the resulting TOML.

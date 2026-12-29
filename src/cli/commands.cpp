@@ -1,15 +1,15 @@
 #include "cli.hpp"
 
-#include <kestrel/diag/log.hpp>
-#include <kestrel/exec/ahead.hpp>
-#include <kestrel/exec/ninja.hpp>
-#include <kestrel/export/export.hpp>
-#include <kestrel/fp/hash.hpp>
-#include <kestrel/fp/path.hpp>
-#include <kestrel/model/model.hpp>
-#include <kestrel/platform/fs.hpp>
-#include <kestrel/platform/process.hpp>
-#include <kestrel/profile/profile.hpp>
+#include <windhover/diag/log.hpp>
+#include <windhover/exec/ahead.hpp>
+#include <windhover/exec/ninja.hpp>
+#include <windhover/export/export.hpp>
+#include <windhover/fp/hash.hpp>
+#include <windhover/fp/path.hpp>
+#include <windhover/model/model.hpp>
+#include <windhover/platform/fs.hpp>
+#include <windhover/platform/process.hpp>
+#include <windhover/profile/profile.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -20,14 +20,14 @@
 #include <map>
 #include <set>
 
-namespace kestrel::cli {
+namespace windhover::cli {
 
 namespace fs = std::filesystem;
 
 int cmdClean(Session& s, std::optional<std::string> config, bool all) {
     std::vector<fs::path> remove;
     if (all) {
-        remove = {s.root / "out", s.root / ".kestrel"};
+        remove = {s.root / "out", s.root / ".windhover"};
     } else {
         std::string cfg;
         if (config) {
@@ -41,7 +41,7 @@ int cmdClean(Session& s, std::optional<std::string> config, bool all) {
             auto m = manifest::loadWorkspace(s.root, ignored, files, inputs);
             cfg = m ? model::configNames(*m).front() : "debug";
         }
-        remove = {s.root / "out" / cfg, s.root / ".kestrel" / cfg};
+        remove = {s.root / "out" / cfg, s.root / ".windhover" / cfg};
     }
     for (const auto& p : remove) {
         std::error_code ec;
@@ -98,7 +98,7 @@ int cmdDoctor(Session& s) {
     auto line = [](std::string_view k, std::string_view v) {
         diag::write(diag::Stream::Out, std::format("  {:<22} {}\n", k, v));
     };
-    diag::write(diag::Stream::Out, std::format("kestrel {}\n\nproject\n", KESTREL_VERSION));
+    diag::write(diag::Stream::Out, std::format("windhover {}\n\nproject\n", WINDHOVER_VERSION));
     line("root", platform::toUtf8(s.root));
     line("name", s.manifest->project.name.value);
     std::string cfgs;
@@ -209,7 +209,7 @@ int cmdReport(Session& s, std::optional<std::string> config, std::size_t top, bo
 
 int cmdIde(Session& s, const std::vector<std::string>& args) {
     if (args.size() != 1 || args.front() != "vs") {
-        diag::write(diag::Stream::Err, "usage: kestrel ide vs\n");
+        diag::write(diag::Stream::Err, "usage: wind ide vs\n");
         return kUsage;
     }
     std::vector<Prepared> prepared;
@@ -220,7 +220,7 @@ int cmdIde(Session& s, const std::vector<std::string>& args) {
     }
     std::vector<const graph::Graph*> graphs;
     for (const auto& p : prepared) graphs.push_back(&*p.graph);
-    std::string self = "kestrel";
+    std::string self = "wind";
     if (auto exe = platform::executablePath()) self = platform::toUtf8(*exe);
     const auto files = exporter::visualStudioFiles(graphs, self);
     const std::pair<fs::path, const std::string*> outputs[] = {
@@ -236,7 +236,7 @@ int cmdIde(Session& s, const std::vector<std::string>& args) {
         }
         diag::info("wrote {}", platform::toUtf8(path));
     }
-    diag::info("open the folder in Visual Studio: Build runs kestrel, F5 lists every program and test");
+    diag::info("open the folder in Visual Studio: Build runs windhover, F5 lists every program and test");
     return kOk;
 }
 
@@ -292,7 +292,7 @@ int cmdWatch(Session& s, const BuildOptions& o) {
     }
     // Background builds give way to the editor and the user's own work.
     platform::lowerPriority();
-    // Each round is an ordinary `kestrel build` (no state of its own).
+    // Each round is an ordinary `wind build` (no state of its own).
     platform::ProcessSpec spec;
     spec.exe = *self;
     spec.cwd = s.root;
@@ -325,10 +325,10 @@ int cmdWatch(Session& s, const BuildOptions& o) {
 
 int cmdWarm(Session& s, const BuildOptions& o) {
     const auto& cache = s.manifest->cache;
-    if (!cache || !cache->backend || cache->backend->value != manifest::CacheBackend::Kestrel ||
+    if (!cache || !cache->backend || cache->backend->value != manifest::CacheBackend::Windhover ||
         !(cache->portable ? cache->portable->value : cache->remote.has_value())) {
         diag::write(diag::Stream::Err, "error: warm builds in another folder, so it needs a cache that folders share:\n\n"
-                                       "[cache]\nbackend = \"kestrel\"\nportable = true\n");
+                                       "[cache]\nbackend = \"windhover\"\nportable = true\n");
         return kUsage;
     }
     if (platform::onBattery()) {
@@ -385,9 +385,9 @@ int cmdWarm(Session& s, const BuildOptions& o) {
         return failed("git submodule update");
     const fs::path project = tree / platform::fromUtf8(inRepository);
     // The project's saved options, as in the checkout that the results are for.
-    fs::create_directories(project / ".kestrel", ec);
-    if (!fs::copy_file(s.root / ".kestrel" / "options", project / ".kestrel" / "options", fs::copy_options::overwrite_existing, ec))
-        fs::remove(project / ".kestrel" / "options", ec);
+    fs::create_directories(project / ".windhover", ec);
+    if (!fs::copy_file(s.root / ".windhover" / "options", project / ".windhover" / "options", fs::copy_options::overwrite_existing, ec))
+        fs::remove(project / ".windhover" / "options", ec);
     diag::info("building {} of {} in {}", commit.substr(0, 10), branch, platform::toUtf8(project));
     platform::ProcessSpec spec;
     spec.exe = *self;
@@ -415,7 +415,7 @@ int cmdAhead(Session& s, const std::optional<std::string>& config, const std::st
     fs::path plan;
     std::int64_t newest = 0;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(s.root / ".kestrel", ec)) {
+    for (const auto& e : fs::directory_iterator(s.root / ".windhover", ec)) {
         if (config && platform::toUtf8(e.path().filename()) != *config) continue;
         const auto log = platform::statFile(s.root / "out" / e.path().filename() / ".ninja_log");
         const fs::path candidate = e.path() / "graph.bin";
@@ -445,4 +445,4 @@ int cmdAhead(Session& s, const std::optional<std::string>& config, const std::st
     return kOk;
 }
 
-}  // namespace kestrel::cli
+}  // namespace windhover::cli
