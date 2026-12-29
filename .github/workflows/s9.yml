@@ -13,15 +13,3 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: windhover-windows-x64, path: k, run-id: 52549435929, github-token: "${{ github.token }}" }
       - run: python spikes/s9/probe.py k/wind.exe "$env:RUNNER_TEMP/w"
-  mac:
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWINDHOVER_WERROR=ON && cmake --build build --target wind ninja
-      - run: |
-          rc=0
-          for t in own_cache_portable own_cache pch_elsewhere warm shard; do
-            python3 tests/integration/features_test.py --wind build/bin/wind --work "$RUNNER_TEMP/w-$t" --only $t || { rc=1; echo "FAIL $t"; }
-          done
-          exit $rc
