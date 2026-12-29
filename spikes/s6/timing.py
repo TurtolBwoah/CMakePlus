@@ -38,7 +38,7 @@ one = W / "one" / "project"; shutil.copytree(src, one)
 e = dict(vcvars()) if os.name == "nt" else {}
 run("", one, "cmake", "-S", ".", "-B", "cm", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Debug", *flags, **e)
 run("", one, kestrel, "import", "cmake", "cm", "--force")
-m = one / "kestrel.toml"; text = m.read_text(encoding="utf-8")
+m = one / "kestrel.toml"; text = m.read_text(encoding="utf-8").replace('"cm/version.rc", ', "")
 assert "[cache]" not in text
 off = text + '\n[cache]\nbackend = "kestrel"\nportable = false\n'; on = off.replace("portable = false", "portable = true")
 m.write_text(on, encoding="utf-8")
