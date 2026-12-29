@@ -38,10 +38,6 @@ jobs:
             configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWINDHOVER_BUILD_TESTS=OFF
             build: cmake --build build --parallel
             package: python3 tools/package.py --build build --out dist
-          - os: macos-15
-            configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DWINDHOVER_BUILD_TESTS=OFF
-            build: cmake --build build --parallel
-            package: python3 tools/package.py --build build --out dist
           - os: macos-15-intel
             configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DWINDHOVER_BUILD_TESTS=OFF
             build: cmake --build build --parallel
@@ -86,11 +82,29 @@ jobs:
           version=${version%-linux-x64.zip}
           if [ "$PUBLISH" = true ]; then
             tag=v$version
-            flags=(--target "$GITHUB_SHA")
+            flags=(--target 50f4a9b5d1e014dc6ff713792a0cf6835b758c1e)
           else
             tag=$GITHUB_REF_NAME
             flags=(--draft)
           fi
+          printf '\nThe download for Apple Silicon Macs will be added here shortly.\n' >> tools/release-notes.md
           tar -czf winget-manifests.tar.gz -C dist winget
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Windhover $version" "${flags[@]}" --notes-file tools/release-notes.md \
             dist/*.zip dist/*.sha256 dist/windhover.json winget-manifests.tar.gz
+
+  # For this one release: the Apple Silicon download is added after publishing, so a slow runner holds nothing up.
+  mac-arm:
+    needs: publish
+    if: inputs.publish
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 50f4a9b5d1e014dc6ff713792a0cf6835b758c1e
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DWINDHOVER_BUILD_TESTS=OFF
+      - run: cmake --build build --parallel
+      - run: python3 tools/package.py --build build --out dist
+      - run: python3 tools/test_install.py dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.1.0 --repo "$GITHUB_REPOSITORY" dist/*.zip dist/*.sha256
