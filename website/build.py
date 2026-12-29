@@ -47,6 +47,11 @@ def write(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def version():
+    """The version of the source this site is built from."""
+    return re.search(r"project\(windhover VERSION ([\d.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))[1]
+
+
 def pages():
     env = jinja2.Environment(loader=jinja2.FileSystemLoader([HERE / "pages", HERE / "docs-theme"]), autoescape=True,
                              undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True)
@@ -57,7 +62,7 @@ def pages():
         folder = "" if name in ("index", "404") else name + "/"
         # GitHub shows 404.html at any depth, so its links must start at the top.
         root = urllib.parse.urlsplit(SITE_URL).path if name == "404" else "../" if folder else "./"
-        text = env.get_template(source.name).render(page=name, root=root, url=SITE_URL + folder, repo=REPO_URL, results=results())
+        text = env.get_template(source.name).render(page=name, root=root, url=SITE_URL + folder, repo=REPO_URL, results=results(), version=version())
         write(SITE / (name + ".html" if name == "404" else folder + "index.html"), text)
 
 

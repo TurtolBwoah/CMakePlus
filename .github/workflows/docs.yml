@@ -2,9 +2,9 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "website/**", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "website/**", "mkdocs.yml", "requirements-docs.txt", "CMakeLists.txt", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/**", "website/**", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "website/**", "mkdocs.yml", "requirements-docs.txt", "CMakeLists.txt", ".github/workflows/docs.yml"]
   workflow_dispatch:
 permissions:
   contents: read

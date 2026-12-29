@@ -71,6 +71,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -85,11 +86,11 @@ jobs:
           version=${version%-linux-x64.zip}
           if [ "$PUBLISH" = true ]; then
             tag=v$version
-            flags=(--target "$GITHUB_SHA" --notes "Install: see the readme.")
+            flags=(--target "$GITHUB_SHA")
           else
             tag=$GITHUB_REF_NAME
-            flags=(--draft --notes "Draft: review the notes and the manifests before publishing.")
+            flags=(--draft)
           fi
           tar -czf winget-manifests.tar.gz -C dist winget
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Windhover $version" "${flags[@]}" \
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Windhover $version" "${flags[@]}" --notes-file tools/release-notes.md \
             dist/*.zip dist/*.sha256 dist/windhover.json winget-manifests.tar.gz

@@ -9,7 +9,7 @@
 # so an include that breaks the layering rules fails to compile. The full
 # rule set lives in tools/layers.toml and is checked by tools/check_layering.py.
 cmake_minimum_required(VERSION 3.25)
-project(windhover VERSION 0.0.1 LANGUAGES C CXX)
+project(windhover VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
