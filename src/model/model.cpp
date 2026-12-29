@@ -860,7 +860,8 @@ Result<ProjectModel> Builder::run(std::string_view configName) {
     const tc::Platform platform = tc_.platform();
     if (pm.config.componentAuto) {
         // Only on Linux and the like. On Windows each DLL would have its own copy of a header's static
-        // variables, and on a Mac nothing tells that an interface stayed the same. A build checks that the
+        // variables and inline functions, so code that compares their addresses would go wrong unnoticed
+        // (abseil's type ids do), and on a Mac nothing tells that an interface stayed the same. A build checks that the
         // programs find every symbol (exec::programsFindSymbols), which needs the loader of this machine.
         const bool works = platform.format == tc::ObjectFormat::Elf && platform.name.empty() && lto == tc::Lto::Off;
         pm.config.component = pm.config.componentAuto = works && !keepStatic_ && manyUseOneLibrary();

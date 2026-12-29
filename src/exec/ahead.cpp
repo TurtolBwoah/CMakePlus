@@ -73,6 +73,7 @@ Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, cons
         const std::int64_t started = platform::statFile(unsaved).mtimeNs;
 
         auto argv = compilerArgv(g, a, tools);
+        std::string objectName;
         const auto setNext = [&](std::string_view option, const fs::path& value) {
             const auto it = std::ranges::find(argv, option);
             if (it == argv.end() || it + 1 == argv.end()) return false;
@@ -82,6 +83,10 @@ Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, cons
         if (clangCl) {
             const auto fo = std::ranges::find_if(argv, [](const std::string& x) { return x.starts_with("/Fo"); });
             if (fo == argv.end()) continue;
+            // With debug information the object names itself, as the driver would write it. What stays
+            // different is the command line in there, which has the -remap-file of below.
+            if (std::ranges::any_of(argv, [](const std::string& x) { return x == "/Z7" || x == "/Zi" || x.starts_with("-g"); }))
+                objectName = platform::toUtf8(fs::path(root).make_preferred() / platform::fromUtf8(fo->substr(3)));
             *fo = "/Fo" + platform::toUtf8(object);
         } else if (argv.empty() || !setNext("-o", object) || !setNext("-MF", depfile)) {
             continue;
@@ -89,6 +94,7 @@ Result<std::size_t> compileAhead(const graph::Graph& g, const Tools& tools, cons
         const auto cc1 = [&](std::string x) { argv.insert(argv.end(), {"-Xclang", std::move(x)}); };
         cc1("-remap-file");
         cc1(main + ";" + platform::toUtf8(unsaved));
+        if (!objectName.empty()) cc1("-object-file-name=" + objectName);
         if (!a.implicitOutputs.empty()) {  // the object names the .dwo where a build will have it
             cc1("-split-dwarf-file");
             cc1(rel(g.artifact(a.implicitOutputs.front()).path));

@@ -2442,7 +2442,10 @@ def test_ahead(kestrel, work):
         [target.ahead]
         type = "executable"
         sources = ["src/*.cpp"]
-        """, "src/v.h": "#pragma once\ninline int v() { return 1; }\n",
+        """ + ("""
+        [configs.debug]
+        debug_info = "none"  # clang-cl writes its own command line into it, and ahead adds an option
+        """ if WINDOWS else ""), "src/v.h": "#pragma once\ninline int v() { return 1; }\n",
         "src/main.cpp": '#include "v.h"\nint main() { return v() - 1; }\n'})
     env = dict(os.environ)
     if WINDOWS and shutil.which("clang-cl"):

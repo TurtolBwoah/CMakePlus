@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ["self msvc component", "self kestrel-clang component", "abseil msvc component", "abseil kestrel-clang component", "protobuf kestrel-clang ahead", "protobuf clang-cl ahead"]
+        run: ["protobuf kestrel-clang ahead"]
     runs-on: windows-2022
     timeout-minutes: 90
     name: ${{ matrix.run }}

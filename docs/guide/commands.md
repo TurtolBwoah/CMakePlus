@@ -272,7 +272,7 @@ kestrel ahead [-c <config>] <file>
 For editors: compiles the text on standard input as the content of `<file>`, at low priority. A build after
 that text was saved uses the result instead of compiling; see
 [building while you type](faster-builds.md#building-while-you-type). Without `-c` it uses the configuration that was
-built last. It needs Clang and an earlier build, and it reports no compile errors.
+built last. It needs Clang (clang-cl or Kestrel Clang on Windows) and an earlier build, and it reports no compile errors.
 
 ## `fetch`
 
