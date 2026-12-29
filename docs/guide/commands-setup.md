@@ -18,6 +18,15 @@ what it needs by itself, so `fetch` is for running ahead of time, for example fr
 wind fetch >/dev/null 2>&1 &
 ```
 
+## `add`
+
+```text
+wind add <library>... [--to <target>]
+```
+
+Adds [libraries from vcpkg](dependencies.md) to `windhover.toml` and installs them. `--to` names the target that uses
+them, when there are several. It downloads vcpkg if there is none.
+
 ## `deps`
 
 ```text

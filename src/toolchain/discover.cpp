@@ -746,8 +746,9 @@ bool tunedClangOffered() noexcept {
 #endif
 }
 
-std::optional<std::filesystem::path> tunedClangDir() {
-    if (auto d = platform::getEnv("WINDHOVER_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
+namespace {
+// Where programs keep their data for this user.
+std::optional<std::filesystem::path> dataDir() {
     std::filesystem::path base;
 #ifdef _WIN32
     if (auto l = platform::getEnv("LOCALAPPDATA"); l && !l->empty()) base = platform::fromUtf8(*l);
@@ -757,6 +758,21 @@ std::optional<std::filesystem::path> tunedClangDir() {
     else if (auto h = platform::getEnv("HOME"); h && !h->empty()) base = platform::fromUtf8(*h) / ".local" / "share";
     else return std::nullopt;
 #endif
+    return base;
+}
+}  // namespace
+
+std::optional<std::filesystem::path> ownVcpkgDir() {
+    const auto base = dataDir();
+    if (!base) return std::nullopt;
+    return *base / "windhover" / "vcpkg";
+}
+
+std::optional<std::filesystem::path> tunedClangDir() {
+    if (auto d = platform::getEnv("WINDHOVER_CLANG_DIR"); d && !d->empty()) return platform::fromUtf8(*d);
+    const auto found = dataDir();
+    if (!found) return std::nullopt;
+    const std::filesystem::path base = *found;
     const auto dir = [&](const char* name) { return base / name / "clang" / std::string(kTunedClangVersion); };
     // One installed under a former name serves too.
     std::error_code ec;

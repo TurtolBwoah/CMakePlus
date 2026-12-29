@@ -148,6 +148,18 @@ def main():
         check("vcpkg:" in out and "LINK" in out, f"expected reinstall and relink:\n{out}")
         check(program(root, "debug") == (0, "answer 43"), f"after change: {program(root, 'debug')}")
 
+        # add: the lines in windhover.toml and the install; a failure leaves the file alone
+        manifest(root, deps="", packages="")
+        run(wind, root, "add", "hello")
+        with open(os.path.join(root, "windhover.toml"), encoding="utf-8") as f:
+            added = f.read()
+        check('hello = "*"' in added and 'packages = ["hello"]' in added, f"add:\n{added}")
+        run(wind, root, "build")
+        check(program(root, "debug") == (0, "answer 43"), f"after add: {program(root, 'debug')}")
+        run(wind, root, "add", "no-such-library", expect=1)
+        with open(os.path.join(root, "windhover.toml"), encoding="utf-8") as f:
+            check(f.read() == added, "a failed add changed windhover.toml")
+
         # dynamic: a DLL triplet (Windows deploys the DLL next to the program,
         # Linux links with an rpath from the package's CMake config)
         manifest(root, extra='\n[vcpkg]\nlinkage = "dynamic"\n')

@@ -41,6 +41,7 @@ packages = ["fmt"]
 ```console
 wind new hello           # starts a project in a new folder
 wind run                 # builds it and starts it
+wind add fmt             # adds a library
 wind build -c release    # writes out/release/bin/hello
 wind test                # builds and runs the test targets
 ```
