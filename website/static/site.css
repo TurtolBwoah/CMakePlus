@@ -1,14 +1,12 @@
 /* Works with nav.css, which has the fonts and the colors */
 :root {
-  color-scheme: light dark;
   --page: #fff; --text: var(--ink); --quiet: #4d6070; --line: #b9cbd8; --tint: var(--sky); --chip: #e9f1f6; --link: #b8380b; --bar: #9db4c4; --own: var(--orange);
 }
-@media (prefers-color-scheme: dark) {
-  :root { --page: #14222f; --text: #eef3f7; --quiet: #a9bac8; --line: #3a4f61; --tint: #1f3446; --chip: #2a4257; --link: var(--yellow); --bar: #5f788c; --own: var(--yellow); }
-}
+:root[data-theme="dark"] { --page: #14222f; --text: #eef3f7; --quiet: #a9bac8; --line: #3a4f61; --tint: #1f3446; --chip: #2a4257; --link: var(--yellow); --bar: #5f788c; --own: var(--yellow); }
 * { box-sizing: border-box; }
+main { flex: 1; background: var(--page); }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--page); color: var(--text); font: 400 1.125rem/1.55 "Uncut Sans", system-ui, sans-serif; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; color: var(--text); font: 400 1.125rem/1.55 "Uncut Sans", system-ui, sans-serif; }
 a { color: var(--link); text-underline-offset: .15em; }
 :focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
 h1, h2, h3 { line-height: 1.15; text-wrap: balance; margin: 0 0 1rem; }
@@ -119,10 +117,7 @@ th { font-weight: 650; }
 footer { background: var(--ink); color: #dbe4ec; padding-block: 2.5rem; font-size: .95rem; }
 footer a { color: #fff; margin-right: 1.4rem; }
 footer p { max-width: none; }
-@media (prefers-color-scheme: dark) {
-  .page .code, main > section .code { background: #0c1720; }
-  footer { background: #0c1720; }
-}
+:root[data-theme="dark"] :is(.page .code, main > section .code, footer) { background: #0c1720; }
 @media (max-width: 60rem) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .hero h1 { font-size: min(33vw, 12rem); }
