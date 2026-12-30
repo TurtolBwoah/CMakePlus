@@ -86,7 +86,7 @@ Or with [Scoop](https://scoop.sh):
 scoop install https://raw.githubusercontent.com/TurtolBwoah/Windhover/main/bucket/windhover.json
 ```
 
-Then open a new terminal and run `wind doctor` in a project to see which compiler it found. Run the same command again to
+Then open a new terminal and run `wind doctor` to see which compiler it found. Run the same command again to
 update, or `scoop update windhover` with Scoop. You still need a C++ compiler: Visual Studio 2022, GCC 14 or Clang 18, or newer.
 
 <details>

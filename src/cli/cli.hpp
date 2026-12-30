@@ -92,7 +92,7 @@ std::string& firstIndexedCode();
 // at -C or the current directory) and loads the manifest. Reports problems.
 [[nodiscard]] bool loadProject(Session& s);
 // Only locates the project root (for commands that work with a broken manifest).
-[[nodiscard]] bool findRoot(Session& s);
+[[nodiscard]] bool findRoot(Session& s, bool report = true);
 
 struct Prepared {
     std::unique_ptr<toolchain::Toolchain> toolchain;

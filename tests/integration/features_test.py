@@ -1082,6 +1082,14 @@ def test_cache_remote(wind, work):
     print("ok: [cache] remote")
 
 
+def test_doctor(wind, work):
+    root = os.path.join(work, "doctor")
+    os.makedirs(root)
+    out = run(wind, root, "-C", root, "doctor")  # -C: no looking in parent folders
+    check("none here" in out and "selected" in out, f"doctor outside a project:\n{out}")
+    check(not os.listdir(root), f"doctor outside a project wrote {os.listdir(root)}")
+
+
 def test_explain(wind, work):
     root = os.path.join(work, "explain")
     write(root, {
