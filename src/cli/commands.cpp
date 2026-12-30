@@ -99,11 +99,15 @@ int cmdDoctor(Session& s) {
         diag::write(diag::Stream::Out, std::format("  {:<22} {}\n", k, v));
     };
     diag::write(diag::Stream::Out, std::format("windhover {}\n\nproject\n", WINDHOVER_VERSION));
-    line("root", platform::toUtf8(s.root));
-    line("name", s.manifest->project.name.value);
-    std::string cfgs;
-    for (const auto& c : model::configNames(*s.manifest)) cfgs += (cfgs.empty() ? "" : ", ") + c;
-    line("configs", cfgs);
+    if (s.manifest) {
+        line("root", platform::toUtf8(s.root));
+        line("name", s.manifest->project.name.value);
+        std::string cfgs;
+        for (const auto& c : model::configNames(*s.manifest)) cfgs += (cfgs.empty() ? "" : ", ") + c;
+        line("configs", cfgs);
+    } else {
+        line("none here", "`wind new` starts one");
+    }
 
     diag::write(diag::Stream::Out, "\ntoolchain\n");
     auto tc = toolchain::discover(discoveryRequest(s, s.platform));
@@ -133,7 +137,8 @@ int cmdDoctor(Session& s) {
     const std::string rtp = probe(ps, {"-NoProfile", "-NonInteractive", "-Command",
                                        "(Get-MpComputerStatus).RealTimeProtectionEnabled"});
     line("defender real-time", rtp.empty() ? "unknown" : rtp);
-    const std::string drive = platform::toUtf8(s.root.root_name());
+    std::error_code ec;
+    const std::string drive = platform::toUtf8((s.manifest ? s.root : fs::current_path(ec)).root_name());
     const std::string devdrv = probe("fsutil.exe", {"devdrv", "query", drive});
     line("dev drive", devdrv.find("trusted") != std::string::npos ? "yes (" + drive + ")"
                       : devdrv.empty()                             ? "unknown"

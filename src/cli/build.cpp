@@ -46,7 +46,7 @@ void Session::report(const diag::Diagnostics& d) const {
     for (const auto& e : d.items()) report(e);
 }
 
-bool findRoot(Session& s) {
+bool findRoot(Session& s, bool report) {
     std::error_code ec;
     fs::path dir = s.global.directory.empty() ? fs::current_path(ec) : fs::absolute(s.global.directory, ec);
     if (ec) {
@@ -57,6 +57,7 @@ bool findRoot(Session& s) {
     while (true) {
         if (manifest::hasManifest(dir)) break;
         if (!s.global.directory.empty() || !dir.has_parent_path() || dir.parent_path() == dir) {
+            if (!report) return false;
             diag::Error e = diag::makeError(
                 "E0006", std::format("no {} or {} found in '{}'{}", manifest::kManifestName, manifest::kScriptName, platform::toUtf8(start),
                                      s.global.directory.empty() ? " or any parent directory" : ""));
@@ -1101,11 +1102,16 @@ int cmdFetch(Session& s, std::optional<std::string> config) {
 
 toolchain::DiscoveryRequest discoveryRequest(const Session& s, std::string_view platform) {
     toolchain::DiscoveryRequest req;
+    req.refresh = s.global.refreshToolchain;
+    req.platform = platform;
+    if (!s.manifest) {  // `doctor` outside a project: what discovery finds is kept in the user's cache folder
+        std::error_code ec;
+        req.stateDir = platform::userCacheDir().value_or(fs::temp_directory_path(ec)) / "doctor" / ".windhover";
+        return req;
+    }
     for (const auto& pref : s.manifest->toolchain.prefer) req.prefer.push_back(pref.value);
     if (s.manifest->toolchain.linker) req.linker = s.manifest->toolchain.linker->value;
     req.stateDir = stateDir(s);
-    req.refresh = s.global.refreshToolchain;
-    req.platform = platform;
     for (const auto& p : s.manifest->platforms) {
         if (p.name.value != platform) continue;
         const auto text = [](const std::optional<manifest::Located<std::string>>& v) { return v ? v->value : std::string(); };

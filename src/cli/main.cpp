@@ -771,6 +771,10 @@ int run(std::vector<std::string> argv) {
     // --flamegraph needs the Flamegrapher viewer: offer to install it before building.
     if (bo.flamegraph && (command == "build" || command == "report"))
         if (const int rc = ensureFlamegrapher(bo.installFlamegrapher); rc != kOk) return rc;
+    if (command == "doctor" && !findRoot(s, false)) {
+        if (!selectPlatform(s, nullptr, bo.config)) return kUsage;
+        return cmdDoctor(s);
+    }
     // A script sees the system it is run for. [toolchain] platform and the target of a
     // [platform.<name>] are known only once it has run, so then it runs again.
     s.platform = toolchain::platformName(namedPlatform(s, bo.config), {}).value_or("");
