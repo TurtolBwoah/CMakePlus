@@ -15,7 +15,8 @@ h2 { font-size: clamp(1.8rem, 4.4vw, 2.9rem); font-weight: 700; letter-spacing: 
 h3 { font-size: 1.3rem; font-weight: 700; letter-spacing: -.01em; }
 p, ul, ol { margin: 0 0 1rem; max-width: 42rem; }
 li { margin-bottom: .35rem; }
-.wrap { padding-inline: max(1.25rem, calc((100vw - 1120px) / 2)); }
+.wrap { padding-inline: var(--edge); }
+.page > * { max-width: 70rem; }
 main > section, .page { padding-block: clamp(3rem, 7vw, 5.5rem); }
 .page > h3 { margin-top: 1.6rem; }
 h3 + p { margin-top: -.5rem; }
@@ -56,8 +57,8 @@ code, pre { font-family: "Martian Mono", ui-monospace, monospace; font-size: .82
 /* Front page */
 .hero { background: var(--yellow); color: var(--ink); padding-block: 0 !important; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 3rem; overflow: clip; }
 .pitch { padding-block: clamp(2rem, 6vw, 5rem); align-self: center; }
-.hero h1 { font: 700 min(14vw, 12rem)/.84 "Galgo", "Uncut Sans", sans-serif; letter-spacing: 0; margin-bottom: 1.6rem; }
-.pitch p { font-size: 1.25rem; }
+.hero h1 { font: 700 max(min(14vw, 12rem), min(13vw, 26vh))/.84 "Galgo", "Uncut Sans", sans-serif; letter-spacing: 0; margin-bottom: 1.6rem; }
+.pitch p { font-size: clamp(1.25rem, 1.1vw, 1.6rem); }
 /* The install command: a tab per system leans on top of the box with the command */
 .get { max-width: 34rem; margin-bottom: 1.4rem; }
 .get [data-system]::before { content: attr(data-system); font-weight: 700; }
@@ -85,10 +86,11 @@ code, pre { font-family: "Martian Mono", ui-monospace, monospace; font-size: .82
 .page > .icon + h2 { margin-top: 0; }
 
 /* The race, on a wall of files that Windhover compiles meanwhile */
-.race { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; margin-right: calc(-1 * max(1.25rem, (100vw - 1120px) / 2)); padding: 3.5rem max(1.25rem, (100vw - 1120px) / 2) 3.5rem 0; }
-.files { position: absolute; inset: 0 0 0 -1.5rem; overflow: hidden; display: grid; grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr)); grid-auto-rows: 2.6rem; font: 600 .85rem/2.6rem "Martian Mono", monospace; font-stretch: 80%; text-align: center; }
+.race { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; margin-right: calc(-1 * var(--edge)); padding: 3.5rem clamp(1.25rem, 3vw, 6rem); }
+.files { position: absolute; inset: 0; overflow: hidden; display: grid; grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr)); grid-auto-rows: 2.6rem; font: 600 .85rem/2.6rem "Martian Mono", monospace; font-stretch: 80%; text-align: center; }
+.files .under { color: transparent !important; }
 .files .done { background: var(--ink); color: var(--yellow); }
-.panel { position: relative; background: #fff; border: 3px solid var(--ink); padding: 1.4rem 1.6rem 1rem; }
+.panel { position: relative; width: 100%; max-width: 44rem; background: #fff; border: 3px solid var(--ink); padding: 1.4rem 1.6rem 1rem; }
 .race .ask { font-size: 1rem; max-width: none; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .6rem; }
 .race select, .race button { font: inherit; font-weight: 700; color: var(--ink); background: #fff; border: 2px solid var(--ink); border-radius: 0; padding: .3rem .5rem; min-height: 2.75rem; max-width: 100%; }
 .race button { cursor: pointer; background: var(--yellow); }
@@ -122,8 +124,7 @@ footer p { max-width: none; }
   .hero { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .hero h1 { font-size: min(33vw, 12rem); }
   .pitch { padding-bottom: 1rem; }
-  .race { margin-inline: -1.25rem; padding: 3.2rem 1.25rem; }
-  .files { inset: 0; }
+  .race { margin-inline: calc(-1 * var(--edge)); padding: 3.2rem var(--edge); }
 }
 @media (max-width: 34rem) {
   .panel { padding-inline: 1.1rem; }

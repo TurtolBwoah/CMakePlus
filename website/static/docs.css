@@ -1,4 +1,4 @@
-:root { --width: 1172px; --md-text-font: "Uncut Sans"; --md-code-font: "Martian Mono"; }
+:root { --md-text-font: "Uncut Sans"; --md-code-font: "Martian Mono"; }
 [data-md-color-scheme="default"] {
   --md-primary-fg-color: #14222f; --md-primary-fg-color--dark: #14222f; --md-accent-fg-color: #d8430f;
   --md-typeset-a-color: #b8380b; --md-code-bg-color: #eef5f9;
@@ -17,3 +17,7 @@
 /* The bar above already links to the repository */
 .md-header__source, .md-nav__source { display: none; }
 .md-container { background: var(--md-default-bg-color); }
+/* The menu starts below the name in the bar, not in the middle of a wide screen */
+@media (min-width: 76.25em) {
+  .md-grid { max-width: 72rem; margin-inline: calc(var(--edge) - .6rem) auto; }
+}

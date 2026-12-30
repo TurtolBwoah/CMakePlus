@@ -3,13 +3,13 @@
 @font-face { font-family: "Uncut Sans"; src: url(fonts/uncut-sans.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
 @font-face { font-family: "Martian Mono"; src: url(fonts/martian-mono.woff2) format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap; }
 /* Bars and buttons lean forward. */
-:root { --yellow: #ffcb2e; --ink: #14222f; --orange: #d8430f; --sky: #cfe8f7; --lean: -17deg; color-scheme: light; }
+:root { --yellow: #ffcb2e; --ink: #14222f; --orange: #d8430f; --sky: #cfe8f7; --lean: -17deg; --edge: clamp(20px, 4vw, 96px); color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 /* Safari on an iPhone paints the strip behind the clock in the color of body, so it is that of the bar here. */
 body { background: var(--yellow); }
 .site-nav {
   display: flex; align-items: center; gap: 4px 26px; box-sizing: border-box;
-  padding: 0 max(20px, calc((100vw - var(--width, 1120px)) / 2)); min-height: 64px;
+  padding: 0 var(--edge); min-height: 64px;
   background: var(--yellow); color: var(--ink); font: 500 17px/1.2 "Uncut Sans", system-ui, sans-serif;
   overflow-x: clip; white-space: nowrap;
 }

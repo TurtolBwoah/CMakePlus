@@ -12,15 +12,32 @@ const view = new IntersectionObserver(entries => { if (entries.at(-1).intersecti
 
 // One cell per source file, compiled in a random order. After an edit only a part of them is.
 const wall = race.querySelector(".files");
-const files = Array.from({ length: 400 }, () => wall.appendChild(document.createElement("span")));
-const order = files.slice().sort(() => Math.random() - .5);
+const panel = race.querySelector(".panel");
+let files = [], compiled = 0;
 function compile(share) {
-  order.forEach((file, i) => {
-    const done = i < share * order.length;
-    file.className = done ? "done" : "";
-    file.textContent = done ? ".o" : ".cpp";
-  });
+  compiled = share;
+  for (const { cell, turn, under } of files) {
+    const done = turn < share;
+    cell.className = (done ? "done" : "") + (under ? " under" : "");
+    cell.textContent = done ? ".o" : ".cpp";
+  }
 }
+
+// As many cells as fill the wall, without text where the panel would cut it off.
+new ResizeObserver(() => {
+  const area = wall.getBoundingClientRect(), box = panel.getBoundingClientRect();
+  const style = getComputedStyle(wall);
+  const columns = style.gridTemplateColumns.split(" ").length;
+  const width = area.width / columns, height = parseFloat(style.gridAutoRows);
+  const count = columns * Math.ceil(area.height / height);
+  while (files.length > count) files.pop().cell.remove();
+  while (files.length < count) files.push({ cell: wall.appendChild(document.createElement("span")), turn: Math.random() });
+  files.forEach((file, i) => {
+    const x = area.left + i % columns * width, y = area.top + Math.floor(i / columns) * height;
+    file.under = x < box.right && x + width > box.left && y < box.bottom && y + height > box.top;
+  });
+  compile(compiled);
+}).observe(race);
 
 function times() {
   const [config, step] = what.value.split("/");
