@@ -2,32 +2,32 @@
 <text x="0" y="18" font-size="15" font-weight="600" fill="#f0f6fc">Windows, MSVC</text>
 <text x="0" y="50" font-weight="600" fill="#f0f6fc">abseil</text>
 <text x="0" y="68" fill="#f0f6fc" font-weight="600">Windhover</text>
-<path d="M74 57h65.1a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-65.1z" fill="#e0793f"/>
-<text x="148.1" y="68" fill="#f0f6fc" font-weight="600">16 s</text>
+<path d="M74 57h71.0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-71.0z" fill="#e0793f"/>
+<text x="154.0" y="68" fill="#f0f6fc" font-weight="600">9 s</text>
 <text x="0" y="87" fill="#9198a1">CMake</text>
-<path d="M74 76h207.7a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-207.7z" fill="#515963"/>
-<text x="290.7" y="87" fill="#9198a1">49 s</text>
+<path d="M74 76h214.5a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-214.5z" fill="#515963"/>
+<text x="297.5" y="87" fill="#9198a1">27 s</text>
 <text x="0" y="106" fill="#9198a1">Meson</text>
 <path d="M74 95h241.0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-241.0z" fill="#515963"/>
-<text x="324.0" y="106" fill="#9198a1">57 s</text>
+<text x="324.0" y="106" fill="#9198a1">31 s</text>
 <text x="0" y="136" font-weight="600" fill="#f0f6fc">protobuf</text>
 <text x="0" y="154" fill="#f0f6fc" font-weight="600">Windhover</text>
-<path d="M74 143h72.5a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-72.5z" fill="#e0793f"/>
-<text x="155.5" y="154" fill="#f0f6fc" font-weight="600">19 s</text>
+<path d="M74 143h70.1a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-70.1z" fill="#e0793f"/>
+<text x="153.1" y="154" fill="#f0f6fc" font-weight="600">19 s</text>
 <text x="0" y="173" fill="#9198a1">CMake</text>
 <path d="M74 162h241.0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-241.0z" fill="#515963"/>
-<text x="324.0" y="173" fill="#9198a1">61 s</text>
+<text x="324.0" y="173" fill="#9198a1">64 s</text>
 <text x="0" y="192" fill="#9198a1">Meson</text>
-<path d="M74 181h241.0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-241.0z" fill="#515963"/>
-<text x="324.0" y="192" fill="#9198a1">61 s</text>
+<path d="M74 181h240.5a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-240.5z" fill="#515963"/>
+<text x="323.5" y="192" fill="#9198a1">64 s</text>
 <text x="0" y="222" font-weight="600" fill="#f0f6fc">Apache Arrow</text>
 <text x="0" y="240" fill="#f0f6fc" font-weight="600">Windhover</text>
-<path d="M74 229h131.4a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-131.4z" fill="#e0793f"/>
-<text x="214.4" y="240" fill="#f0f6fc" font-weight="600">121 s</text>
+<path d="M74 229h132.0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-132.0z" fill="#e0793f"/>
+<text x="215.0" y="240" fill="#f0f6fc" font-weight="600">80 s</text>
 <text x="0" y="259" fill="#9198a1">CMake</text>
-<path d="M74 248h228.3a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-228.3z" fill="#515963"/>
-<text x="311.3" y="259" fill="#9198a1">208 s</text>
+<path d="M74 248h228.8a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-228.8z" fill="#515963"/>
+<text x="311.8" y="259" fill="#9198a1">137 s</text>
 <text x="0" y="278" fill="#9198a1">Meson</text>
 <path d="M74 267h241.0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-241.0z" fill="#515963"/>
-<text x="324.0" y="278" fill="#9198a1">220 s</text>
+<text x="324.0" y="278" fill="#9198a1">144 s</text>
 </svg>

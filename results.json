@@ -1,7 +1,7 @@
 {
- "date": "2026-12-28",
- "commit": "d1ed496ccb078089a2160d1a470274286b47b6b3",
- "url": "https://github.com/TurtolBwoah/Kestrel/actions/runs/52370116721",
+ "date": "2026-12-30",
+ "commit": "4207a2515feaec1d659035ce8836ffcfb2d60168",
+ "url": "https://github.com/TurtolBwoah/Windhover/actions/runs/52714180153",
  "runs": [
   {
    "system": "Windows",
@@ -10,32 +10,32 @@
    "compiler": "MSVC 19.44.35230",
    "cores": 4,
    "full": {
-    "CMake": 49.148,
-    "Meson": 56.911,
-    "Kestrel": 15.893,
-    "Kestrel Clang": 16.391
+    "CMake": 27.335,
+    "Meson": 30.661,
+    "Windhover": 9.296,
+    "Windhover Clang": 10.571
    },
    "steps": {
     "Configure": {
-     "CMake": 4.3,
-     "Meson": 1.668,
-     "Kestrel": 1.348,
-     "Kestrel Clang": 1.243
+     "CMake": 2.916,
+     "Meson": 1.141,
+     "Windhover": 0.901,
+     "Windhover Clang": 1.042
     },
     "Nothing changed": {
-     "CMake": 0.05,
-     "Meson": 0.038,
-     "Kestrel": 0.015
+     "CMake": 0.033,
+     "Meson": 0.025,
+     "Windhover": 0.011
     },
     "One source file changed": {
-     "CMake": 0.771,
-     "Meson": 0.992,
-     "Kestrel": 0.189
+     "CMake": 0.444,
+     "Meson": 0.605,
+     "Windhover": 0.118
     },
     "A widely used header changed": {
-     "CMake": 33.615,
-     "Meson": 41.01,
-     "Kestrel": 10.741
+     "CMake": 17.693,
+     "Meson": 21.376,
+     "Windhover": 6.055
     }
    }
   },
@@ -46,32 +46,32 @@
    "compiler": "MSVC 19.44.35230",
    "cores": 4,
    "full": {
-    "CMake": 61.212,
-    "Meson": 61.2,
-    "Kestrel": 18.932,
-    "Kestrel Clang": 17.801
+    "CMake": 63.779,
+    "Meson": 63.653,
+    "Windhover": 19.113,
+    "Windhover Clang": 17.696
    },
    "steps": {
     "Configure": {
-     "CMake": 2.796,
-     "Meson": 1.117,
-     "Kestrel": 0.525,
-     "Kestrel Clang": 0.842
+     "CMake": 2.518,
+     "Meson": 1.006,
+     "Windhover": 0.674,
+     "Windhover Clang": 0.757
     },
     "Nothing changed": {
-     "CMake": 0.036,
-     "Meson": 0.032,
-     "Kestrel": 0.011
+     "CMake": 0.033,
+     "Meson": 0.03,
+     "Windhover": 0.01
     },
     "One source file changed": {
-     "CMake": 2.103,
-     "Meson": 2.554,
-     "Kestrel": 1.441
+     "CMake": 2.106,
+     "Meson": 2.492,
+     "Windhover": 1.357
     },
     "A widely used header changed": {
-     "CMake": 44.312,
-     "Meson": 45.141,
-     "Kestrel": 15.211
+     "CMake": 46.554,
+     "Meson": 47.381,
+     "Windhover": 15.53
     }
    }
   },
@@ -82,32 +82,32 @@
    "compiler": "MSVC 19.44.35230",
    "cores": 4,
    "full": {
-    "CMake": 208.158,
-    "Meson": 219.54,
-    "Kestrel": 120.951,
-    "Kestrel Clang": 116.554
+    "CMake": 136.683,
+    "Meson": 143.882,
+    "Windhover": 79.581,
+    "Windhover Clang": 78.988
    },
    "steps": {
     "Configure": {
-     "CMake": 5.862,
-     "Meson": 4.568,
-     "Kestrel": 1.013,
-     "Kestrel Clang": 1.259
+     "CMake": 3.91,
+     "Meson": 3.156,
+     "Windhover": 0.503,
+     "Windhover Clang": 0.772
     },
     "Nothing changed": {
-     "CMake": 0.048,
-     "Meson": 0.042,
-     "Kestrel": 0.014
+     "CMake": 0.034,
+     "Meson": 0.028,
+     "Windhover": 0.009
     },
     "One source file changed": {
-     "CMake": 3.272,
-     "Meson": 7.193,
-     "Kestrel": 2.806
+     "CMake": 2.184,
+     "Meson": 4.774,
+     "Windhover": 1.932
     },
     "A widely used header changed": {
-     "CMake": 165.998,
-     "Meson": 177.775,
-     "Kestrel": 103.786
+     "CMake": 109.215,
+     "Meson": 116.329,
+     "Windhover": 67.131
     }
    }
   },
@@ -118,10 +118,10 @@
    "compiler": "MSVC 19.44.35230",
    "cores": 4,
    "full": {
-    "CMake": 42.727,
-    "Meson": 49.786,
-    "Kestrel": 19.354,
-    "Kestrel Clang": 13.215
+    "CMake": 44.726,
+    "Meson": 47.275,
+    "Windhover": 20.223,
+    "Windhover Clang": 13.934
    },
    "steps": {}
   },
@@ -132,10 +132,10 @@
    "compiler": "MSVC 19.44.35230",
    "cores": 4,
    "full": {
-    "CMake": 103.34,
-    "Meson": 101.481,
-    "Kestrel": 55.567,
-    "Kestrel Clang": 25.146
+    "CMake": 85.643,
+    "Meson": 88.082,
+    "Windhover": 49.274,
+    "Windhover Clang": 22.686
    },
    "steps": {}
   },
@@ -146,10 +146,10 @@
    "compiler": "MSVC 19.44.35230",
    "cores": 4,
    "full": {
-    "CMake": 744.103,
-    "Meson": 772.203,
-    "Kestrel": 548.431,
-    "Kestrel Clang": 293.462
+    "CMake": 739.362,
+    "Meson": 766.278,
+    "Windhover": 543.771,
+    "Windhover Clang": 290.851
    },
    "steps": {}
   },
@@ -160,104 +160,104 @@
    "compiler": "GCC 13.3.0",
    "cores": 4,
    "full": {
-    "CMake": 25.027,
-    "Meson": 22.741,
-    "Kestrel": 10.472,
-    "Kestrel Clang": 4.221
+    "CMake": 35.049,
+    "Meson": 31.578,
+    "Windhover": 14.547,
+    "Windhover Clang": 5.851
    },
    "steps": {
     "Configure": {
-     "CMake": 0.399,
-     "Meson": 0.63,
-     "Kestrel": 0.101,
-     "Kestrel Clang": 0.268
+     "CMake": 0.55,
+     "Meson": 0.866,
+     "Windhover": 0.157,
+     "Windhover Clang": 0.328
     },
     "Nothing changed": {
-     "CMake": 0.007,
-     "Meson": 0.004,
-     "Kestrel": 0.004
-    },
-    "One source file changed": {
-     "CMake": 0.459,
-     "Meson": 0.401,
-     "Kestrel": 0.128
-    },
-    "A widely used header changed": {
-     "CMake": 19.755,
-     "Meson": 17.429,
-     "Kestrel": 0.631
-    }
-   }
-  },
-  {
-   "system": "Linux",
-   "config": "debug",
-   "project": "protobuf",
-   "compiler": "GCC 13.3.0",
-   "cores": 4,
-   "full": {
-    "CMake": 50.873,
-    "Meson": 53.881,
-    "Kestrel": 25.155,
-    "Kestrel Clang": 9.391
-   },
-   "steps": {
-    "Configure": {
-     "CMake": 0.352,
-     "Meson": 0.415,
-     "Kestrel": 0.1,
-     "Kestrel Clang": 0.253
-    },
-    "Nothing changed": {
-     "CMake": 0.004,
-     "Meson": 0.004,
-     "Kestrel": 0.002
-    },
-    "One source file changed": {
-     "CMake": 2.4,
-     "Meson": 2.301,
-     "Kestrel": 1.143
-    },
-    "A widely used header changed": {
-     "CMake": 40.025,
-     "Meson": 41.564,
-     "Kestrel": 1.947
-    }
-   }
-  },
-  {
-   "system": "Linux",
-   "config": "debug",
-   "project": "Apache Arrow",
-   "compiler": "GCC 13.3.0",
-   "cores": 4,
-   "full": {
-    "CMake": 169.817,
-    "Meson": 173.021,
-    "Kestrel": 134.757,
-    "Kestrel Clang": 47.488
-   },
-   "steps": {
-    "Configure": {
-     "CMake": 0.995,
-     "Meson": 1.01,
-     "Kestrel": 0.118,
-     "Kestrel Clang": 0.294
-    },
-    "Nothing changed": {
-     "CMake": 0.006,
+     "CMake": 0.009,
      "Meson": 0.005,
-     "Kestrel": 0.003
+     "Windhover": 0.006
     },
     "One source file changed": {
-     "CMake": 6.355,
-     "Meson": 4.11,
-     "Kestrel": 2.892
+     "CMake": 0.603,
+     "Meson": 0.53,
+     "Windhover": 0.163
     },
     "A widely used header changed": {
-     "CMake": 142.825,
-     "Meson": 144.933,
-     "Kestrel": 116.117
+     "CMake": 26.865,
+     "Meson": 23.889,
+     "Windhover": 0.816
+    }
+   }
+  },
+  {
+   "system": "Linux",
+   "config": "debug",
+   "project": "protobuf",
+   "compiler": "GCC 13.3.0",
+   "cores": 4,
+   "full": {
+    "CMake": 77.955,
+    "Meson": 81.138,
+    "Windhover": 35.831,
+    "Windhover Clang": 12.798
+   },
+   "steps": {
+    "Configure": {
+     "CMake": 0.528,
+     "Meson": 0.575,
+     "Windhover": 0.132,
+     "Windhover Clang": 0.31
+    },
+    "Nothing changed": {
+     "CMake": 0.008,
+     "Meson": 0.006,
+     "Windhover": 0.004
+    },
+    "One source file changed": {
+     "CMake": 3.289,
+     "Meson": 3.118,
+     "Windhover": 1.493
+    },
+    "A widely used header changed": {
+     "CMake": 61.327,
+     "Meson": 63.656,
+     "Windhover": 2.788
+    }
+   }
+  },
+  {
+   "system": "Linux",
+   "config": "debug",
+   "project": "Apache Arrow",
+   "compiler": "GCC 13.3.0",
+   "cores": 4,
+   "full": {
+    "CMake": 199.113,
+    "Meson": 203.165,
+    "Windhover": 157.439,
+    "Windhover Clang": 51.154
+   },
+   "steps": {
+    "Configure": {
+     "CMake": 1.346,
+     "Meson": 1.343,
+     "Windhover": 0.2,
+     "Windhover Clang": 0.289
+    },
+    "Nothing changed": {
+     "CMake": 0.011,
+     "Meson": 0.009,
+     "Windhover": 0.006
+    },
+    "One source file changed": {
+     "CMake": 8.588,
+     "Meson": 5.757,
+     "Windhover": 3.753
+    },
+    "A widely used header changed": {
+     "CMake": 176.361,
+     "Meson": 179.029,
+     "Windhover": 144.475
     }
    }
   },
@@ -268,10 +268,10 @@
    "compiler": "GCC 13.3.0",
    "cores": 4,
    "full": {
-    "CMake": 46.511,
-    "Meson": 42.351,
-    "Kestrel": 20.498,
-    "Kestrel Clang": 8.344
+    "CMake": 29.4,
+    "Meson": 26.163,
+    "Windhover": 13.422,
+    "Windhover Clang": 5.943
    },
    "steps": {}
   },
@@ -282,10 +282,10 @@
    "compiler": "GCC 13.3.0",
    "cores": 4,
    "full": {
-    "CMake": 69.382,
-    "Meson": 68.256,
-    "Kestrel": 41.735,
-    "Kestrel Clang": 17.38
+    "CMake": 68.993,
+    "Meson": 68.351,
+    "Windhover": 41.59,
+    "Windhover Clang": 17.136
    },
    "steps": {}
   },
@@ -296,10 +296,10 @@
    "compiler": "GCC 13.3.0",
    "cores": 4,
    "full": {
-    "CMake": 232.701,
-    "Meson": 257.623,
-    "Kestrel": 202.82,
-    "Kestrel Clang": 108.833
+    "CMake": 351.179,
+    "Meson": 371.166,
+    "Windhover": 304.433,
+    "Windhover Clang": 163.317
    },
    "steps": {}
   }
