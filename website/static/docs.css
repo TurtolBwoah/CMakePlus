@@ -16,3 +16,4 @@
 .md-header__title { margin-left: .6rem !important; }
 /* The bar above already links to the repository */
 .md-header__source, .md-nav__source { display: none; }
+.md-container { background: var(--md-default-bg-color); }
