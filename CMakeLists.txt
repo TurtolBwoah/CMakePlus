@@ -147,6 +147,9 @@ add_executable(wind src/cli/main.cpp src/cli/build.cpp src/cli/commands.cpp src/
 target_link_libraries(wind PRIVATE windhover::exec windhover::export windhover::testrun windhover::profile)
 target_compile_definitions(wind PRIVATE WINDHOVER_VERSION="${PROJECT_VERSION}")
 windhover_warnings(wind)
+if(WIN32)
+  target_sources(wind PRIVATE src/cli/wind.rc)  # the icon
+endif()
 
 if(WINDHOVER_BUILD_NINJA AND TARGET ninja)
   # Ship ninja next to windhover; windhover looks there first.
