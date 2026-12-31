@@ -1,0 +1,14 @@
+---
+import Page from "../layouts/Page.astro";
+import Icon from "../components/Icon.astro";
+import { repo, site } from "../site.js";
+
+// GitHub shows 404.html at any depth, so its links must start at the top.
+const root = new URL(site).pathname;
+---
+<Page page="404" root={root} title="Page not found" description="This page does not exist.">
+<h1>Nothing here</h1>
+<Icon name="server-error-404-not-found" />
+<p>It may have moved when the website changed. Look for it in the <a href={`${root}docs/`}>docs</a>, or start at the <a href={root}>front page</a>.</p>
+<p>The design notes that used to be on this website are in <a href={`${repo}/tree/main/docs/design`}>the repository</a>.</p>
+</Page>

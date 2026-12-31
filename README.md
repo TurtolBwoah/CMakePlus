@@ -1,4 +1,4 @@
-<img src="website/static/logo.svg" width="96" alt="Windhover logo: a falcon's head made of two arrows">
+<img src="website/public/static/logo.svg" width="96" alt="Windhover logo: a falcon's head made of two arrows">
 
 # Windhover
 

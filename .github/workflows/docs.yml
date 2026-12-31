@@ -21,7 +21,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - run: pip install -r requirements-docs.txt
+      - run: npm ci --prefix website
       - id: pages
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5

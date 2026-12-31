@@ -1,5 +1,5 @@
 # Times abseil, protobuf and Apache Arrow with CMake, Meson and Windhover. Started by hand; takes a bit over an hour.
-# The website's benchmarks page (website/pages/benchmarks.html) and the charts in the README come from the benchmark-results branch.
+# The website's benchmarks page (website/src/pages/benchmarks.astro) and the charts in the README come from the benchmark-results branch.
 name: benchmarks
 on:
   workflow_dispatch:

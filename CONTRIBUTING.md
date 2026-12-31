@@ -70,15 +70,16 @@ If a commit fits more than one, use the one for its biggest change.
 
 ## Docs and website
 
-The guide is the plain Markdown in `docs/guide/`, and reads well on GitHub. The rest of the website is in `website/`.
+The guide is the plain Markdown in `docs/guide/`, and reads well on GitHub. The rest of the website is in `website/`, made with [Astro](https://astro.build).
 To build both into `site/`:
 
 ```console
 pip install -r requirements-docs.txt
+npm ci --prefix website
 python website/build.py
 ```
 
-It also checks the links. A new guide page needs a line under `nav` in `mkdocs.yml`. A push to `main` publishes the site.
+It needs Node.js 22.23 or newer. It also checks the links. To see changes to the pages (not the docs) as you save, run `npm run dev` in `website/`. A new guide page needs a line under `nav` in `mkdocs.yml`. A push to `main` publishes the site.
 
 ## Making a release
 

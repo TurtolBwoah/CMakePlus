@@ -1,43 +1,43 @@
-{% extends "_base.html" %}
-{% block title %}Install Windhover{% endblock %}
-{% block description %}How to install Windhover on Windows, Linux and macOS.{% endblock %}
-{% block content %}
+---
+import Page from "../layouts/Page.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import { repo, site } from "../site.js";
+
+const root = "../";
+---
+<Page page="install" root={root} title="Install Windhover" description="How to install Windhover on Windows, Linux and macOS.">
 <h1>Install Windhover</h1>
 <p>One command downloads Windhover and puts <code>wind</code> on your <code>PATH</code>. Open a new terminal afterwards.</p>
 
 <h2 id="linux">Linux and macOS</h2>
-{{ ("curl -fsSL " ~ site ~ "install.sh | sh") | code("bash") }}
+<CodeBlock lang="bash" code={`curl -fsSL ${site}install.sh | sh`} />
 <p>It installs into <code>~/.windhover</code>. Linux needs glibc 2.36 or newer, such as Ubuntu 24.04 or Debian 12.</p>
-<p>There is no download for Apple Silicon Macs yet. <a href="{{ repo }}#install">Build it yourself</a> there for now.</p>
+<p>There is no download for Apple Silicon Macs yet. <a href={`${repo}#install`}>Build it yourself</a> there for now.</p>
 
 <h2 id="windows">Windows</h2>
 <p>In PowerShell:</p>
-{{ ("irm " ~ site ~ "install.ps1 | iex") | code("powershell") }}
+<CodeBlock lang="powershell" code={`irm ${site}install.ps1 | iex`} />
 <p>It installs into <code>%LOCALAPPDATA%\Programs\Windhover</code>.</p>
 <p>Or with <a href="https://scoop.sh">Scoop</a>:</p>
-{{ ("scoop install " ~ repo.replace("github.com", "raw.githubusercontent.com") ~ "/main/bucket/windhover.json") | code("powershell") }}
+<CodeBlock lang="powershell" code={`scoop install ${repo.replace("github.com", "raw.githubusercontent.com")}/main/bucket/windhover.json`} />
 
 <h2 id="compiler">You also need a compiler</h2>
 <p>Windows: <a href="https://visualstudio.microsoft.com/downloads/">Visual Studio 2022</a> or newer with "Desktop development with C++". Linux: GCC 14 or newer. macOS: Xcode or its command line tools (<code>xcode-select --install</code>).</p>
 
 <h2 id="check">Check that it works</h2>
-{{ '''
-$ wind doctor
-''' | code("console") }}
-<p>It prints the compiler that Windhover found. If something is wrong, see <a href="{{ root }}docs/guide/problems/">common problems</a>.</p>
-<p>To add a library, run <code>wind add fmt</code>. It <a href="{{ root }}docs/guide/dependencies/">downloads vcpkg</a> if you don't have it.</p>
-<p><a class="button" href="{{ root }}docs/guide/">Make your first project</a></p>
+<CodeBlock lang="console" code={`$ wind doctor`} />
+<p>It prints the compiler that Windhover found. If something is wrong, see <a href={`${root}docs/guide/problems/`}>common problems</a>.</p>
+<p>To add a library, run <code>wind add fmt</code>. It <a href={`${root}docs/guide/dependencies/`}>downloads vcpkg</a> if you don't have it.</p>
+<p><a class="button" href={`${root}docs/guide/`}>Make your first project</a></p>
 
 <h2 id="update">Update or remove it</h2>
 <p>With Scoop, run <code>scoop update windhover</code> or <code>scoop uninstall windhover</code>. Otherwise, to update, run the install command again. To remove Windhover, delete the folder it installed into and take it off your <code>PATH</code>.</p>
 
 <h2 id="source">Build it yourself</h2>
 <p>You need Git, CMake and one of the compilers above.</p>
-{{ ('''
-git clone ''' ~ repo ~ ''' windhover
+<CodeBlock lang="bash" code={`git clone ${repo} windhover
 cd windhover
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --parallel
-''') | code("bash") }}
+cmake --build build --config Release --parallel`} />
 <p>Then add <code>build/bin</code> to your <code>PATH</code> (<code>build\bin\Release</code> with Visual Studio). On Ubuntu 24.04, install <code>g++-14</code> and set <code>CC=gcc-14 CXX=g++-14</code> before the first <code>cmake</code> command.</p>
-{% endblock %}
+</Page>

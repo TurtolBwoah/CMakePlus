@@ -35,11 +35,7 @@ code, pre { font-family: "Martian Mono", ui-monospace, monospace; font-size: .82
 .tint :not(pre) > code { background: var(--page); }
 .code { background: var(--ink); color: #eef3f7; margin: 0 0 1.25rem; }
 .code pre { margin: 0; padding: 1rem 1.2rem; overflow-x: auto; font-size: .84rem; line-height: 1.6; }
-.code .c1, .code .c { color: #a9bccd; }
-.code .k, .code .kn, .code .kt, .code .nb, .code .nf { color: var(--yellow); }
-.code .s, .code .s1, .code .s2, .code .cpf { color: #b9dcae; }
-.code .kc, .code .mi, .code .gp { color: #f3ae83; }
-.code .go { color: #c3d0dc; }
+.code code { font-size: inherit; }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem 3rem; }
 .columns.three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
 .columns > * { min-width: 0; }
