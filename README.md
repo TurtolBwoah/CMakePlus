@@ -1,3 +1,5 @@
+<img src="website/static/logo.svg" width="96" alt="Windhover logo: a falcon's head made of two arrows">
+
 # Windhover
 
 Windhover is a build system for C and C++. You describe the project in a `windhover.toml` and run `wind build`. There is
