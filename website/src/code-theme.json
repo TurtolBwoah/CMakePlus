@@ -1,0 +1,13 @@
+{
+  "name": "windhover",
+  "type": "dark",
+  "colors": { "editor.foreground": "#eef3f7", "editor.background": "#00000000" },
+  "tokenColors": [
+    { "scope": "comment", "settings": { "foreground": "#a9bccd" } },
+    { "scope": ["keyword", "support.function", "entity.name.section", "punctuation.definition.section"], "settings": { "foreground": "#ffcb2e" } },
+    { "scope": ["string.quoted", "source.cmake"], "settings": { "foreground": "#b9dcae" } },
+    { "scope": ["constant.numeric", "constant.language", "punctuation.separator.prompt"], "settings": { "foreground": "#f3ae83" } },
+    { "scope": "meta.output", "settings": { "foreground": "#c3d0dc" } },
+    { "scope": ["keyword.operator", "support.function.powershell"], "settings": { "foreground": "#eef3f7" } }
+  ]
+}

@@ -1,0 +1,41 @@
+---
+import Page from "../layouts/Page.astro";
+import Icon from "../components/Icon.astro";
+import { repo, version } from "../site.js";
+
+const root = "../";
+---
+<Page page="status" root={root} title="Windhover status: what works and what is missing" description="What Windhover can do today, what is being made and what it doesn't do.">
+<h1>What works and what is still missing</h1>
+<p>Windhover is at version {version}. It builds real projects, but settings may still change between versions.</p>
+
+<h2>Works today</h2>
+<ul>
+<li><a href={`${root}install/`}>Ready-made downloads</a> with a one-line installer</li>
+<li>Building and testing on Windows, Linux and macOS. The tests run on all three.</li>
+<li>Programs, static and shared libraries, C++20 modules and <code>import std</code></li>
+<li>Libraries from vcpkg, Conan and NuGet, and those installed on the system</li>
+<li>Importing CMake projects</li>
+<li><a href={`${root}docs/guide/scripting/`}>Build scripts</a> with loops, functions and options</li>
+<li><a href={`${root}docs/guide/platforms/`}>Other systems</a>, such as Android, iOS and WebAssembly</li>
+<li>A build cache, also shared with a team</li>
+</ul>
+
+<h2>Missing</h2>
+<ul>
+<li>Install rules and packages, such as CMake's <code>install()</code> and CPack</li>
+<li>Exporting a library so that CMake projects can find it</li>
+<li>Other languages, such as CUDA or Fortran</li>
+<li>C++20 header units (<code>import &lt;vector&gt;;</code>)</li>
+<li>Signed iOS apps and Android APKs. Windhover builds the programs and libraries that go into them.</li>
+<li>Improved command-line design.</li>
+<li>Installation via Winget (currently waiting for <a href="https://github.com/microsoft/winget-pkgs/pull/521300">the submission</a> to be reviewed.</li>
+</ul>
+
+<Icon name="computer-bug-1" />
+<h2>Found a problem?</h2>
+<p><a href={`${repo}/issues`}>Open an issue on GitHub</a>. If a project doesn't build, name the project and paste the error with its code. To work on Windhover itself, start with <a href={`${repo}/blob/main/CONTRIBUTING.md`}>CONTRIBUTING.md</a>.</p>
+
+<h2>The name</h2>
+<p>A windhover is a kestrel, the small falcon that hangs still in the wind before it dives. The project was called CMake+ and then, for a short time, Kestrel. <a href={`${root}docs/guide/older-names/`}>Projects from then still build</a>.</p>
+</Page>

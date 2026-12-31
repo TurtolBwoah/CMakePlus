@@ -1,0 +1,6 @@
+---
+import { Code } from "astro:components";
+import theme from "../code-theme.json";
+const { code, lang } = Astro.props;
+---
+<div class="code"><Code code={code.trim()} lang={lang} theme={theme} /></div>

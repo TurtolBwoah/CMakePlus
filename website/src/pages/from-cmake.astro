@@ -1,21 +1,21 @@
-{% extends "_base.html" %}
-{% block title %}Windhover for CMake users{% endblock %}
-{% block description %}Turn a CMake project into a Windhover project with one command, and see what moves over.{% endblock %}
-{% block content %}
+---
+import Page from "../layouts/Page.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+
+const root = "../";
+---
+<Page page="from-cmake" root={root} title="Windhover for CMake users" description="Turn a CMake project into a Windhover project with one command, and see what moves over.">
 <h1>Coming from CMake</h1>
 <p>Run one command in the folder of your CMake project. It writes a <code>windhover.toml</code> and leaves your CMake files alone.</p>
-{{ '''
-$ wind import
-$ wind build
-''' | code("console") }}
+<CodeBlock lang="console" code={`$ wind import
+$ wind build`} />
 <p>Windhover runs CMake once to see your project as CMake sees it, after every <code>if()</code> and function call. After that it doesn't need CMake, unless you use libraries from vcpkg.</p>
 
 <h2>The same project in both</h2>
 <div class="columns">
 <div>
 <h3>CMakeLists.txt</h3>
-{{ '''
-cmake_minimum_required(VERSION 3.25)
+<CodeBlock lang="cmake" code={`cmake_minimum_required(VERSION 3.25)
 project(calc LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 
@@ -30,13 +30,11 @@ target_link_libraries(calc-cli PRIVATE calc fmt::fmt)
 enable_testing()
 add_executable(calc-tests tests/calc_test.cpp)
 target_link_libraries(calc-tests PRIVATE calc)
-add_test(NAME calc-tests COMMAND calc-tests)
-''' | code("cmake") }}
+add_test(NAME calc-tests COMMAND calc-tests)`} />
 </div>
 <div>
 <h3>windhover.toml</h3>
-{{ '''
-format = 1
+<CodeBlock lang="toml" code={`format = 1
 project = { name = "calc", cxx_std = "c++20" }
 dependencies = { fmt = "*" }
 
@@ -54,11 +52,10 @@ packages = ["fmt"]
 [target.calc-tests]
 type = "test"
 sources = ["tests/*.cpp"]
-deps = ["calc"]
-''' | code("toml") }}
+deps = ["calc"]`} />
 </div>
 </div>
-<p>The guide has a longer list: <a href="{{ root }}docs/guide/cmake-reference/">what to write instead of each CMake command</a>.</p>
+<p>The guide has a longer list: <a href={`${root}docs/guide/cmake-reference/`}>what to write instead of each CMake command</a>.</p>
 
 <h2>What moves over</h2>
 <ul>
@@ -74,5 +71,5 @@ deps = ["calc"]
 
 <h2>When to stay with CMake</h2>
 <p>Keep CMake if you need install rules and packages (<code>install()</code> and CPack), if other CMake projects use yours through <code>find_package</code>, or if part of it is written in CUDA or Fortran. Windhover doesn't do these.</p>
-<p><a class="button" href="{{ root }}docs/guide/migrating-from-cmake/">Read the full guide</a></p>
-{% endblock %}
+<p><a class="button" href={`${root}docs/guide/migrating-from-cmake/`}>Read the full guide</a></p>
+</Page>

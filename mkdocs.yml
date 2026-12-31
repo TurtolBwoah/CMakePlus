@@ -30,7 +30,7 @@ theme:
     - content.code.copy
     - content.tabs.link
     - toc.follow
-  # website/static/theme.js switches to the scheme "slate" for dark
+  # website/public/static/theme.js switches to the scheme "slate" for dark
   palette:
     scheme: default
     primary: custom

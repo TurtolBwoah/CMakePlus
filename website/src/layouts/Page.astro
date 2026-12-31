@@ -1,0 +1,40 @@
+---
+import Nav from "../components/Nav.astro";
+import { repo, site } from "../site.js";
+
+// root: the way from this page to the front page. wide: the page brings its own sections.
+const { page, root, title, description, wide } = Astro.props;
+const url = page === "index" || page === "404" ? site : `${site}${page}/`;
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content={description}>
+<meta name="theme-color" content="#ffcb2e">
+<meta property="og:title" content={title}>
+<meta property="og:description" content={description}>
+<meta property="og:type" content="website">
+<meta property="og:url" content={url}>
+<meta property="og:image" content={`${site}static/social.png`}>
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href={`${root}static/logo.svg`} type="image/svg+xml">
+<link rel="preload" href={`${root}static/fonts/galgo.woff2`} as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href={`${root}static/nav.css`}>
+<link rel="stylesheet" href={`${root}static/site.css`}>
+<slot name="head" />
+</head>
+<body>
+<Nav page={page} root={root} />
+<main>
+{wide ? <slot /> : <article class="page wrap"><slot /></article>}
+</main>
+<footer class="wrap">
+<p><a href={`${root}docs/`}>Docs</a> <a href={`${root}status/`}>Status</a> <a href={repo}>Source code</a> <a href={`${repo}/issues`}>Report a problem</a> <a href={`${repo}/blob/main/LICENSE`}>Apache 2.0 license</a></p>
+<p>Windhover is an independent project. It is not affiliated with or endorsed by Kitware, Inc. CMake is a trademark of Kitware.</p>
+<p>Icons: <a href="https://www.streamlinehq.com/icons/streamline-freehand">Freehand by Streamline</a> <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+</footer>
+</body>
+</html>

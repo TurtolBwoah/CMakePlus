@@ -1,25 +1,32 @@
-{% extends "_base.html" %}
-{% block title %}Windhover: a fast build tool for C and C++{% endblock %}
-{% block description %}Describe your C or C++ project in one short file and run wind build. Works on Windows, Linux and macOS, and installs libraries from vcpkg, Conan and NuGet.{% endblock %}
-{% block head %}<script type="module" src="{{ root }}static/install.js"></script><script type="module" src="{{ root }}static/race.js"></script>{% endblock %}
-{% set first = (results.runs | selectattr("project", "equalto", "protobuf") | selectattr("system", "equalto", "Linux") | selectattr("config", "equalto", "debug") | first).steps["A widely used header changed"] %}
-{% block main %}
+---
+import Page from "../layouts/Page.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import Icon from "../components/Icon.astro";
+import { repo, results, site, version } from "../site.js";
+
+const root = "./";
+
+const first = results.runs.find(r => r.project === "protobuf" && r.system === "Linux" && r.config === "debug").steps["A widely used header changed"];
+const slowest = Math.max(first.CMake, first.Meson, first.Windhover);
+---
+<Page page="index" root={root} title="Windhover: a fast build tool for C and C++" description="Describe your C or C++ project in one short file and run wind build. Works on Windows, Linux and macOS, and installs libraries from vcpkg, Conan and NuGet." wide>
+<Fragment slot="head"><script is:inline type="module" src={`${root}static/install.js`}></script><script is:inline type="module" src={`${root}static/race.js`}></script></Fragment>
 <section class="hero wrap">
 <div class="pitch">
 <h1>Stop waiting for your builds</h1>
 <p>Windhover is a build tool for C and C++. Write one short file, run one command, and it is usually done before CMake or Meson. It is free, and it runs on Windows, Linux and macOS.</p>
 <div class="get">
 <div data-system="Windows">
-{{ ("irm " ~ site ~ "install.ps1 | iex") | code("powershell") }}
+<CodeBlock lang="powershell" code={`irm ${site}install.ps1 | iex`} />
 <p class="small">Paste it into PowerShell. <a href="install/#windows">Or use Scoop</a></p>
 </div>
 <div data-system="Linux">
-{{ ("curl -fsSL " ~ site ~ "install.sh | sh") | code("bash") }}
+<CodeBlock lang="bash" code={`curl -fsSL ${site}install.sh | sh`} />
 <p class="small">Paste it into a terminal. Needs glibc 2.36 or newer, such as Ubuntu 24.04.</p>
 </div>
 <div data-system="macOS">
-{{ ("curl -fsSL " ~ site ~ "install.sh | sh") | code("bash") }}
-<p class="small">For Intel Macs. On Apple Silicon, <a href="{{ repo }}#install">build it yourself</a> for now.</p>
+<CodeBlock lang="bash" code={`curl -fsSL ${site}install.sh | sh`} />
+<p class="small">For Intel Macs. On Apple Silicon, <a href={`${repo}#install`}>build it yourself</a> for now.</p>
 </div>
 </div>
 <p><a class="button" href="docs/guide/">Make a first project</a> <a class="button plain" href="install/">More about installing</a></p>
@@ -43,12 +50,14 @@
 <button type="button" hidden>Race again</button>
 </p>
 <div class="lanes">
-{% for tool in ["Windhover", "CMake", "Meson"] %}
-{% set own = " own" if tool == "Windhover" else "" %}
-<div class="name{{ own }}">{{ tool }}</div>
-<div class="track{{ own }}"><div class="fill" data-tool="{{ tool }}" style="--w: {{ "%.1f" | format(first[tool] / [first.CMake, first.Meson, first.Windhover] | max * 100) }}%"></div></div>
-<div class="time{{ own }}" data-tool="{{ tool }}">{{ ("%.2f" if first[tool] < 10 else "%.1f") | format(first[tool]) }} s</div>
-{% endfor %}
+{["Windhover", "CMake", "Meson"].map(tool => {
+  const own = tool === "Windhover" ? " own" : "";
+  return <>
+<div class={"name" + own}>{tool}</div>
+<div class={"track" + own}><div class="fill" data-tool={tool} style={`--w: ${(first[tool] / slowest * 100).toFixed(1)}%`}></div></div>
+<div class={"time" + own} data-tool={tool}>{first[tool].toFixed(first[tool] < 10 ? 2 : 1)} s</div>
+  </>;
+})}
 </div>
 <p class="small"><span class="speed"></span> Real times on GitHub's 4-core machines, with the same compiler for all three tools. <a href="benchmarks/">All results and how they were measured</a></p>
 </div>
@@ -56,7 +65,7 @@
 </section>
 
 <section class="wrap">
-{{ icon("file-code-c-plus-plus") }}
+<Icon name="file-code-c-plus-plus" />
 <h2>One file. That is the setup.</h2>
 <div class="columns">
 <div>
@@ -65,8 +74,7 @@
 <p>Need loops and functions? Write a <a href="docs/guide/scripting/">build script</a> instead.</p>
 </div>
 <div>
-{{ '''
-format = 1
+<CodeBlock lang="toml" code={`format = 1
 
 [project]
 name = "hello"
@@ -78,13 +86,10 @@ fmt = "*"
 [target.hello]
 type = "executable"
 sources = ["src/*.cpp"]
-packages = ["fmt"]
-''' | code("toml") }}
-{{ '''
-$ wind new hello
+packages = ["fmt"]`} />
+<CodeBlock lang="console" code={`$ wind new hello
 $ cd hello
-$ wind run
-''' | code("console") }}
+$ wind run`} />
 </div>
 </div>
 </section>
@@ -93,17 +98,17 @@ $ wind run
 <h2>Why it is quick</h2>
 <div class="columns three">
 <div>
-{{ icon("book-flip-page") }}
+<Icon name="book-flip-page" />
 <h3>Headers get read once</h3>
 <p>A C++ compiler reads the same headers again for every file. Windhover finds the ones that many files share and <a href="docs/guide/precompiled-headers/">precompiles them for you</a>.</p>
 </div>
 <div>
-{{ icon("edit-pencil") }}
+<Icon name="edit-pencil" />
 <h3>Small edits stay small</h3>
 <p>Fix a comment in a header, and nothing is compiled. On Linux, a new function in a header compiles <a href="docs/guide/small-edits/">only the files that use it</a>.</p>
 </div>
 <div>
-{{ icon("archive-box") }}
+<Icon name="archive-box" />
 <h3>Old builds come back</h3>
 <p>Turn on the <a href="docs/guide/caching/">build cache</a>, and switching a branch back takes the results from last time. Your team and CI can <a href="docs/guide/shared-cache/">share one</a>.</p>
 </div>
@@ -114,23 +119,21 @@ $ wind run
 <section class="wrap">
 <div class="columns">
 <div>
-{{ icon("product-launch-laptop") }}
+<Icon name="product-launch-laptop" />
 <h2>Bring your CMake project</h2>
 <p>One command reads your CMake project and writes a <code>windhover.toml</code>. Your CMake files stay as they are, so you can use both and compare.</p>
 <p><a href="from-cmake/">What moves over, and what doesn't</a></p>
 </div>
 <div>
-{{ '''
-$ wind import
-wrote windhover.toml: 12 targets; now run `wind build`
-$ wind build
-''' | code("console") }}
+<CodeBlock lang="console" code={`$ wind import
+wrote windhover.toml: 12 targets; now run \`wind build\`
+$ wind build`} />
 </div>
 </div>
 </section>
 
 <section class="tint wrap">
-{{ icon("laptop-computer-smiley") }}
+<Icon name="laptop-computer-smiley" />
 <h2>Works where you work</h2>
 <div class="scroll"><table>
 <tr><th scope="row">Runs on</th><td>Windows, Linux and macOS</td></tr>
@@ -138,6 +141,6 @@ $ wind build
 <tr><th scope="row">Compilers</th><td>Visual Studio 2022, GCC, Clang, clang-cl and Intel's compiler</td></tr>
 <tr><th scope="row">Editors</th><td>Visual Studio, VS Code and any editor with clangd</td></tr>
 </table></div>
-<p>Windhover is still at version {{ version }}. It builds real projects, but settings may change. <a href="status/">What works and what doesn't</a></p>
+<p>Windhover is still at version {version}. It builds real projects, but settings may change. <a href="status/">What works and what doesn't</a></p>
 </section>
-{% endblock %}
+</Page>

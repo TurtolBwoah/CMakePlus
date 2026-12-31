@@ -1,5 +1,7 @@
 .venv/
 site/
+node_modules/
+.astro/
 spikes/s2/work/
 __pycache__/
 /build/
