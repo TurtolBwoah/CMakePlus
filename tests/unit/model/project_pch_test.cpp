@@ -64,7 +64,7 @@ struct Project {
         Target t;
         t.name = "t";
         t.projectPch = true;
-        t.pch.emplace();
+        t.pch = Target::Pch{};  // not emplace(): clang sees Pch as not default-constructible (nested, with a default member initializer)
         t.pch->stdHeaders = {"vector"};
         for (const auto& [f, text] : files)
             if (f.ends_with(".cpp")) {

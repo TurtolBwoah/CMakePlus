@@ -797,7 +797,11 @@ private:
         struct Includes {
             std::vector<const std::string*> files;  // that it may include: keys of systemTargets_
             std::vector<std::string> names;         // looked up in the include folders
-            bool computed = false;                  // one is a macro
+            bool computed;                          // one is a macro. No `= false` here: a nested
+                                                    // class with a default member initializer is not
+                                                    // default-constructible until the enclosing class is
+                                                    // complete, which breaks optional::emplace(). emplace()
+                                                    // value-initializes it, so it starts false.
         };
         std::optional<Includes> includes;  // see includesOf()
     };
